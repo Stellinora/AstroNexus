@@ -1,6 +1,6 @@
 # ADR 0001 · DSH 作为云端宿主，domain 内核保持 DSH-free
 
-- 状态：已采纳
+- 状态：已采纳（fork 立场与「不 vendor」由 [ADR 0005](0005-freeze-dsh-and-couple.md) 修订）
 - 日期：2026-10
 
 ## 背景

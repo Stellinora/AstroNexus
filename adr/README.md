@@ -8,3 +8,4 @@
 | [0002](0002-sqlite-single-writer.md) | 单用户阶段用 SQLite 单写者，接口隔离存储 |
 | [0003](0003-knowledge-vs-experience.md) | 知识层与经验层分表、分检索、分注入 |
 | [0004](0004-async-reflection.md) | 反思异步、episode 驱动、失败不推进游标 |
+| [0005](0005-freeze-dsh-and-couple.md) | 冻结 DSH 版本，改为深度连动插件（取代跨 harness 薄插件） |
