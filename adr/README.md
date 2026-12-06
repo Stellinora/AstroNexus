@@ -9,3 +9,4 @@
 | [0003](0003-knowledge-vs-experience.md) | 知识层与经验层分表、分检索、分注入 |
 | [0004](0004-async-reflection.md) | 反思异步、episode 驱动、失败不推进游标 |
 | [0005](0005-freeze-dsh-and-couple.md) | 冻结 DSH 版本，改为深度连动插件（取代跨 harness 薄插件） |
+| [0007](0007-executors-and-transcript-source.md) | 执行器改为「DSH 机器 + 设备 runner」，自研最小任务协议，远程转录经 ACP 进入 episode |
