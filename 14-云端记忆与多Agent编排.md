@@ -60,10 +60,10 @@
 |---|---|
 | 记忆系统主体 | DSH 插件（memory / reflect）+ 纯 TS domain 内核 |
 | DSH 的角色 | Docker 内部云端编排层 + Headless 记忆整理运行时 |
-| 本地执行 Agent | 当前 OpenCode，未来可加入 Claude Code 等 ACP Agent |
+| 本地执行 Agent | 当前 OpenCode，未来可加入 Claude Code 等 ACP Agent；实现上先支持「另一台 `dsh --profile acp`」与设备 runner（见 [ADR 0007](adr/0007-executors-and-transcript-source.md)） |
 | 插件职责 | DSH 内连动：ctx 服务、生命周期事件、client 槽位、preset |
 | 反思与总结 | 在 Docker 内异步运行，独立于对话路径 |
-| 跨框架归一化 | 移出范围；会话只来自 DSH 原生事件（ADR 0005） |
+| 跨框架归一化 | 移出范围；会话只来自 DSH 原生事件（ADR 0005）。远程执行的转录经 ACP 帧进入 episode，不做 schema 归一化（ADR 0007） |
 | 对话入口 | 用户直接与云端模型对话，云端模型编排本地 Agent |
 | 端云对话记录 | 云端在记忆 Docker 内一起做，独立于任何 Agent |
 | 手机端优先级 | 先做控制中枢，再做 root/非 root 系统接口 |
