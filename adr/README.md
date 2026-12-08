@@ -10,3 +10,4 @@
 | [0004](0004-async-reflection.md) | 反思异步、episode 驱动、失败不推进游标 |
 | [0005](0005-freeze-dsh-and-couple.md) | 冻结 DSH 版本，改为深度连动插件（取代跨 harness 薄插件） |
 | [0007](0007-executors-and-transcript-source.md) | 执行器改为「DSH 机器 + 设备 runner」，自研最小任务协议，远程转录经 ACP 进入 episode |
+| [0008](0008-workspace-root-preset.md) | 工作区/根/预设三元模型：工作区是逻辑身份、根是物理位置、预设是工具集，三者正交 |
