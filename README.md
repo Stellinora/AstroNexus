@@ -59,3 +59,5 @@ AstroNexus 的目标是构建一个**绑定冻结版 DSH 的云端记忆与多 A
 ## 跨项目
 
 - [Vesperine 生命项目](https://github.com/Stellinora/Vesperine/blob/main/docs/life/README.md)
+
+- [26 · 端云通信设计](26-端云通信.md)
