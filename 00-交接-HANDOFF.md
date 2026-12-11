@@ -152,7 +152,8 @@ pnpm workspace 已启用：`packages/*`，互相用 `workspace:*` 引用。
 | `@astronexus/dsh-plugin-orchestrate` | 编排：4 个工具 + 花名册 + 审批门 | 云端在跑 |
 | `@astronexus/dsh-plugin-gateway` | 入站（队列 + 注册表 + 协议 + 租约）+ 请求等待方 | 云端在跑 |
 | `@astronexus/dsh-plugin-gateway/acp` | 出站 ssh+ACP（同一连接层的另一半） | 代码在，**未挂载**（只走反向） |
-| `@astronexus/dsh-plugin-workspace` | 工作区信任根：哪些目录可访问 | 云端在跑 |
+| `@astronexus/dsh-plugin-communicator` | 两个工具：`device_probe` / `device_list`（问设备目录还在吗） | 云端在跑 |
+| `@astronexus/dsh-plugin-workspace` | 工作区信任根：哪些目录可访问 + 只读服务 `astronexusWorkspaces` | 云端在跑 |
 | `@astronexus/dsh-domain` | 共享纯逻辑（不是插件） | 已提交 |
 
 **依赖方向**：一切依赖 gateway；gateway 不依赖任何插件。服务名只在
@@ -255,13 +256,13 @@ episode（原始对话）→ reflect（调 LLM）→ memory_event（知识）+ e
 
 ## 八、未完成的工作（按优先级）
 
-1. **请求/响应层的**设备端**与工具外壳**（`docs/27`）：云端等待方
-   （`astronexusGateway.request()`）与存储都已经能用，缺两件，都卡在决策上：
-   - 设备端 `probe`/`list` 处理器 —— **决策 A**：设备上的 root 白名单从哪来；
-   - `communicator` 插件（`device_probe` / `device_list` 工具）——
-     **决策 B**：它怎么拿到工作区清单。
+1. **请求/响应层的设备端**（`docs/27`）：云端三件套已经齐了——存储
+   （`kind`/`payload_json`）、等待方（`astronexusGateway.request()`）、工具面
+   （`device_probe` / `device_list`）。**只剩设备端 `probe`/`list` 处理器**，
+   卡决策 A：设备上的 root 白名单从哪来。决策 B 已按 B1 落地（服务注入）。
    
-   两个决策的做法与代价见 `docs/27 §七`（文档建议 A2+本地兜底、B1 服务注入）。
+   设备端现在对任何 `kind:"request"` 都回 `unsupported`，也就是零文件访问；
+   云端会把这条原样透出成 `{ok:false, reason:"unsupported"}`。
 2. **设备端安全**（`docs/28`）：P2/P3/P4 已修（§二.4）。剩下的 P1（`shell` 本地白名单，
    卡决策 A）、P5（信封加 `cwd`）、P6（结果幂等）、P7（结果结构化）与上面同一批改动。
 3. ~~`theme` 独立成包~~、~~`profile` 收成一个包~~、~~设备参考脚本打包~~：
