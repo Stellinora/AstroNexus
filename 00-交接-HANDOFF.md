@@ -93,7 +93,20 @@ Cordis 靠字符串连插件，名字写在两处（`ctx.provide("x")` / `inject
 取 `inject`，断言都能被我们的 `ctx.provide` 或 DSH 内置服务满足。
 验证方式是临时把 acp 的 inject 改回旧名字，测试确实报红。
 
-### 7. hello 的版本字段：云端那一半已接（`0b3c774`）
+### 7. 拆包收尾：gateway 独占入站与出站，三个插件独立成包（`27dbcca`）
+
+- `executor/acp` 搬进 gateway 包（`@astronexus/dsh-plugin-gateway/acp`）：入站与出站是
+  同一个连接层的两端，队列与注册表也只有一份。仍然单独一行、默认不挂载；
+- `memory` / `reflect` / `orchestrate` 各自独立成包，bundle 只剩界面品牌与设备端脚本；
+- 测试也搬回家：`packages/<pkg>/tests/`。bundle/tests 只留跨插件的 `loop.test.js`
+  与设备端 `device-runner.test.js`；
+- 装配侧同步：patch 行换包名、Dockerfile COPY + symlink + `dsh plugin add`（两个
+  profile）、entrypoint 补挂列表、根 package.json workspace 依赖。
+
+已验证：镜像重建部署后启动日志干净、六行插件齐全、`--dump-config` 正常，
+镜像内 `/opt/astronexus` 下各包独立。
+
+### 8. hello 的版本字段：云端那一半已接（`0b3c774`）
 
 契约里 `version?` 一直存在但两端没用。现在 gateway 把设备报的版本记进 registry
 （**只增不减**：不报版本不等于没版本），`agent_list` 会带出来。
@@ -108,15 +121,18 @@ core/
 ├── services/dsh/
 │   ├── Dockerfile              # 云端镜像（DSH + 我们的包）
 │   ├── docker-entrypoint.sh    # 启动时同步 profile 配置 + 补挂插件
-│   ├── profile/ profile-web/   # profile 定义（patch 在这里）
-│   ├── bundle/                 # @astronexus/dsh-bundle：多个插件入口挤在一个包
-│   │   └── src/{memory,reflect,orchestrate,executor}
-│   └── tests/
-├── packages/
-│   ├── domain/                 # @astronexus/dsh-domain（共享纯逻辑，已提交）
-│   ├── gateway/                # @astronexus/dsh-plugin-gateway（已提交，已进镜像）
-│   ├── workspace/              # @astronexus/dsh-plugin-workspace（已提交，已进镜像）
-│   ├── protocol/ schema/       # 空占位，别管
+│   ├── profile*/               # 4 个 profile 定义（patch 在这里）
+│   ├── bundle/                 # @astronexus/dsh-bundle：只剩界面品牌 + 设备端脚本
+│   │   └── src/executor/device-runner/   # 设备侧参考实现（不是插件）
+│   └── tests/                  # 跨插件的 profile / 装配测试
+├── packages/                   # 一个功能一个包，各自有 tests/
+│   ├── domain/                 # @astronexus/dsh-domain（共享纯逻辑，不是插件）
+│   ├── gateway/                # 入站协议 + 队列 + 注册表 + 请求等待方 + ./acp 出站
+│   ├── memory/                 # 12 工具 + 2 提示词 + 3 钩子
+│   ├── reflect/                # 反思 Worker
+│   ├── orchestrate/            # 4 个 agent_* 工具 + 花名册 + 审批门
+│   ├── workspace/              # 信任根：6 工具 + 2 命令
+│   └── protocol/ schema/       # 空占位，别管
 ├── ops/                        # 部署脚本：cloud-up.sh、oidc/、npm/、dev/
 docs/                           # 文档仓库（ADR、设计、交接）
 ```
@@ -130,18 +146,21 @@ pnpm workspace 已启用：`packages/*`，互相用 `workspace:*` 引用。
 
 | 包/入口 | 功能 | 状态 |
 |---|---|---|
-| `@astronexus/dsh-bundle` `.` | 界面品牌（只有 CSS；宿主入口是空函数） | 云端在跑 |
-| `…/memory` | 记忆：12 个工具 + 2 段提示词注入 + 3 个事件钩子 | 云端在跑 |
-| `…/reflect` | 反思：定时/回合结束调 LLM，episode → 知识 + 经验 | 云端在跑 |
-| `…/orchestrate` | 编排：4 个工具 + 花名册 + 审批门 | 云端在跑 |
-| `…/executor/acp` | 出站 ssh+ACP | 代码在，**未挂载**（只走反向） |
-| `@astronexus/dsh-plugin-gateway` | 队列 + 设备注册表 + 入站协议 + 租约回收 | 云端在跑 |
+| `@astronexus/dsh-bundle` `.` / `./client` | 界面品牌（只有 CSS；宿主入口是空函数） | 云端在跑 |
+| `@astronexus/dsh-plugin-memory` | 记忆：12 个工具 + 2 段提示词 + 3 个钩子 | 云端在跑 |
+| `@astronexus/dsh-plugin-reflect` | 反思：定时/回合结束调 LLM，episode → 知识 + 经验 | 云端在跑 |
+| `@astronexus/dsh-plugin-orchestrate` | 编排：4 个工具 + 花名册 + 审批门 | 云端在跑 |
+| `@astronexus/dsh-plugin-gateway` | 入站（队列 + 注册表 + 协议 + 租约）+ 请求等待方 | 云端在跑 |
+| `@astronexus/dsh-plugin-gateway/acp` | 出站 ssh+ACP（同一连接层的另一半） | 代码在，**未挂载**（只走反向） |
 | `@astronexus/dsh-plugin-workspace` | 工作区信任根：哪些目录可访问 | 云端在跑 |
 | `@astronexus/dsh-domain` | 共享纯逻辑（不是插件） | 已提交 |
 
-**依赖方向（目标）**：一切依赖 gateway；gateway 不依赖任何插件。
-`…/executor/acp` 还 inject 着老的 `astronexus` 服务名（现在没人提供它）——它没挂载，
-所以暂时无害；要启用它得先改成 `astronexusGateway`。
+**依赖方向**：一切依赖 gateway；gateway 不依赖任何插件。服务名只在
+`packages/domain/executor/services.ts` 定义一次（`GATEWAY_SERVICE` / `MEMORY_SERVICE`），
+装配自检 `services/dsh/tests/plugin-wiring.test.ts` 会抓「inject 了没人提供的服务」。
+
+`services/dsh/bundle/src/executor/device-runner/` 是设备侧参考实现，不是插件，
+按用户要求暂留 bundle（设备层那批一起做）。
 
 ---
 
@@ -244,7 +263,9 @@ episode（原始对话）→ reflect（调 LLM）→ memory_event（知识）+ e
    两个决策的做法与代价见 `docs/27 §七`（文档建议 A2+本地兜底、B1 服务注入）。
 2. **设备端安全**（`docs/28`）：P2/P3/P4 已修（§二.4）。剩下的 P1（`shell` 本地白名单，
    卡决策 A）、P5（信封加 `cwd`）、P6（结果幂等）、P7（结果结构化）与上面同一批改动。
-3. **继续拆包**（`docs/24`）：`memory` 最胖（12 工具），可再拆出 `experience`。
+3. **拆包剩下的两项**（`docs/24`）：`theme` 独立成包（只有客户端资源，零风险）；
+   `profile` 收成一个包（现在是 4 个目录 + 736 行 patch，「去 DeepSeek」那 9 行要在
+   三份文件里各写一遍）。这两项都不需要决策。
 4. **设备端发 `version`**（云端已能收，`agent_list` 已能显示），以及设备上换
    `runner.mjs`——都归「设备层」那批，用户明确说先做云端。
 5. **工作区 ↔ DSH 会话适配**（用户明确说「之后再说」，别擅自做）
@@ -302,7 +323,8 @@ docker exec nginx-proxy-manager-app-1 grep -o 'token=[A-Za-z0-9_-]*' /data/nginx
 
 ## 十一、一句话总结当前状态
 
-> 云端干净在跑（六行插件、启动日志只有一行 listening、DB 已迁移），gateway 重构已提交，
+> 云端干净在跑（六行插件、启动日志只有一行 listening、DB 已迁移），拆包基本完成
+> （六个插件各自成包，bundle 只剩界面品牌与设备端脚本；gateway 独占入站与出站），
 > 设备侧三个「自己给自己加活儿」的毛病已修，请求/响应的云端等待方与存储已能跑通。
 > **下一步只差两个决策**：设备侧 root 白名单从哪来（A）、communicator 怎么拿工作区清单（B）。
 > 定下来就能一次做完「云问 → 设备答 → 工具返回」。
