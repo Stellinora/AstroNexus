@@ -146,7 +146,7 @@ pnpm workspace 已启用：`packages/*`，互相用 `workspace:*` 引用。
 
 | 包/入口 | 功能 | 状态 |
 |---|---|---|
-| `@astronexus/dsh-bundle` `.` / `./client` | 界面品牌（只有 CSS；宿主入口是空函数） | 云端在跑 |
+| `@astronexus/dsh-bundle` `.` / `./client` | 界面品牌（只有 CSS；宿主入口是空函数） | 云端在跑，**已归档不拆** |
 | `@astronexus/dsh-plugin-memory` | 记忆：12 个工具 + 2 段提示词 + 3 个钩子 | 云端在跑 |
 | `@astronexus/dsh-plugin-reflect` | 反思：定时/回合结束调 LLM，episode → 知识 + 经验 | 云端在跑 |
 | `@astronexus/dsh-plugin-orchestrate` | 编排：4 个工具 + 花名册 + 审批门 | 云端在跑 |
@@ -159,8 +159,9 @@ pnpm workspace 已启用：`packages/*`，互相用 `workspace:*` 引用。
 `packages/domain/executor/services.ts` 定义一次（`GATEWAY_SERVICE` / `MEMORY_SERVICE`），
 装配自检 `services/dsh/tests/plugin-wiring.test.ts` 会抓「inject 了没人提供的服务」。
 
-`services/dsh/bundle/src/executor/device-runner/` 是设备侧参考实现，不是插件，
-按用户要求暂留 bundle（设备层那批一起做）。
+`services/dsh/bundle/src/executor/device-runner/` 是设备侧参考实现，不是插件。
+**和界面品牌一起归档冻结**，见 `services/dsh/bundle/README.md` 与
+[docs/24 的「已归档」一节](24-插件拆分.md)。
 
 ---
 
@@ -263,9 +264,9 @@ episode（原始对话）→ reflect（调 LLM）→ memory_event（知识）+ e
    两个决策的做法与代价见 `docs/27 §七`（文档建议 A2+本地兜底、B1 服务注入）。
 2. **设备端安全**（`docs/28`）：P2/P3/P4 已修（§二.4）。剩下的 P1（`shell` 本地白名单，
    卡决策 A）、P5（信封加 `cwd`）、P6（结果幂等）、P7（结果结构化）与上面同一批改动。
-3. **拆包剩下的两项**（`docs/24`）：`theme` 独立成包（只有客户端资源，零风险）；
-   `profile` 收成一个包（现在是 4 个目录 + 736 行 patch，「去 DeepSeek」那 9 行要在
-   三份文件里各写一遍）。这两项都不需要决策。
+3. ~~`theme` 独立成包~~、~~`profile` 收成一个包~~、~~设备参考脚本打包~~：
+   **已归档，不做**（2026-12-11 用户决定）。理由与边界见 `docs/24` 与
+   `services/dsh/bundle/README.md`。**不要再从这里开始拆。**
 4. **设备端发 `version`**（云端已能收，`agent_list` 已能显示），以及设备上换
    `runner.mjs`——都归「设备层」那批，用户明确说先做云端。
 5. **工作区 ↔ DSH 会话适配**（用户明确说「之后再说」，别擅自做）
