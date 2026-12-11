@@ -80,6 +80,25 @@ cp 回卷上的 profile，再补挂三个包；用户数据一概不碰。
 
 镜像已用这批代码重建并再次部署验证：启动日志干净、六行插件齐全、DB 迁移到位。
 
+### 6. 插件之间的服务名**只有一个定义**（`7214293`）
+
+Cordis 靠字符串连插件，名字写在两处（`ctx.provide("x")` / `inject: ["x"]`），
+改名或删提供方时**不报错、只是不激活**。已经踩过一次：`executor/acp` 长期 inject
+着搬走后的 `astronexus`，因为没挂载所以谁都没发现。
+
+现在：服务名与接口集中在 `packages/domain/executor/services.ts`（`GATEWAY_SERVICE`、
+`MEMORY_SERVICE`、`GatewayService`、`MemoryService`、`readGatewayService()`、
+`readMemoryService()`），acp 也改成了 `GATEWAY_SERVICE`。并加了装配自检
+`services/dsh/tests/plugin-wiring.test.ts`：扫描源码里所有插件入口（**包括没挂载的**）
+取 `inject`，断言都能被我们的 `ctx.provide` 或 DSH 内置服务满足。
+验证方式是临时把 acp 的 inject 改回旧名字，测试确实报红。
+
+### 7. hello 的版本字段：云端那一半已接（`0b3c774`）
+
+契约里 `version?` 一直存在但两端没用。现在 gateway 把设备报的版本记进 registry
+（**只增不减**：不报版本不等于没版本），`agent_list` 会带出来。
+**设备端还没发**——按用户要求设备层先不动，等设备那批一起做。
+
 ---
 
 ## 三、仓库与布局
@@ -226,8 +245,8 @@ episode（原始对话）→ reflect（调 LLM）→ memory_event（知识）+ e
 2. **设备端安全**（`docs/28`）：P2/P3/P4 已修（§二.4）。剩下的 P1（`shell` 本地白名单，
    卡决策 A）、P5（信封加 `cwd`）、P6（结果幂等）、P7（结果结构化）与上面同一批改动。
 3. **继续拆包**（`docs/24`）：`memory` 最胖（12 工具），可再拆出 `experience`。
-4. **`…/executor/acp` 的 inject 名字**还是老的 `astronexus`（现在没人提供它）。
-   它没挂载所以暂时无害，但**要启用它必须先改成 `astronexusGateway`**，否则会一直不激活。
+4. **设备端发 `version`**（云端已能收，`agent_list` 已能显示），以及设备上换
+   `runner.mjs`——都归「设备层」那批，用户明确说先做云端。
 5. **工作区 ↔ DSH 会话适配**（用户明确说「之后再说」，别擅自做）
 6. **oidc 插件**：用户说「挂着」。**注意：按原设计做不出来**——工具层拿不到 HTTP
    请求头，DSH 是单 owner 模型。可行形态只有「注册 `/astronexus/whoami` 路由读网关注入的头」
@@ -237,7 +256,7 @@ episode（原始对话）→ reflect（调 LLM）→ memory_event（知识）+ e
 ## 九、常用命令
 
 ```bash
-# 全量检查（typecheck + 依赖规则 + 166 测试）
+# 全量检查（typecheck + 依赖规则 + 172 测试 + workspace 脚本测试）
 cd core && pnpm run check
 
 # 构建镜像（在服务器上）
