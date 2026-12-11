@@ -61,12 +61,24 @@ cp 回卷上的 profile，再补挂三个包；用户数据一概不碰。
 
 ### 4. 设备侧三个毛病**已修**（`3ce906a`，docs/28 P2/P3/P4）
 
-- 能力回退没了：匹配不上就是 `failed`，不再「挑一个能跑的」；
+- 能力回退没了：匹配不上就是 `failed`，不再「挑一个能干的」；
 - 只跑 `hello` 授予的 `granted` 子集，没被授予 `shell` 的设备不会执行 shell 任务；
 - `capacity` 固定为 1（原来领 N 个却串行跑，制造重复执行）；
 - `pull` 失败改为退避重试，不再一抖就退出。
 
 `runner.mjs` 是独立脚本，云端容器不加载它；**设备上跑的是各自那一份，要更新得去设备上换文件**。
+
+### 5. 请求/响应层：云端那一半**已落地**（`91140f3`、`163f1f4`）
+
+- `task` 表有了 `kind` / `payload_json`，老库**就地迁移**（`PRAGMA table_info` + 条件 ALTER）。
+  线上卷的 `memory.db` 已在部署时迁移完成，唯一一条老任务读回来还是 `delegation`；
+- `RequestBroker` 在 `packages/gateway/requests.js`，通过
+  `ctx.astronexusGateway.request({agentId, op, root, args})` 使用；
+  reason 分得开：`offline` / `denied` / `unsupported` / `device-error` / `timeout` / `cancelled`；
+- 设备端收到 `kind:"request"` 时**明确回 `unsupported`**，不做任何文件系统访问——
+  真正的实现等决策 A（设备侧 root 白名单从哪来）。
+
+镜像已用这批代码重建并再次部署验证：启动日志干净、六行插件齐全、DB 迁移到位。
 
 ---
 
@@ -204,17 +216,20 @@ episode（原始对话）→ reflect（调 LLM）→ memory_event（知识）+ e
 
 ## 八、未完成的工作（按优先级）
 
-1. **请求/响应层**（`docs/27`）：`probe`/`list` 两种 op + 云端等待方 `communicator`
-   插件 + 设备端处理器。**卡在两个决策**（设备白名单从哪来 = 决策 A；communicator
-   怎么拿清单 = 决策 B），见 `docs/27 §七`。协议与校验函数已写完，未接线。
-   先做的部分不需要决策：`sqlite-store` 加 `kind`/`payload_json` 列与迁移、
-   `RequestBroker`（放进 gateway 包最自然——它的注释里就写了 request/response 下一步落这里）。
+1. **请求/响应层的**设备端**与工具外壳**（`docs/27`）：云端等待方
+   （`astronexusGateway.request()`）与存储都已经能用，缺两件，都卡在决策上：
+   - 设备端 `probe`/`list` 处理器 —— **决策 A**：设备上的 root 白名单从哪来；
+   - `communicator` 插件（`device_probe` / `device_list` 工具）——
+     **决策 B**：它怎么拿到工作区清单。
+   
+   两个决策的做法与代价见 `docs/27 §七`（文档建议 A2+本地兜底、B1 服务注入）。
 2. **设备端安全**（`docs/28`）：P2/P3/P4 已修（§二.4）。剩下的 P1（`shell` 本地白名单，
-   卡决策 A）、P5（信封加 `cwd`）、P6（结果幂等）、P7（结果加 `value`）都与请求/响应层
-   同一批改动。
+   卡决策 A）、P5（信封加 `cwd`）、P6（结果幂等）、P7（结果结构化）与上面同一批改动。
 3. **继续拆包**（`docs/24`）：`memory` 最胖（12 工具），可再拆出 `experience`。
-4. **工作区 ↔ DSH 会话适配**（用户明确说「之后再说」，别擅自做）
-5. **oidc 插件**：用户说「挂着」。**注意：按原设计做不出来**——工具层拿不到 HTTP
+4. **`…/executor/acp` 的 inject 名字**还是老的 `astronexus`（现在没人提供它）。
+   它没挂载所以暂时无害，但**要启用它必须先改成 `astronexusGateway`**，否则会一直不激活。
+5. **工作区 ↔ DSH 会话适配**（用户明确说「之后再说」，别擅自做）
+6. **oidc 插件**：用户说「挂着」。**注意：按原设计做不出来**——工具层拿不到 HTTP
    请求头，DSH 是单 owner 模型。可行形态只有「注册 `/astronexus/whoami` 路由读网关注入的头」
 
 ---
@@ -222,7 +237,7 @@ episode（原始对话）→ reflect（调 LLM）→ memory_event（知识）+ e
 ## 九、常用命令
 
 ```bash
-# 全量检查（typecheck + 依赖规则 + 154 测试）
+# 全量检查（typecheck + 依赖规则 + 166 测试）
 cd core && pnpm run check
 
 # 构建镜像（在服务器上）
@@ -268,7 +283,7 @@ docker exec nginx-proxy-manager-app-1 grep -o 'token=[A-Za-z0-9_-]*' /data/nginx
 
 ## 十一、一句话总结当前状态
 
-> 云端干净在跑（六行插件、启动日志只有一行 listening），gateway 重构已提交，
-> 设备侧三个「自己给自己加活儿」的毛病已修。
-> 下一步是请求/响应层，卡在 `docs/27 §七` 的两个决策上；不依赖决策的
-> `sqlite-store` 迁移与 `RequestBroker` 可以先做。
+> 云端干净在跑（六行插件、启动日志只有一行 listening、DB 已迁移），gateway 重构已提交，
+> 设备侧三个「自己给自己加活儿」的毛病已修，请求/响应的云端等待方与存储已能跑通。
+> **下一步只差两个决策**：设备侧 root 白名单从哪来（A）、communicator 怎么拿工作区清单（B）。
+> 定下来就能一次做完「云问 → 设备答 → 工具返回」。
