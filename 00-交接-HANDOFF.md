@@ -1,6 +1,6 @@
 # 00 · 交接说明（给接手的 AI）
 
-> 写于 2026-12-11。写这份文档是因为前一个会话上下文太长。
+> 写于 2026-12-11，同日更新过一轮（见 §二）。写这份文档是因为前一个会话上下文太长。
 > **先读这一份，再读 `docs/24`、`25`、`26`、`28`。**
 > 本文只写「现在是什么状态」和「你必须知道的坑」，不重复设计理由。
 
@@ -23,35 +23,50 @@ AstroNexus = 一个跑在服务器上的 DSH（DeepSeek Harness）实例，加�
 
 ---
 
-## 二、现在就有的未完成状态（最重要，先处理）
+## 二、现在的状态（2026-12-11 更新，已全部完成并推送）
 
-### 1. gateway 重构**没有提交**
+上一版这里写着两件「做了一半」的事，现在都收尾了：
 
-`core` 仓库有一堆未提交改动（15 个文件 + 新目录 `packages/gateway/`）：
-把设备连接层（队列 + 设备注册表 + 入站协议）从 `orchestrate` 搬进独立的
-`@astronexus/dsh-plugin-gateway`，`orchestrate` 改为注入它。
+### 1. gateway 重构**已提交**（`f5bcbff`）
 
-**`pnpm run check` 全绿（151 测试通过，0 依赖违规），但没 commit。**
+设备连接层（队列 + 设备注册表 + 入站协议 + 租约回收）从 `orchestrate` 搬进独立包
+`@astronexus/dsh-plugin-gateway`，提供 `astronexusGateway` 服务；`orchestrate` 改为注入它，
+只负责「派不派、派给谁、要不要审批」。
 
-### 2. 修好的镜像**已构建，没部署**
+两个顺带的设计点，别改坏：
 
-运行中的容器（`astronexus-cloud`，Up 10 分钟）跑的是**有 bug 的镜像**：启动日志有
+- gateway 的 `webServer` 是**可选读取**：headless profile 没有它时队列与注册表照常服务
+  别的插件，只是没有入站门。所以入站那一行从 `profile-web` 层移进了 bundle 层，headless
+  也不会挂死一行等不到 `webServer` 的插件。
+- 队列的**所有权**在 gateway。交接期间 `SqliteTaskStore.close()` 改成了幂等，因为可能有两处
+  各关一次。
+
+### 2. 修好的镜像**已部署**（`925f76183375`）
+
+容器 `astronexus-cloud` 已用新镜像重建。启动日志现在只有一行 listening：
 
 ```
-dsh: warning: 1 entry did not activate
-astronexus-orchestrate: Error: prompt context "astronexus-agents" is already registered
+dsh web: listening on 172.18.0.19 over plain HTTP; restrict this port to a trusted proxy or network
 ```
 
-原因：之前一次脚本编辑（`s[:start] + s[end:]`）把 orchestrate 的注册块**复制了一份**。
-已修（删掉 18 行重复），`/tmp/ctx9.tgz` 已构建成 `astronexus/dsh:dev`（ID `925f76183375`），
-**但容器还没用新镜像重启**。
+没有 `did not activate`，`--dump-config` 里六行插件齐全（theme / memory / reflect /
+gateway / orchestrate / workspace）。launch token 变了，`dsh-token-sync.timer` 已跟上
+（容器 token 与 `19.conf` 里的 `?token=` 一致）。
 
-**接手第一件事**：
+### 3. `$DSH_HOME` 卷遮住 profile 的坑**已修**（`51c5468`）
 
-```bash
-# 用新镜像重启（命令见 §九），确认启动日志只剩 listening 一行、没有 did not activate
-# 然后提交 gateway 重构
-```
+卷是构建时从镜像拷过去的副本，所以镜像里改了 patch（增删插件行）在已有卷上不生效。
+`docker-entrypoint.sh` 现在每次启动先把镜像烘焙的 `cordis.yml` / `cordis.patch.yml`
+cp 回卷上的 profile，再补挂三个包；用户数据一概不碰。
+
+### 4. 设备侧三个毛病**已修**（`3ce906a`，docs/28 P2/P3/P4）
+
+- 能力回退没了：匹配不上就是 `failed`，不再「挑一个能跑的」；
+- 只跑 `hello` 授予的 `granted` 子集，没被授予 `shell` 的设备不会执行 shell 任务；
+- `capacity` 固定为 1（原来领 N 个却串行跑，制造重复执行）；
+- `pull` 失败改为退避重试，不再一抖就退出。
+
+`runner.mjs` 是独立脚本，云端容器不加载它；**设备上跑的是各自那一份，要更新得去设备上换文件**。
 
 ---
 
@@ -68,7 +83,7 @@ core/
 │   └── tests/
 ├── packages/
 │   ├── domain/                 # @astronexus/dsh-domain（共享纯逻辑，已提交）
-│   ├── gateway/                # @astronexus/dsh-plugin-gateway（未提交）
+│   ├── gateway/                # @astronexus/dsh-plugin-gateway（已提交，已进镜像）
 │   ├── workspace/              # @astronexus/dsh-plugin-workspace（已提交，已进镜像）
 │   ├── protocol/ schema/       # 空占位，别管
 ├── ops/                        # 部署脚本：cloud-up.sh、oidc/、npm/、dev/
@@ -87,14 +102,15 @@ pnpm workspace 已启用：`packages/*`，互相用 `workspace:*` 引用。
 | `@astronexus/dsh-bundle` `.` | 界面品牌（只有 CSS；宿主入口是空函数） | 云端在跑 |
 | `…/memory` | 记忆：12 个工具 + 2 段提示词注入 + 3 个事件钩子 | 云端在跑 |
 | `…/reflect` | 反思：定时/回合结束调 LLM，episode → 知识 + 经验 | 云端在跑 |
-| `…/orchestrate` | 编排：4 个工具 + 花名册 + 审批门 | 云端在跑（当前镜像有 bug） |
-| `…/executor/gateway` | 入站协议 | **已删除**，搬到 `packages/gateway`（未提交） |
+| `…/orchestrate` | 编排：4 个工具 + 花名册 + 审批门 | 云端在跑 |
 | `…/executor/acp` | 出站 ssh+ACP | 代码在，**未挂载**（只走反向） |
-| `@astronexus/dsh-plugin-gateway` | 队列 + 设备注册表 + 入站协议 | 新包，未提交 |
+| `@astronexus/dsh-plugin-gateway` | 队列 + 设备注册表 + 入站协议 + 租约回收 | 云端在跑 |
 | `@astronexus/dsh-plugin-workspace` | 工作区信任根：哪些目录可访问 | 云端在跑 |
 | `@astronexus/dsh-domain` | 共享纯逻辑（不是插件） | 已提交 |
 
 **依赖方向（目标）**：一切依赖 gateway；gateway 不依赖任何插件。
+`…/executor/acp` 还 inject 着老的 `astronexus` 服务名（现在没人提供它）——它没挂载，
+所以暂时无害；要启用它得先改成 `astronexusGateway`。
 
 ---
 
@@ -188,15 +204,17 @@ episode（原始对话）→ reflect（调 LLM）→ memory_event（知识）+ e
 
 ## 八、未完成的工作（按优先级）
 
-1. **部署修好的镜像 + 提交 gateway 重构**（见 §二）
-2. **请求/响应层**（`docs/27`）：`probe`/`list` 两种 op + 云端等待方 `communicator`
-   插件 + 设备端处理器。需要先定两个决策（设备白名单从哪来、communicator 怎么拿清单）
-3. **设备端安全**（`docs/28`）：`shell` 原语只靠云端审批（`trusted: true` 直接绕过），
-   设备侧没有第二道门；`pickHandler` 的能力回退语义是错的；`capacity > 1` 但串行执行
-   会造成重复执行
-4. **继续拆包**（`docs/24`）：`memory` 最胖（12 工具），可再拆出 `experience`
-5. **工作区 ↔ DSH 会话适配**（用户明确说「之后再说」，别擅自做）
-6. **oidc 插件**：用户说「挂着」。**注意：按原设计做不出来**——工具层拿不到 HTTP
+1. **请求/响应层**（`docs/27`）：`probe`/`list` 两种 op + 云端等待方 `communicator`
+   插件 + 设备端处理器。**卡在两个决策**（设备白名单从哪来 = 决策 A；communicator
+   怎么拿清单 = 决策 B），见 `docs/27 §七`。协议与校验函数已写完，未接线。
+   先做的部分不需要决策：`sqlite-store` 加 `kind`/`payload_json` 列与迁移、
+   `RequestBroker`（放进 gateway 包最自然——它的注释里就写了 request/response 下一步落这里）。
+2. **设备端安全**（`docs/28`）：P2/P3/P4 已修（§二.4）。剩下的 P1（`shell` 本地白名单，
+   卡决策 A）、P5（信封加 `cwd`）、P6（结果幂等）、P7（结果加 `value`）都与请求/响应层
+   同一批改动。
+3. **继续拆包**（`docs/24`）：`memory` 最胖（12 工具），可再拆出 `experience`。
+4. **工作区 ↔ DSH 会话适配**（用户明确说「之后再说」，别擅自做）
+5. **oidc 插件**：用户说「挂着」。**注意：按原设计做不出来**——工具层拿不到 HTTP
    请求头，DSH 是单 owner 模型。可行形态只有「注册 `/astronexus/whoami` 路由读网关注入的头」
 
 ---
@@ -204,7 +222,7 @@ episode（原始对话）→ reflect（调 LLM）→ memory_event（知识）+ e
 ## 九、常用命令
 
 ```bash
-# 全量检查（typecheck + 依赖规则 + 151 测试）
+# 全量检查（typecheck + 依赖规则 + 154 测试）
 cd core && pnpm run check
 
 # 构建镜像（在服务器上）
@@ -214,21 +232,21 @@ ssh -i ~/.ssh/id_ed25519_tailscale polaris@100.91.44.79 '
   rm -rf /tmp/ab && mkdir -p /tmp/ab && tar xzf /tmp/ctx.tgz -C /tmp/ab &&
   cd /tmp/ab && docker build -f services/dsh/Dockerfile -t astronexus/dsh:dev .'
 
-# 重启云端
-ssh … 'docker rm -f astronexus-cloud;
-  docker run -d --name astronexus-cloud --network nginx-proxy-manager_default \
-    -v astronexus-home:/home/dsh/.dsh \
-    -v /home/polaris/.config/astronexus-cloud.yml:/home/dsh/.dsh/cordis.patch.yml:ro \
-    -e OPENCODE_API_KEY=… -e DSH_PUBLIC_URL=https://dsh.rosefinch.duckdns.org:10000/ \
-    -e DSH_TRUSTED_HOST=dsh.rosefinch.duckdns.org \
-    --restart unless-stopped astronexus/dsh:dev'
+# 重建云端容器：照抄现有容器的配置，别凭记忆写（端口、卷、网络错一样就起不来）
+docker inspect astronexus-cloud --format '{{json .Config.Env}}'
+docker inspect astronexus-cloud --format '{{json .Mounts}}'
 
-# 看启动是否干净
-docker logs astronexus-cloud 2>&1 | grep -iE 'did not activate|failed'
+# 看启动是否干净（应该是空的）
+docker logs astronexus-cloud 2>&1 | grep -iE 'did not activate|failed|error'
 
-# 组合里有哪些我们的行
+# 组合里有哪些我们的行（应该是六行）
 docker exec astronexus-cloud sh -c 'DSH_HOME=/home/dsh/.dsh dsh --profile astronexus-web --dump-config' \
   | grep -E '^- id: astronexus'
+
+# token 跟上了吗（两处必须一致）
+docker logs astronexus-cloud 2>&1 | grep -o 'token=[A-Za-z0-9_-]*' | tail -1
+docker exec nginx-proxy-manager-app-1 grep -o 'token=[A-Za-z0-9_-]*' /data/nginx/proxy_host/19.conf | sort -u
+# 没跟上就手动触发：systemctl --user start dsh-token-sync.service（在服务器上）
 ```
 
 ---
@@ -250,5 +268,7 @@ docker exec astronexus-cloud sh -c 'DSH_HOME=/home/dsh/.dsh dsh --profile astron
 
 ## 十一、一句话总结当前状态
 
-> 云端能跑，工作区与记忆有真实实现；**gateway 重构已完成但未提交，修复版镜像已构建但未部署**。
-> 接手后先做这两件事，再谈请求/响应层。
+> 云端干净在跑（六行插件、启动日志只有一行 listening），gateway 重构已提交，
+> 设备侧三个「自己给自己加活儿」的毛病已修。
+> 下一步是请求/响应层，卡在 `docs/27 §七` 的两个决策上；不依赖决策的
+> `sqlite-store` 迁移与 `RequestBroker` 可以先做。
