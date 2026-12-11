@@ -112,6 +112,35 @@ Cordis 靠字符串连插件，名字写在两处（`ctx.provide("x")` / `inject
 （**只增不减**：不报版本不等于没版本），`agent_list` 会带出来。
 **设备端还没发**——按用户要求设备层先不动，等设备那批一起做。
 
+### 9. 最小化互通模式已开启（2026-12-11 晚）
+
+按用户要求「停用记忆和反思，构造最小化三端互通」，现在的线上状态：
+
+- `~/.config/astronexus-cloud.yml` 里 `astronexus-memory` / `astronexus-reflect` 是
+  `disabled: true`。恢复就把这两行改回 false，数据都在卷里；
+- **配置行 schema 变了**：`agents` 与 `tokens` 现在都归 `astronexus-gateway` 行
+  （重构后从 `orchestrate` / `astronexus-executor-gateway` 搬过来的）。旧写法不会报错，
+  只会"一台设备都注册不上"——踩过一次，见 §七；
+- 设备通道在 nginx 里**绕过 OIDC**（新增 `location /_astronexus/executor/`），
+  设备用自带 bearer token 认证；判据见 `ops/npm/README.md`；
+- 当前注册的设备只有 `wsl`（`kind: device`，只 `notify`），用于验通道。
+
+**真机验证过的**（用镜像里的参考 runner 起了一个 `wsl` 设备）：
+
+```
+[runner] registered as wsl (mode=capability); granted=[notify] leaseTtlMs=240000
+[runner] task seed-… (attempt 1) -> notify
+队列：{"state":"done","outcome":{"kind":"done","summary":"notified: 互通自测：提醒我喝水"}}
+请求任务：{"state":"failed","error":"unsupported: request op \"probe\"…"}
+```
+
+### 10. 入站路由曾经静默没注册（`4c07028`）
+
+联调时设备 hello 拿到 **405**。根因：上一轮把 `inject: ["webServer"]` 改成"可选读取"，
+没有声明依赖时 gateway 可能比 web 服务器先激活，`apply` 里读到 `undefined`，路由永远
+不注册；队列照常工作，所以日志一句话不说。现在用 `ctx.inject(["webServer"], …)`，
+并加了一条专门复现这个模式的回归测试。
+
 ---
 
 ## 三、仓库与布局
@@ -251,6 +280,9 @@ episode（原始对话）→ reflect（调 LLM）→ memory_event（知识）+ e
 | 目录必须已存在 | `WorkspaceRegistry.create()` 要 realpath，目录不在就 `ENOENT` |
 | 脚本编辑把代码复制一遍 | 用 `s[:start] + s[end:]` 时 start/end 算错会**静默复制块**。改完必须 `node --check` + 跑测试 + 看启动日志 |
 | Playwright 下载卡 40% | 用国内镜像 `PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright` |
+| 插件搬家后配置行 schema 也搬了 | `agents`/`tokens` 从 `orchestrate`/`executor-gateway` 行搬到 `gateway` 行。旧写法**不报错**，只是设备全注册不上：`tokens` 为空 → hello 全 401；`agents` 为空 → accepted:false。改插件归属时，配置文件也算重构面 |
+| "可选依赖"不能用 apply 时读一次 | 没有声明 `inject` 时，服务可能还没就绪。结果不是报错，而是路由/监听永远不注册（设备 hello 405）。用 `ctx.inject(["x"], cb)` 表达可选依赖 |
+| 设备通道 405 / 403 / 302 要分清 | 405=DSH 没这条路由（插件没注册）；403/302=nginx 的 OIDC 围栏（设备通道 location 没加）；401=应用层拒绝 token（正常） |
 
 ---
 
@@ -325,7 +357,9 @@ docker exec nginx-proxy-manager-app-1 grep -o 'token=[A-Za-z0-9_-]*' /data/nginx
 
 ## 十一、一句话总结当前状态
 
-> 云端干净在跑（六行插件、启动日志只有一行 listening、DB 已迁移），拆包基本完成
+> 云端跑在**最小化互通模式**（5 行插件：theme/gateway/orchestrate/communicator/workspace；
+> 记忆与反思已停用），云↔设备这条链已用真 runner 跑通（delegation 执行回传 + request 回
+> unsupported），nginx 给设备通道开了 OIDC 旁路。拆包基本完成
 > （六个插件各自成包，bundle 只剩界面品牌与设备端脚本；gateway 独占入站与出站），
 > 设备侧三个「自己给自己加活儿」的毛病已修，请求/响应的云端等待方与存储已能跑通。
 > **下一步只差两个决策**：设备侧 root 白名单从哪来（A）、communicator 怎么拿工作区清单（B）。
