@@ -4,6 +4,11 @@
 - 修订：[00 §1](../00-定位与核心命题.md) 的「共享一个 SQLite 连接」、[14 §2 / §5.3](../14-云端记忆与多Agent编排.md) 的「委派目标 = OpenCode」与「不自研委派协议」
 - 结案：触发 [ADR 0005](0005-freeze-dsh-and-couple.md) 的重审条件 2（「需要接入第二种会话来源」），结论是不改变冻结策略
 - 修订（2026-12）：**只保留反向连接**。电脑与手机一样出站拨号；`executor-acp`（ssh + ACP）不再默认挂载，代码保留给低延迟局域网场景。B 模式（云端持有工具循环）搁置，选型见 [21](../21-B模式远端工具通道选型.md)
+- 修订（2026-12-12）：**出站 ACP 与设备侧常驻 ACP 宿主已删除**。没有任何功能依赖"云端主动连进设备"，
+  所以连接只剩两条：人 → 云端、设备 → 云端。随之删除：`packages/gateway/acp/`、`domain/executor/acp.ts`、
+  runner 的 `ASTRO_MODE=acp`、`profile-worker-acp`、`ops/providers/opencode-go-acp.yml`。
+  **对决策 3 的影响**：远程转录不再有"ACP 帧"这个来源，只能来自设备主动上报的
+  `event` 帧与 `report` 摘要；要更细的转录，就得让设备自己写进 `event`。
 
 ## 背景
 

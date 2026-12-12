@@ -83,20 +83,21 @@ cp 回卷上的 profile，再补挂三个包；用户数据一概不碰。
 ### 6. 插件之间的服务名**只有一个定义**（`7214293`）
 
 Cordis 靠字符串连插件，名字写在两处（`ctx.provide("x")` / `inject: ["x"]`），
-改名或删提供方时**不报错、只是不激活**。已经踩过一次：`executor/acp` 长期 inject
-着搬走后的 `astronexus`，因为没挂载所以谁都没发现。
+改名或删提供方时**不报错、只是不激活**。已经踩过一次：一个传输入口长期 inject
+着搬走后的 `astronexus`，因为没挂载所以谁都没发现（那个入口后来按"只留一条通道"删掉了，
+但这个教训仍然适用）。
 
 现在：服务名与接口集中在 `packages/domain/executor/services.ts`（`GATEWAY_SERVICE`、
 `MEMORY_SERVICE`、`GatewayService`、`MemoryService`、`readGatewayService()`、
-`readMemoryService()`），acp 也改成了 `GATEWAY_SERVICE`。并加了装配自检
+`readMemoryService()`）。并加了装配自检
 `services/dsh/tests/plugin-wiring.test.ts`：扫描源码里所有插件入口（**包括没挂载的**）
 取 `inject`，断言都能被我们的 `ctx.provide` 或 DSH 内置服务满足。
-验证方式是临时把 acp 的 inject 改回旧名字，测试确实报红。
+验证方式：临时把某个插件的 inject 改回旧名字，测试确实报红。
 
 ### 7. 拆包收尾：gateway 独占入站与出站，三个插件独立成包（`27dbcca`）
 
-- `executor/acp` 搬进 gateway 包（`@astronexus/dsh-plugin-gateway/acp`）：入站与出站是
-  同一个连接层的两端，队列与注册表也只有一份。仍然单独一行、默认不挂载；
+- `executor/acp` 曾搬进 gateway 包（`@astronexus/dsh-plugin-gateway/acp`）；**2026-12-12 整条删除**
+  （见第 10 条）；
 - `memory` / `reflect` / `orchestrate` 各自独立成包，bundle 只剩界面品牌与设备端脚本；
 - 测试也搬回家：`packages/<pkg>/tests/`。bundle/tests 只留跨插件的 `loop.test.js`
   与设备端 `device-runner.test.js`；
@@ -134,7 +135,23 @@ Cordis 靠字符串连插件，名字写在两处（`ctx.provide("x")` / `inject
 请求任务：{"state":"failed","error":"unsupported: request op \"probe\"…"}
 ```
 
-### 10. 入站路由曾经静默没注册（`4c07028`）
+### 10. 出站 ACP 与常驻 ACP 宿主**已删除**（2026-12-12）
+
+按用户"只留一种连接/模式"的要求收的：**端云只保留两条连接**——人→云端、设备→云端。
+没有任何功能依赖"云端主动连进设备"，所以删掉：
+
+| 删除 | 行数 |
+|---|---|
+| `packages/gateway/acp/` + `domain/executor/acp.ts` | 541 |
+| runner 的 `ASTRO_MODE=acp` 分支（`ensureAcpHost` / `startAcpHost` / `runAcpTask`） | 约 200 |
+| `services/dsh/profile-worker-acp/`（镜像里也移除了） | 89 |
+| `ops/providers/opencode-go-acp.yml` | 24 |
+
+保留 `ASTRO_MODE=capability|dsh` 两种执行体（这是 ADR 0007 决策 1，用户没让动），
+任务仍是 delegation/request 两种。`ops/executor-install.sh` 的默认模式改成 `dsh`。
+**对转录的影响**：远程转录不再有 ACP 帧来源，只能靠设备上报的 `event` 帧与 `report` 摘要。
+
+### 11. 入站路由曾经静默没注册（`4c07028`）
 
 联调时设备 hello 拿到 **405**。根因：上一轮把 `inject: ["webServer"]` 改成"可选读取"，
 没有声明依赖时 gateway 可能比 web 服务器先激活，`apply` 里读到 `undefined`，路由永远
@@ -180,7 +197,6 @@ pnpm workspace 已启用：`packages/*`，互相用 `workspace:*` 引用。
 | `@astronexus/dsh-plugin-reflect` | 反思：定时/回合结束调 LLM，episode → 知识 + 经验 | 云端在跑 |
 | `@astronexus/dsh-plugin-orchestrate` | 编排：4 个工具 + 花名册 + 审批门 | 云端在跑 |
 | `@astronexus/dsh-plugin-gateway` | 入站（队列 + 注册表 + 协议 + 租约）+ 请求等待方 | 云端在跑 |
-| `@astronexus/dsh-plugin-gateway/acp` | 出站 ssh+ACP（同一连接层的另一半） | 代码在，**未挂载**（只走反向） |
 | `@astronexus/dsh-plugin-communicator` | 两个工具：`device_probe` / `device_list`（问设备目录还在吗） | 云端在跑 |
 | `@astronexus/dsh-plugin-workspace` | 工作区信任根：哪些目录可访问 + 只读服务 `astronexusWorkspaces` | 云端在跑 |
 | `@astronexus/dsh-domain` | 共享纯逻辑（不是插件） | 已提交 |
@@ -359,7 +375,8 @@ docker exec nginx-proxy-manager-app-1 grep -o 'token=[A-Za-z0-9_-]*' /data/nginx
 
 > 云端跑在**最小化互通模式**（5 行插件：theme/gateway/orchestrate/communicator/workspace；
 > 记忆与反思已停用），云↔设备这条链已用真 runner 跑通（delegation 执行回传 + request 回
-> unsupported），nginx 给设备通道开了 OIDC 旁路。拆包基本完成
+> unsupported），nginx 给设备通道开了 OIDC 旁路。**连接只有两条**：人→云、设备→云；
+> 出站 ACP 与常驻 ACP 宿主已于 2026-12-12 删除。拆包基本完成
 > （六个插件各自成包，bundle 只剩界面品牌与设备端脚本；gateway 独占入站与出站），
 > 设备侧三个「自己给自己加活儿」的毛病已修，请求/响应的云端等待方与存储已能跑通。
 > **下一步只差两个决策**：设备侧 root 白名单从哪来（A）、communicator 怎么拿工作区清单（B）。
