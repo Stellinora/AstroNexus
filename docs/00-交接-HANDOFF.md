@@ -122,7 +122,8 @@ Cordis 靠字符串连插件，名字写在两处（`ctx.provide("x")` / `inject
 - **配置行 schema 变了**：`agents` 与 `tokens` 现在都归 `astronexus-gateway` 行
   （重构后从 `orchestrate` / `astronexus-executor-gateway` 搬过来的）。旧写法不会报错，
   只会"一台设备都注册不上"——踩过一次，见 §七；
-- 设备通道在 nginx 里**绕过 OIDC**（新增 `location /_astronexus/executor/`），
+- 设备通道与会话同步都在 nginx 里**绕过 OIDC**（`location /_astronexus/executor/` 与
+  `location /_astronexus/sync/` 各一段，两段设置必须一致），
   设备用自带 bearer token 认证；判据见 `ops/npm/README.md`；
 - 当前注册的设备只有 `wsl`（`kind: device`，只 `notify`），用于验通道。
 
