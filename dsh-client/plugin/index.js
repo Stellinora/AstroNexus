@@ -34,8 +34,8 @@ import { fileStorage } from "./state.js";
 /** Stable Loader identity. */
 const name = "astronexus-client-sync";
 
-/** The session service is the only thing this plugin needs. */
-const inject = ["sessions"];
+/** The session service holds the log; the tool surface is how a human asks for a sync. */
+const inject = ["sessions", "tools"];
 
 /** Which log events are conversation turns worth carrying across machines. */
 const TURN_TYPES = new Map([
@@ -74,6 +74,15 @@ function apply(ctx, config = {}) {
 
   /** True while this plugin appends imported turns; the uplink must ignore those events. */
   let importing = false;
+
+  /**
+   * One pull per session at a time.
+   *
+   * The startup pull and the periodic one can overlap; both would read the same cursor and import
+   * the same turns twice (the log cannot dedupe them — each import gets a fresh local seq). A
+   * second caller waits for the first and then finds nothing new.
+   */
+  const inFlight = new Map();
 
   function turnOf(session, event) {
     const role = TURN_TYPES.get(event?.type);
@@ -128,11 +137,19 @@ function apply(ctx, config = {}) {
    * @param session - the live session to import into.
    * @returns how many turns were imported.
    */
-  async function importInto(session) {
+  function importInto(session) {
     const sessionId = String(session?.id ?? "");
-    if (sessionId === "" || typeof session.append !== "function") return 0;
+    if (sessionId === "" || typeof session.append !== "function") return Promise.resolve(0);
+    const running = inFlight.get(sessionId);
+    if (running !== undefined) return running;
+    const started = importNow(session, sessionId).finally(() => inFlight.delete(sessionId));
+    inFlight.set(sessionId, started);
+    return started;
+  }
+
+  async function importNow(session, sessionId) {
     const sinceCursor = await cursors.get(sessionId);
-    const page = await client.pull(sessionId, { sinceCursor });
+    const page = await client.pull(sessionId, { sinceCursor, limit: Number(config.pullLimit ?? 500) });
     const turns = Array.isArray(page.turns) ? page.turns : [];
     let imported = 0;
     importing = true;
@@ -177,6 +194,66 @@ function apply(ctx, config = {}) {
     timer.unref?.();
     return () => clearInterval(timer);
   });
+
+  registerTool();
+
+  /** `sync_sessions`: see what the cloud has, and pull one into the local session if it exists. */
+  function registerTool() {
+    if (typeof ctx.tools?.register !== "function") return;
+    ctx.tools.register({
+      name: "sync_sessions",
+      description:
+        "List the conversations the cloud holds (they may have been started on another machine), or pull one " +
+        "into the local session with the same id so this agent can continue it. Returns " +
+        "{ok:true,value:{sessions:[...]}} or {ok:true,value:{imported,turns}} or {ok:false,reason}.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["list", "pull"], description: "list, or pull one session." },
+          sessionId: { type: "string", description: "Required for action=pull." },
+        },
+        required: ["action"],
+      },
+      output: {
+        schema: { type: "object" },
+        render: (_args, value) =>
+          value?.ok === false
+            ? `失败：${value.reason}`
+            : value.sessions
+              ? `云端 ${value.sessions.length} 个会话：\n${value.sessions
+                  .map((s) => `- ${s.sessionId}${s.title ? ` ${s.title}` : ""}（${s.turns} 轮，本地${s.local ? "有" : "没有"}）`)
+                  .join("\n")}`
+              : `已导入 ${value.imported} 轮`,
+      },
+      execute: async (args) => {
+        try {
+          const action = String(args?.action ?? "");
+          if (action === "list") {
+            const listed = await client.list({ limit: Number(config.listLimit ?? 20) });
+            const sessions = (listed.sessions ?? []).map((head) => ({
+              sessionId: head.sessionId,
+              title: head.title ?? "",
+              turns: Number(head.lastSeq ?? 0),
+              local: typeof ctx.sessions?.get === "function" && ctx.sessions.get(head.sessionId) !== undefined,
+            }));
+            return { ok: true, sessions };
+          }
+          if (action === "pull") {
+            const sessionId = String(args?.sessionId ?? "");
+            const session = typeof ctx.sessions?.get === "function" ? ctx.sessions.get(sessionId) : undefined;
+            if (session === undefined) {
+              // 本地没有这个会话就不猜：要让用户先在本机打开它，否则导入无处可去。
+              return { ok: false, reason: `本地还没有会话 ${sessionId}，先在本机打开它` };
+            }
+            return { ok: true, imported: await importInto(session) };
+          }
+          return { ok: false, reason: `未知 action: ${action}` };
+        } catch (error) {
+          return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+        }
+      },
+    });
+  }
 
   return {
     name,

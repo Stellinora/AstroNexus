@@ -185,3 +185,63 @@ test("an offline turn stays in the state file and is shipped later", async () =>
     h.close();
   }
 });
+
+test("two pulls arriving together import the turns only once", async () => {
+  const fetchImpl = fakeFetch({
+    pull: [{ turnId: "wsl:1", cursor: 7, seq: 1, at: 1, role: "user", content: { role: "user", content: [] } }],
+  });
+  const dir = await tempDir();
+  const h = harness({ fetchImpl, dir });
+  try {
+    await settle();
+    h.appended.length = 0;
+    // 启动拉取与手动拉取同时发生：不能各导一遍（导入会各拿一个新 seq，日志无法去重）
+    await Promise.all([h.handle.pull(h.session), h.handle.pull(h.session)]);
+    assert.equal(h.appended.length, 1);
+  } finally {
+    h.close();
+  }
+});
+
+test("sync_sessions lists what the cloud has and where it exists locally", async () => {
+  const fetchImpl = fakeFetch();
+  fetchImpl.bodies.length = 0;
+  const listAnswer = { sessions: [{ sessionId: "s-1", title: "端口排查", lastSeq: 4 }, { sessionId: "s-2", title: "", lastSeq: 1 }] };
+  const withList = async (url, init) => {
+    if (url.endsWith("/list")) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, result: listAnswer }) };
+    }
+    return fakeFetch().call(null, url, init);
+  };
+  const dir = await tempDir();
+  // 局部构造：工具需要 ctx.tools 与 ctx.sessions.get
+  const listeners = [];
+  const tools = [];
+  const localSession = { id: "s-1", append() {} };
+  const ctx = {
+    sessions: { list: () => [localSession], get: (id) => (id === "s-1" ? localSession : undefined) },
+    tools: { register(tool) { tools.push(tool); } },
+    on(event, handler) { if (event === "session/event") listeners.push(handler); return () => {}; },
+    effect(fn) { return fn(); },
+  };
+  apply(ctx, {
+    device: "examplePc",
+    statePath: join(dir, "outbox.json"),
+    cursorPath: join(dir, "cursors.json"),
+    syncIntervalMs: 60_000,
+    sync: { url: "https://cloud/_astronexus/sync", token: "dev-token", fetchImpl: withList },
+  });
+  assert.equal(tools.length, 1);
+  const [tool] = tools;
+  assert.equal(tool.name, "sync_sessions");
+
+  const listed = await tool.execute({ action: "list" });
+  assert.deepEqual(listed.sessions.map((s) => [s.sessionId, s.local]), [["s-1", true], ["s-2", false]]);
+
+  const missing = await tool.execute({ action: "pull", sessionId: "s-2" });
+  assert.equal(missing.ok, false);
+  assert.match(missing.reason, /本地还没有会话 s-2/);
+
+  const unknown = await tool.execute({ action: "dance" });
+  assert.equal(unknown.ok, false);
+});
