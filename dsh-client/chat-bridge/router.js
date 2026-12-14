@@ -52,7 +52,8 @@ export function createChatRouter(options) {
 }
 
 /**
- * One stored turn's readable text, for the UI.
+ * One stored turn's readable text, for the UI. Re-exported from the renderer so there is exactly
+ * one definition of "what a turn says".
  * @param turn - a stored turn.
  * @returns the text it carries, or an empty string.
  */

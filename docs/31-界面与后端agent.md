@@ -54,12 +54,35 @@ createTurnRunner({ store, agent: { command, args, cwd, timeoutMs }, device, buil
 那条路的终点是"把云端做成 DSH 的会话后端"，代价大且绑死 DSH 的格式。
 既然界面是 fork 的，**会话就是我们自己的（`session_head` / `session_turn`），格式我们定**。
 
-## 六、进度
+## 六、聊天壳（先说能跑）
+
+插件 `@astronexus/dsh-client/chat-bridge/plugin`，在任意 DSH profile 里加一行即可：
+
+```yaml
+- insert:
+    - id: astronexus-chat
+      name: '@astronexus/dsh-client/chat-bridge/plugin'
+      config:
+        sessionId: demo
+        agent:
+          command: dsh
+          args: ["--profile", "headless", "-"]
+```
+
+打开 `http://<host>:<port>/_astronexus/chat/?token=<launch token>` 就是聊天页：
+只有消息和输入框，工具细节不出现。页面调两个接口：`history`（增量）与 `send`。
+
+后端 agent 就是个命令，示例里用的是本机 `dsh --profile headless -`（一次性问答），
+换成 `claude -p`、`codex exec` 也一样——**不动那些 agent，只把它们当子进程**。
+
+## 七、进度
 
 | 块 | 状态 |
 |---|---|
 | 云端会话表（`session_head` / `session_turn`） | ✅ 已有 |
 | 聊天 → agent 输入（`buildAgentInput`，带预算裁剪） | ✅ 2026-12-14，5 个测试 |
 | 一轮对话的骨架（`createTurnRunner`，命令即 agent） | ✅ 2026-12-14，4 个测试 |
-| fork 的界面 | 待做 |
-| 真实 agent 适配（Codex / Claude Code 的 ACP 或命令） | 待做（本机未安装，先用假 agent 验证） |
+| 聊天壳（页面 + history/send 路由 + 本地会话文件） | ✅ 2026-12-14，真机跑通（DSH headless 当后端） |
+| fork 的界面 | 待做（先用壳验证体验） |
+| 真实 agent 适配（Codex / Claude Code） | 待做（本机未安装） |
+| 聊天记录上云（和 docs/30 的同步接起来） | 待做——现在壳用的是本地 JSONL |
