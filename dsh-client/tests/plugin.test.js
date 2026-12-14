@@ -82,8 +82,8 @@ test("turns are uploaded with a device-scoped turnId", async () => {
   const dir = await tempDir();
   const h = harness({ fetchImpl, dir });
   try {
-    h.emit({ type: "user/message", seq: 3, time: 111, data: { role: "user", content: [] }, surfaceOp: { op: "append" } });
-    h.emit({ type: "assistant/message", seq: 4, time: 222, data: { message: { role: "assistant", content: [] } }, surfaceOp: { op: "append" } });
+    h.emit({ type: "user/message", seq: 3, time: 111, data: { role: "user", content: [] }, surfaceOp: "append" });
+    h.emit({ type: "assistant/message", seq: 4, time: 222, data: { message: { role: "assistant", content: [] } }, surfaceOp: "append" });
     await h.handle.flush();
     const turns = fetchImpl.bodies.flatMap((entry) => entry.body.turns ?? []);
     assert.deepEqual(turns.map((t) => [t.turnId, t.role]), [["examplePc:3", "user"], ["examplePc:4", "assistant"]]);
@@ -172,7 +172,7 @@ test("an offline turn stays in the state file and is shipped later", async () =>
   const dir = await tempDir();
   const h = harness({ fetchImpl, dir });
   try {
-    h.emit({ type: "user/message", seq: 1, time: 1, data: { role: "user", content: [] }, surfaceOp: { op: "append" } });
+    h.emit({ type: "user/message", seq: 1, time: 1, data: { role: "user", content: [] }, surfaceOp: "append" });
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(await h.handle.pending(), 1, "离线时留在 outbox");
 
@@ -295,9 +295,25 @@ test("scope=ids only lets the listed sessions through", async () => {
   try {
     assert.equal(h.handle.inScope("keep-me"), true);
     assert.equal(h.handle.inScope("other"), false);
-    h.emit({ type: "user/message", seq: 1, at: 1, data: { role: "user", content: [] }, surfaceOp: { op: "append" } });
+    h.emit({ type: "user/message", seq: 1, at: 1, data: { role: "user", content: [] }, surfaceOp: "append" });
     await h.handle.flush();
     assert.equal(fetchImpl.bodies.filter((e) => e.method === "append").length, 0, "不在作用域的会话不上传");
+  } finally {
+    h.close();
+  }
+});
+
+test('surfaceOp is the string "append"; an object means a replacement and is skipped', async () => {
+  const fetchImpl = fakeFetch();
+  const dir = await tempDir();
+  const h = harness({ fetchImpl, dir });
+  try {
+    // 真实事件里 append 是字符串，替换是 { op: "replace", startSeq, endSeq } 对象
+    h.emit({ type: "user/message", seq: 1, at: 1, data: { role: "user", content: [] }, surfaceOp: "append" });
+    h.emit({ type: "user/message", seq: 2, at: 2, data: { role: "user", content: [] }, surfaceOp: { op: "replace", startSeq: 1, endSeq: 1 } });
+    await h.handle.flush();
+    const uploaded = fetchImpl.bodies.flatMap((entry) => entry.body.turns ?? []);
+    assert.deepEqual(uploaded.map((t) => t.turnId), ["examplePc:1"]);
   } finally {
     h.close();
   }

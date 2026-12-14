@@ -142,10 +142,11 @@ function apply(ctx, config = {}) {
 
   ctx.on("session/event", (session, event) => {
     if (importing) return;
-    // 压缩/替换会改写历史，云端是只追加的，这一轮先不上行。
+    // `surfaceOp` 是字符串 `"append"`；压缩/替换时是一个 `{ op: "replace", startSeq, endSeq }`
+    // 对象。替换会改写历史，而云端日志只追加，所以这一轮先不上行。
     const op = event?.surfaceOp;
-    if (op !== undefined && op?.op !== "append") {
-      log(`skip ${event.type} at seq ${event.seq}: surfaceOp ${String(op?.op)}`);
+    if (op !== undefined && op !== "append") {
+      log(`skip ${event.type} at seq ${event.seq}: surfaceOp ${JSON.stringify(op)}`);
       return;
     }
     const turn = turnOf(session, event);
@@ -198,7 +199,7 @@ function apply(ctx, config = {}) {
         // 自己发出去、又被自己拉回来的轮次：跳过，否则会无限回环。
         if (String(turn.turnId ?? "").startsWith(ownPrefix)) continue;
         const type = turn.role === "user" ? "user/message" : turn.role === "assistant" ? "assistant/message" : "tool/result";
-        session.append(type, turn.content ?? null, { surfaceOp: { op: "append" } });
+        session.append(type, turn.content ?? null, { surfaceOp: "append" });
         imported += 1;
       }
     } finally {
