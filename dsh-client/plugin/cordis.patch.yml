@@ -1,0 +1,14 @@
+# 本地 agent 的 profile 里加一行即可：会话记录上行到云端。
+#
+#   dsh --profile <你的 profile> --patch ./cordis.patch.yml
+#
+# 或者把这段合并进 profile 自己的 cordis.patch.yml。
+- insert:
+    - id: astronexus-client-sync
+      name: '@astronexus/dsh-client/plugin'
+      config:
+        device: <这台机器的 agentId，与云端 gateway 的 tokens 对应>
+        workspaceAlias: <默认工作区别名，可省>
+        sync:
+          url: https://<CLOUD_DOMAIN>/_astronexus/sync
+          token: <这台机器的 device token>

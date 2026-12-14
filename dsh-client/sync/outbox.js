@@ -28,6 +28,23 @@ export function createOutbox(options) {
     throw new Error("outbox needs storage with read() and write()");
   }
 
+  /**
+   * Serialise every mutation.
+   *
+   * Two turns can arrive while the previous flush is still in flight; without this queue both
+   * would read the same state and the later write would erase the earlier turn. Everything that
+   * touches storage runs through here, in order.
+   */
+  let chain = Promise.resolve();
+  function serialised(task) {
+    const next = chain.then(task, task);
+    chain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
   /** sessionId → turns not yet acknowledged, ascending by seq. */
   async function load() {
     const state = await storage.read();
@@ -51,38 +68,44 @@ export function createOutbox(options) {
      * @param turn - `{sessionId, seq, at, role, content, context?}`.
      * @returns whether the turn reached the cloud on this attempt.
      */
-    async push(turn) {
-      const queues = await load();
+    push(turn) {
+      return serialised(async () => {
+        const queues = await load();
       const queue = queues.get(turn.sessionId) ?? [];
       // 同一 seq 已经在队列里（重试路径）就不再加一份。
       if (!queue.some((queued) => queued.seq === turn.seq)) queue.push(turn);
       queue.sort((left, right) => left.seq - right.seq);
       queues.set(turn.sessionId, queue);
       await save(queues);
-      // A failed flush is not a failed write: the turn is safely queued, so report "not shipped
-      // yet" instead of throwing at the caller that produced the conversation.
-      try {
-        return await flushSession(turn.sessionId);
-      } catch {
-        return false;
-      }
+        // A failed flush is not a failed write: the turn is safely queued, so report "not
+        // shipped yet" instead of throwing at the caller that produced the conversation.
+        try {
+          return await flushSessionNow(turn.sessionId);
+        } catch {
+          return false;
+        }
+      });
     },
 
     /** Try to ship everything queued for one session. */
-    flushSession,
+    flushSession(sessionId) {
+      return serialised(() => flushSessionNow(sessionId));
+    },
 
     /** Try to ship everything queued, session by session; one failure does not stop the rest. */
-    async flushAll() {
-      const queues = await load();
-      const failed = [];
-      for (const sessionId of queues.keys()) {
-        try {
-          await flushSession(sessionId);
-        } catch {
-          failed.push(sessionId);
+    flushAll() {
+      return serialised(async () => {
+        const queues = await load();
+        const failed = [];
+        for (const sessionId of queues.keys()) {
+          try {
+            await flushSessionNow(sessionId);
+          } catch {
+            failed.push(sessionId);
+          }
         }
-      }
-      return { failed };
+        return { failed };
+      });
     },
 
     /** What is still waiting, for a status line in the UI. */
@@ -94,7 +117,8 @@ export function createOutbox(options) {
     },
   };
 
-  async function flushSession(sessionId) {
+  /** The body of one flush; callers go through `serialised`. */
+  async function flushSessionNow(sessionId) {
     const queues = await load();
     const queue = queues.get(sessionId) ?? [];
     if (queue.length === 0) return true;
