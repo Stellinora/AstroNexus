@@ -12,6 +12,7 @@ function store(): SqliteSessionStore {
 function turn(seq: number, extra: Record<string, unknown> = {}) {
   return {
     sessionId: "s1",
+    turnId: `wsl:${seq}`,
     seq,
     at: T0 + seq,
     role: "user" as const,
@@ -24,7 +25,7 @@ test("append stores turns and reports a head", () => {
   const s = store();
   try {
     const result = s.append("s1", [turn(1), turn(2)], { title: "调试端口" });
-    assert.deepEqual(result.accepted, [1, 2]);
+    assert.deepEqual(result.accepted, ["wsl:1", "wsl:2"]);
     assert.deepEqual(result.duplicates, []);
     assert.equal(result.head.lastSeq, 2);
     assert.equal(result.head.title, "调试端口");
@@ -37,10 +38,10 @@ test("a retried turn is reported as a duplicate, not stored twice", () => {
   const s = store();
   try {
     s.append("s1", [turn(1), turn(2)]);
-    // 断线重发：同样的 seq 再来一遍
+    // 断线重发：同样的 turnId 再来一遍
     const again = s.append("s1", [turn(2), turn(3)]);
-    assert.deepEqual(again.accepted, [3]);
-    assert.deepEqual(again.duplicates, [2]);
+    assert.deepEqual(again.accepted, ["wsl:3"]);
+    assert.deepEqual(again.duplicates, ["wsl:2"]);
     const pulled = s.pull("s1");
     assert.deepEqual(pulled.turns.map((t) => t.seq), [1, 2, 3]);
   } finally {
@@ -52,9 +53,12 @@ test("pull after a cursor returns only what the other machine has not seen", () 
   const s = store();
   try {
     s.append("s1", [turn(1), turn(2), turn(3)]);
-    const page = s.pull("s1", { sinceSeq: 2 });
+    const all = s.pull("s1");
+    // 游标是云端自己的位置，不是生产者的 seq
+    const third = all.turns[2]?.cursor ?? 0;
+    const page = s.pull("s1", { sinceCursor: all.turns[1]?.cursor ?? 0 });
     assert.deepEqual(page.turns.map((t) => t.seq), [3]);
-    assert.equal(page.head?.lastSeq, 3);
+    assert.equal(page.head?.cursor, third);
   } finally {
     s.close();
   }

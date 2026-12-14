@@ -32,6 +32,8 @@ async function harness() {
   };
   apply(ctx, {
     path: BASE_PATH,
+    // 会话日志不要落到用户真实目录：测试之间互相隔离，也不碰 ~/.dsh。
+    dbPath: ":memory:",
     tokens: { [TOKEN]: "phone", "tablet-token": "tablet" },
     pullTimeoutMs: 150,
     pollMs: 20,
@@ -283,7 +285,7 @@ test("the inbound route is registered when the web server shows up later", async
       return disposer;
     },
   };
-  apply(ctx, { path: "/_late", tokens: { late: "phone" }, pullTimeoutMs: 50, pollMs: 10 });
+  apply(ctx, { path: "/_late", tokens: { late: "phone" }, pullTimeoutMs: 50, pollMs: 10, dbPath: ":memory:" });
   try {
     assert.equal(typeof deferred, "function", "必须通过 ctx.inject 声明对 webServer 的依赖");
     assert.deepEqual(routes, [], "webServer 还没就绪时不该有路由");

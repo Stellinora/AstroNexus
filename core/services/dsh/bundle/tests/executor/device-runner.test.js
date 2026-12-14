@@ -48,6 +48,7 @@ test("the reference device runner completes a delegated task", async () => {
     },
   };
   apply(ctx, {
+    dbPath: ":memory:",
     path: "/_runner",
     tokens: { "runner-token": "laptop" },
     pullTimeoutMs: 400,
@@ -130,7 +131,7 @@ test("a runner with no matching handler reports a non-retryable failure", async 
       if (typeof disposer === "function") disposers.push(disposer);
     },
   };
-  apply(ctx, { path: "/_runner2", tokens: { t2: "laptop" }, pullTimeoutMs: 400, pollMs: 30 });
+  apply(ctx, { dbPath: ":memory:", path: "/_runner2", tokens: { t2: "laptop" }, pullTimeoutMs: 400, pollMs: 30 });
 
   const server = createServer((req, res) => {
     const route = matchRoute(routes, req.url ?? "");
@@ -199,7 +200,7 @@ test("dsh mode runs a local harness session and reports its answer", async () =>
       if (typeof disposer === "function") disposers.push(disposer);
     },
   };
-  apply(ctx, { path: "/_runner3", tokens: { t3: "laptop" }, pullTimeoutMs: 400, pollMs: 30 });
+  apply(ctx, { dbPath: ":memory:", path: "/_runner3", tokens: { t3: "laptop" }, pullTimeoutMs: 400, pollMs: 30 });
 
   const server = createServer((req, res) => {
     const route = matchRoute(routes, req.url ?? "");
@@ -289,7 +290,7 @@ rl.on("line", (line) => {
       if (typeof disposer === "function") disposers.push(disposer);
     },
   };
-  apply(ctx, { path: "/_runner4", tokens: { t4: "laptop" }, pullTimeoutMs: 400, pollMs: 30 });
+  apply(ctx, { dbPath: ":memory:", path: "/_runner4", tokens: { t4: "laptop" }, pullTimeoutMs: 400, pollMs: 30 });
 
   const server = createServer((req, res) => {
     const route = matchRoute(routes, req.url ?? "");

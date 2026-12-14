@@ -72,8 +72,8 @@ export function createOutbox(options) {
       return serialised(async () => {
         const queues = await load();
       const queue = queues.get(turn.sessionId) ?? [];
-      // 同一 seq 已经在队列里（重试路径）就不再加一份。
-      if (!queue.some((queued) => queued.seq === turn.seq)) queue.push(turn);
+      // 同一 turnId 已经在队列里（重试路径）就不再加一份。
+      if (!queue.some((queued) => queued.turnId === turn.turnId)) queue.push(turn);
       queue.sort((left, right) => left.seq - right.seq);
       queues.set(turn.sessionId, queue);
       await save(queues);
@@ -123,8 +123,10 @@ export function createOutbox(options) {
     const queue = queues.get(sessionId) ?? [];
     if (queue.length === 0) return true;
     const result = await client.append(sessionId, queue, options.title === undefined ? {} : { title: options.title });
-    const accepted = new Set([...(result.accepted ?? []), ...(result.duplicates ?? [])]);
-    const remaining = queue.filter((turn) => !accepted.has(turn.seq));
+    // The cloud answers with turn ids (accepted) and the ones it already had (duplicates);
+    // both mean "this turn is stored", so both leave the queue.
+    const stored = new Set([...(result.accepted ?? []), ...(result.duplicates ?? [])]);
+    const remaining = queue.filter((turn) => !stored.has(turn.turnId));
     queues.set(sessionId, remaining);
     await save(queues);
     return remaining.length === 0;

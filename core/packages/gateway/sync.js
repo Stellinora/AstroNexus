@@ -89,9 +89,9 @@ export function syncHandler(config, store, log) {
 
   function pull(body) {
     const sessionId = requiredString(body, "sessionId");
-    const sinceSeq = numberField(body, "sinceSeq", 0);
+    const sinceCursor = numberField(body, "sinceCursor", 0);
     const limit = numberField(body, "limit", 500);
-    return store.pull(sessionId, { sinceSeq, limit });
+    return store.pull(sessionId, { sinceCursor, limit });
   }
 }
 
@@ -106,6 +106,10 @@ function normalizeTurn(agentId, sessionId, raw) {
   if (raw === null || typeof raw !== "object") throw new Error("each turn must be an object");
   const seq = Number(raw.seq);
   if (!Number.isSafeInteger(seq) || seq < 1) throw new Error(`turn seq must be a positive integer`);
+  // The producer names the turn. Falling back to `device:seq` keeps old clients working and is
+  // stable across retries, which is the only property the idempotency key needs.
+  const turnId =
+    typeof raw.turnId === "string" && raw.turnId.trim() !== "" ? raw.turnId.trim() : `${agentId}:${seq}`;
   const role = String(raw.role ?? "");
   if (!ROLES.has(role)) throw new Error(`turn role must be user, assistant or tool`);
   const at = Number(raw.at ?? Date.now());
@@ -116,6 +120,7 @@ function normalizeTurn(agentId, sessionId, raw) {
   }
   return {
     sessionId,
+    turnId,
     seq,
     at,
     role,

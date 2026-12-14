@@ -29,12 +29,12 @@ function fakeClient({ failTimes = 0 } = {}) {
         failures -= 1;
         throw new Error("offline");
       }
-      return { accepted: turns.map((t) => t.seq), duplicates: [], head: { lastSeq: turns.at(-1).seq } };
+      return { accepted: turns.map((t) => t.turnId), duplicates: [], head: { lastSeq: turns.at(-1).seq } };
     },
   };
 }
 
-const turn = (seq) => ({ sessionId: "s1", seq, at: seq, role: "user", content: { text: `t${seq}` } });
+const turn = (seq) => ({ sessionId: "s1", turnId: `wsl:${seq}`, seq, at: seq, role: "user", content: { text: `t${seq}` } });
 
 test("a turn that reaches the cloud leaves the outbox empty", async () => {
   const storage = memoryStorage();
@@ -77,7 +77,7 @@ test("flushAll reports the sessions it could not ship", async () => {
   const client = {
     async append(sessionId, turns) {
       if (fail) throw new Error("offline");
-      return { accepted: turns.map((t) => t.seq), duplicates: [] };
+      return { accepted: turns.map((t) => t.turnId), duplicates: [] };
     },
   };
   const outbox = createOutbox({ client, storage });

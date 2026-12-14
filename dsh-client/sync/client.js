@@ -87,7 +87,7 @@ export function createSyncClient(options) {
     pull: (sessionId, options_ = {}) =>
       call("pull", {
         sessionId,
-        ...(options_.sinceSeq === undefined ? {} : { sinceSeq: options_.sinceSeq }),
+        ...(options_.sinceCursor === undefined ? {} : { sinceCursor: options_.sinceCursor }),
         ...(options_.limit === undefined ? {} : { limit: options_.limit }),
       }),
 

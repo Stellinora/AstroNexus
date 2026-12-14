@@ -62,9 +62,9 @@ test("pull passes the cursor and list asks for sessions", async () => {
     { status: 200, body: { ok: true, result: { sessions: [{ sessionId: "s1" }] } } },
   ]);
   const client = createSyncClient({ url: "https://c/sync", token: "t", fetchImpl });
-  const pulled = await client.pull("s1", { sinceSeq: 4 });
+  const pulled = await client.pull("s1", { sinceCursor: 4 });
   assert.equal(pulled.head.lastSeq, 5);
-  assert.equal(fetchImpl.calls[0].body.sinceSeq, 4);
+  assert.equal(fetchImpl.calls[0].body.sinceCursor, 4);
   const listed = await client.list({ limit: 10 });
   assert.equal(listed.sessions.length, 1);
   assert.equal(fetchImpl.calls[1].body.limit, 10);
