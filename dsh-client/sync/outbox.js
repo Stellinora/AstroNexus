@@ -19,10 +19,14 @@
  * @param options.storage - `{ read(): Promise<state>, write(state): Promise<void> }`; a JSON file
  *   in production, an in-memory object in tests.
  * @param options.title - optional session title, sent with the first flush.
+ * @param options.log - optional `(message, error) => void`, called when a flush fails. Without it a
+ *   failed upload is silent by design (the turn is safely queued), which makes a misconfigured
+ *   URL look like "nothing to do".
  */
 export function createOutbox(options) {
   const client = options.client;
   if (typeof client?.append !== "function") throw new Error("outbox needs a sync client");
+  const log = typeof options.log === "function" ? options.log : undefined;
   const storage = options.storage;
   if (typeof storage?.read !== "function" || typeof storage?.write !== "function") {
     throw new Error("outbox needs storage with read() and write()");
@@ -81,7 +85,9 @@ export function createOutbox(options) {
         // shipped yet" instead of throwing at the caller that produced the conversation.
         try {
           return await flushSessionNow(turn.sessionId);
-        } catch {
+        } catch (error) {
+          // 留在队列里是对的，但必须让人知道为什么没发出去（配置错、DNS、TLS、token 都能到这儿）。
+          log?.("flush failed", error);
           return false;
         }
       });

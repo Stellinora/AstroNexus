@@ -104,7 +104,11 @@ function apply(ctx, config = {}) {
     // 允许替换 fetch：测试用假实现，部署时若要走自定义解析也可以从这里注入。
     ...(typeof sync.fetchImpl === "function" ? { fetchImpl: sync.fetchImpl } : {}),
   });
-  const outbox = createOutbox({ client, storage: fileStorage(statePath) });
+  const outbox = createOutbox({
+    client,
+    storage: fileStorage(statePath),
+    log: (message, error) => log(message, error instanceof Error ? error.message : error),
+  });
   const cursors = cursorStore(cursorPath);
 
   /** True while this plugin appends imported turns; the uplink must ignore those events. */
@@ -211,6 +215,34 @@ function apply(ctx, config = {}) {
     return imported;
   }
 
+  /** Sessions this plugin created locally, so the caller can tell "opened" from "already there". */
+  const wasCreated = new Set();
+
+  /**
+   * Find the local session, or create one with the cloud's id so a conversation started on another
+   * machine can be continued here.
+   *
+   * Creating is opt-out (`createIfMissing: false`): it is the only way a resumed conversation can
+   * live under the same id, but a deployment that wants sessions to be user-initiated can forbid it.
+   * @param sessionId - the cloud session id.
+   * @returns the live session, or undefined when it cannot be created.
+   */
+  async function ensureLocalSession(sessionId) {
+    const existing = typeof ctx.sessions?.get === "function" ? ctx.sessions.get(sessionId) : undefined;
+    if (existing !== undefined) return existing;
+    if (config.createIfMissing === false) return undefined;
+    if (typeof ctx.sessions?.create !== "function") return undefined;
+    try {
+      const created = ctx.sessions.create(sessionId);
+      wasCreated.add(sessionId);
+      log(`created local session ${sessionId}`);
+      return created;
+    } catch (error) {
+      log(`cannot create ${sessionId}:`, error instanceof Error ? error.message : error);
+      return undefined;
+    }
+  }
+
   /** Pull for every session this machine currently has open. */
   async function pullAll(reason) {
     const sessions = typeof ctx.sessions?.list === "function" ? ctx.sessions.list() : [];
@@ -282,12 +314,12 @@ function apply(ctx, config = {}) {
           }
           if (action === "pull") {
             const sessionId = String(args?.sessionId ?? "");
-            const session = typeof ctx.sessions?.get === "function" ? ctx.sessions.get(sessionId) : undefined;
+            if (sessionId === "") return { ok: false, reason: "action=pull 需要 sessionId" };
+            const session = await ensureLocalSession(sessionId);
             if (session === undefined) {
-              // 本地没有这个会话就不猜：要让用户先在本机打开它，否则导入无处可去。
-              return { ok: false, reason: `本地还没有会话 ${sessionId}，先在本机打开它` };
+              return { ok: false, reason: `本地没有会话 ${sessionId}，而当前宿主不允许创建会话` };
             }
-            return { ok: true, imported: await importInto(session) };
+            return { ok: true, imported: await importInto(session), created: wasCreated.has(sessionId) };
           }
           return { ok: false, reason: `未知 action: ${action}` };
         } catch (error) {

@@ -218,8 +218,18 @@ test("sync_sessions lists what the cloud has and where it exists locally", async
   const listeners = [];
   const tools = [];
   const localSession = { id: "s-1", append() {} };
+  const created = [];
   const ctx = {
-    sessions: { list: () => [localSession], get: (id) => (id === "s-1" ? localSession : undefined) },
+    sessions: {
+      list: () => [localSession],
+      get: (id) => (id === "s-1" ? localSession : undefined),
+      create(id) {
+        // 与真实 API 一致：给定 id 就按这个 id 建，否则宿主自己发号
+        const session = { id: id ?? "session-minted", append: () => {} };
+        created.push(session.id);
+        return session;
+      },
+    },
     tools: { register(tool) { tools.push(tool); } },
     on(event, handler) { if (event === "session/event") listeners.push(handler); return () => {}; },
     effect(fn) { return fn(); },
@@ -238,9 +248,11 @@ test("sync_sessions lists what the cloud has and where it exists locally", async
   const listed = await tool.execute({ action: "list" });
   assert.deepEqual(listed.sessions.map((s) => [s.sessionId, s.local]), [["s-1", true], ["s-2", false]]);
 
-  const missing = await tool.execute({ action: "pull", sessionId: "s-2" });
-  assert.equal(missing.ok, false);
-  assert.match(missing.reason, /本地还没有会话 s-2/);
+  // 本地没有的会话：宿主允许创建就建一个同 id 的本地会话，再导入
+  const pulled = await tool.execute({ action: "pull", sessionId: "s-2" });
+  assert.equal(pulled.ok, true);
+  assert.equal(pulled.created, true, "应当是用云端 id 新建的本地会话");
+  assert.deepEqual(created, ["s-2"], "本地会话用云端的 id 建，续聊才对得上");
 
   const unknown = await tool.execute({ action: "dance" });
   assert.equal(unknown.ok, false);
