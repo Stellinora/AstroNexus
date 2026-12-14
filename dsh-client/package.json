@@ -1,0 +1,14 @@
+{
+  "name": "@astronexus/dsh-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local side of AstroNexus: push the conversation log to the cloud, keep an outbox that survives a dropped link, and (later) proxy tools to other machines.",
+  "exports": {
+    "./sync/client": "./sync/client.js",
+    "./sync/outbox": "./sync/outbox.js"
+  },
+  "scripts": {
+    "test": "node --test tests/client.test.js tests/outbox.test.js"
+  }
+}

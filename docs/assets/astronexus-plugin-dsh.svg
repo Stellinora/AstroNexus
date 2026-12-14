@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800" viewBox="0 0 1000 800" font-family="system-ui, -apple-system, 'Segoe UI', 'Noto Sans SC', 'Source Han Sans SC', sans-serif">
+  <title>AstroNexus 插件与 DSH 0.2.1-rc.2 的关系</title>
+  <desc>三个挂载插件（memory / reflect / theme）对 DSH 服务、事件、客户端槽位的绑定，以及共享的 domain 内核。</desc>
+
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4d6bfe"/>
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d97706"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <rect width="1000" height="800" fill="#ffffff"/>
+
+  <!-- ================= Layer 1: DSH host ================= -->
+  <rect x="30" y="80" width="940" height="220" rx="12" fill="#f7f8fa" stroke="#d7dce3"/>
+  <text x="46" y="106" font-size="13" font-weight="600" fill="#1b1b1f">DSH 宿主进程 · 0.2.1-rc.2（profile: astronexus / astronexus-web）</text>
+
+  <rect x="45" y="118" width="910" height="44" rx="8" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="57" y="136" font-size="11.5" fill="#3730a3">profile 组合层：dsh-base → dsh-headless | dsh-web-app → @astronexus/dsh-bundle（cordis.patch.yml）→ profile 覆盖</text>
+  <text x="57" y="153" font-size="11" fill="#4f46e5">本 bundle 的补丁最终产生 3 行挂载 + 4 个预设的 persona 重述 + system-prompt 配置</text>
+
+  <rect x="45" y="176" width="310" height="112" rx="8" fill="#ffffff" stroke="#d7dce3"/>
+  <text x="57" y="196" font-size="12" font-weight="600" fill="#1b1b1f">ctx 服务（靠 inject 声明就绪）</text>
+  <text x="57" y="215" font-size="11" fill="#3f3f46">systemPrompt.context()</text>
+  <text x="57" y="231" font-size="11" fill="#3f3f46">tools.register()</text>
+  <text x="57" y="247" font-size="11" fill="#3f3f46">llm.stream()</text>
+  <text x="57" y="263" font-size="11" fill="#3f3f46">agentDefaultModel.currentSelection()</text>
+  <text x="57" y="281" font-size="10.5" fill="#71717a">服务缺失时 DSH 不会挂载该插件</text>
+
+  <rect x="370" y="176" width="290" height="112" rx="8" fill="#ffffff" stroke="#d7dce3"/>
+  <text x="382" y="196" font-size="12" font-weight="600" fill="#1b1b1f">事件（ctx.on 订阅）</text>
+  <text x="382" y="215" font-size="11" fill="#3f3f46">session/event　(session, event)</text>
+  <text x="382" y="231" font-size="11" fill="#3f3f46">agent/pre-step　waterfall，带 next()</text>
+  <text x="382" y="247" font-size="11" fill="#3f3f46">agent/disposed</text>
+  <text x="382" y="281" font-size="10.5" fill="#71717a">payload 形状按 0.2.1-rc.2 的 .d.ts 核对过</text>
+
+  <rect x="675" y="176" width="280" height="112" rx="8" fill="#ffffff" stroke="#d7dce3"/>
+  <text x="687" y="196" font-size="12" font-weight="600" fill="#1b1b1f">浏览器 client（dsh.client.platform=web）</text>
+  <text x="687" y="215" font-size="11" fill="#3f3f46">ctx.slots.inject / slots.register</text>
+  <text x="687" y="231" font-size="11" fill="#3f3f46">sidebar.brand.mark / .name</text>
+  <text x="687" y="247" font-size="11" fill="#3f3f46">--dsw-* 主题 token 覆盖</text>
+  <text x="687" y="281" font-size="10.5" fill="#71717a">入口经 window.__ModuleLoader__.load</text>
+
+  <!-- ================= Layer 2: bundle ================= -->
+  <rect x="30" y="340" width="940" height="180" rx="12" fill="#ffffff" stroke="#d7dce3"/>
+  <text x="46" y="364" font-size="13" font-weight="600" fill="#1b1b1f">@astronexus/dsh-bundle</text>
+  <text x="228" y="364" font-size="11.5" fill="#5f646c">DSH 调 apply(ctx) 装载、ctx.effect 回收；插件向上调用服务 / 事件 / 槽位（箭头方向即依赖方向）</text>
+
+  <rect x="45" y="378" width="235" height="122" rx="8" fill="#f5f7ff" stroke="#b9c4ff"/>
+  <text x="57" y="396" font-size="12" font-weight="600" fill="#1b1b1f">astronexus-memory</text>
+  <text x="57" y="414" font-size="10.5" fill="#3f3f46">inject: systemPrompt, tools</text>
+  <text x="57" y="429" font-size="10.5" fill="#3f3f46">systemPrompt.context ×2</text>
+  <text x="57" y="444" font-size="10.5" fill="#3f3f46">tools.register ×12</text>
+  <text x="57" y="459" font-size="10.5" fill="#3f3f46">session/event</text>
+  <text x="57" y="474" font-size="10.5" fill="#3f3f46">agent/pre-step · agent/disposed</text>
+  <text x="57" y="492" font-size="10" fill="#71717a">宿主插件（有状态、写 SQLite）</text>
+
+  <rect x="300" y="378" width="230" height="122" rx="8" fill="#f5f7ff" stroke="#b9c4ff"/>
+  <text x="312" y="396" font-size="12" font-weight="600" fill="#1b1b1f">astronexus-reflect</text>
+  <text x="312" y="414" font-size="10.5" fill="#3f3f46">inject: agentDefaultModel, llm</text>
+  <text x="312" y="429" font-size="10.5" fill="#3f3f46">llm.stream()</text>
+  <text x="312" y="444" font-size="10.5" fill="#3f3f46">currentSelection()</text>
+  <text x="312" y="459" font-size="10.5" fill="#3f3f46">setInterval + unref</text>
+  <text x="312" y="474" font-size="10.5" fill="#3f3f46">无工具、无事件订阅</text>
+  <text x="312" y="492" font-size="10" fill="#71717a">后台 worker（不进对话热路径）</text>
+
+  <rect x="546" y="378" width="230" height="122" rx="8" fill="#faf5ff" stroke="#d8b4fe"/>
+  <text x="558" y="396" font-size="12" font-weight="600" fill="#1b1b1f">astronexus-theme</text>
+  <text x="558" y="414" font-size="10.5" fill="#3f3f46">inject: slots</text>
+  <text x="558" y="429" font-size="10.5" fill="#3f3f46">slots.inject / register ×2</text>
+  <text x="558" y="444" font-size="10.5" fill="#3f3f46">--dsw-* token（CSS）</text>
+  <text x="558" y="459" font-size="10.5" fill="#3f3f46">标题 / 隐藏“预览版”徽章</text>
+  <text x="558" y="474" font-size="10.5" fill="#3f3f46">不碰 domain、不碰 SQLite</text>
+  <text x="558" y="492" font-size="10" fill="#71717a">浏览器侧插件（无宿主权限）</text>
+
+  <rect x="792" y="378" width="163" height="122" rx="8" fill="#ffffff" stroke="#a1a1aa" stroke-dasharray="5 4"/>
+  <text x="804" y="396" font-size="12" font-weight="600" fill="#71717a">orchestrate</text>
+  <text x="804" y="414" font-size="10.5" fill="#71717a">未实现（仅 .gitkeep）</text>
+  <text x="804" y="429" font-size="10.5" fill="#71717a">计划：任务状态机</text>
+  <text x="804" y="444" font-size="10.5" fill="#71717a">计划：ACP 委派</text>
+  <text x="804" y="459" font-size="10.5" fill="#71717a">计划：检索注入</text>
+  <text x="804" y="492" font-size="10" fill="#a1a1aa">无挂载行</text>
+
+  <!-- ================= Layer 3: domain ================= -->
+  <rect x="30" y="560" width="940" height="170" rx="12" fill="#f7f8fa" stroke="#d7dce3"/>
+  <text x="46" y="586" font-size="13" font-weight="600" fill="#1b1b1f">domain 内核</text>
+  <text x="160" y="586" font-size="11.5" fill="#5f646c">纯 TS，禁止 import @deepseek-ai —— 由 dependency-cruiser 规则强制（CI 失败即红）</text>
+
+  <rect x="45" y="600" width="200" height="36" rx="18" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="145" y="623" font-size="11.5" text-anchor="middle" fill="#065f46">memory store</text>
+  <rect x="258" y="600" width="200" height="36" rx="18" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="358" y="623" font-size="11.5" text-anchor="middle" fill="#065f46">experience store</text>
+  <rect x="471" y="600" width="190" height="36" rx="18" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="566" y="623" font-size="11.5" text-anchor="middle" fill="#065f46">episode store</text>
+  <rect x="674" y="600" width="170" height="36" rx="18" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="759" y="623" font-size="11.5" text-anchor="middle" fill="#065f46">search/lexical</text>
+
+  <text x="46" y="662" font-size="11" fill="#3f3f46">SQLite　$DSH_HOME/memory/memory.db —— memory 与 reflect 各自持 3 个连接（WAL + busy_timeout=5000）</text>
+  <text x="46" y="682" font-size="11" fill="#3f3f46">boot 快照同步读（systemPrompt.context 必须同步）；反思走另一组连接异步写；写入路径不做 LLM、不做 embedding</text>
+  <text x="46" y="708" font-size="10.5" fill="#71717a">tests/ 下 73 个用例覆盖两个实现：SQLite store 与内存 fake store 跑同一套契约</text>
+
+  <!-- ================= Edges ================= -->
+  <line x1="150" y1="378" x2="200" y2="288" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <line x1="175" y1="378" x2="430" y2="288" stroke="#d97706" stroke-width="2" marker-end="url(#arrow-orange)"/>
+  <line x1="330" y1="378" x2="300" y2="288" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <line x1="640" y1="378" x2="790" y2="288" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrow-purple)"/>
+
+  <line x1="145" y1="500" x2="145" y2="556" stroke="#059669" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <line x1="350" y1="500" x2="350" y2="556" stroke="#059669" stroke-width="2" marker-end="url(#arrow-green)"/>
+
+  <!-- ================= Legend ================= -->
+  <line x1="40" y1="762" x2="64" y2="762" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <text x="72" y="766" font-size="11" fill="#3f3f46">服务调用</text>
+  <line x1="150" y1="762" x2="174" y2="762" stroke="#d97706" stroke-width="2" marker-end="url(#arrow-orange)"/>
+  <text x="182" y="766" font-size="11" fill="#3f3f46">事件订阅</text>
+  <line x1="260" y1="762" x2="284" y2="762" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrow-purple)"/>
+  <text x="292" y="766" font-size="11" fill="#3f3f46">client 槽位</text>
+  <line x1="380" y1="762" x2="404" y2="762" stroke="#059669" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <text x="412" y="766" font-size="11" fill="#3f3f46">import / 数据</text>
+  <text x="530" y="766" font-size="11" fill="#71717a">虚线框 = 未实现；箭头方向 = 依赖方向（插件 → DSH，或插件 → 内核）</text>
+</svg>

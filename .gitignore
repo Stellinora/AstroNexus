@@ -1,0 +1,21 @@
+# 依赖与构建产物
+node_modules/
+.pnpm-store/
+dist/
+*.log
+.DS_Store
+
+# 环境与凭据
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.credentials*
+
+# 部署相关：脚本、反代/登录配置、机器相关的一切都不进公开仓库。
+# 这些文件保留在本地（或私有仓库），本仓库只放普通代码与脱敏文档。
+core/ops/
+
+# 本地工作区数据（docker/workspace 由运行时创建）
+core/docker/workspace/

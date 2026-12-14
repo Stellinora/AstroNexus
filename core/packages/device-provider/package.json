@@ -1,0 +1,9 @@
+{
+  "name": "@astronexus/dsh-plugin-device-provider",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Subagent provider that delegates to a device over the reverse channel: one instance per device, so the cloud's native subagent tool can reach any machine that only dials out.",
+  "exports": { ".": "./index.js" },
+  "dependencies": { "@astronexus/dsh-domain": "workspace:*" }
+}
