@@ -19,3 +19,4 @@ core/ops/
 
 # 本地工作区数据（docker/workspace 由运行时创建）
 core/docker/workspace/
+.test/

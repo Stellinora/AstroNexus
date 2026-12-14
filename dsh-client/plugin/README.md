@@ -25,6 +25,18 @@
 - 其余按 `user/message` / `assistant/message` / `tool/result` 追加进本地会话日志，
   追加期间置 `importing` 标志，上行监听器直接忽略，**否则两台机器会无限回环**。
 
+## 作用域：只对特定会话生效
+
+插件是 profile 级的，装上就对所有会话生效。`scope` 把它收窄：
+
+```yaml
+scope: { mode: all }              # 默认：全部
+scope: { mode: new }              # 只对插件启动之后新建的会话；启动时已存在的一律不碰、不回填
+scope: { mode: ids, ids: [...] }  # 只对指定会话
+```
+
+`new` 是用来"先开一点点看"的：它连历史都不回填，装上去只影响之后新建的会话。
+
 ## 工具：`sync_sessions`
 
 | action | 作用 |

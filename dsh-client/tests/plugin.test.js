@@ -245,3 +245,60 @@ test("sync_sessions lists what the cloud has and where it exists locally", async
   const unknown = await tool.execute({ action: "dance" });
   assert.equal(unknown.ok, false);
 });
+
+test("scope=all touches every session", async () => {
+  const fetchImpl = fakeFetch();
+  const dir = await tempDir();
+  const h = harness({ fetchImpl, dir });
+  try {
+    assert.equal(h.handle.inScope("anything"), true);
+  } finally {
+    h.close();
+  }
+});
+
+test("scope=new ignores sessions that existed when the plugin started", async () => {
+  const fetchImpl = fakeFetch();
+  const dir = await tempDir();
+  // 插件启动时本地已有一个会话：它必须被排除（也不回填历史）
+  const listeners = [];
+  const appended = [];
+  const existing = { id: "old-1", append: () => appended.push("old") };
+  const createdLater = { id: "new-1", append: () => appended.push("new") };
+  const live = [existing];
+  const ctx = {
+    sessions: { list: () => live, get: (id) => live.find((s) => s.id === id) },
+    on(e, h) { if (e === "session/event") listeners.push(h); return () => {}; },
+    effect(fn) { return fn(); },
+  };
+  const handle = apply(ctx, {
+    device: "examplePc",
+    scope: { mode: "new" },
+    statePath: join(dir, "o.json"),
+    cursorPath: join(dir, "c.json"),
+    syncIntervalMs: 60_000,
+    sync: { url: "https://cloud/_astronexus/sync", token: "t", fetchImpl },
+  });
+  try {
+    assert.equal(handle.inScope("old-1"), false);
+    live.push(createdLater);
+    assert.equal(handle.inScope("new-1"), true);
+  } finally {
+    handle.flush();
+  }
+});
+
+test("scope=ids only lets the listed sessions through", async () => {
+  const fetchImpl = fakeFetch();
+  const dir = await tempDir();
+  const h = harness({ fetchImpl, dir, config: { scope: { mode: "ids", ids: ["keep-me"] } } });
+  try {
+    assert.equal(h.handle.inScope("keep-me"), true);
+    assert.equal(h.handle.inScope("other"), false);
+    h.emit({ type: "user/message", seq: 1, at: 1, data: { role: "user", content: [] }, surfaceOp: { op: "append" } });
+    await h.handle.flush();
+    assert.equal(fetchImpl.bodies.filter((e) => e.method === "append").length, 0, "不在作用域的会话不上传");
+  } finally {
+    h.close();
+  }
+});

@@ -63,6 +63,41 @@ function apply(ctx, config = {}) {
   const device = String(config.device ?? hostname());
   const ownPrefix = `${device}:`;
 
+  /**
+   * Which sessions this plugin touches.
+   *
+   * A profile-level plugin otherwise applies to every conversation at once, including ones that
+   * were already running when it was mounted. `new` exists for exactly that reason: it ignores
+   * every session that existed at startup (and so never backfills old history), so the plugin can
+   * be switched on and watched before it is allowed anywhere.
+   */
+  const scopeMode = String(config.scope?.mode ?? "all");
+  const scopeIds = new Set((config.scope?.ids ?? []).map(String));
+  const baseline = new Set(
+    scopeMode === "new" && typeof ctx.sessions?.list === "function"
+      ? ctx.sessions.list().map((session) => String(session?.id ?? ""))
+      : [],
+  );
+  const log_ = (...args) => log("scope", ...args);
+
+  /** Whether this session is in scope. Unscoped sessions are never uploaded or pulled. */
+  function inScope(sessionId) {
+    const id = String(sessionId ?? "");
+    if (id === "") return false;
+    switch (scopeMode) {
+      case "all":
+        return true;
+      case "new":
+        // 启动时就存在的会话不算"新"：不碰、也不回填历史
+        return !baseline.has(id);
+      case "ids":
+        return scopeIds.has(id);
+      default:
+        log_(`unknown mode "${scopeMode}", ignoring every session`);
+        return false;
+    }
+  }
+
   const client = createSyncClient({
     url: String(sync.url ?? ""),
     token: String(sync.token ?? ""),
@@ -115,6 +150,10 @@ function apply(ctx, config = {}) {
     }
     const turn = turnOf(session, event);
     if (turn === undefined || turn.sessionId === "") return;
+    if (!inScope(turn.sessionId)) {
+      log_(`skip ${turn.sessionId}#${turn.seq}: not in scope`);
+      return;
+    }
     // 不 await：上行失败只意味着留在 outbox 里，对话不能因此卡住。
     void outbox.push(turn).then((shipped) => {
       if (!shipped) log(`queued ${turn.sessionId}#${turn.seq} (${turn.role})`);
@@ -140,6 +179,7 @@ function apply(ctx, config = {}) {
   function importInto(session) {
     const sessionId = String(session?.id ?? "");
     if (sessionId === "" || typeof session.append !== "function") return Promise.resolve(0);
+    if (!inScope(sessionId)) return Promise.resolve(0);
     const running = inFlight.get(sessionId);
     if (running !== undefined) return running;
     const started = importNow(session, sessionId).finally(() => inFlight.delete(sessionId));
@@ -174,6 +214,7 @@ function apply(ctx, config = {}) {
   async function pullAll(reason) {
     const sessions = typeof ctx.sessions?.list === "function" ? ctx.sessions.list() : [];
     for (const session of sessions) {
+      if (!inScope(session?.id)) continue;
       try {
         await importInto(session);
       } catch (error) {
@@ -257,6 +298,8 @@ function apply(ctx, config = {}) {
 
   return {
     name,
+    /** Whether a session id is in scope; a status line or a test uses this. */
+    inScope,
     /** Turns still waiting for the cloud; a status line uses this. */
     pending: () => outbox.pending(),
     /** Ship everything now (a "sync" button, or a test). */
