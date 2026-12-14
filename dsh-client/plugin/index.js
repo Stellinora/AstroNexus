@@ -290,14 +290,17 @@ function apply(ctx, config = {}) {
       },
       output: {
         schema: { type: "object" },
-        render: (_args, value) =>
-          value?.ok === false
-            ? `失败：${value.reason}`
-            : value.sessions
-              ? `云端 ${value.sessions.length} 个会话：\n${value.sessions
-                  .map((s) => `- ${s.sessionId}${s.title ? ` ${s.title}` : ""}（${s.turns} 轮，本地${s.local ? "有" : "没有"}）`)
-                  .join("\n")}`
-              : `已导入 ${value.imported} 轮`,
+        render: (_args, value) => {
+          const text =
+            value?.ok === false
+              ? `失败：${value.reason}`
+              : value.sessions
+                ? `云端 ${value.sessions.length} 个会话：\n${value.sessions
+                    .map((s) => `- ${s.sessionId}${s.title ? ` ${s.title}` : ""}（${s.turns} 轮，本地${s.local ? "有" : "没有"}）`)
+                    .join("\n")}`
+                : `已导入 ${value.imported} 轮`;
+          return [{ type: "text", text }];
+        },
       },
       execute: async (args) => {
         try {
