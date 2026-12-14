@@ -7,9 +7,11 @@
   "exports": {
     "./sync/client": "./sync/client.js",
     "./sync/outbox": "./sync/outbox.js",
-    "./plugin": "./plugin/index.js"
+    "./plugin": "./plugin/index.js",
+    "./chat-bridge": "./chat-bridge/index.js",
+    "./chat-bridge/router": "./chat-bridge/router.js"
   },
   "scripts": {
-    "test": "node --test tests/client.test.js tests/outbox.test.js tests/plugin.test.js chat-bridge/tests/turn.test.js"
+    "test": "node --test tests/client.test.js tests/outbox.test.js tests/plugin.test.js chat-bridge/tests/turn.test.js chat-bridge/tests/router.test.js"
   }
 }
