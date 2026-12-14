@@ -10,6 +10,6 @@
     "./plugin": "./plugin/index.js"
   },
   "scripts": {
-    "test": "node --test tests/client.test.js tests/outbox.test.js tests/plugin.test.js"
+    "test": "node --test tests/client.test.js tests/outbox.test.js tests/plugin.test.js chat-bridge/tests/turn.test.js"
   }
 }
