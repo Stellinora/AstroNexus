@@ -206,3 +206,52 @@ test("a device refusal is surfaced with its reason, not hidden", async () => {
   assert.equal(result.reason, "denied");
   assert.match(result.detail, /outside this device/);
 });
+
+test("device_exec asks for a grant before running a command", async () => {
+  const tools = new Map();
+  const asked = [];
+  let grant;
+  const consumed = [];
+  const ctx = {
+    tools: { register(tool) { tools.set(tool.name, tool); return () => {}; } },
+    astronexusGateway: {
+      async request(request) {
+        asked.push(request);
+        return { ok: true, value: { exitCode: 0 }, summary: "ok", taskId: "t1" };
+      },
+    },
+    astronexusWorkspaces: {
+      async resolve() {
+        return { ok: true, intent: "read", root: { device: "examplePc", path: "/srv/acme-api", name: "api", role: "primary", mode: "rw" }, workspaceId: "ws-1", workspaceName: "acme", ambiguous: false, candidates: [] };
+      },
+      async list() { return []; },
+    },
+    // 权限服务是可选依赖：这里给出一个"没有授权"的检查器
+    astronexusPermissions: {
+      check: () => grant ?? { allowed: false, reason: "none" },
+      consume: (id) => consumed.push(id),
+    },
+    effect(fn) { return fn(); },
+    get(service) { return this[service]; },
+  };
+  apply(ctx, {});
+  const tool = tools.get("device_exec");
+
+  const refused = await tool.execute({ workspace: "acme", name: "api", command: "npm test" }, { agent: { id: "s1" } });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, "needs-approval");
+  assert.match(refused.detail, /permission_request/);
+  assert.equal(asked.length, 0, "没有授权就不该有设备请求");
+
+  // 授予单次后放行，并在用完后消耗掉
+  grant = { allowed: true, reason: "granted", grantId: "g1", kind: "single" };
+  const allowed = await tool.execute({ workspace: "acme", name: "api", command: "npm test" }, { agent: { id: "s1" } });
+  assert.equal(allowed.ok, true);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(consumed, ["g1"], "单次授予用过即消耗");
+
+  // 没有会话上下文时不拦（例如测试/编辑器直调），按静态 allow 走
+  grant = undefined;
+  const noSession = await tool.execute({ workspace: "acme", name: "api", command: "npm test" }, {});
+  assert.equal(noSession.ok, true);
+});

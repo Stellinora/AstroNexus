@@ -1,0 +1,9 @@
+{
+  "name": "@astronexus/dsh-plugin-permission",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Grants and permission requests: the assistant asks with an intent, the person answers once and for a stated duration, and consumers check the grant before acting.",
+  "exports": { ".": "./index.js" },
+  "dependencies": { "@astronexus/dsh-domain": "workspace:*" }
+}

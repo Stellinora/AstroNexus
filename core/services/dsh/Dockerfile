@@ -52,6 +52,8 @@ COPY packages/orchestrate ./orchestrate
 COPY packages/communicator ./communicator
 # 委派：把设备包装成 DSH 原生的 subagent provider（每台设备一个实例）
 COPY packages/device-provider ./device-provider
+# 权限：授予的存储与三个工具（申请 / 回答 / 查看）
+COPY packages/permission ./permission
 # 工作区信任根：独立包，和 bundle 分开装，避免又挤成一个包
 COPY packages/workspace ./workspace
 COPY services/dsh/brand ./brand
@@ -71,6 +73,7 @@ RUN set -eux; \
     ln -sfn ../../orchestrate /opt/astronexus/node_modules/@astronexus/dsh-plugin-orchestrate; \
     ln -sfn ../../communicator /opt/astronexus/node_modules/@astronexus/dsh-plugin-communicator; \
     ln -sfn ../../device-provider /opt/astronexus/node_modules/@astronexus/dsh-plugin-device-provider; \
+    ln -sfn ../../permission /opt/astronexus/node_modules/@astronexus/dsh-plugin-permission; \
     node -e "const fs=require('fs');const p='/opt/astronexus/bundle/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));delete d.dependencies;fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"; \
     node -e "import('/opt/astronexus/node_modules/@astronexus/dsh-domain/executor/protocol.ts').then(()=>console.log('domain 可解析'))" --experimental-strip-types
 
@@ -111,6 +114,8 @@ RUN set -eux; \
     dsh plugin --profile astronexus-web add /opt/astronexus/communicator; \
     dsh plugin --profile astronexus add /opt/astronexus/device-provider; \
     dsh plugin --profile astronexus-web add /opt/astronexus/device-provider; \
+    dsh plugin --profile astronexus add /opt/astronexus/permission; \
+    dsh plugin --profile astronexus-web add /opt/astronexus/permission; \
     dsh --profile astronexus --dump-config > /opt/astronexus/composed-headless.yml; \
     dsh --profile astronexus-web --dump-config > /opt/astronexus/composed-web.yml; \
     grep -q 'headless-runner' /opt/astronexus/composed-headless.yml; \

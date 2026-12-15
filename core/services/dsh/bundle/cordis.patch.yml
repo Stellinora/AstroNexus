@@ -665,6 +665,10 @@
     # 委派到设备：模型侧的 `device_delegate` 工具走 DSH 原生的 subagent 接缝，
     # provider 由部署配置注册（每台设备一个实例，见 ~/.config/astronexus-cloud.yml）。
     # 内置的 tool-subagent（provider: spawn）在本部署里是 disabled 的，所以工具名不冲突。
+    # 权限：授予的存储 + permission_request / permission_answer / permission_list 三个工具。
+    # communicator 的 device_exec 会先看这里的会话授予；没装这行时它退回静态 allow。
+    - id: astronexus-permission
+      name: '@astronexus/dsh-plugin-permission'
     - id: tool-subagent-device
       name: '@deepseek-ai/dsh-tool-subagent'
       config:

@@ -184,6 +184,9 @@ importers:
       '@astronexus/dsh-plugin-orchestrate':
         specifier: workspace:*
         version: link:packages/orchestrate
+      '@astronexus/dsh-plugin-permission':
+        specifier: workspace:*
+        version: link:packages/permission
       '@astronexus/dsh-plugin-reflect':
         specifier: workspace:*
         version: link:packages/reflect
@@ -225,6 +228,12 @@ importers:
         version: link:../domain
 
   packages/orchestrate:
+    dependencies:
+      '@astronexus/dsh-domain':
+        specifier: workspace:*
+        version: link:../domain
+
+  packages/permission:
     dependencies:
       '@astronexus/dsh-domain':
         specifier: workspace:*

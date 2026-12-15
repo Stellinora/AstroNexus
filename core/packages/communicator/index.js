@@ -12,7 +12,7 @@
  *
  * @module @astronexus/dsh-plugin-communicator
  */
-import {
+import { readPermissionService,
   GATEWAY_SERVICE,
   WORKSPACE_SERVICE,
   readGatewayService,
@@ -73,6 +73,8 @@ const ANSWER_SCHEMA = {
 function apply(ctx) {
   const gateway = readGatewayService(ctx);
   const workspaces = readWorkspaceService(ctx);
+  // 权限是可选的：没装权限插件的 profile 仍然只按静态 allow 走。
+  const permissions = readPermissionService(ctx);
 
   /**
    * Resolve the caller's target to one (device, path).
@@ -213,10 +215,27 @@ function apply(ctx) {
       required: ["workspace", "command"],
     },
     output: { schema: ANSWER_SCHEMA, render: (_args, value) => renderAnswer(value) },
-    execute: async (args) => {
+    execute: async (args, exec) => {
       const resolution = await locate(args);
       if (resolution.ok !== true) return resolution;
-      return ask(
+      const target = `${resolution.root.device}:${resolution.root.path}`;
+      const sessionId = typeof exec?.agent?.id === "string" ? exec.agent.id : "";
+      let grant;
+      if (permissions !== undefined && sessionId !== "") {
+        const decision = permissions.check({ sessionId, deviceId: resolution.root.device, capability: "shell" });
+        if (!decision.allowed) {
+          return {
+            ok: false,
+            reason: "needs-approval",
+            detail:
+              `the session has no shell grant for ${resolution.root.device}; ask the person with permission_request ` +
+              "and record their answer with permission_answer before running a command",
+            target,
+          };
+        }
+        grant = decision.grantId === undefined ? undefined : { grantId: decision.grantId, kind: decision.kind };
+      }
+      const answer = await ask(
         resolution,
         "exec",
         {
@@ -226,6 +245,10 @@ function apply(ctx) {
         },
         "shell",
       );
+      if (answer.ok === true && grant?.kind === "single" && grant.grantId !== undefined) {
+        permissions?.consume(grant.grantId);
+      }
+      return answer;
     },
   });
 }

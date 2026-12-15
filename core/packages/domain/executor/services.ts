@@ -24,6 +24,7 @@ import type { AgentRegistry } from "./registry.ts";
 import type { RequestPayload, TaskOutcome, TaskStore } from "./contracts.ts";
 import type { BootRequest, BootSnapshot } from "../memory/contracts.ts";
 import type { ExperienceHit, ExperienceSearchQuery } from "../experience/contracts.ts";
+import type { Grant, GrantDecision, GrantIntent, GrantKind, PermissionRequest } from "../permission/store.ts";
 
 /** The connection layer: queue, device registry, and the waiting half of requests. */
 export const GATEWAY_SERVICE = "astronexusGateway";
@@ -39,6 +40,9 @@ export const DEVICE_PROVIDER = "device";
 
 /** The workspace trust root: which directories a workspace may reach, on which device. */
 export const WORKSPACE_SERVICE = "astronexusWorkspaces";
+
+/** What the person has allowed the assistant to do, and for how long. */
+export const PERMISSION_SERVICE = "astronexusPermissions";
 
 /** One request the gateway will put to a device and wait for. */
 export interface GatewayRequest {
@@ -173,6 +177,37 @@ export interface WorkspaceService {
   list(): Promise<readonly WorkspaceSummary[]>;
 }
 
+/**
+ * What the permission plugin provides.
+ *
+ * The grants live in one store; every other plugin checks and consumes through this handle, so
+ * there is exactly one place that decides what "granted" means.
+ */
+export interface PermissionService {
+  /** Record a request with the intent a person can judge. Nothing is granted yet. */
+  request(input: {
+    readonly sessionId: string;
+    readonly deviceId: string;
+    readonly capability: string;
+    readonly scope?: Record<string, unknown>;
+    readonly intent: GrantIntent;
+    readonly requested: GrantKind;
+    readonly stopWhen?: string;
+  }): PermissionRequest;
+  /** Answer a pending request: grant a kind, or deny. */
+  answer(requestId: string, answer: { readonly kind?: GrantKind } | { readonly deny: true }): Grant | undefined;
+  /** May this session use this capability on this device? */
+  check(query: { readonly sessionId: string; readonly deviceId: string; readonly capability: string }): GrantDecision;
+  /** Mark a single-use grant as used. */
+  consume(grantId: string): Grant | undefined;
+  /** End one grant. */
+  revoke(grantId: string, reason: string): Grant | undefined;
+  /** Requests nobody answered yet. */
+  pending(sessionId?: string): readonly PermissionRequest[];
+  /** Every grant of one session. */
+  grants(sessionId: string): readonly Grant[];
+}
+
 /** The shape a Cordis plugin context has for our purposes; a subset, not DSH's type. */
 interface ServiceContext {
   get?(service: string): unknown;
@@ -227,6 +262,18 @@ export function readMemoryService(ctx: unknown): MemoryService | undefined {
   const service = readOptional(ctx, MEMORY_SERVICE);
   if (service === undefined || service === null) return undefined;
   return service as MemoryService;
+}
+
+/**
+ * The permission service, or undefined when the profile has no permission plugin.
+ * Consumers that only gate on it should use this optional read.
+ * @param ctx - plugin context.
+ * @returns the permission service, if composed.
+ */
+export function readPermissionService(ctx: unknown): PermissionService | undefined {
+  const service = readOptional(ctx, PERMISSION_SERVICE);
+  if (service === undefined || service === null) return undefined;
+  return service as PermissionService;
 }
 
 /**

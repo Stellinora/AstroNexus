@@ -24,6 +24,7 @@ const DSH_SERVICES = [
   "agentDefaultModel", // 默认模型解析
   "approval", // 人工审批
   "commands", // 斜杠命令
+  "sessions", // 会话（权限插件用它监听用户消息、让单次授予失效）
   "llm", // 模型调用
   "subagents", // 委派接缝（dsh-subagent）：注册 provider、启动子代理
   "systemPrompt", // 提示词上下文
