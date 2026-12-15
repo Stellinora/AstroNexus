@@ -36,8 +36,8 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { mkdirSync, appendFileSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, appendFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, constants } from "node:fs";
+import { join, resolve, sep } from "node:path";
 
 const url = required("ASTRO_EXECUTOR_URL").replace(/\/+$/, "");
 const token = required("ASTRO_TOKEN");
@@ -160,6 +160,136 @@ async function withRetry(label, run, options = {}) {
 }
 
 /**
+ * The roots this runner will touch.
+ *
+ * The cloud keeps the workspace manifest; the device keeps its own answer to "which directories
+ * am I willing to serve". A request naming a path outside this list is denied here — the cloud's
+ * manifest is a declaration, not a permission the device has to trust.
+ */
+const roots = (process.env.ASTRO_ROOTS ?? dshCwd)
+  .split(process.platform === "win32" ? ";" : ":")
+  .map((item) => item.trim())
+  .filter(Boolean)
+  .map((item) => resolve(item));
+
+/** Which capability each op needs; a request is routed by the same name the hello answer grants. */
+const OP_CAPABILITY = { probe: "fs.read", list: "fs.read", read: "fs.read", write: "fs.write", exec: "shell" };
+
+/** Cap on what one response carries back, so a big file or noisy command cannot flood the queue. */
+const responseLimit = Number(process.env.ASTRO_RESPONSE_LIMIT ?? 256 * 1024);
+
+/**
+ * Run one request/response task: a single bounded question about one directory.
+ * @param envelope - the lease envelope for a `kind: "request"` task.
+ */
+async function runRequest(envelope) {
+  const { taskId, lease } = envelope;
+  const op = String(envelope.payload?.op ?? "");
+  const args = envelope.payload?.args ?? {};
+  const root = envelope.payload?.root ?? {};
+  const capability = OP_CAPABILITY[op];
+  const fail = (error) => report(lease.leaseId, taskId, { kind: "failed", error, retryable: false });
+
+  if (capability === undefined) return fail(`unsupported: request op "${op}"`);
+  if (!granted.includes(capability)) return fail(`denied: this device was not granted ${capability}`);
+
+  const base = typeof root.path === "string" ? root.path : "";
+  if (base === "") return fail("denied: request carries no root to work in");
+  const target = resolve(args.path === undefined || args.path === "" ? base : join(base, String(args.path)));
+  const inside = insideRoot(target);
+  if (inside === undefined) return fail(`denied: ${target} is outside this device's roots`);
+  log(`request ${op} in ${inside}`);
+
+  try {
+    const value = await runRequestOp(op, inside, args, envelope);
+    await report(lease.leaseId, taskId, { kind: "done", value, summary: `${op} ok` });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await fail(message.startsWith("denied:") || message.startsWith("unsupported:") ? message : `device-error: ${message}`);
+  }
+}
+
+/** Is this path inside one of the roots this runner serves? Symlinks are resolved first. */
+function insideRoot(path) {
+  let real;
+  try {
+    real = realpathSync(path);
+  } catch {
+    real = resolve(path);
+  }
+  for (const root of roots) {
+    if (real === root || real.startsWith(root + sep)) return real;
+  }
+  return undefined;
+}
+
+/** Execute one op; the return value is what the cloud receives as `outcome.value`. */
+async function runRequestOp(op, target, args, envelope) {
+  if (op === "probe") {
+    const info = statSync(target);
+    return {
+      exists: true,
+      isDirectory: info.isDirectory(),
+      readable: can(target, constants.R_OK),
+      writable: can(target, constants.W_OK),
+      realpath: realpathSync(target),
+    };
+  }
+  if (op === "list") {
+    const entries = readdirSync(target, { withFileTypes: true })
+      .map((entry) => ({ name: entry.name, type: entry.isDirectory() ? "dir" : entry.isFile() ? "file" : "other" }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    return { entries: entries.slice(0, 500), truncated: entries.length > 500 };
+  }
+  if (op === "read") {
+    const data = readFileSync(target);
+    const cut = data.length > responseLimit;
+    return {
+      content: data.subarray(0, responseLimit).toString("utf8"),
+      size: data.length,
+      truncated: cut,
+      realpath: realpathSync(target),
+    };
+  }
+  if (op === "exec") {
+    const command = typeof args.command === "string" ? args.command : "";
+    if (command.trim() === "") throw new Error("denied: exec needs args.command");
+    const cwd = args.cwd === undefined || args.cwd === "" ? target : resolve(join(target, String(args.cwd)));
+    if (insideRoot(cwd) === undefined) throw new Error(`denied: cwd ${cwd} is outside this device's roots`);
+    const timeout = Number(args.timeoutMs ?? 30_000);
+    return await new Promise((resolvePromise) => {
+      const child = execFile(
+        process.platform === "win32" ? "pwsh" : "/bin/sh",
+        process.platform === "win32" ? ["-NoProfile", "-Command", command] : ["-c", command],
+        { cwd, timeout, maxBuffer: responseLimit, killSignal: "SIGKILL" },
+        (error, stdout, stderr) => {
+          currentChild = undefined;
+          const timedOut = error?.killed === true || error?.signal === "SIGKILL";
+          resolvePromise({
+            exitCode: typeof error?.code === "number" ? error.code : error === null ? 0 : null,
+            stdout: String(stdout ?? "").slice(0, responseLimit),
+            stderr: String(stderr ?? "").slice(0, responseLimit),
+            timedOut,
+          });
+        },
+      );
+      currentChild = child;
+    });
+  }
+  throw new Error(`unsupported: request op "${op}"`);
+}
+
+/** accessSync as a boolean; a path with no permission is simply not readable. */
+function can(path, mode) {
+  try {
+    accessSync(path, mode);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Announce ourselves, tolerating a network that is not up yet (systemd boot order, DNS still
  * propagating). A 4xx is a configuration error and must fail fast instead of looping.
  */
@@ -173,13 +303,7 @@ async function runTask(envelope) {
   // allow-list. Until that decision is made, say "unsupported" out loud instead of running the
   // task through a handler that happens to match its `requires`.
   if (envelope.kind === "request") {
-    const op = envelope.payload?.op ?? "unknown";
-    log(`task ${envelope.taskId} is a request (${op}) -> unsupported`);
-    await report(envelope.lease.leaseId, envelope.taskId, {
-      kind: "failed",
-      error: `unsupported: request op "${op}" (this runner has no request layer yet)`,
-      retryable: false,
-    });
+    await runRequest(envelope);
     return;
   }
   if (mode === "acp") return runAcpTask(envelope);

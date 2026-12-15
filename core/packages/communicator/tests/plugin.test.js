@@ -57,9 +57,14 @@ function boot({ resolution, answer } = {}) {
   return { tools, asked, ctx };
 }
 
-test("registers device_probe and device_list", () => {
+test("registers the device tools, each with an output schema and renderer", () => {
   const { tools } = boot();
-  assert.deepEqual([...tools.keys()].sort(), ["device_list", "device_probe"]);
+  assert.deepEqual([...tools.keys()].sort(), ["device_exec", "device_list", "device_probe", "device_read"]);
+  for (const tool of tools.values()) {
+    assert.ok(tool.parameters, "parameters missing");
+    assert.ok(tool.output?.schema, "output.schema missing");
+    assert.equal(typeof tool.output?.render, "function", "output.render missing");
+  }
 });
 
 test("device_probe asks the device that owns the directory", async () => {
@@ -172,4 +177,32 @@ test("render keeps the answer readable, not a JSON dump", () => {
     value: { entries: [{ name: "src", type: "directory" }, { name: "README.md", type: "file" }], truncated: true },
   });
   assert.match(list[0].text, /2 entries \(truncated\): src, README\.md/);
+});
+
+test("device_read asks for the file, and keeps the default fs.read capability", async () => {
+  const { tools, asked } = boot();
+  await tools.get("device_read").execute({ workspace: "acme", name: "api", path: "README.md" });
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].op, "read");
+  assert.deepEqual(asked[0].args, { path: "README.md" });
+  assert.equal(asked[0].capability, undefined, "默认能力仍是 fs.read，不必显式传");
+});
+
+test("device_exec declares the stronger capability so routing can exclude ungranted devices", async () => {
+  const { tools, asked } = boot();
+  await tools.get("device_exec").execute({ workspace: "acme", name: "api", command: "npm test" });
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].op, "exec");
+  assert.equal(asked[0].capability, "shell", "执行命令必须按 shell 路由");
+  assert.deepEqual(asked[0].args, { command: "npm test" });
+});
+
+test("a device refusal is surfaced with its reason, not hidden", async () => {
+  const { tools } = boot({
+    answer: () => ({ ok: false, reason: "denied", error: "denied: outside this device's roots" }),
+  });
+  const result = await tools.get("device_read").execute({ workspace: "acme", name: "api", path: "x" });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "denied");
+  assert.match(result.detail, /outside this device/);
 });

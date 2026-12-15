@@ -60,13 +60,15 @@ export class RequestBroker {
   /**
    * Submit one request task and wait for its outcome.
    *
-   * @param request - `{agentId, op, root, args?, timeoutMs?, signal?}`.
+   * @param request - `{agentId, op, root, args?, capability?, timeoutMs?, signal?}`. `capability`
+   *   defaults to `fs.read`; an op that asks a device for something stronger (e.g. running a
+   *   command) says so here, so routing excludes devices that were not granted it.
    * @returns `{ok: true, value, summary, taskId}` or `{ok: false, reason, error?, taskId?}`.
    *   `reason` is one of `offline` / `denied` / `unsupported` / `device-error` / `timeout` /
    *   `cancelled`.
    */
   async request(request) {
-    const { agentId, op, root, args = {}, signal } = request;
+    const { agentId, op, root, args = {}, capability, signal } = request;
     const descriptor = this.#agents.get(agentId);
     // Not "unknown device" but "it is not pulling right now": from the caller's side those are
     // the same fact, and the fix is the same (wake the device), so they share one reason.
@@ -84,7 +86,7 @@ export class RequestBroker {
         agentId,
         // Kept readable for the task log and the UI; the device executes `payload`, not this.
         objective: `${op} ${root.path}`,
-        requires: [REQUEST_CAPABILITY],
+        requires: [capability ?? REQUEST_CAPABILITY],
         kind: "request",
         payload: { op, root, args },
         // A request is cheap and idempotent, but a second attempt only helps when the first

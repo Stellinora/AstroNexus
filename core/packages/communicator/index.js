@@ -105,7 +105,7 @@ function apply(ctx) {
    * @param op - which request op.
    * @param args - op arguments.
    */
-  async function ask(resolution, op, args) {
+  async function ask(resolution, op, args, capability) {
     const { root } = resolution;
     const target = `${root.device}:${root.path}`;
     const answer = await gateway.request({
@@ -113,6 +113,7 @@ function apply(ctx) {
       op,
       root: { device: root.device, path: root.path },
       args,
+      ...(capability === undefined ? {} : { capability }),
     });
     if (answer.ok) {
       return {
@@ -171,6 +172,60 @@ function apply(ctx) {
         ...(typeof args.depth === "number" ? { depth: args.depth } : {}),
       };
       return ask(resolution, "list", requestArgs);
+    },
+  });
+
+  ctx.tools.register({
+    name: "device_read",
+    description:
+      "Read one text file inside a workspace directory on the device that owns it. Returns " +
+      "{ok:true,value:{content,size,truncated,realpath}} or {ok:false,reason}. Large files come back truncated.",
+    parameters: {
+      ...TARGET_SCHEMA,
+      properties: {
+        ...TARGET_SCHEMA.properties,
+        path: { type: "string", description: "Subpath of the file, relative to that directory." },
+      },
+      required: ["workspace", "path"],
+    },
+    output: { schema: ANSWER_SCHEMA, render: (_args, value) => renderAnswer(value) },
+    execute: async (args) => {
+      const resolution = await locate(args);
+      if (resolution.ok !== true) return resolution;
+      return ask(resolution, "read", { path: String(args.path) });
+    },
+  });
+
+  ctx.tools.register({
+    name: "device_exec",
+    description:
+      "Run one command inside a workspace directory on the device that owns it, and return its " +
+      "exit code, stdout and stderr. The device must have been granted the shell capability; " +
+      "otherwise it answers denied. Returns {ok:true,value:{exitCode,stdout,stderr,timedOut}} or {ok:false,reason}.",
+    parameters: {
+      ...TARGET_SCHEMA,
+      properties: {
+        ...TARGET_SCHEMA.properties,
+        command: { type: "string", description: "The command line to run." },
+        path: { type: "string", description: "Subpath used as the working directory; omit for the root." },
+        timeoutMs: { type: "number", description: "How long the device may run it, in milliseconds." },
+      },
+      required: ["workspace", "command"],
+    },
+    output: { schema: ANSWER_SCHEMA, render: (_args, value) => renderAnswer(value) },
+    execute: async (args) => {
+      const resolution = await locate(args);
+      if (resolution.ok !== true) return resolution;
+      return ask(
+        resolution,
+        "exec",
+        {
+          command: String(args.command),
+          ...(typeof args.path === "string" ? { path: args.path } : {}),
+          ...(typeof args.timeoutMs === "number" ? { timeoutMs: args.timeoutMs } : {}),
+        },
+        "shell",
+      );
     },
   });
 }

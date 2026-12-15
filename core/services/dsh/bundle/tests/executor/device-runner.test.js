@@ -515,29 +515,86 @@ test("one failed pull does not end the process", async () => {
   }
 });
 
-test("a request task is answered with unsupported, not run through a shell", async () => {
+test("a request is answered by the device with the truth about one directory", async () => {
+  const root = mkdtempSync(join(tmpdir(), "astronexus-req-"));
+  writeFileSync(join(root, "hello.txt"), "hi");
   const cloud = await fakeCloud({
     granted: ["fs.read", "shell"],
     queue: [
       envelope({
         taskId: "t-probe",
-        objective: "probe /srv/acme-api",
+        objective: "probe root",
         requires: ["fs.read"],
         kind: "request",
-        payload: { op: "probe", root: { device: "laptop", path: "/srv/acme-api" }, args: {} },
+        payload: { op: "probe", root: { device: "laptop", path: root }, args: {} },
       }),
     ],
   });
-  const { child, stderr } = cloud.spawnRunner({ ASTRO_CAPS: "fs.read,shell" });
+  const { child, stderr } = cloud.spawnRunner({ ASTRO_CAPS: "fs.read,shell", ASTRO_ROOTS: root });
 
   try {
     const reported = await waitFor(async () => cloud.reports.find((entry) => entry.taskId === "t-probe"));
     assert.ok(reported, `no report; runner stderr:\n${stderr()}`);
-    // The cloud side waits for a verdict it can tell apart (docs/26 §六), so this must be a
-    // failure whose text starts with "unsupported" — not a generic error, and not a shell run.
+    // The cloud gets the device's own answer, not a guess about a filesystem it cannot see.
+    assert.equal(reported.outcome.kind, "done");
+    assert.equal(reported.outcome.value.exists, true);
+    assert.equal(reported.outcome.value.isDirectory, true);
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
+  }
+});
+
+test("a request outside the device's roots is denied, not run", async () => {
+  const root = mkdtempSync(join(tmpdir(), "astronexus-req-"));
+  const cloud = await fakeCloud({
+    granted: ["fs.read", "shell"],
+    queue: [
+      envelope({
+        taskId: "t-outside",
+        objective: "probe outside",
+        requires: ["fs.read"],
+        kind: "request",
+        payload: { op: "probe", root: { device: "laptop", path: "/etc" }, args: {} },
+      }),
+    ],
+  });
+  const { child, stderr } = cloud.spawnRunner({ ASTRO_CAPS: "fs.read,shell", ASTRO_ROOTS: root });
+
+  try {
+    const reported = await waitFor(async () => cloud.reports.find((entry) => entry.taskId === "t-outside"));
+    assert.ok(reported, `no report; runner stderr:\n${stderr()}`);
     assert.equal(reported.outcome.kind, "failed");
-    assert.match(reported.outcome.error, /^unsupported: request op "probe"/);
+    assert.match(reported.outcome.error, /^denied:/);
     assert.equal(reported.outcome.retryable, false);
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
+  }
+});
+
+test("a request needing a capability the device was not granted is denied", async () => {
+  const root = mkdtempSync(join(tmpdir(), "astronexus-req-"));
+  const cloud = await fakeCloud({
+    granted: ["fs.read"],
+    queue: [
+      envelope({
+        taskId: "t-exec",
+        objective: "run a command",
+        requires: ["shell"],
+        kind: "request",
+        payload: { op: "exec", root: { device: "laptop", path: root }, args: { command: "echo hi" } },
+      }),
+    ],
+  });
+  const { child, stderr } = cloud.spawnRunner({ ASTRO_CAPS: "fs.read,shell", ASTRO_ROOTS: root });
+
+  try {
+    const reported = await waitFor(async () => cloud.reports.find((entry) => entry.taskId === "t-exec"));
+    assert.ok(reported, `no report; runner stderr:\n${stderr()}`);
+    assert.equal(reported.outcome.kind, "failed");
+    // 云端只给了 fs.read：设备不能自己把 shell 加上去
+    assert.match(reported.outcome.error, /^denied: this device was not granted shell/);
   } finally {
     child.kill("SIGTERM");
     await cloud.close();
