@@ -21,12 +21,11 @@ import { PERMISSION_SERVICE } from "@astronexus/dsh-domain/executor/services.ts"
 const name = "astronexus-permission";
 
 /**
- * Tools to ask and answer; sessions to notice the next user message.
- *
- * The session event is what expires an unused single grant: "approve once" must not quietly
- * become "approved until I remember".
+ * Only `tools`. The next-user-message expiry listens on `session/event`, an event, not a
+ * service — and the headless profile has no `sessions` service, so injecting it would make this
+ * plugin silently never activate there (learned the hard way).
  */
-const inject = ["tools", "sessions"];
+const inject = ["tools"];
 
 const KIND = ["permanent", "single", "paragraph"];
 
