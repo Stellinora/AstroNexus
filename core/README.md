@@ -1,178 +1,124 @@
 # AstroNexus Core · 云端 Docker 实现
 
-> 状态：**结构已切换为 DSH 宿主形态**（代码待写）。
-> 技术栈：TypeScript + Node >= 22（ESM / NodeNext）+ pnpm。
-> 架构依据 `docs/14-云端记忆与多Agent编排.md`，依赖边界见 `docs/15-DSH依赖策略.md`。
+> 状态（2026-12-18）：云端 DSH 宿主、插件包、设备连接/设备方法钩子、权限代码与设备侧权限插件在仓库；**交接先读 [docs/00](../docs/00-交接-HANDOFF.md)**。当前架构见 [docs/34](../docs/34-云主交互架构与待办.md)，最新决策与实施顺序见 [docs/35](../docs/35-完整实施计划.md)：仓库云端基线已迁到 DSH `0.3.0-rc.2`，镜像已重建并包含 worker profile；**生产线上尚未升级，仍是 `0.2.1-rc.2`，尚未部署**。C4 已完成旧直调请求层清理；C2 本机双设备 Docker 模拟已验证（`3080` 已切 D1 镜像）；D1b/D1c/D1d 已实现并有测试/真实 E2E，D1e 未真浏览器验收、D1f 仅扩展点，D1 整体仍未完全收口。
+> 技术栈：TypeScript + Node（ESM / NodeNext）+ pnpm；镜像固定 `node:24.22.3-bookworm-slim`（linux/amd64）与 `@deepseek-ai/dsh@0.3.0-rc.2`；Node 要求 `^24.22.3 || >=26.13.1`。
+> 架构依据 docs/14、docs/15；当前包/服务地图、进度与待办以 docs/00 与 docs/35 为准。
 
 ## 工程形态
 
-云端只跑一个长期进程：**DSH**。记忆、反思、编排不再是独立服务，而是同一个进程里的插件，共享 `ctx` 与一个 SQLite 连接。
+云端只跑一个长期进程：**DSH**。记忆、反思、编排、设备连接与权限是同一进程内独立成包的插件，共享 `ctx` 与一个 SQLite 连接。
 
 ```text
-DSH 进程（profile: astronexus）
-├─ memory       插件：ingest / 归一化 / 存储 / 检索 / sync / MCP 工具
-├─ reflect      插件：异步反思流水线（租约、评分、去重、摘要、晋升、衰减）
-├─ orchestrate  插件：任务状态 / 委派 / 记忆注入 / 结果汇总
-└─ domain       纯 TS 内核：SQLite + schema + 检索 + 流水线算法（禁止 DSH 依赖）
+DSH 进程（profile: astronexus / astronexus-web）
+├─ bundle        主题/品牌客户端（宿主入口是空函数）
+├─ memory        记忆/经验/episode 工具、注入、事件钩子 → astronexusMemory
+├─ reflect       异步反思 Worker：episode → 知识 + 经验
+├─ gateway       反向连接、队列/租约、设备注册表、设备方法钩子 → astronexusGateway
+├─ orchestrate   agent_* 4 个工具、花名册、审批门
+├─ workspace     工作区信任根（6 个工具 + 2 个命令）→ astronexusWorkspaces
+├─ permission    设备权限申请设备方法 + owner API（无模型工具）→ astronexusPermissions
+└─ domain        纯 TS 内核：存储、schema、检索、流水线算法（禁止 DSH 依赖）
 ```
 
-**分层规则**：`domain/` 不 import `@deepseek-ai/*`；插件入口只做注册与适配，不写业务算法。这样 DSH 预览版 API 变更时，内核不用改。
+- `device-provider` 是独立的可选包：每台设备一个 subagent provider，把 DSH 原生 subagent 委派变成设备任务，由部署配置按设备挂载。
+- 旧本地客户端已归档到 [`archive/dsh-client/`](../archive/dsh-client/)（会话同步 / 聊天壳），不再是入口。设备参考 runner 在 `services/dsh/bundle/src/executor/device-runner/runner.mjs`，它是**独立脚本**，改仓库不会自动更新设备上的文件；C4 后只有 `dsh` 模式（旧请求层/capability 模式已删除），并带 D1 的每任务 loopback 权限桥。设备侧权限插件是 `packages/device-permission/`（`@astronexus/dsh-plugin-device-permission`，profile-worker 挂载）。设备侧 agent 仅在本机双设备 Docker 模拟中跑通（C2 模拟；2026-12-18 两台模拟设备已用新镜像注册；正式服务化/打包/Windows 未完成，C1/C3 未完成），按 [docs/35](../docs/35-完整实施计划.md) C2/C7 迁移。
+- **分层规则**：`domain/` 不接触 DSH ctx/HTTP；插件入口只做注册与适配，不写业务算法；插件**不 import `@deepseek-ai/*`**（独立包在镜像里解析不到 DSH 包，启动会 `failed to import`）。跨插件服务名集中在 `packages/domain/executor/services.ts`，`services/dsh/tests/plugin-wiring.test.ts` 做装配自检。
 
 ## 组件与职责
 
 | 组件 | 位置 | 负责 | 不负责 |
 |---|---|---|---|
-| **memory 插件** | `src/memory/` | 会话上报、幂等、归一化调度、存储、知识/经验检索、可见性、sync、MCP 工具 | 反思、对话、委派 |
-| **reflect 插件** | `src/reflect/` | 领租约、评分、去重、矛盾检测、摘要、偏好提取、晋升、衰减 | 在线请求、改 schema |
-| **orchestrate 插件** | `src/orchestrate/` | 对话入口、检索注入、任务拆解、ACP 委派、任务状态 | 记忆整理、归一化 |
-| **domain 内核** | `src/domain/` | 存储实现、schema、FTS 检索、流水线算法 | DSH 上下文、HTTP 传输 |
-| **契约层** | `packages/protocol` | 类型、JSON Schema、错误码、版本 | 任何运行时依赖 |
-| **会话 Schema** | `packages/schema` | 框架无关事件模型 + 各框架解析器 | 存储、检索 |
-| **薄插件** | `plugins/` | Agent 侧上报 / 检索 / 收委派（本地运行） | 反思、归一化、冲突解决 |
-| **MCP 能力层** | `mcp/` | 文档搜索、Word 处理等挂载配置 | 能力实现 |
-| **运维 / 打包** | `ops/`、`docker/` | 迁移、种子、可观测性、镜像与卷 | 业务逻辑 |
-
-合并说明：原 `services/memory` 与 `services/worker` 已并入 DSH 插件；知识库与经验库共用一套存储与检索入口，sync 状态归 memory，任务状态归 orchestrate。
+| **memory 插件** | `packages/memory/` | `session/event` 入库、episode、知识/经验工具与注入、boot 快照 | 反思、委派 |
+| **reflect 插件** | `packages/reflect/` | 定时/回合结束的异步反思、去重、失败重试、经验反馈 | 在线请求、改 schema |
+| **orchestrate 插件** | `packages/orchestrate/` | `agent_delegate/status/cancel/list`、按能力路由、花名册、审批闸门 | 队列与传输、执行 |
+| **gateway 插件** | `packages/gateway/` | 反向协议、队列/租约/注册表、插件注册的设备方法钩子；`RequestBroker`/旧请求层已按 C4 删除 | 派不派/派给谁、记忆 |
+| **workspace 插件** | `packages/workspace/` | 信任根（`workspace.json`）、确定性选根、工具与 `/ws-new` `/ws-root`、只读服务 | 任务派发、目录同步 |
+| **permission 插件** | `packages/permission/` | 权限 store（D1c，store v2）、`permission.authorize/wait/context/end/cancel` 设备方法、owner API；**云端不注册任何权限模型工具**（旧三工具已删除） | D1e 真浏览器验收、请求终态历史可见性、自动审批范围等残余（见 [docs/37](../docs/37-D1安全审计记录.md)） |
+| **device-permission 插件** | `packages/device-permission/` | 设备侧权限桥客户端：`permission_ask/wait/cancel/end` 显式工具、`permission.context` 段落义务注入、DSH 0.3 `approval/request` answerer；由 `profile-worker` 挂载 | 云端权限记录、owner API（由 permission 插件提供） |
+| **device-provider 插件** | `packages/device-provider/` | subagent provider 到设备任务的适配（每设备一实例） | 任务队列本身 |
+| **domain 内核** | `packages/domain/` | 共享纯逻辑、契约、SQLite 存储、检索、权限/会话/执行器算法 | DSH 上下文、HTTP 传输 |
+| **bundle** | `services/dsh/bundle/` | 浏览器品牌、设备参考 runner、`cordis.patch.yml` 装配清单 | 插件业务逻辑 |
+| **旧本地客户端（已归档）** | [`archive/dsh-client/`](../archive/dsh-client/) | 旧会话同步与聊天壳，仅作历史 | 当前路线 |
+| **协议占位** | `packages/{protocol,schema}/` | 占位（`schema` 冻结不做，见其 README） | 运行时代码 |
 
 ## 目录
 
 ```text
 core/
+├─ packages/
+│  ├─ domain/                  # @astronexus/dsh-domain，纯 TS，无 DSH 依赖
+│  ├─ gateway/                 # 入站协议 + 队列/注册表 + 设备方法钩子
+│  ├─ memory/ reflect/ orchestrate/ workspace/ permission/ device-provider/ device-permission/
+│  └─ protocol/ schema/        # 占位
 ├─ services/dsh/
-│  ├─ bundle/
-│  │  ├─ src/domain/        # 纯 TS 内核（禁止 @deepseek-ai）
-│  │  ├─ src/memory/        # DSH 插件入口
-│  │  ├─ src/reflect/       # DSH 插件入口
-│  │  ├─ src/orchestrate/   # DSH 插件入口
-│  │  ├─ lib/client.js       # 浏览器主题（只覆盖 --dsw-* token）
-│  │  └─ cordis.patch.yml   # 挂载插件与主题
-│  ├─ profile/              # headless：$DSH_HOME/profiles/astronexus
-│  ├─ profile-web/          # Web：$DSH_HOME/profiles/astronexus-web
-│  └─ Dockerfile
-├─ packages/{protocol,schema}/
-├─ vendor/dsh/              # 冻结的 DSH tarball + SHA256SUMS + 依赖快照
-├─ plugins/                 # 冻结（out of scope，见 ADR 0005）
-├─ mcp/ ops/ docker/
-└─ patches/
+│  ├─ bundle/                  # 品牌客户端 + device-runner 参考脚本 + cordis.patch.yml
+│  ├─ profile/                 # profile 名 astronexus（headless）
+│  ├─ profile-web/             # profile 名 astronexus-web（Web）
+│  ├─ profile-worker/          # profile 名 worker（设备执行器；不装 bundle）
+│  ├─ brand/                   # favicon/manifest 等品牌资源
+│  ├─ Dockerfile / docker-entrypoint.sh
+│  └─ tests/                   # 装配、profile、去 DeepSeek 化测试
+├─ docker/                     # compose、Caddyfile
+├─ patches/ vendor/dsh/ mcp/   # 补丁、冻结 DSH 产物、MCP 说明
+└─ ops/                        # 本地忽略目录（不入仓库）：部署脚本、OIDC/NPM 配置、demo
 ```
 
-## DSH
+顶层 `docs/`、`plugins/` 与 `archive/` 不在 `core/` 内；旧 `dsh-client` 已归档到 [`archive/dsh-client/`](../archive/dsh-client/)。
 
-- 版本：`@deepseek-ai/dsh@0.2.1-rc.2`（**冻结**；产物在 `vendor/dsh/`，镜像校验 sha256 后安装）。
-- Profile：`base + headless + @astronexus/dsh-bundle`；对外 API 阶段换 `sdk` 或追加 `acp`。
-- 连动：插件直接用 DSH 的 `ctx` 服务、生命周期事件、client 槽位、preset patch、subagent/ACP。
-- 边界：`services/dsh/**` 可以引用 `@deepseek-ai/*`；`domain/`、`packages/`、`plugins/`、`mcp/` 禁止。
-- 升级、patch、fork 门槛：`docs/15-DSH依赖策略.md`、`docs/adr/0005-freeze-dsh-and-couple.md`。
+## DSH 与 profile
+
+- 版本：仓库代码与镜像定义固定 `@deepseek-ai/dsh@0.3.0-rc.2`；`Dockerfile` 的 `ARG DSH_VERSION` 与 `bundle/package.json` 的 `engines.dsh` 是同一个精确版本。**0.3 镜像已在本机构建并做容器冒烟；生产线上仍是 `0.2.1-rc.2`，尚未部署。** Node 要求 `^24.22.3 || >=26.13.1`（0.3 的 engines）；基础镜像按 digest 固定为 `node:24.22.3-bookworm-slim@sha256:873f586f…`（linux/amd64），Dockerfile 支持 `NODE_IMAGE` 可选覆盖、默认仍钉官方 digest，digest 来源与验证边界见 `Dockerfile` 注释。升级必须先过 docs/15 §4 checklist 与 [docs/32](../docs/32-0.3会话能力与升级验证.md) 的验证记录，不要未经说明升级；`core/patches/` 当前没有 `.patch`。
+- profile：
+  - `astronexus`（`services/dsh/profile`）= base + headless + bundle；
+  - `astronexus-web`（`profile-web`）= base + web-app + bundle；
+  - `worker`（`profile-worker`）= base + headless，设备执行器专用，不装 bundle、无品牌人格、无记忆/反思、禁委派与提问工具；挂载 `@astronexus/dsh-plugin-device-permission`。
+- 组合顺序：bundle 列表的 patch → profile 自己的 `cordis.patch.yml` → `$DSH_HOME/cordis.patch.yml` → `--patch`。插件行在 `bundle/cordis.patch.yml`，部署级配置（`agents`/`tokens`、provider 等）通常在 `$DSH_HOME/cordis.patch.yml`，两者不要混。
+- 插件零 DSH 依赖：工具用 JSON Schema 直写、配置自己校验，服务通过 `inject` 注入；`domain` 只 import Node 内置模块。
+- 去 DeepSeek 化：profile/bundle patch 里关掉账号登录、会话上传、插件清单上报、OTLP 遥测、搜索网关、官方 provider 等行，默认模型改指部署自己的 provider（见 docs/23 与 `profile-worker/cordis.patch.yml`）。
 
 ## Web
 
-- Profile：`astronexus-web` = `base + web-app + bundle`，监听 3080；`astronexus` 仍用于 headless/CLI。
-- 隐私：`profile-web/cordis.patch.yml` 关闭 `session-log-deepseek`；compose 设置
-  `DSH_TELEMETRY_MODE=DISABLED`、`DSH_TELEMETRY_DISABLED=1`。
-- 对外由 Caddy 终结 TLS（`docker/Caddyfile`）；**先单用户**，token URL 不公开分发。
-- 多用户、APK/PC 客户端、gateway 不在 core 范围，见 `docs/16-Web界面.md`。
+- `astronexus-web` 用于云端界面，默认监听 3080；`astronexus` 用于 headless/CLI。
+- 隐私：`profile-web/cordis.patch.yml` 关闭 `session-log-deepseek`；compose 设置 `DSH_TELEMETRY_MODE=DISABLED`、`DSH_TELEMETRY_DISABLED=1`。
+- 对外由 Caddy 终结 TLS（`docker/Caddyfile`）；**先做单租户**。人的登录目标是 DSH 自带 owner 登录（0.3 登录链接 / QR 配对；OIDC 后置），生产线上仍在跑旧的登录部署（`0.2.1-rc.2`），0.3 的 owner 登录尚未验收/部署（按 [docs/35](../docs/35-完整实施计划.md) B4 收敛）；设备用自己的 bearer token，二者不能互相兼职，见 [docs/33](../docs/33-认证分层.md) 与 docs/35 B4。
+- 先做 Web、单租户；多用户、桌面 / 手机壳后置，见 [docs/35](../docs/35-完整实施计划.md) E 与 docs/16。
 
-## 落地顺序
+## 当前状态（2026-12-18）
 
-1. `domain`：SQLite store + FTS 检索 + 幂等 ingest（纯 TS，可单测）
-2. `memory` 插件：`ctx` 服务 + 工具 + MCP 暴露
-3. `reflect` 插件：规则版流水线，再接模型做摘要/经验提取
-4. `orchestrate` 插件：任务状态与 ACP 委派
-5. profile 切 `sdk`/`acp`，端到端联调
-6. 手机 App / 无头 QQ / MCP 能力层 / 多 Agent 扩展
+- 仓库云端基线已迁到 `0.3.0-rc.2`。Node 24.22.3 下 `cd core && pnpm run check` = **228 tests: 227 pass / 0 fail / 1 skipped**；typecheck / guard / workspace 全过；唯一 skipped 是默认 opt-in 的 `services/dsh/tests/device-approval.integration.test.js`，`ASTRO_DSH03_INTEGRATION=1` 单跑 pass 1。三个 profile 在本地临时 `DSH_HOME` 的真实 0.3 `--dump-config` 均为 exit 0、0 条 not found 警告。旧 `dsh-client` 测试已归档，不属于主验收。
+- 0.3 验证见 [docs/32](../docs/32-0.3会话能力与升级验证.md)：三条验收通过，仓库已做 API/配置迁移，详见 docs/32 §九。临时 `DSH_HOME` 下真实启动 `astronexus-web` 能打印 URL（无 stderr），但**未做浏览器交互与 owner 登录全流程**；4 个 install-script 包未在终端/沙箱路径验证。
+- **0.3 镜像已重建并包含 worker profile**（Docker 守护进程直连 `registry-1.docker.io` 超时，经可达镜像源 `docker.m.daocloud.io` 拉取与默认 digest 一致的基础镜像、用 `NODE_IMAGE` 覆盖 `FROM`）：产物 `astronexus/dsh:0.3.0-rc.2` 内含 Node v24.22.3 / DSH 0.3.0-rc.2，镜像内 `astronexus` / `astronexus-web` 的 `--dump-config` 均 0 条 not found，`DSH_PROFILE=astronexus-web` 容器 5 秒内启动、根路径返回 HTTP 401（owner 登录门）、日志有 listening 与 owner 登录 URL。镜像包含 `/home/dsh/.dsh/profiles/worker` 与 `/opt/astronexus/profile-worker` 源 + device plugin；**主云端旧数据卷没有 `profiles/worker` 且不需要**，C2 本机模拟设备在自己的 `DSH_HOME` 复制这份源。未做真浏览器/owner 登录闭环；镜像源 digest 与默认值一致但未做 Docker Hub 官方端二次交叉验证。
+- **生产线上尚未升级，仍是 `0.2.1-rc.2`**；生产部署尚未进行。本仓库不记录部署与真机验收；`core/ops/` 不在仓库里，其中 `executor-install.sh` 仍是旧 0.2 约定且未随 0.3 修改。
+- 已有并带测试的能力：记忆/经验/反思、工作区信任根、反向长轮询与租约、四种授予的权限存储（D1c store v2）、设备权限申请云侧 API/面板代码与设备侧 loopback 桥/`device-permission` 插件。
+- **C4 已完成**：`packages/communicator`、gateway 的 `RequestBroker`/请求层、旧 request 任务类型、runner 旧模式已删除；云端模型工具面没有 `device_probe/list/read/exec`，保留 `device_delegate`/device-provider。**C2 仅本机双设备 Docker 模拟已验证**（`3080` 已切 D1 镜像；两台模拟设备已用新镜像注册；正式服务化/打包/Windows 未完成，C1/C3 未完成）。
+- 权限：四种授予存储与设备权限申请云侧/设备侧代码已完成（设计见 docs/36），**云端不注册任何权限模型工具**；D1b/D1c/D1d 有测试与真实 E2E，D1e 未真浏览器验收、请求终态历史可见性、来源会话存在性检查、事务竞态、自动审批范围、D1f 仅扩展点等残余见 [docs/37](../docs/37-D1安全审计记录.md)；waiter 仍未完成，**D1 整体未完全收口**。
+- 完整清单与文档地图以 [docs/00](../docs/00-交接-HANDOFF.md) 为准，本 README 不重复维护待办勾选。
 
 ## 硬约束
 
-- DSH 版本冻结：升级必须走 `docs/15` §4 的 checklist，不允许顺手 `pnpm update`。
+- DSH 版本冻结：仓库基线为 `0.3.0-rc.2`，升级必须走 docs/15 §4 的 checklist，不允许顺手 `pnpm update`；生产线上仍是 `0.2.1-rc.2`。
 - 反思异步执行，**不进对话热路径**；写入路径不做 LLM、不做 embedding。
 - 知识库（事实类、主动注入）与经验库（过程类、按需检索）分开建模。
-- 委派只面对统一 `agent_id`；ACP / SSH / HTTP 差异由适配层封装。
-- 任务状态统一为 `pending / running / done / failed`。
-- 权限按 `visibility: private | project | global` 隔离。
-- `domain/` 不依赖 DSH；插件入口不写业务算法。
-
-## 当前状态
-
-- [x] DSH 宿主形态与目录骨架
-- [x] profile / bundle / Dockerfile / compose / CI / 依赖守卫
-- [x] `astronexus-web` profile、Caddy 示例、隐私开关
-- [x] 本地验证：`dsh plugin add` + `--dump-config` 组合成立
-- [ ] `domain` 内核（SQLite、FTS、ingest）
-- [x] `memory` / `reflect` 插件入口与 `cordis.patch.yml` 挂载行
-- [x] `orchestrate` 插件入口与挂载行：`ctx.astronexus` 服务、`agent_delegate/status/cancel/list`
-      四工具、执行器花名册注入、租约回收定时器、高危能力审批闸门（缺审批服务即 fail-closed）
-- [x] `executor-gateway`：手机出站长轮询（同一监听、无新端口），token→agentId、`hello/pull/report/event/log`
-- [x] `executor-acp`（**已卸载**）：每台机器一条受监督 ACP 会话；已对真 `dsh --profile acp` 验证握手。
-      只做反连后不再默认挂载，代码保留在 `src/executor/acp/`
-- [x] 反连覆盖电脑：runner 的 `ASTRO_MODE=dsh` 在本机起 `dsh --profile headless`，把答案回推
-- [x] `profile-worker`：执行器专属 profile（无品牌人格、无记忆/反思、无委派工具、无 `ask_user`），
-      真启动验证工具目录 19 个；3 个用例守住它不会被改回「第二个 AstroNexus」
-- [x] 两机联调（examplePc 当云端 + WSL 当执行器）已跑通：hello → 投放 → 领取 → 本地起 worker →
-      真调一次 `bash` → 上报 `done`；见 `docs/22-两机联调.md`
-- [x] 一键 demo：`bash core/ops/demo/up.sh`（内含假模型，无需任何密钥即可跑通全链路）
-- [x] 安装脚本：`ops/cloud-up.sh`（镜像 + 播种卷 + 执行器登记 + hello 自检）、
-      `ops/executor-install.sh`（两个 worker profile + runner + systemd unit），见 `docs/23-各端安装.md`
-- [x] **去 DeepSeek 化**：登录、会话上传、插件清单上报、OTLP 遥测、搜索网关、
-      官方 provider 共 9 个插件行全部禁用；默认模型改指自有 provider，开箱可用；
-      6 个断言防止上游更新把它们加回来
-- [x] 真实模型端到端已验：云端真模型决策 → `agent_delegate` → 执行器 `dsh --profile worker-acp`
-      真推理 + 真工具调用 → 文件真的落在执行器机器上 → 事件/日志回传 → 反思蒸馏出知识
-- [x] runner 三种模式：`capability` / `dsh`（每任务起一次）/ `acp`（常驻宿主、热启动；
-      已实测两个任务共用同一份 `dsh --profile worker-acp`）
-- [x] 设备默认离线、`staleAfterMs` 自动转 offline；`event(progress)` 自动落成工作日志
-- [x] 记忆工具 `projectId` 收敛到部署白名单（`allowedProjects` 显式放开）
-- [x] episode 保留期：`episodeRetentionMs`（默认 0 = 全留），只清理已反思的转写
-- [x] 参考设备执行器 `src/executor/device-runner/runner.mjs`：任何有 Node 的机器都能当 `device`，
-      以真实子进程验证「委派 → 领取 → 执行 → 上报」
-- [x] 镜像改为只从 `vendor/dsh` 安装：`sha256sum -c` + `dsh --version` 断言（ADR 0005 §1）
-- [x] 执行器框架契约：`domain/executor/`（`agentId` / 能力声明与风险 / 任务状态机 / 租约 /
-      `TaskStore` 与 `ExecutorClient` 接口）+ 设计见 `docs/20-执行器与任务编排框架.md`
-- [x] `SqliteTaskStore`：单活跃租约、去重重放、领取/续约/上报/取消/回收/deadline，
-      `TaskEvent` 与 `TaskLog` 分两层；12 个用例覆盖并发不变量
-- [x] 基础镜像 digest 固定（`node:24-bookworm-slim@sha256:c86ecead…`）
-- [x] DSH 0.2.1-rc.2 产物冻结：`vendor/dsh/` tarball + sha256 + 依赖快照
-- [x] 首次 `docker build` 与容器 3080 验证（WSL + Docker Desktop）
-- [x] 主题调色（两轮视觉审查：对比度 / 暗色分层 / 侧栏与输入框）
-- [x] 侧栏品牌槽位：AstroNexus 文字 + 轨道标记（禁用 `ui-brand-official`）
-- [x] favicon / 页面标题 / manifest / 插件显示名
-- [x] hero “预览版”徽章隐藏
-- [x] 系统提示自述改为 AstroNexus（已实机验证）：`includeHarnessIdentity: false` 去掉内置 harness
-      身份行；四个 preset 的 `persona.prefix` 改为**整段重述 `config`** 覆盖——旧的 `preset:`
-      字段不在 Loader 补丁方言里，会被静默忽略（预设 persona 还会遮蔽部署级 `personaPrefix`）。
-      升级 DSH 时按 `--dump-config` 重新生成这四段，见 `bundle/cordis.patch.yml` 顶部说明。
-- [x] `domain/memory` 契约 + SQLite 最小闭环（ingest/retrieve/boot/correct/export）
-- [x] `memory` 插件：`session/event` 入库 + `systemPrompt.context` 注入
-- [x] `memory_search` / `remember` / `correct` / `list` / `forget` / `export` / `stats` 工具
-- [x] 访问频次统计 + 90 天半衰期 + boot 同 kind 内高频优先
-- [x] 检索策略统一到 `domain/search/lexical.ts`：知识点查询按「每词短语 AND」（词序无关，
-      但每个词必须出现，`8080` 不会命中 `3080`），经验情境按三元组 OR + bm25 排序；
-      两个 store 家族与其内存实现共用同一套判定
-- [x] LLM 反思 Worker：蒸馏 fact/preference/decision/workflow/blocker
-- [x] 反思失败不吞 episode：空输出/不可解析 → `attempts + 1` 且保持未反思，
-      连续 `maxReflectionAttempts`（默认 5）次仍失败才放弃，并在 tick 里 warning
-- [x] 经验层 `experience_event` + 反馈闭环 + `experience_*` 工具
-- [x] turn 级 episode + 反思双输出；assistant 原文不再进知识层
-- [x] 经验当轮自动注入（pre-step + runtime-context，2 条/400 字）
-- [x] 经验项目/可见性过滤 + 跨轮重新注入配置
-- [x] 知识层 project/visibility；SQLite busy_timeout + `node:sqlite` 依赖守卫
-- [x] 经验 JSONL 导出、ADR 文档
-- [x] DSH 端到端（mock provider）：episode → 知识 + 经验 → 当轮注入 + boot 只注入知识
-- [ ] 真实供应商验证（当前网关模型组上游不可用）
-- [x] 自动入库过滤（短消息、`/` 命令、空白归一化）
-- [x] `astronexus-reflect`：去重、衰减、归档（纯规则）
-- [ ] LLM 反思：摘要、偏好提取、晋升
+- 连接只保留两条：人 → 云端（DSH owner 登录，OIDC 后置）、设备 → 云端（反向长轮询）。云端不连设备，不重新启用出站 SSH/ACP；旧 `acp` 代码已按 docs/35 A3 清理（见交接）。
+- 委派只面对统一 `agent_id`；连接差异由 gateway 适配层封装。
+- 任务状态统一为 `pending / running / done / failed / cancelled`（后三者为终态）；同一任务同时只有一个有效租约。
+- 权限按 `(session, device, capability)` 作用域授予，四类授予与单次失效语义见 docs/30；不是布尔开关。
+- 工作区是信任根 + 多设备目录清单（`workspace.json`，JSON 非 YAML）；设备端 `ASTRO_ROOTS` / `realpath` 再检查。
+- 插件不 import `@deepseek-ai/*`；`domain/` 不依赖 DSH；插件入口不写业务算法。
 
 ## 校验
 
 ```bash
+cd core
 pnpm install --frozen-lockfile
-pnpm run check                                   # typecheck + 依赖守卫
+pnpm run check                                   # typecheck + 依赖守卫 + node tests + workspace 脚本测试
 docker compose -f docker/compose.yml config
 
-# DSH 组合（不启动、不调模型）
-DSH_HOME=<临时目录> dsh --profile astronexus --dump-config
-DSH_HOME=<临时目录> dsh --profile astronexus-web --dump-config
-
-# 本机 Web
-DSH_HOME=<临时目录> dsh --profile astronexus-web --no-open --port 3080
+# DSH 组合（在镜像/已安装 profile 的环境里；不启动、不调模型）
+node --version                                   # 24.22.3（0.3 的 engines 为 ^24.22.3 || >=26.13.1）
+dsh --version                                    # 0.3.0-rc.2
+DSH_HOME=/home/dsh/.dsh dsh --profile astronexus-web --dump-config
+DSH_HOME=/home/dsh/.dsh dsh --profile astronexus-web --no-open --port 3080
 ```
+
+`core/ops/` 被 `.gitignore` 忽略，部署脚本与机器配置不在仓库里。具体部署/运维命令见 docs/23 与本地私有环境。

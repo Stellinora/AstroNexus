@@ -1,0 +1,18 @@
+# The integration worker talks to the fixture Anthropic-Messages server instead of a real model.
+- id: llm-pi-ai
+  config:
+    providers:
+      fake-anthropic:
+        displayName: Fake Anthropic
+        apiKeyEnv: FAKE_API_KEY
+        api: anthropic-messages
+        baseURL: http://127.0.0.1:18081
+        models:
+          - id: fake-model
+            name: Fake Model
+            contextWindow: 100000
+            maxTokens: 4096
+- id: agent-default-model
+  config:
+    provider: fake-anthropic
+    model: fake-model

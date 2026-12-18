@@ -89,7 +89,9 @@ export function apply(ctx, config = {}) {
       order: 1210,
       text: (assembly) => {
         if (!autoInjectExperience) return "";
-        const agentId = assembly && assembly.agent && assembly.agent.id;
+        // 0.3's AssembleContext carries the receiving Session, not the Agent; Agent id === SessionId,
+        // so keying experience on the Session id still matches the agent/pre-step situation key.
+        const agentId = assembly?.session?.id;
         if (!agentId) return "";
         const situation = situations.get(agentId);
         if (!situation) return "";

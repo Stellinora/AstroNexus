@@ -230,7 +230,8 @@ test("memory plugin injects matching experience for the current turn", async () 
     );
 
     const preStep = ctx.listeners.get("agent/pre-step");
-    const agent = { id: "agent-1" };
+    const session = { id: "agent-1" };
+    const agent = { id: session.id };
     const messages = [userMessage([{ type: "text", text: "部署后端口冲突了，怎么处理？" }])];
     await preStep(
       { agent, messages, turn: 1, step: 1, signal: new AbortController().signal },
@@ -238,24 +239,24 @@ test("memory plugin injects matching experience for the current turn", async () 
     );
 
     const provider = experienceSpec(ctx);
-    const first = provider.text({ agent });
+    const first = provider.text({ session });
     assert.match(first, /Known experience/);
     assert.match(first, /部署前先确认旧实例已停止/);
-    assert.equal(provider.text({ agent }), first);
+    assert.equal(provider.text({ session }), first);
     assert.doesNotMatch(bootSpec(ctx).text(), /旧实例/);
 
     await preStep(
       { agent, messages, turn: 2, step: 1, signal: new AbortController().signal },
       async () => ({ kind: "enter", messages }),
     );
-    assert.equal(provider.text({ agent }), "");
+    assert.equal(provider.text({ session }), "");
 
     const unrelated = [userMessage([{ type: "text", text: "今天天气怎么样" }])];
     await preStep(
       { agent, messages: unrelated, turn: 3, step: 1, signal: new AbortController().signal },
       async () => ({ kind: "enter", messages: unrelated }),
     );
-    assert.equal(provider.text({ agent }), "");
+    assert.equal(provider.text({ session }), "");
   } finally {
     ctx.dispose();
     rmSync(dir, { recursive: true, force: true });
@@ -309,7 +310,8 @@ test("memory plugin can re-inject experience after configured turns", async () =
     );
 
     const preStep = ctx.listeners.get("agent/pre-step");
-    const agent = { id: "agent-r" };
+    const session = { id: "agent-r" };
+    const agent = { id: session.id };
     const messages = [userMessage([{ type: "text", text: "部署后端口冲突了" }])];
     const provider = experienceSpec(ctx);
 
@@ -317,19 +319,19 @@ test("memory plugin can re-inject experience after configured turns", async () =
       { agent, messages, turn: 1, step: 1, signal: new AbortController().signal },
       async () => ({ kind: "enter", messages }),
     );
-    assert.match(provider.text({ agent }), /Known experience/);
+    assert.match(provider.text({ session }), /Known experience/);
 
     await preStep(
       { agent, messages, turn: 2, step: 1, signal: new AbortController().signal },
       async () => ({ kind: "enter", messages }),
     );
-    assert.equal(provider.text({ agent }), "");
+    assert.equal(provider.text({ session }), "");
 
     await preStep(
       { agent, messages, turn: 4, step: 1, signal: new AbortController().signal },
       async () => ({ kind: "enter", messages }),
     );
-    assert.match(provider.text({ agent }), /Known experience/);
+    assert.match(provider.text({ session }), /Known experience/);
   } finally {
     ctx.dispose();
     rmSync(dir, { recursive: true, force: true });

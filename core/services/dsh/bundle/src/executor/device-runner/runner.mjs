@@ -6,42 +6,103 @@
  * one host for it, a laptop is another — nothing here is phone-specific. Android remains out of
  * scope; this exists so the device path can be exercised on a normal machine today.
  *
+ * There is one execution path: every delegated task spawns the local harness, normally
+ * `dsh --profile <worker>` (or `node <entry> --profile <worker> ...` when ASTRO_DSH_COMMAND is a
+ * node executable). Device tools live in the device-side agent; the cloud has no per-tool request
+ * path to this runner. The old capability handlers are gone, and `ASTRO_MODE=dsh` is simply the
+ * only mode left, so existing device configs keep working.
+ *
  * Configuration (environment):
  *   ASTRO_EXECUTOR_URL  full base, e.g. https://cloud.example/_astronexus/executor
- *   ASTRO_TOKEN         device token, the value the gateway maps to an agentId
- *   ASTRO_AGENT_ID      this executor's id, must match the token mapping and the registry
- *   ASTRO_CAPS          comma-separated capabilities, e.g. "notify,clipboard"
+ *   ASTRO_PAIR_CODE     one-time pairing code; used only when no usable state file exists
+ *   ASTRO_STATE_FILE    device credential state, default ~/.config/astronexus/device.json on
+ *                       POSIX and %LOCALAPPDATA%\AstroNexus\device.json on Windows; holds the
+ *                       agentId and device token (0600), never the raw pairing code
+ *   ASTRO_TOKEN         static device token, the value the gateway maps to an agentId; kept for
+ *                       existing deployments, lowest priority
+ *   ASTRO_AGENT_ID      static this executor's id, must match the token mapping and the registry
+ *   ASTRO_RUNNER_VERSION variant of this runner reported as hello.version (default 0.1.0)
+ *   ASTRO_CAPS          comma-separated capabilities declared at hello, e.g. "shell"
  *   ASTRO_POLL_CAPACITY concurrent tasks to accept; a runner executes serially, so anything
  *                       above 1 is clamped to 1 (see CAPACITY below)
- *   ASTRO_SCRATCH       directory for the clipboard handler, default /tmp/astronexus-runner
- *   ASTRO_MODE          "capability" | "dsh" | "acp"
- *                       capability: run one small handler here
- *                       dsh:  spawn `dsh --profile <worker>` per task (cold start, simplest)
- *                       acp:  keep one `dsh --profile <worker-acp>` resident and drive it over
- *                             ACP (warm start, still no plugin installed on this machine)
- *   ASTRO_DSH_COMMAND   dsh executable for dsh mode, default "dsh"
- *   ASTRO_DSH_PROFILE   profile for dsh mode, default "worker". The profile decides the app:
+ *   ASTRO_ROOTS         directories this device serves (separated by ":" on POSIX, ";" on
+ *                       Windows); a task-supplied cwd outside them is denied. Defaults to
+ *                       ASTRO_CWD.
+ *   ASTRO_DSH_COMMAND   dsh executable, default "dsh". When its basename is "node" or "node.exe"
+ *                       (case-insensitive), the first ASTRO_DSH_ARGS element is treated as the JS
+ *                       entry script and moved before `--profile` (see ASTRO_DSH_ARGS).
+ *   ASTRO_DSH_PROFILE   profile, default "worker". The profile decides the app:
  *                       with `--profile`, a bare "headless" word is NOT an app selector — it would
  *                       be handed to the app and end up inside the task text.
- *   ASTRO_DSH_ARGS      extra launcher args for dsh mode (space-separated), e.g. "--patch /tmp/x.yml"
- *   ASTRO_CWD           working directory for dsh mode, default the runner's cwd
+ *   ASTRO_DSH_ARGS      launcher args. Preferred form is a JSON array of strings, e.g.
+ *                       '["--patch","/tmp/model dir/x.yml"]'; the legacy whitespace-separated
+ *                       form ("--patch /tmp/x.yml") still works but cannot carry a space in one
+ *                       argument.
+ *                       - Ordinary command: `dsh --profile <profile> <args...> <objective>`.
+ *                       - node/node.exe command: the FIRST element is the DSH CLI entry script and
+ *                         the rest are args:
+ *                         `node <entry> --profile <profile> <args...> <objective>`.
+ *                         An empty args value (no entry) is a ConfigError before any request.
+ *                       On Windows point ASTRO_DSH_COMMAND at node.exe and put the DSH CLI entry
+ *                       (lib\bin.js) first in this JSON array: execFile cannot spawn dsh.cmd
+ *                       (EINVAL), and `node --profile ... lib\bin.js` is not a valid invocation.
+ *   ASTRO_CWD           default working directory, default the runner's cwd
+ *   ASTRO_HEALTH_INTERVAL_MS
+ *                       independent device health interval, default 30000 (minimum 100). Health
+ *                       runs in the runner process, never inside a task, and is not a lease
+ *                       heartbeat: idle devices and long tasks keep reporting the same way.
+ *   ASTRO_LOG_FILE      optional file log path. stderr stays the primary stream; when set, every
+ *                       sanitized runner line is also appended to this file (0600 on POSIX).
+ *   ASTRO_LOG_MAX_BYTES size rotation threshold for ASTRO_LOG_FILE, default 5242880
+ *   ASTRO_LOG_KEEP      rotated files to keep beside the current log, default 3
+ *   ASTRO_PERMISSION_BRIDGE_URL / ASTRO_PERMISSION_BRIDGE_SECRET
+ *                       injected into the worker child only; the runner ignores values inherited
+ *                       from its own environment. They point at this task's loopback permission
+ *                       bridge (docs/36 §4.4), and the secret is regenerated per task.
  *
  * Conventions:
- *   - The handler is chosen by the first entry of the task's `requires` that this runner can
- *     serve. A task this runner cannot serve is reported as a non-retryable failure: it never
- *     substitutes a capability the caller did not ask for, because "do something" turning into
- *     "run this command" is exactly the wrong direction to guess in.
- *   - For the `shell` handler the objective **is** the command: the cloud must delegate an exact
- *     command line to a shell-capable device. Every other handler receives the objective as text.
+ *   - The objective is passed to `dsh` as a single argv element (never through a shell), and
+ *     stdout carries the answer.
+ *   - A task-supplied cwd is accepted only inside ASTRO_ROOTS; the cloud cannot grant itself a
+ *     path this device did not publish.
+ *   - Credential priority is state file > pairing code > static ASTRO_TOKEN/ASTRO_AGENT_ID.
+ *     An existing state file is never replaced by a re-enrollment: remove it deliberately to pair
+ *     again. A successful gateway response may rotate the token; the new token is persisted
+ *     atomically before the runner starts using it. Only this runner-level call path applies a
+ *     rotation, it is serialized, and a rotation attached to a response for an already-replaced
+ *     credential is ignored. Rotation fields are protocol metadata and never travel into a
+ *     worker, task payload, permission-bridge request, or report. An in-flight request made with
+ *     the old token that receives 401 after a rotation retries once with the new credential
+ *     instead of treating the switch as a fatal authentication error.
  */
 
-import { execFile, spawn } from "node:child_process";
-import { accessSync, appendFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, constants } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { execFile, execFileSync } from "node:child_process";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createServer } from "node:http";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 const url = required("ASTRO_EXECUTOR_URL").replace(/\/+$/, "");
-const token = required("ASTRO_TOKEN");
-const agentId = required("ASTRO_AGENT_ID");
+/** This implementation's own version, not the DSH version. Packaging may override it. */
+const RUNNER_VERSION = (process.env.ASTRO_RUNNER_VERSION ?? "").trim() || "0.1.0";
+/** The runner has one execution path and always announces the worker kind. */
+const RUNNER_KIND = "dsh";
+const pairCode = (process.env.ASTRO_PAIR_CODE ?? "").trim();
+const stateFile = (process.env.ASTRO_STATE_FILE ?? "").trim() || defaultStateFile();
 const caps = (process.env.ASTRO_CAPS ?? "notify")
   .split(",")
   .map((item) => item.trim())
@@ -55,80 +116,476 @@ const requestedCapacity = Number(process.env.ASTRO_POLL_CAPACITY ?? 1) || 1;
  * punishes; concurrency here needs per-task child tracking first.
  */
 const capacity = 1;
-const scratch = process.env.ASTRO_SCRATCH ?? "/tmp/astronexus-runner";
-
-/**
- * `capability` runs one small handler here. `dsh` runs a local DeepSeek Harness session and
- * reports its answer: that is how a machine without a domain takes part without any inbound
- * reachability. The cloud never holds this run's tool loop, which is why this mode is the
- * reverse-only default rather than the ACP transport.
- */
-const mode = process.env.ASTRO_MODE ?? "capability";
-const acpProfile = process.env.ASTRO_ACP_PROFILE ?? "worker-acp";
-const acpCommand = (process.env.ASTRO_ACP_COMMAND ?? "").trim() === ""
-  ? null
-  : (process.env.ASTRO_ACP_COMMAND ?? "").trim().split(/\s+/);
-/** Only a capability runner is a `device`; both harness modes are `dsh` hosts and must say so. */
-const kind = mode === "capability" ? "device" : "dsh";
 const dshCommand = process.env.ASTRO_DSH_COMMAND ?? "dsh";
 const dshProfile = process.env.ASTRO_DSH_PROFILE ?? "worker";
 const dshCwd = process.env.ASTRO_CWD ?? process.cwd();
-const dshArgs = (process.env.ASTRO_DSH_ARGS ?? "").trim() === ""
-  ? []
-  : (process.env.ASTRO_DSH_ARGS ?? "").trim().split(/\s+/);
+/** Set by main() from ASTRO_DSH_ARGS so a malformed value can fail as a ConfigError (exit 2). */
+let dshArgs = [];
+const healthIntervalMs = positiveIntFromEnv("ASTRO_HEALTH_INTERVAL_MS", 30_000, 100);
+const logFile = (process.env.ASTRO_LOG_FILE ?? "").trim() === ""
+  ? ""
+  : resolve((process.env.ASTRO_LOG_FILE ?? "").trim());
+const logMaxBytes = positiveIntFromEnv("ASTRO_LOG_MAX_BYTES", 5 * 1024 * 1024, 256);
+const logKeep = positiveIntFromEnv("ASTRO_LOG_KEEP", 3, 1);
+const processStartedAt = Date.now();
+let logDirectoryReady = false;
+let fileLoggingDisabled = false;
+
+/** The mutable credential every outbound call reads at request time. */
+let credential = { agentId: "", token: "", tokenExpiresAt: null };
+/** Incremented whenever a rotation swaps the credential; used to ignore stale responses. */
+let credentialGeneration = 0;
+/** Serializes rotation application so two responses can never race the state file. */
+let rotationChain = Promise.resolve();
+/** Raw secrets that must never appear in logs, errors, reports, or child environments. */
+const secretValues = new Set();
+if (pairCode !== "") rememberSecret(pairCode);
+// Defense in depth: a provider key or similarly named secret inherited from the operator's
+// environment is redacted from logs/reports just like the device token. The runner itself never
+// prints the environment; this only catches an accidental echo on another path.
+for (const [key, value] of Object.entries(process.env)) {
+  if (typeof value !== "string" || value.length < 8) continue;
+  if (/(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|_KEY)$/i.test(key)) rememberSecret(value);
+}
+
+/** The five actions the permission bridge exposes; nothing else is proxied. */
+const PERMISSION_ACTIONS = new Set([
+  "permission.authorize",
+  "permission.wait",
+  "permission.context",
+  "permission.end",
+  "permission.cancel",
+]);
+const BRIDGE_URL_ENV = "ASTRO_PERMISSION_BRIDGE_URL";
+const BRIDGE_SECRET_ENV = "ASTRO_PERMISSION_BRIDGE_SECRET";
+const BRIDGE_BODY_LIMIT = 256 * 1024;
+const BRIDGE_CALL_TIMEOUT_MS = 15_000;
+const BRIDGE_MAX_WAIT_MS = 60_000;
 
 let leaseTtlMs = 90_000;
-/**
- * What the cloud granted this device, as answered by `hello`. The runner executes only what is
- * in here, so the cloud's allow-list is a real limit on the device too, not just on routing.
- * Until hello answers, declared capabilities stand in.
- */
-let granted = caps;
 let running = true;
 let currentChild = null;
+let activeTask = null;
+let healthTimer = null;
+let healthInFlight = false;
 
 process.on("SIGINT", () => stop("SIGINT"));
 process.on("SIGTERM", () => stop("SIGTERM"));
 
 function stop(signal) {
   if (!running) return;
-  if (acpHost) acpHost.close();
   running = false;
   log(`${signal}: stopping after the current task; leases expire on their own`);
-  if (currentChild) currentChild.kill("SIGTERM");
+  stopHealthTicker();
+  if (currentChild) terminateChild(currentChild);
+}
+
+/** An HTTP failure; 4xx auth/config errors are terminal, 408/429 and 5xx are worth a retry. */
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.name = "HttpError";
+    this.status = status;
+  }
+}
+
+/** A local configuration problem that no amount of retrying can fix. */
+class ConfigError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "ConfigError";
+  }
+}
+
+function positiveIntFromEnv(name, fallback, minimum) {
+  const raw = (process.env[name] ?? "").trim();
+  if (raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(minimum, Math.floor(value));
+}
+
+/**
+ * Parse ASTRO_DSH_ARGS into argv elements.
+ *
+ * The JSON-array form is authoritative because it preserves an argument exactly, including
+ * spaces and quotes. The historical whitespace split stays supported for existing deployments,
+ * but a value that starts with "[" is treated as JSON: a typo must fail loudly instead of being
+ * split into surprising arguments. No shell is ever involved in either form.
+ */
+function parseDshArgs(raw) {
+  const value = String(raw ?? "").trim();
+  if (value === "") return [];
+  let args;
+  if (value.startsWith("[")) {
+    let parsed;
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      throw new ConfigError(
+        "ASTRO_DSH_ARGS starts with '[' but is not valid JSON; use a JSON array of strings",
+      );
+    }
+    if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
+      throw new ConfigError("ASTRO_DSH_ARGS JSON form must be an array of strings");
+    }
+    args = parsed;
+  } else {
+    args = value.split(/\s+/);
+  }
+  if (args.some((item) => item.includes("\0"))) {
+    throw new ConfigError("ASTRO_DSH_ARGS must not contain NUL bytes");
+  }
+  return args;
+}
+
+/**
+ * execFile does not go through cmd.exe, so a Windows `.cmd`/`.bat` shim (the npm `dsh.cmd`) cannot
+ * be started directly and fails with EINVAL. Fail with an actionable configuration error rather
+ * than leaving an opaque spawn failure; the supported shape is node.exe plus a JSON argv array.
+ */
+function validateDshCommand(command, platform = process.platform) {
+  if (platform !== "win32") return;
+  const value = String(command ?? "").trim();
+  if (/\.(?:cmd|bat)$/i.test(value)) {
+    throw new ConfigError(
+      "ASTRO_DSH_COMMAND cannot be a .cmd/.bat shim on Windows; set it to node.exe and put the DSH CLI entry (lib\\bin.js) first in ASTRO_DSH_ARGS as a JSON array",
+    );
+  }
+}
+
+/** node/node.exe is a JS host, so its first arg must be the entry script, not a DSH flag. */
+function isNodeCommand(command) {
+  const name = basename(String(command ?? "").replace(/\\/g, "/")).toLowerCase();
+  return name === "node" || name === "node.exe";
+}
+
+/**
+ * Validate the node-entry launch shape before any credential/network work starts. The first
+ * ASTRO_DSH_ARGS element is the JS entry; without one node would parse `--profile` itself and
+ * exit before a task could run, so this is a local configuration error (exit 2).
+ */
+function validateDshLaunch(args) {
+  if (!isNodeCommand(dshCommand)) return;
+  if (args.length === 0 || args[0].trim() === "") {
+    throw new ConfigError(
+      "ASTRO_DSH_COMMAND is node/node.exe, so ASTRO_DSH_ARGS must start with the DSH CLI entry script (e.g. lib\\bin.js); the first element is placed before --profile",
+    );
+  }
+}
+
+/**
+ * Build the worker argv for one task. For a normal dsh executable the extra args follow
+ * `--profile`; for node/node.exe the first extra arg is the entry script and must precede
+ * `--profile`, while the remaining args stay in their original order before the objective.
+ */
+function dshLaunchArgv(objective) {
+  if (isNodeCommand(dshCommand)) {
+    if (dshArgs.length === 0) {
+      throw new ConfigError(
+        "ASTRO_DSH_COMMAND is node/node.exe but ASTRO_DSH_ARGS has no DSH CLI entry script",
+      );
+    }
+    return [
+      dshArgs[0],
+      "--profile",
+      dshProfile,
+      ...dshArgs.slice(1),
+      objective,
+    ];
+  }
+  return ["--profile", dshProfile, ...dshArgs, objective];
+}
+
+/** Default credential path follows the per-OS convention; ASTRO_STATE_FILE overrides it. */
+function defaultStateFile() {
+  if (process.platform === "win32") {
+    const base = (process.env.LOCALAPPDATA ?? "").trim() || join(homedir(), "AppData", "Local");
+    return join(base, "AstroNexus", "device.json");
+  }
+  const base = (process.env.XDG_CONFIG_HOME ?? "").trim() || join(homedir(), ".config");
+  return join(base, "astronexus", "device.json");
+}
+
+/**
+ * Resolve the device identity once, in priority order: existing state file, pairing code, then
+ * the legacy static ASTRO_TOKEN/ASTRO_AGENT_ID pair. A state file always wins: when it is usable
+ * a pairing code is ignored so a restart can never consume a second code or mint a second device.
+ */
+async function initializeCredential() {
+  const stored = readCredentialFile();
+  if (stored !== undefined) {
+    credential = {
+      agentId: stored.agentId,
+      token: stored.token,
+      tokenExpiresAt: stored.tokenExpiresAt ?? null,
+    };
+    rememberSecret(stored.token);
+    if (stored.executorUrl !== undefined && stored.executorUrl !== url) {
+      log(`state file was last used with a different executor URL (${stored.executorUrl})`);
+    }
+    log(`using device identity ${stored.agentId} from ${stateFile}`);
+    return;
+  }
+  if (pairCode !== "") {
+    log(`enrolling with the pairing code from ASTRO_PAIR_CODE (state file: ${stateFile})`);
+    const enrolled = await withRetry("enroll", () => enroll(pairCode));
+    rememberSecret(enrolled.token);
+    // Persist before the first hello: a crash between enrollment and the first pull must leave a
+    // reusable credential rather than an orphaned device that only the operator can revoke.
+    await persistCredential(enrolled.agentId, enrolled.token, enrolled.tokenExpiresAt);
+    credential = { ...enrolled };
+    log(`enrolled as ${enrolled.agentId}; credential stored in ${stateFile}`);
+    return;
+  }
+  const staticToken = (process.env.ASTRO_TOKEN ?? "").trim();
+  const staticAgentId = (process.env.ASTRO_AGENT_ID ?? "").trim();
+  if (staticToken === "" || staticAgentId === "") {
+    throw new ConfigError(
+      "no device credential: provide a usable ASTRO_STATE_FILE, ASTRO_PAIR_CODE, or both ASTRO_TOKEN and ASTRO_AGENT_ID",
+    );
+  }
+  credential = { agentId: staticAgentId, token: staticToken, tokenExpiresAt: null };
+  rememberSecret(staticToken);
+  log(`using static device identity ${staticAgentId} (ASTRO_TOKEN/ASTRO_AGENT_ID)`);
+}
+
+/**
+ * Read the state file. Only a structurally valid file with an agentId and a non-expired token is
+ * usable; anything else is ignored (and may be replaced by enrollment). File content is never
+ * logged: it contains the device token.
+ */
+function readCredentialFile() {
+  let raw;
+  try {
+    raw = readFileSync(stateFile, "utf8");
+  } catch (error) {
+    if (error?.code !== "ENOENT") log(`state file ${stateFile} is not readable; ignoring it`);
+    return undefined;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    log(`state file ${stateFile} is not valid JSON; ignoring it`);
+    return undefined;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    log(`state file ${stateFile} has an invalid shape; ignoring it`);
+    return undefined;
+  }
+  const agentId = typeof parsed.agentId === "string" ? parsed.agentId : "";
+  const token = typeof parsed.token === "string" ? parsed.token : "";
+  if (agentId.trim() === "" || token === "") {
+    log(`state file ${stateFile} is missing agentId or token; ignoring it`);
+    return undefined;
+  }
+  if (
+    typeof parsed.tokenExpiresAt === "number" &&
+    Number.isFinite(parsed.tokenExpiresAt) &&
+    parsed.tokenExpiresAt <= Date.now()
+  ) {
+    log(`state file ${stateFile} holds an expired token; ignoring it`);
+    return undefined;
+  }
+  if (process.platform !== "win32") {
+    try {
+      if ((statSync(stateFile).mode & 0o077) !== 0) {
+        chmodSync(stateFile, 0o600);
+        log(`state file ${stateFile} permissions were too broad; tightened to 0600`);
+      }
+    } catch {
+      // A permission check failure must not prevent reading an otherwise usable credential.
+    }
+  }
+  return {
+    agentId,
+    token,
+    ...(typeof parsed.tokenExpiresAt === "number" ? { tokenExpiresAt: parsed.tokenExpiresAt } : {}),
+    ...(typeof parsed.executorUrl === "string" ? { executorUrl: parsed.executorUrl } : {}),
+  };
+}
+
+/**
+ * Atomically replace the state file with the current identity. The temporary file lives beside
+ * the target, is created 0600, fsynced, and renamed; the directory is opened 0700 when created.
+ * On Windows the file is additionally restricted to the current user via icacls (best effort;
+ * LOCALAPPDATA already grants only the user by default). No pairing code is ever written.
+ */
+async function persistCredential(agentId, tokenValue, tokenExpiresAt) {
+  const directory = dirname(stateFile);
+  const directoryExisted = existsSync(directory);
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    if (!directoryExisted && process.platform !== "win32") {
+      try {
+        chmodSync(directory, 0o700);
+      } catch {
+        // Best effort: mkdir already applied the mode minus the umask.
+      }
+    }
+    const serialized = `${JSON.stringify(
+      {
+        schemaVersion: 1,
+        agentId,
+        token: tokenValue,
+        tokenExpiresAt: tokenExpiresAt ?? null,
+        executorUrl: url,
+        updatedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    )}\n`;
+    const temporary = `${stateFile}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    let fd;
+    try {
+      fd = openSync(temporary, "wx", 0o600);
+      writeSync(fd, serialized);
+      fsyncSync(fd);
+      closeSync(fd);
+      fd = undefined;
+      if (process.platform !== "win32") chmodSync(temporary, 0o600);
+      renameSync(temporary, stateFile);
+      if (process.platform === "win32") {
+        hardenWindowsAcl(stateFile);
+      } else {
+        try {
+          chmodSync(stateFile, 0o600);
+        } catch {
+          // The rename carries the 0600 mode already; this is a belt-and-suspenders check.
+        }
+        try {
+          const directoryFd = openSync(directory, "r");
+          fsyncSync(directoryFd);
+          closeSync(directoryFd);
+        } catch {
+          // Directory fsync is unavailable on some filesystems; the rename is still atomic.
+        }
+      }
+    } catch (error) {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd);
+        } catch {
+          // Ignore a cleanup failure; the write error is what matters.
+        }
+      }
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // Ignore temp cleanup failures.
+      }
+      throw new Error(`could not write state file ${stateFile}: ${error?.code ?? "error"}`);
+    }
+  } catch (error) {
+    if (error instanceof Error && /^could not write state file/.test(error.message)) throw error;
+    throw new Error(`could not write state file ${stateFile}: ${error?.code ?? "error"}`);
+  }
+}
+
+/** Restrict a Windows state file to the current user; LOCALAPPDATA is already user-scoped. */
+function hardenWindowsAcl(path) {
+  try {
+    const user = process.env.USERDOMAIN
+      ? `${process.env.USERDOMAIN}\\${process.env.USERNAME ?? ""}`
+      : process.env.USERNAME;
+    if (!user) return;
+    execFileSync("icacls", [path, "/inheritance:r", "/grant:r", `${user}:F`], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+  } catch {
+    log("state file ACL hardening failed; relying on the profile directory ACL");
+  }
+}
+
+/** Anonymous enrollment: the pairing code is the credential, no bearer token is sent. */
+async function enroll(code) {
+  const response = await fetch(`${url}/enroll`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      code,
+      kind: RUNNER_KIND,
+      declared: caps,
+      maxConcurrency: capacity,
+      version: RUNNER_VERSION,
+    }),
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new HttpError(
+      response.status,
+      `enroll failed: HTTP ${response.status} ${sanitize(text.slice(0, 200))}`,
+    );
+  }
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error("enroll failed: invalid JSON response");
+  }
+  if (!payload || payload.ok !== true) {
+    throw new Error(`enroll failed: ${sanitize(payload?.error?.message ?? "unknown")}`);
+  }
+  const result = payload.result;
+  if (result === null || typeof result !== "object" || Array.isArray(result)) {
+    throw new Error("enroll failed: missing result");
+  }
+  if (typeof result.agentId !== "string" || result.agentId.trim() === "") {
+    throw new Error("enroll failed: missing agentId");
+  }
+  if (typeof result.token !== "string" || result.token === "") {
+    throw new Error("enroll failed: missing token");
+  }
+  return {
+    agentId: result.agentId,
+    token: result.token,
+    tokenExpiresAt: typeof result.tokenExpiresAt === "number" ? result.tokenExpiresAt : null,
+  };
 }
 
 async function main() {
+  validateDshCommand(dshCommand);
+  dshArgs = parseDshArgs(process.env.ASTRO_DSH_ARGS ?? "");
+  validateDshLaunch(dshArgs);
+  await initializeCredential();
   const welcome = await helloWithRetry();
   if (!welcome.accepted) {
-    log(`hello rejected: ${welcome.reason ?? "unknown"}`);
+    log(`hello rejected: ${sanitize(welcome.reason ?? "unknown")}`);
     process.exitCode = 2;
     return;
   }
   leaseTtlMs = Number(welcome.leaseTtlMs) || leaseTtlMs;
-  // The cloud is the one that decides what this device may do; a device that keeps the whole
-  // declared list after being granted a subset has only pretended to accept the answer.
-  granted = Array.isArray(welcome.granted) ? welcome.granted.map(String) : caps;
+  // The cloud is the one that decides what this device may do; log what it actually granted.
+  const granted = Array.isArray(welcome.granted) ? welcome.granted.map(String) : caps;
   log(
-    `registered as ${agentId} (mode=${mode}); granted=[${welcome.granted.join(", ")}] leaseTtlMs=${leaseTtlMs}`,
+    `registered as ${credential.agentId} (mode=dsh); granted=[${granted.join(", ")}] leaseTtlMs=${leaseTtlMs}`,
   );
 
   if (requestedCapacity > 1) {
     log(`ASTRO_POLL_CAPACITY=${requestedCapacity} 已忽略：这个 runner 串行执行，只领 1 个任务`);
   }
 
-  while (running) {
-    if (mode === "acp") await ensureAcpHost();
-    // A pull that fails is a cloud hiccup, not a reason to stop being a device: a runner that
-    // exits on one bad response only comes back through systemd. 4xx still fails fast.
-    const pulled = await withRetry("pull", () => call("pull", { capacity }), {
-      maxAttempts: Number.POSITIVE_INFINITY,
-      stopWhen: () => !running,
-    });
-    for (const envelope of pulled.tasks ?? []) {
-      if (!running) break;
-      await runTask(envelope);
+  if (logFile !== "") {
+    log(`file logging: ${logFile} (rotate at ${logMaxBytes} bytes, keep ${logKeep})`);
+  }
+  if (running) startHealthTicker();
+  try {
+    while (running) {
+      // A pull that fails is a cloud hiccup, not a reason to stop being a device: a runner that
+      // exits on one bad response only comes back through systemd. 4xx still fails fast.
+      const pulled = await withRetry("pull", () => call("pull", { capacity }), {
+        maxAttempts: Number.POSITIVE_INFINITY,
+        stopWhen: () => !running,
+      });
+      for (const envelope of pulled.tasks ?? []) {
+        if (!running) break;
+        await runDshTask(envelope);
+      }
     }
+  } finally {
+    stopHealthTicker();
   }
 }
 
@@ -150,9 +607,19 @@ async function withRetry(label, run, options = {}) {
       return await run();
     } catch (error) {
       const message = String(error?.message ?? error);
-      if (/HTTP 4\d\d/.test(message)) throw error;
+      // 4xx (except the retryable 408/429) is a credential or configuration problem: retrying
+      // only hides it and keeps a revoked/expired device alive in a restart loop.
+      if (
+        error instanceof HttpError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408 &&
+        error.status !== 429
+      ) {
+        throw error;
+      }
       if (attempt >= maxAttempts || stopWhen()) throw error;
-      log(`${label} 失败（${message}），${delay}ms 后重试（第 ${attempt} 次）`);
+      log(`${label} 失败（${sanitize(message)}），${delay}ms 后重试（第 ${attempt} 次）`);
       await sleep(delay);
       delay = Math.min(delay * 2, 10_000);
     }
@@ -160,10 +627,10 @@ async function withRetry(label, run, options = {}) {
 }
 
 /**
- * The roots this runner will touch.
+ * The roots this device will touch.
  *
  * The cloud keeps the workspace manifest; the device keeps its own answer to "which directories
- * am I willing to serve". A request naming a path outside this list is denied here — the cloud's
+ * am I willing to serve". A task naming a path outside this list is denied here — the cloud's
  * manifest is a declaration, not a permission the device has to trust.
  */
 const roots = (process.env.ASTRO_ROOTS ?? dshCwd)
@@ -172,44 +639,7 @@ const roots = (process.env.ASTRO_ROOTS ?? dshCwd)
   .filter(Boolean)
   .map((item) => resolve(item));
 
-/** Which capability each op needs; a request is routed by the same name the hello answer grants. */
-const OP_CAPABILITY = { probe: "fs.read", list: "fs.read", read: "fs.read", write: "fs.write", exec: "shell" };
-
-/** Cap on what one response carries back, so a big file or noisy command cannot flood the queue. */
-const responseLimit = Number(process.env.ASTRO_RESPONSE_LIMIT ?? 256 * 1024);
-
-/**
- * Run one request/response task: a single bounded question about one directory.
- * @param envelope - the lease envelope for a `kind: "request"` task.
- */
-async function runRequest(envelope) {
-  const { taskId, lease } = envelope;
-  const op = String(envelope.payload?.op ?? "");
-  const args = envelope.payload?.args ?? {};
-  const root = envelope.payload?.root ?? {};
-  const capability = OP_CAPABILITY[op];
-  const fail = (error) => report(lease.leaseId, taskId, { kind: "failed", error, retryable: false });
-
-  if (capability === undefined) return fail(`unsupported: request op "${op}"`);
-  if (!granted.includes(capability)) return fail(`denied: this device was not granted ${capability}`);
-
-  const base = typeof root.path === "string" ? root.path : "";
-  if (base === "") return fail("denied: request carries no root to work in");
-  const target = resolve(args.path === undefined || args.path === "" ? base : join(base, String(args.path)));
-  const inside = insideRoot(target);
-  if (inside === undefined) return fail(`denied: ${target} is outside this device's roots`);
-  log(`request ${op} in ${inside}`);
-
-  try {
-    const value = await runRequestOp(op, inside, args, envelope);
-    await report(lease.leaseId, taskId, { kind: "done", value, summary: `${op} ok` });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await fail(message.startsWith("denied:") || message.startsWith("unsupported:") ? message : `device-error: ${message}`);
-  }
-}
-
-/** Is this path inside one of the roots this runner serves? Symlinks are resolved first. */
+/** Is this path inside one of the roots this device serves? Symlinks are resolved first. */
 function insideRoot(path) {
   let real;
   try {
@@ -223,154 +653,69 @@ function insideRoot(path) {
   return undefined;
 }
 
-/** Execute one op; the return value is what the cloud receives as `outcome.value`. */
-async function runRequestOp(op, target, args, envelope) {
-  if (op === "probe") {
-    const info = statSync(target);
-    return {
-      exists: true,
-      isDirectory: info.isDirectory(),
-      readable: can(target, constants.R_OK),
-      writable: can(target, constants.W_OK),
-      realpath: realpathSync(target),
-    };
-  }
-  if (op === "list") {
-    const entries = readdirSync(target, { withFileTypes: true })
-      .map((entry) => ({ name: entry.name, type: entry.isDirectory() ? "dir" : entry.isFile() ? "file" : "other" }))
-      .sort((left, right) => left.name.localeCompare(right.name));
-    return { entries: entries.slice(0, 500), truncated: entries.length > 500 };
-  }
-  if (op === "read") {
-    const data = readFileSync(target);
-    const cut = data.length > responseLimit;
-    return {
-      content: data.subarray(0, responseLimit).toString("utf8"),
-      size: data.length,
-      truncated: cut,
-      realpath: realpathSync(target),
-    };
-  }
-  if (op === "exec") {
-    const command = typeof args.command === "string" ? args.command : "";
-    if (command.trim() === "") throw new Error("denied: exec needs args.command");
-    const cwd = args.cwd === undefined || args.cwd === "" ? target : resolve(join(target, String(args.cwd)));
-    if (insideRoot(cwd) === undefined) throw new Error(`denied: cwd ${cwd} is outside this device's roots`);
-    const timeout = Number(args.timeoutMs ?? 30_000);
-    return await new Promise((resolvePromise) => {
-      const child = execFile(
-        process.platform === "win32" ? "pwsh" : "/bin/sh",
-        process.platform === "win32" ? ["-NoProfile", "-Command", command] : ["-c", command],
-        { cwd, timeout, maxBuffer: responseLimit, killSignal: "SIGKILL" },
-        (error, stdout, stderr) => {
-          currentChild = undefined;
-          const timedOut = error?.killed === true || error?.signal === "SIGKILL";
-          resolvePromise({
-            exitCode: typeof error?.code === "number" ? error.code : error === null ? 0 : null,
-            stdout: String(stdout ?? "").slice(0, responseLimit),
-            stderr: String(stderr ?? "").slice(0, responseLimit),
-            timedOut,
-          });
-        },
-      );
-      currentChild = child;
-    });
-  }
-  throw new Error(`unsupported: request op "${op}"`);
-}
-
-/** accessSync as a boolean; a path with no permission is simply not readable. */
-function can(path, mode) {
-  try {
-    accessSync(path, mode);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Announce ourselves, tolerating a network that is not up yet (systemd boot order, DNS still
  * propagating). A 4xx is a configuration error and must fail fast instead of looping.
  */
 async function helloWithRetry() {
-  return withRetry("hello", () => call("hello", { agentId, kind, declared: caps, maxConcurrency: capacity }));
-}
-
-async function runTask(envelope) {
-  // Request/response tasks are not implemented here yet: the cloud side is, and
-  // docs/27 §六 says a device must not read a path the cloud names until there is a local root
-  // allow-list. Until that decision is made, say "unsupported" out loud instead of running the
-  // task through a handler that happens to match its `requires`.
-  if (envelope.kind === "request") {
-    await runRequest(envelope);
-    return;
-  }
-  if (mode === "acp") return runAcpTask(envelope);
-  if (mode === "dsh") return runDshTask(envelope);
-  const { taskId, lease } = envelope;
-  const handler = pickHandler(envelope.requires ?? []);
-  log(`task ${taskId} (attempt ${envelope.attempt}) -> ${handler?.name ?? "none"}`);
-
-  if (!handler) {
-    const wanted = (envelope.requires ?? []).join(", ");
-    await report(lease.leaseId, taskId, {
-      kind: "failed",
-      // Say both halves out loud: what was asked for, and what this runner could have done.
-      // Without the second half the operator has to go read the device's configuration.
-      error:
-        wanted === ""
-          ? `no handler: task requires nothing, and this runner does not pick a capability on its own; granted=[${listed(granted)}] declared=[${listed(caps)}], mode=${mode}`
-          : `no handler for requires=[${wanted}]; granted=[${listed(granted)}] declared=[${listed(caps)}], mode=${mode}`,
-      retryable: false,
-    });
-    return;
-  }
-
-  const beat = setInterval(() => {
-    void call("heartbeat", { leaseId: lease.leaseId }).catch((error) => {
-      log(`lease lost: ${error.message}`);
-      if (currentChild) currentChild.kill("SIGTERM");
-    });
-  }, Math.max(1000, Math.floor(leaseTtlMs / 3)));
-  beat.unref?.();
-
-  try {
-    const outcome = await handler.run(envelope.objective);
-    await report(lease.leaseId, taskId, outcome);
-  } catch (error) {
-    await report(lease.leaseId, taskId, {
-      kind: "failed",
-      error: String(error?.message ?? error).slice(0, 900),
-      retryable: true,
-    });
-  } finally {
-    clearInterval(beat);
-  }
+  return withRetry("hello", () =>
+    call("hello", {
+      agentId: credential.agentId,
+      kind: RUNNER_KIND,
+      declared: caps,
+      maxConcurrency: capacity,
+      version: RUNNER_VERSION,
+    }),
+  );
 }
 
 /**
  * Run one objective as a local harness session and report its answer.
  *
- * `dsh --profile <p> headless "<task>"` is the one-shot surface: the objective is passed as a
- * single argv element (never through a shell), and stdout carries the answer.
+ * `dsh --profile <p> <objective>` (or `node <entry> --profile <p> ... <objective>`) is the
+ * one-shot surface: the objective is passed as a single argv element (never through a shell), and
+ * stdout carries the answer. A cloud-supplied cwd is accepted only when it is inside this
+ * device's roots.
  */
 async function runDshTask(envelope) {
   const { taskId, lease } = envelope;
   const started = Date.now();
-  // 工作目录可以由云端按任务下发；没有就用启动时的默认（ASTRO_CWD）。
-  const cwd = typeof envelope.cwd === "string" && envelope.cwd !== "" ? envelope.cwd : dshCwd;
+  const requested = typeof envelope.cwd === "string" && envelope.cwd !== "" ? resolve(envelope.cwd) : undefined;
+  const cwd = requested === undefined ? dshCwd : insideRoot(requested);
+  if (cwd === undefined) {
+    // The cloud cannot grant itself a directory this device did not publish.
+    await report(lease.leaseId, taskId, {
+      kind: "failed",
+      error: `denied: cwd ${requested} is outside this device's roots`,
+      retryable: false,
+    });
+    return;
+  }
   log(`task ${taskId} (attempt ${envelope.attempt}) -> dsh --profile ${dshProfile} (cwd ${cwd})`);
+  activeTask = { taskId, startedAt: started };
   const beat = startHeartbeat(lease);
+  let workerSecret = "";
   try {
-    const { code, stdout, stderr } = await execCommand(dshCommand, [
-      "--profile",
-      dshProfile,
-      ...dshArgs,
-      envelope.objective,
-    ], cwd);
-    const answer = (stdout || "").trim();
-    const diagnostics = (stderr || "").trim();
+    const bridge = await startPermissionBridge({ taskId, leaseId: lease.leaseId });
+    workerSecret = bridge.secret;
+    let execution;
+    try {
+      execution = await execCommand(
+        dshCommand,
+        dshLaunchArgv(envelope.objective),
+        cwd,
+        workerEnvironment(bridge),
+      );
+    } finally {
+      // The bridge and its secret live exactly as long as this worker process. Close before
+      // reporting so a terminal task can never be followed by a permission request.
+      await bridge.close();
+    }
+    const { code, stdout, stderr } = execution;
+    // The worker holds its bridge secret, so the model or a local tool could echo it. Never let
+    // it ride a task report back to the cloud; the summary/error is redacted before reporting.
+    const answer = redactSecret((stdout || "").trim(), workerSecret);
+    const diagnostics = redactSecret((stderr || "").trim(), workerSecret);
     if (code !== 0) {
       await report(lease.leaseId, taskId, {
         kind: "failed",
@@ -386,230 +731,24 @@ async function runDshTask(envelope) {
     });
     log(`task ${taskId} done in ${Date.now() - started}ms`);
   } catch (error) {
+    const message = redactSecret(String(error?.message ?? error), workerSecret);
     await report(lease.leaseId, taskId, {
       kind: "failed",
-      error: String(error?.message ?? error).slice(0, 900),
-      retryable: looksTransient(String(error?.message ?? error)),
+      error: message.slice(0, 900),
+      retryable: looksTransient(message),
     });
   } finally {
+    activeTask = null;
     clearInterval(beat);
   }
 }
 
-// ---------------------------------------------------------------------------
-// 常驻 ACP 宿主：一台机器只起一次 dsh，任务之间不重启进程。
-// 协议是最小 ACP（initialize / session/new / session/prompt / session/cancel）。
-// ---------------------------------------------------------------------------
-
-let acpHost = null;
-
-async function ensureAcpHost() {
-  if (acpHost && !acpHost.dead) return acpHost;
-  if (acpHost && acpHost.dead) {
-    log("ACP 宿主已退出，重启中");
-    acpHost = null;
-  }
-  acpHost = startAcpHost();
-  await acpHost.request("initialize", {
-    protocolVersion: 1,
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
-  });
-  log(`ACP 宿主就绪：dsh --profile ${acpProfile}`);
-  return acpHost;
-}
-
-function startAcpHost() {
-  const [command, ...args] = acpCommand ?? [dshCommand, "--profile", acpProfile, ...dshArgs];
-  const child = spawn(command, args, {
-    cwd: dshCwd,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  const pending = new Map();
-  const inflight = new Set();
-  let nextId = 1;
-  let buffer = "";
-  let closed = false;
-  const host = { dead: false, onUpdate: null };
-
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk) => {
-    buffer += chunk;
-    let at;
-    while ((at = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, at);
-      buffer = buffer.slice(at + 1);
-      handle(line);
-    }
-  });
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => log("dsh:", String(chunk).trim().slice(0, 300)));
-  child.on("exit", (code) => {
-    closed = true;
-    host.dead = true;
-    for (const entry of pending.values()) entry.reject(new Error(`acp host exited with ${code ?? "signal"}`));
-    pending.clear();
-  });
-
-  function write(line) {
-    if (closed) return;
-    try { child.stdin.write(line); } catch { /* exit handler settles pending */ }
-  }
-
-  function handle(line) {
-    const text = line.trim();
-    if (text === "" || text[0] !== "{") return;
-    let message;
-    try { message = JSON.parse(text); } catch { return; }
-
-    if (message.id !== undefined && message.id !== null) {
-      if (typeof message.method === "string") {
-        // 服务端发来的请求：权限一律拒绝（没人在现场），其余明确报不支持。
-        if (message.method === "session/request_permission") {
-          write(frame({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "cancelled" } } }));
-          return;
-        }
-        write(frame({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: `unsupported: ${message.method}` } }));
-        return;
-      }
-      const entry = pending.get(Number(message.id));
-      if (!entry) return;
-      pending.delete(Number(message.id));
-      if (message.error) entry.reject(new Error(message.error.message ?? "acp error"));
-      else entry.resolve(message.result);
-      return;
-    }
-    if (message.method === "session/update") {
-      const pendingUpdate = Promise.resolve(host.onUpdate?.(message.params)).catch(() => {});
-      inflight.add(pendingUpdate);
-      void pendingUpdate.finally(() => inflight.delete(pendingUpdate));
-    }
-  }
-
-  host.request = (method, params) => {
-    if (closed) return Promise.reject(new Error("acp host is not running"));
-    const id = nextId++;
-    return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      write(frame({ jsonrpc: "2.0", id, method, params }));
-    });
-  };
-  host.notify = (method, params) => write(frame({ jsonrpc: "2.0", method, params }));
-  host.settle = async () => {
-    while (inflight.size > 0) await Promise.allSettled([...inflight]);
-  };
-  host.close = () => {
-    closed = true;
-    for (const entry of pending.values()) entry.reject(new Error("acp host closed"));
-    pending.clear();
-    try { child.stdin.end(); child.kill(); } catch { /* already gone */ }
-  };
-  return host;
-}
-
-function frame(value) {
-  return `${JSON.stringify(value)}\n`;
-}
-
-function promptText(params) {
-  const content = params?.update?.content;
-  if (content && typeof content.text === "string") return content.text;
-  if (typeof params?.update?.text === "string") return params.update.text;
-  return "";
-}
-
-async function runAcpTask(envelope) {
-  const { taskId, lease } = envelope;
-  const host = await ensureAcpHost();
-  let seq = 0;
-  let cancelled = false;
-  let sessionId;
-
-  host.onUpdate = async (params) => {
-    const update = params?.update ?? {};
-    const kindOf = typeof update.sessionUpdate === "string" ? update.sessionUpdate : "";
-    const text = promptText(params).slice(0, 4000);
-    const mapped =
-      kindOf === "agent_message_chunk" ? "message"
-      : kindOf === "agent_thought_chunk" ? "log"
-      : kindOf === "tool_call" || kindOf === "tool_call_update" ? "tool-call"
-      : kindOf === "plan" || kindOf === "plan_update" ? "progress"
-      : undefined;
-    if (!mapped) return;
-    seq += 1;
-    await call("event", {
-      taskId,
-      leaseId: lease.leaseId,
-      seq,
-      at: Date.now(),
-      kind: mapped,
-      payload: { update: kindOf, ...(text ? { text } : {}) },
-    }).catch((error) => log(`event dropped: ${error.message}`));
-    if (kindOf === "agent_message_chunk" && text.length >= 20) {
-      await call("log", {
-        taskId,
-        leaseId: lease.leaseId,
-        at: Date.now(),
-        kind: "progress",
-        text: text.slice(0, 300),
-      }).catch(() => {});
-    }
-  };
-
-  const beat = setInterval(() => {
-    void call("heartbeat", { leaseId: lease.leaseId }).catch((error) => {
-      cancelled = true;
-      log(`lease lost: ${error.message}`);
-      if (sessionId) host.notify("session/cancel", { sessionId });
-    });
-  }, Math.max(1000, Math.floor(leaseTtlMs / 3)));
-  beat.unref?.();
-
-  try {
-    // 每次会话的目录由云端下发（任务信封的 cwd），没有就退回启动时的默认。
-    // ACP 的 session/new 本来就带 cwd，所以常驻宿主也能按任务换目录。
-    const sessionCwd =
-      typeof envelope.cwd === "string" && envelope.cwd !== "" ? envelope.cwd : dshCwd;
-    log(`task ${taskId} (attempt ${envelope.attempt}) -> acp session in ${sessionCwd}`);
-    const created = await host.request("session/new", { cwd: sessionCwd, mcpServers: [] });
-    sessionId = typeof created?.sessionId === "string" ? created.sessionId : undefined;
-    if (!sessionId) throw new Error("session/new returned no sessionId");
-
-    const result = await host.request("session/prompt", {
-      sessionId,
-      prompt: [{ type: "text", text: envelope.objective }],
-    });
-    // 少数实现会把最后几个 session/update 排在 prompt 结果之后，给它们一个很短的窗口，
-    // 否则这些事件会因为租约已释放而被云端拒收。
-    await host.settle();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await host.settle();
-    if (!cancelled) {
-      const stop = typeof result?.stopReason === "string" ? result.stopReason : "end_turn";
-      await report(lease.leaseId, taskId, { kind: "done", summary: `stop: ${stop}`, exitCode: 0 });
-    }
-  } catch (error) {
-    await host.settle().catch(() => {});
-    if (sessionId) host.notify("session/cancel", { sessionId });
-    const message = String(error?.message ?? error);
-    if (!cancelled) {
-      await report(lease.leaseId, taskId, {
-        kind: "failed",
-        error: message.slice(0, 900),
-        retryable: looksTransient(message),
-      });
-    }
-  } finally {
-    clearInterval(beat);
-    host.onUpdate = null;
-  }
-}
-
-function execCommand(command, args, cwd = dshCwd) {
+function execCommand(command, args, cwd = dshCwd, env = process.env) {
   return new Promise((resolve, reject) => {
     currentChild = execFile(
       command,
       args,
-      { cwd, timeout: 60 * 60 * 1000, maxBuffer: 8 * 1024 * 1024 },
+      { cwd, env, timeout: 60 * 60 * 1000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => {
         currentChild = null;
         if (error && typeof error.code !== "number") reject(error);
@@ -619,11 +758,220 @@ function execCommand(command, args, cwd = dshCwd) {
   });
 }
 
+/**
+ * Stop the worker process tree. POSIX signals propagate to the process group in the deployments
+ * this runner targets; Windows has no SIGTERM, and child.kill only terminates the direct child,
+ * so the bundled dsh worker (or a tool it spawned) would be orphaned. taskkill /T /F terminates
+ * the tree without going through a shell. Any failure falls back to the ordinary kill so a
+ * missing taskkill never turns shutdown into a hang.
+ */
+function terminateChild(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") {
+    try {
+      execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      return;
+    } catch {
+      // Fall through to Node's own termination below.
+    }
+  }
+  try {
+    child.kill("SIGTERM");
+  } catch {
+    // The worker may have exited between the check and the signal.
+  }
+}
+
+/**
+ * The worker's environment: local runtime/provider settings survive, every runner-owned `ASTRO_*`
+ * value (including the device token) is removed, and only this task's bridge URL/secret is added.
+ * The model and any local tool can read env, so the token must never cross this boundary.
+ */
+function workerEnvironment(bridge) {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (key.startsWith("ASTRO_")) continue;
+    env[key] = value;
+  }
+  env[BRIDGE_URL_ENV] = bridge.url;
+  env[BRIDGE_SECRET_ENV] = bridge.secret;
+  return env;
+}
+
+/**
+ * Start the per-task permission bridge. It listens on 127.0.0.1 only, accepts only the five
+ * `permission.*` actions, requires this task's random secret, adds the task/lease context the
+ * worker must not control, and calls the cloud with the device token the worker never sees.
+ * Closing it is part of every task exit path (success, failure, cancellation, timeout).
+ */
+async function startPermissionBridge({ taskId, leaseId }) {
+  let secret = randomBytes(32).toString("base64url");
+  let expected = Buffer.from(secret);
+  let closed = false;
+  const server = createServer((req, res) => {
+    void handleBridgeRequest(req, res).catch((error) => {
+      log(`task ${taskId}: permission bridge request failed: ${String(error?.message ?? error)}`);
+      sendBridgeJson(res, 502, { error: { message: "permission bridge failed" } });
+    });
+  });
+
+  function hasBridgeSecret(req) {
+    if (closed) return false;
+    const header = req.headers.authorization;
+    if (typeof header !== "string" || !header.startsWith("Bearer ")) return false;
+    const provided = Buffer.from(header.slice("Bearer ".length));
+    if (provided.length === 0 || provided.length !== expected.length) return false;
+    return timingSafeEqual(provided, expected);
+  }
+
+  async function handleBridgeRequest(req, res) {
+    if (closed) {
+      sendBridgeJson(res, 410, { error: { message: "permission bridge is closed" } });
+      return;
+    }
+    if (req.method !== "POST") {
+      res.setHeader?.("allow", "POST");
+      sendBridgeJson(res, 405, { error: { message: "method not allowed" } });
+      return;
+    }
+    if (!hasBridgeSecret(req)) {
+      sendBridgeJson(res, 401, { error: { message: "bridge secret required" } });
+      return;
+    }
+    const action = String(req.url ?? "").split("?")[0].replace(/^\/+/, "");
+    if (!PERMISSION_ACTIONS.has(action)) {
+      sendBridgeJson(res, 404, { error: { message: "unknown permission action" } });
+      return;
+    }
+    let body;
+    try {
+      body = await readBridgeBody(req);
+    } catch (error) {
+      const status = error?.status === 413 ? 413 : 400;
+      sendBridgeJson(res, status, { error: { message: "request body must be a JSON object" } });
+      return;
+    }
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      sendBridgeJson(res, 400, { error: { message: "request body must be a JSON object" } });
+      return;
+    }
+    // The bridge owns task/lease context. Nothing the worker sends can change it, and the
+    // cloud derives the origin session/device from its own task row and token mapping.
+    const forwarded = { ...body };
+    delete forwarded.taskId;
+    delete forwarded.leaseId;
+    delete forwarded.sessionId;
+    delete forwarded.deviceId;
+    delete forwarded.agentId;
+    // Credential protocol fields are runner/cloud metadata, never bridge/task input. A worker
+    // cannot smuggle them through this proxy either.
+    delete forwarded.rotationToken;
+    delete forwarded.rotationGraceUntil;
+    delete forwarded.token;
+    delete forwarded.deviceToken;
+    let waitMs;
+    if (action === "permission.wait") {
+      waitMs = clampBridgeWait(body.waitMs);
+      if (waitMs === undefined) delete forwarded.waitMs;
+      else forwarded.waitMs = waitMs;
+    }
+    const timeoutMs =
+      action === "permission.wait"
+        ? (waitMs ?? BRIDGE_MAX_WAIT_MS) + BRIDGE_CALL_TIMEOUT_MS
+        : BRIDGE_CALL_TIMEOUT_MS;
+    try {
+      const result = await call(
+        action,
+        { ...forwarded, taskId, leaseId },
+        { timeoutMs },
+      );
+      sendBridgeJson(res, 200, result);
+    } catch (error) {
+      // The upstream body may contain request details; never echo it (or the token) to the
+      // worker. The runner log records only the action and the error's own message.
+      log(`task ${taskId}: ${action} failed upstream: ${String(error?.message ?? error)}`);
+      sendBridgeJson(res, 502, { error: { message: `${action} failed` } });
+    }
+  }
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    server.close();
+    throw new Error("permission bridge did not bind a TCP port");
+  }
+  log(`task ${taskId}: permission bridge ready on 127.0.0.1:${address.port}`);
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    secret,
+    async close() {
+      if (closed) return;
+      closed = true;
+      secret = "";
+      expected = Buffer.alloc(0);
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+function clampBridgeWait(value) {
+  if (value === undefined || value === null) return undefined;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return undefined;
+  return Math.min(number, BRIDGE_MAX_WAIT_MS);
+}
+
+function readBridgeBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > BRIDGE_BODY_LIMIT) {
+        const error = new Error("request body too large");
+        error.status = 413;
+        reject(error);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve(text === "" ? {} : JSON.parse(text));
+      } catch {
+        reject(new Error("request body must be JSON"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function sendBridgeJson(res, status, payload) {
+  if (res.headersSent || res.writableEnded) return;
+  const body = JSON.stringify(payload ?? {});
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(body),
+    "cache-control": "no-store",
+  });
+  res.end(body);
+}
+
 function startHeartbeat(lease) {
   const beat = setInterval(() => {
     void call("heartbeat", { leaseId: lease.leaseId }).catch((error) => {
       log(`lease lost: ${error.message}`);
-      if (currentChild) currentChild.kill("SIGTERM");
+      if (currentChild) terminateChild(currentChild);
     });
   }, Math.max(1000, Math.floor(leaseTtlMs / 3)));
   beat.unref?.();
@@ -635,80 +983,31 @@ function looksTransient(text) {
   return /timeout|timed out|ECONN|ECONNRESET|EAI_AGAIN|\b429\b|\b5\d\d\b/i.test(text ?? "");
 }
 
-/**
- * The handler for a task, or null when this runner cannot serve it.
- *
- * Two guards, both learned the hard way:
- *
- *   1. No fallback. It used to fall back to the first capability this device announced, which
- *      made the outcome depend on declaration order: on a machine that announced `shell` before
- *      `notify`, a task that only wanted attention ran its objective as a command line. A runner
- *      must not upgrade a vague request into its most dangerous capability.
- *   2. Only what was granted. The handler table is fixed (notify/clipboard/shell), so a table
- *      lookup alone would serve `/bin/sh` to any task that asked for it even when the cloud never
- *      granted `shell` to this device.
- *
- * When nothing matches the task is reported as unservable instead of guessed at.
- */
-function pickHandler(requires) {
-  for (const capability of requires) {
-    if (granted.includes(capability) && handlers[capability]) return handlers[capability];
-  }
-  return null;
-}
-
-/** For an error message: a list that says "empty" instead of nothing at all. */
-function listed(capabilities) {
-  return capabilities.length === 0 ? "none" : capabilities.join(", ");
-}
-
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-const handlers = {
-  notify: {
-    name: "notify",
-    async run(objective) {
-      log(`[notify] ${objective}`);
-      return { kind: "done", summary: `notified: ${objective}`.slice(0, 500) };
-    },
-  },
-  clipboard: {
-    name: "clipboard",
-    async run(objective) {
-      mkdirSync(scratch, { recursive: true });
-      appendFileSync(join(scratch, "clipboard.log"), `${new Date().toISOString()}\t${objective}\n`);
-      return { kind: "done", summary: `clipboard: ${objective}`.slice(0, 500) };
-    },
-  },
-  shell: {
-    name: "shell",
-    async run(objective) {
-      // The objective is the command line by convention; see the header comment.
-      const { code, stdout, stderr } = await new Promise((resolve) => {
-        currentChild = execFile(
-          "/bin/sh",
-          ["-c", objective],
-          { timeout: 10 * 60 * 1000, maxBuffer: 4 * 1024 * 1024 },
-          (error, out, err) => {
-            currentChild = null;
-            resolve({ code: error?.code ?? 0, stdout: out, stderr: err });
-          },
-        );
-      });
-      const tail = (stderr || stdout).trim().slice(0, 400);
-      if (code !== 0) {
-        return { kind: "failed", error: `exit ${code}: ${tail}`, retryable: false };
-      }
-      return {
-        kind: "done",
-        summary: `exit 0${tail ? `: ${tail}` : ""}`.slice(0, 500),
-        exitCode: code,
-      };
-    },
-  },
-};
+/** Remember a raw credential so every later log/error/report can redact it. */
+function rememberSecret(value) {
+  if (typeof value === "string" && value !== "") secretValues.add(value);
+}
+
+/** Remove every known raw pairing code/token from text that is about to leave the runner. */
+function sanitize(text) {
+  let out = String(text ?? "");
+  for (const secret of [...secretValues].sort((a, b) => b.length - a.length)) {
+    out = out.split(secret).join("[redacted]");
+  }
+  return out;
+}
+
+/** Replace the task's bridge secret and every device credential before text leaves the runner. */
+function redactSecret(text, secret) {
+  if (typeof text !== "string") return text;
+  let out = text;
+  if (typeof secret === "string" && secret !== "") out = out.split(secret).join("[redacted]");
+  return sanitize(out);
+}
 
 async function report(leaseId, taskId, outcome) {
   const result = await call("report", { leaseId, taskId, outcome });
@@ -716,19 +1015,145 @@ async function report(leaseId, taskId, outcome) {
   return result;
 }
 
-async function call(method, body) {
-  const response = await fetch(`${url}/${method}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: JSON.stringify(body ?? {}),
-  });
-  if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    throw new Error(`${method} failed: HTTP ${response.status} ${text.slice(0, 200)}`);
+async function call(method, body, options = {}) {
+  return attempt(1);
+
+  async function attempt(number) {
+    const currentToken = credential.token;
+    if (currentToken === "") throw new ConfigError("device credential is not initialized");
+    const generation = credentialGeneration;
+    const response = await fetch(`${url}/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${currentToken}` },
+      body: JSON.stringify(body ?? {}),
+      ...(options.timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(options.timeoutMs) }),
+    });
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      // A rotation applied while this request was in flight can revoke the old token between the
+      // gateway's authentication check and this response (a long pull's revalidation is the
+      // common case). Wait for any queued rotation and retry exactly once with the new
+      // credential. Only a generation change triggers the retry, so a genuinely revoked token
+      // still fails fast on the first attempt.
+      if (response.status === 401 && number === 1) {
+        await rotationChain.catch(() => {});
+        if (credentialGeneration !== generation) return attempt(2);
+      }
+      throw new HttpError(
+        response.status,
+        `${method} failed: HTTP ${response.status} ${sanitize(text.slice(0, 200))}`,
+      );
+    }
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new Error(`${method} failed: invalid JSON response`);
+    }
+    if (!payload || payload.ok !== true) {
+      throw new Error(`${method} failed: ${sanitize(payload?.error?.message ?? "unknown")}`);
+    }
+    await handleRotation(method, payload, currentToken, generation);
+    return payload.result ?? {};
   }
-  const payload = await response.json();
-  if (!payload.ok) throw new Error(`${method} failed: ${payload.error?.message ?? "unknown"}`);
-  return payload.result ?? {};
+}
+
+/**
+ * A successful authenticated response may carry the operator-requested rotation token at the
+ * JSON top level. Only this runner-level path applies it: it is queued, bound to the credential
+ * generation that made the request, persisted atomically, and only then swapped in memory. A
+ * response for a credential that has already been replaced is ignored, so a late/out-of-order
+ * response can never roll a newer token back. The token is never returned to a caller, bridge
+ * handler, or worker. A failed persist keeps the old credential without logging any raw secret.
+ */
+function handleRotation(method, payload, usedToken, usedGeneration) {
+  if (!Object.prototype.hasOwnProperty.call(payload, "rotationToken")) return Promise.resolve();
+  const nextToken = payload.rotationToken;
+  const graceUntil = payload.rotationGraceUntil;
+  rotationChain = rotationChain
+    .catch(() => {})
+    .then(() => applyRotation(method, nextToken, graceUntil, usedToken, usedGeneration))
+    .catch((error) => {
+      log(`rotation: ${method} failed (${sanitize(error?.message ?? error)})`);
+    });
+  return rotationChain;
+}
+
+async function applyRotation(method, nextToken, graceUntil, usedToken, usedGeneration) {
+  if (credential.token !== usedToken || credentialGeneration !== usedGeneration) {
+    log(`rotation: ${method} carried a token for a superseded credential; ignored`);
+    return;
+  }
+  if (typeof nextToken !== "string" || nextToken.trim() === "") {
+    log(`rotation: ${method} returned a malformed rotationToken; ignored`);
+    return;
+  }
+  if (typeof graceUntil !== "number" || !Number.isFinite(graceUntil)) {
+    log(`rotation: ${method} returned rotationToken without a valid rotationGraceUntil`);
+  }
+  if (nextToken === credential.token) return;
+  try {
+    await persistCredential(credential.agentId, nextToken, null);
+  } catch (error) {
+    log(
+      `rotation: new token was not persisted; keeping the current credential (${sanitize(error?.message ?? error)})`,
+    );
+    return;
+  }
+  rememberSecret(credential.token);
+  rememberSecret(nextToken);
+  credential = { ...credential, token: nextToken, tokenExpiresAt: null };
+  credentialGeneration += 1;
+  log(
+    `credential rotated; new token stored in ${stateFile}${
+      typeof graceUntil === "number" && Number.isFinite(graceUntil)
+        ? `, old token valid until ${new Date(graceUntil).toISOString()}`
+        : ""
+    }`,
+  );
+}
+
+/**
+ * Independent liveness loop. It lives in the runner process, never in a task, so idle periods
+ * and tasks that run longer than the cloud's stale window are both covered. A busy device sends
+ * status/task summary; an idle one still sends version and uptime. Overlapping ticks are skipped
+ * and a failure is only logged: the pull/report path remains the authority on authentication.
+ */
+function startHealthTicker() {
+  if (healthTimer !== null) return;
+  const tick = () => {
+    if (!running || healthInFlight) return;
+    healthInFlight = true;
+    void call("health", healthPayload(), { timeoutMs: 15_000 })
+      .then((result) => {
+        if (result?.accepted === false) log(`health refused: ${result.reason ?? "unknown"}`);
+      })
+      .catch((error) => log(`health failed: ${sanitize(error?.message ?? error)}`))
+      .finally(() => {
+        healthInFlight = false;
+      });
+  };
+  tick();
+  healthTimer = setInterval(tick, healthIntervalMs);
+  healthTimer.unref?.();
+}
+
+function stopHealthTicker() {
+  if (healthTimer === null) return;
+  clearInterval(healthTimer);
+  healthTimer = null;
+}
+
+function healthPayload() {
+  const now = Date.now();
+  return {
+    version: RUNNER_VERSION,
+    status: activeTask === null ? "idle" : "busy",
+    ...(activeTask === null
+      ? {}
+      : { taskId: activeTask.taskId, taskStartedAt: activeTask.startedAt }),
+    uptimeMs: Math.max(0, now - processStartedAt),
+  };
 }
 
 function required(name) {
@@ -741,10 +1166,70 @@ function required(name) {
 }
 
 function log(...args) {
-  console.error("[runner]", ...args);
+  const message = args
+    .map((arg) => sanitize(typeof arg === "string" ? arg : String(arg)))
+    .join(" ");
+  console.error("[runner]", message);
+  if (logFile === "") return;
+  appendLogLine(`${new Date().toISOString()} [runner] ${message}\n`);
+}
+
+/**
+ * Optional file logging. stderr is still written exactly as before; the file only mirrors the
+ * same sanitized runner-level lines (never the worker environment, device token, or provider
+ * key). Writes are synchronized through the single runner event loop, so size rotation cannot
+ * race another append. A file error disables mirroring for the rest of the process instead of
+ * taking the device offline.
+ */
+function appendLogLine(line) {
+  if (fileLoggingDisabled) return;
+  try {
+    if (!logDirectoryReady) {
+      mkdirSync(dirname(logFile), { recursive: true, mode: 0o700 });
+      logDirectoryReady = true;
+    }
+    let size;
+    try {
+      size = statSync(logFile).size;
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      size = 0;
+    }
+    const incoming = Buffer.byteLength(line, "utf8");
+    if (size > 0 && size + incoming > logMaxBytes) {
+      rmSync(`${logFile}.${logKeep}`, { force: true });
+      for (let index = logKeep - 1; index >= 1; index -= 1) {
+        const from = `${logFile}.${index}`;
+        if (existsSync(from)) renameSync(from, `${logFile}.${index + 1}`);
+      }
+      renameSync(logFile, `${logFile}.1`);
+    }
+    const fd = openSync(logFile, "a", 0o600);
+    try {
+      writeSync(fd, line);
+    } finally {
+      closeSync(fd);
+    }
+    if (process.platform !== "win32") {
+      try {
+        chmodSync(logFile, 0o600);
+      } catch {
+        // The file was created 0600; this is a belt-and-suspenders check for an existing file.
+      }
+    }
+  } catch (error) {
+    fileLoggingDisabled = true;
+    console.error("[runner]", `file logging disabled (${error?.code ?? "error"})`);
+  }
+}
+
+function fatalExitCode(error) {
+  if (error instanceof ConfigError) return 2;
+  if (error instanceof HttpError && error.status >= 400 && error.status < 500) return 2;
+  return 1;
 }
 
 main().catch((error) => {
   log("fatal:", error?.message ?? error);
-  process.exitCode = 1;
+  process.exitCode = fatalExitCode(error);
 });

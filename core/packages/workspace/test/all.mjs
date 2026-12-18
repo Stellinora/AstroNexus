@@ -62,13 +62,13 @@ try { await tools.workspace_delete.execute({ workspace: "acme" }, exec); } catch
 check("删除需 confirm", noConfirm.includes("confirm"));
 
 const def = JSON.parse(await readFile(join(store, w.workspaceId, "workspace.json"), "utf8"));
-check("磁盘定义正确", def.roots.length === 2 && def.tenant === "exampleTenant");
+check("磁盘定义正确", def.roots.length === 2 && def.tenant === "acme");
 const leftovers = (await readdir(join(store, w.workspaceId))).filter((f) => f.endsWith(".tmp"));
 check("无临时文件残留", leftovers.length === 0);
 
 check("resolveRoot 导出可用", resolveRoot(def, { intent: "write" }).ok === true);
 
-// 兄弟插件用的只读服务：communicator 靠它把「工作区 + 别名」翻译成 (device, path)
+// 兄弟插件用的只读服务：靠它把「工作区 + 别名」翻译成 (device, path)
 const svc = provided.astronexusWorkspaces;
 check("提供 astronexusWorkspaces 服务", svc !== undefined && typeof svc.resolve === "function");
 const picked = await svc.resolve("acme", { name: "api" });

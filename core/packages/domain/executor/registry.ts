@@ -61,7 +61,7 @@ export function descriptorFromConfig(
 }
 
 interface Entry {
-  readonly descriptor: AgentDescriptor;
+  descriptor: AgentDescriptor;
   online: boolean;
   lastSeenAt: number | null;
   /**
@@ -79,9 +79,11 @@ interface Entry {
 export class AgentRegistry {
   readonly #entries = new Map<AgentId, Entry>();
   readonly #now: () => number;
+  readonly #options: AgentRegistryOptions;
 
   constructor(configs: readonly AgentConfig[], options: AgentRegistryOptions = {}) {
     this.#now = options.now ?? (() => Date.now());
+    this.#options = options;
     for (const config of configs) {
       const descriptor = descriptorFromConfig(config, options);
       this.#entries.set(descriptor.agentId, {
@@ -104,6 +106,101 @@ export class AgentRegistry {
   get(agentId: AgentId): AgentDescriptor | undefined {
     const entry = this.#entries.get(agentId);
     return entry ? this.#project(entry) : undefined;
+  }
+
+  /**
+   * Insert or replace one executor at runtime (a new pairing, a re-authored static import, or a
+   * store reconciliation). An existing entry keeps its reachability and `lastSeenAt` unless the
+   * caller passes `online`; a missing `version` in the config does not erase the one already
+   * reported. The configuration is otherwise the full source of truth for that descriptor.
+   * @param config - executor configuration.
+   * @returns the projected descriptor.
+   */
+  upsert(config: AgentConfig): AgentDescriptor {
+    const existing = this.#entries.get(config.agentId);
+    const descriptor = descriptorFromConfig(config, this.#options);
+    const online = config.online ?? existing?.online ?? descriptor.online;
+    const lastSeenAt = existing?.lastSeenAt ?? descriptor.lastSeenAt;
+    const version = config.version ?? existing?.version;
+    const entry: Entry = { descriptor, online, lastSeenAt, version };
+    this.#entries.set(config.agentId, entry);
+    return this.#project(entry);
+  }
+
+  /**
+   * Remove an executor so it is no longer listed or routable. Used when a device is revoked; the
+   * durable audit row stays in the device store.
+   * @param agentId - which executor.
+   * @returns the descriptor as it was just before removal, or undefined.
+   */
+  remove(agentId: AgentId): AgentDescriptor | undefined {
+    const entry = this.#entries.get(agentId);
+    if (!entry) return undefined;
+    this.#entries.delete(agentId);
+    return this.#project(entry);
+  }
+
+  /**
+   * Change the display label without touching reachability or identity.
+   * @param agentId - which executor.
+   * @param label - new display label.
+   * @returns the updated descriptor, or undefined when the executor is unknown.
+   */
+  rename(agentId: AgentId, label: string): AgentDescriptor | undefined {
+    const entry = this.#entries.get(agentId);
+    if (!entry) return undefined;
+    entry.descriptor = { ...entry.descriptor, label };
+    return this.#project(entry);
+  }
+
+  /**
+   * Replace the capabilities a device reported at hello. The deployment's `allow` is separate and
+   * is never derived from the device; the effective set remains `declared ∩ allow`.
+   * @param agentId - which executor.
+   * @param declared - capabilities the device claims.
+   * @returns the updated descriptor, or undefined when the executor is unknown.
+   */
+  setDeclared(agentId: AgentId, declared: readonly AgentCapability[]): AgentDescriptor | undefined {
+    const entry = this.#entries.get(agentId);
+    if (!entry) return undefined;
+    entry.descriptor = { ...entry.descriptor, declared: [...declared] };
+    return this.#project(entry);
+  }
+
+  /**
+   * Replace the deployment allow list. This is operator data; a device hello must never feed its
+   * body into this method.
+   * @param agentId - which executor.
+   * @param allow - deployment allow list.
+   * @returns the updated descriptor, or undefined when the executor is unknown.
+   */
+  setAllow(agentId: AgentId, allow: readonly AgentCapability[]): AgentDescriptor | undefined {
+    const entry = this.#entries.get(agentId);
+    if (!entry) return undefined;
+    entry.descriptor = { ...entry.descriptor, allow: [...allow] };
+    return this.#project(entry);
+  }
+
+  /**
+   * Update the concurrency / lease limits persisted for an executor.
+   * @param agentId - which executor.
+   * @param limits - either limit; an omitted field stays as it was.
+   * @returns the updated descriptor, or undefined when the executor is unknown.
+   */
+  setLimits(
+    agentId: AgentId,
+    limits: { readonly maxConcurrency?: number; readonly leaseTtlMs?: number },
+  ): AgentDescriptor | undefined {
+    const entry = this.#entries.get(agentId);
+    if (!entry) return undefined;
+    entry.descriptor = {
+      ...entry.descriptor,
+      ...(limits.maxConcurrency === undefined
+        ? {}
+        : { maxConcurrency: Math.max(1, Math.floor(limits.maxConcurrency)) }),
+      ...(limits.leaseTtlMs === undefined ? {} : { leaseTtlMs: limits.leaseTtlMs }),
+    };
+    return this.#project(entry);
   }
 
   /** Capabilities the deployment actually granted this executor (declared ∩ allow). */

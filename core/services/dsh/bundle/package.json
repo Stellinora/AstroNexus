@@ -7,8 +7,8 @@
   "license": "MIT",
   "main": "lib/index.js",
   "engines": {
-    "node": ">=24",
-    "dsh": "0.2.1-rc.2"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.3.0-rc.2"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -19,6 +19,7 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-sidebar"
       ]
     }

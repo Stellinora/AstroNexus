@@ -1,0 +1,48 @@
+name: core tests
+
+# 云端 core 的唯一常规校验入口（只读，不发布）。
+# 正式镜像由 cloud-image.yml 从 v* tag 发布；本地/临时构建不属于正式产出。
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: core / pnpm run check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      # 不使用 corepack：直接固定 pnpm 版本，避免 Node/corepack 的版本漂移。
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.15.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.22.3
+
+      # 依赖清单与锁文件在 core/；pnpm-workspace.yaml 把 storeDir 设为 core/.pnpm-store。
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # core/ops 被 .gitignore 排除；core/scripts/guard.mjs 在它缺失时跳过，
+      # 本地存在时仍照常检查。无需在 CI 中创建或伪造 ops 目录。
+      - name: Run full check
+        run: pnpm run check

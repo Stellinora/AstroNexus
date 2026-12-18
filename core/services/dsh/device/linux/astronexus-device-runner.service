@@ -1,0 +1,39 @@
+[Unit]
+Description=AstroNexus device runner (DSH worker)
+After=network-online.target
+Wants=network-online.target
+# A revoked/expired credential or a config error exits 2. Do not turn that into a hot restart loop;
+# the operator needs to see it and re-pair or fix the environment file.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=astronexus
+Group=astronexus
+WorkingDirectory=/var/lib/astronexus
+# Root-owned environment file (0600). systemd reads it as root, then hands the values to the
+# runner. The runner strips every ASTRO_* value before spawning the worker.
+EnvironmentFile=-/etc/astronexus/device.env
+# Install Node 24.22.3 at this path, or change it. Keep the runner path below pointing at the
+# deployed runner.mjs (the repository copy is only the reference implementation).
+ExecStart=/usr/bin/node /opt/astronexus/device/runner.mjs
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=2
+# The runner stops the worker itself on SIGTERM; mixed mode then guarantees the whole cgroup is
+# gone even if the worker ignores the signal.
+KillMode=mixed
+TimeoutStopSec=90
+StateDirectory=astronexus
+StateDirectoryMode=0700
+LogsDirectory=astronexus
+LogsDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+# /usr, /boot and /etc stay read-only; /var and any workspace roots remain writable. If a device
+# workspace lives somewhere else and a tool must write there, add it with ReadWritePaths=.
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -40,6 +40,26 @@ const PATCH_FILES = [
   "services/dsh/profile-worker/cordis.patch.yml",
 ];
 
+/** Profile layers that make up the cloud (the worker is an executor, not the cloud). */
+const CLOUD_PATCH_FILES = [
+  "services/dsh/bundle/cordis.patch.yml",
+  "services/dsh/profile/cordis.patch.yml",
+  "services/dsh/profile-web/cordis.patch.yml",
+];
+
+/**
+ * Direct device tools belong to the device-side agent. The cloud model only uses the cloud's
+ * own tools and delegates cross-machine work whole; mounting any of these again is the bug.
+ */
+const DIRECT_DEVICE_TOOLS = ["device_exec", "device_list", "device_probe", "device_read"];
+
+/**
+ * Permission requests come from a device and are answered by the logged-in owner. The cloud
+ * model has no way to record either side, so no active cloud plugin may mount these old tools
+ * again: `permission_answer` in particular was a self-approval surface.
+ */
+const CLOUD_PERMISSION_TOOLS = ["permission_request", "permission_answer", "permission_list"];
+
 interface Row {
   readonly id: string;
   readonly name: string | undefined;
@@ -259,6 +279,60 @@ test("every composed row names a module that actually exists", () => {
   }
   assert.ok(composed > 0, "一个我们自己的插件行都没读到，测试本身失效了");
   assert.deepEqual(unresolved, [], `组合里的行解析不到模块（拼写错了就永远不激活）：\n${unresolved.join("\n")}`);
+});
+
+test("the cloud composition mounts no plugin that exposes direct device or permission tools", () => {
+  const packages = readPackages();
+  const active: Row[] = [];
+  for (const file of CLOUD_PATCH_FILES) {
+    const path = join(ROOT, file);
+    if (!existsSync(path)) continue;
+    for (const row of parseRows(readFileSync(path, "utf8"), file)) {
+      if (!row.disabled) active.push(row);
+    }
+  }
+  const mounted = active.filter(
+    (row): row is Row & { name: string } =>
+      row.name !== undefined && row.name.startsWith("@astronexus/"),
+  );
+  assert.ok(mounted.length > 0, "云端一个我们自己的插件行都没读到，测试本身失效了");
+
+  for (const row of mounted) {
+    assert.notEqual(
+      row.name,
+      "@astronexus/dsh-plugin-communicator",
+      `云端不再挂载 communicator 的设备直调工具：${row.file}: ${row.id}`,
+    );
+    const entry = resolveEntry(row.name, packages);
+    assert.notEqual(entry, undefined, `${row.file}: ${row.id} 解析不到模块 ${row.name}`);
+    if (entry === undefined) continue;
+    const source = readFileSync(entry, "utf8");
+    for (const tool of DIRECT_DEVICE_TOOLS) {
+      assert.equal(
+        new RegExp(`name:\\s*["']${tool}["']`).test(source),
+        false,
+        `${row.file}: ${row.id}（${row.name}）仍在云端注册 ${tool}；设备直调工具只在设备侧 agent 内调用`,
+      );
+    }
+    for (const tool of CLOUD_PERMISSION_TOOLS) {
+      assert.equal(
+        new RegExp(`name:\\s*["']${tool}["']`).test(source),
+        false,
+        `${row.file}: ${row.id}（${row.name}）仍在云端注册 ${tool}；权限申请只由设备发起、由 owner 经 Web 审批`,
+      );
+    }
+  }
+
+  const ids = new Set(active.map((row) => row.id));
+  for (const id of ["astronexus-gateway", "astronexus-permission", "tool-subagent-device"]) {
+    assert.ok(ids.has(id), `移除 communicator 不能顺手拆掉云端仍需要的 ${id} 行`);
+  }
+  const bundlePatch = readFileSync(join(ROOT, "services/dsh/bundle/cordis.patch.yml"), "utf8");
+  assert.match(
+    bundlePatch,
+    /- id: tool-subagent-device\n[\s\S]*?provider:\s*device\n[\s\S]*?toolName:\s*device_delegate\n/,
+    "跨机器委派仍应保留 device_delegate（provider: device）",
+  );
 });
 
 test("the check actually fails on a dangling inject", () => {

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   ProtocolError,
   bearerToken,
+  parseEnrollRequest,
   parseEvent,
   parseHello,
   parseLog,
@@ -83,4 +84,41 @@ test("a failed outcome without retryable defaults to not retryable", () => {
     outcome: { kind: "failed", error: "boom" },
   });
   assert.deepEqual(report.outcome, { kind: "failed", error: "boom", retryable: false });
+});
+
+test("hello may omit the self-claimed agentId; the token supplies identity", () => {
+  const hello = parseHello({ kind: "device", declared: ["notify"] });
+  assert.equal(hello.agentId, undefined);
+  assert.equal(hello.kind, "device");
+  assert.deepEqual(hello.declared, ["notify"]);
+  // A present but empty id is still malformed, not silently treated as absent.
+  assert.throws(() => parseHello({ agentId: "" }), ProtocolError);
+});
+
+test("enroll requests are strict about fields and sizes", () => {
+  const parsed = parseEnrollRequest({
+    code: "one-time-code",
+    kind: "device",
+    declared: ["notify", "shell"],
+    maxConcurrency: 2,
+    leaseTtlMs: 60_000,
+    version: "1.2.3",
+  });
+  assert.deepEqual(parsed, {
+    code: "one-time-code",
+    kind: "device",
+    declared: ["notify", "shell"],
+    maxConcurrency: 2,
+    leaseTtlMs: 60_000,
+    version: "1.2.3",
+  });
+  assert.throws(() => parseEnrollRequest({}), /code/);
+  assert.throws(() => parseEnrollRequest({ code: "x", agentId: "evil" }), /unexpected field/);
+  assert.throws(() => parseEnrollRequest({ code: "x", allow: ["shell"] }), /unexpected field/);
+  assert.throws(() => parseEnrollRequest({ code: "x", declared: ["a", 2] }), /declared\[1\]/);
+  assert.throws(() => parseEnrollRequest({ code: "x", declared: ["a".repeat(129)] }), /at most 128/);
+  assert.throws(() => parseEnrollRequest({ code: "x", declared: Array(65).fill("a") }), /at most 64/);
+  assert.throws(() => parseEnrollRequest({ code: "x", maxConcurrency: 0 }), /positive integer/);
+  assert.throws(() => parseEnrollRequest({ code: "x", leaseTtlMs: 1e12 }), /positive integer/);
+  assert.throws(() => parseEnrollRequest({ code: "x", kind: "tablet" }), /expected dsh or device/);
 });

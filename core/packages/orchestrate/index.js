@@ -7,7 +7,7 @@ import {
 } from "@astronexus/dsh-domain/executor/services.ts";
 
 export const name = "astronexus-orchestrate";
-export const inject = ["systemPrompt", "tools", GATEWAY_SERVICE];
+export const inject = ["tools", GATEWAY_SERVICE];
 
 const TEXT_BLOCK = "text";
 
@@ -25,15 +25,6 @@ export function apply(ctx, config = {}) {
   const approval = readService(ctx, "approval");
   const memory = readMemoryService(ctx);
   const injectMemory = config.injectMemory !== false;
-
-  ctx.effect(() =>
-    ctx.systemPrompt.context({
-      name: "astronexus-agents",
-      order: 1220,
-      required: false,
-      text: () => renderRoster(registry),
-    }),
-  );
 
   ctx.effect(() =>
     ctx.tools.register(
@@ -348,19 +339,6 @@ function buildDelegationBrief(memory, objective, projectId) {
     "来自云端记忆（执行器无权访问，仅此一次性上下文）：",
     parts.join("\n"),
   ].join("\n");
-}
-
-function renderRoster(registry) {
-  const agents = registry.list();
-  if (agents.length === 0) return "";
-  const lines = agents.map((agent) => {
-    const capabilities = registry.effective(agent.agentId);
-    const state = agent.online ? "online" : "offline";
-    return `- ${agent.agentId} [${agent.kind}, ${state}] ${capabilities.join(", ") || "no capabilities"}`;
-  });
-  return ["Available executors (delegate only when the side effect must happen there):", ...lines].join(
-    "\n",
-  );
 }
 
 function renderValue(value) {

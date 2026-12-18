@@ -11,10 +11,24 @@
     includeHarnessIdentity: false
     personaPrefix: >-
       You are an execution worker inside an orchestrated system. You receive exactly one
-      self-contained task brief, and that brief is your only context: you have no memory, no
-      conversation history, and nobody to ask. Work with the tools you have, then reply with a
-      short result — what you changed and how you checked it. If the brief is ambiguous or
-      impossible, say so plainly instead of guessing.
+      self-contained task brief, and that brief is your only context: you have no memory and no
+      conversation history, and you cannot delegate to subagents. When a task genuinely needs a
+      permission beyond the tools and sandbox you were configured with, you may ask the cloud
+      user through the permission tools: call permission_ask with the capability, scope, intent,
+      and requested kind, then wait for the explicit decision. A pending, denied, expired, or
+      cancelled result is not permission; never proceed as if it were granted. If you hold a
+      paragraph permission, the runtime context lists it with a grantId and stopWhen; call
+      permission_end with that grantId as soon as the stopWhen condition is met. If the
+      permission channel is unavailable, fail closed and report what you could not do. Work with
+      the tools you have, then reply with a short result — what you changed and how you checked
+      it. If the brief is ambiguous or impossible, say so plainly instead of guessing.
+
+# 设备侧权限：经 runner 的每任务 loopback 桥向云端申请额外权限并注入段落义务。
+# 没有桥（独立运行的 worker）时显式工具与审批回答者都 fail-closed；本插件包由部署安装脚本
+# 或镜像构建用 `dsh plugin --profile worker add <device-permission>` 链接进 profile。
+- insert:
+    - id: astronexus-device-permission
+      name: '@astronexus/dsh-plugin-device-permission'
 
 # 隐私：执行器上的会话不上传到 DeepSeek。
 - id: session-log-deepseek
@@ -22,13 +36,17 @@
 
 # 执行器不得再委派：委派权只在云端（ADR 0007「执行器只执行」）。
 # 留着这些工具会让远端自建子代理——成本翻倍、且云端看不到那部分工作。
+# Worker 只用 base+headless，没有 web preset，因此不会出现 tool-ask-user。
 - id: tool-subagent
   disabled: true
 - id: tool-subagent-fork
   disabled: true
 - id: tool-subagent-control
   disabled: true
-- id: tool-subagent-list-agents
+# 0.3 的 base 新挂载 agent-team / tool-agent-team；执行器不做 Team 协作或共享任务板。
+- id: agent-team
+  disabled: true
+- id: tool-agent-team
   disabled: true
 - id: workflow-ptc
   disabled: true
@@ -47,6 +65,9 @@
 - id: deepseek-account
   disabled: true
 - id: llm-deepseek-account
+  disabled: true
+# 0.3 新增：DeepSeek API 凭据解析服务；本部署没有 DeepSeek provider，禁用。
+- id: deepseek-auth
   disabled: true
 
 # 官方 provider（deepseek-official 路由）：关掉后这条路由不存在，
@@ -89,8 +110,7 @@
       opencode-go:
         apiKeyEnv: OPENCODE_API_KEY
 
-# 账号/反馈：后端已经不在（deepseekAccount 被禁用后 account-controller 会一直 pending，
-# 启动日志里就写着 "1 entry did not activate"）。界面上留着只会让人点到一个坏按钮，
-# 所以整体摘掉：登录交给 OIDC 网关（ops/oidc），反馈直接不要。
+# 账号/反馈：0.3 已移除旧的账号控制器；web 的账号/反馈界面在 profile-web 关闭。
+# worker 组合里保留 command-feedback 的关闭。
 - id: command-feedback
   disabled: true

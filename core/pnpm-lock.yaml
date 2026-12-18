@@ -169,9 +169,6 @@ importers:
       '@astronexus/dsh-domain':
         specifier: workspace:*
         version: link:packages/domain
-      '@astronexus/dsh-plugin-communicator':
-        specifier: workspace:*
-        version: link:packages/communicator
       '@astronexus/dsh-plugin-device-provider':
         specifier: workspace:*
         version: link:packages/device-provider
@@ -201,11 +198,7 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/communicator:
-    dependencies:
-      '@astronexus/dsh-domain':
-        specifier: workspace:*
-        version: link:../domain
+  packages/device-permission: {}
 
   packages/device-provider:
     dependencies:

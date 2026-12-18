@@ -22,6 +22,11 @@
  * @module @astronexus/dsh-plugin-device-provider
  */
 import { DEVICE_PROVIDER } from "@astronexus/dsh-domain/executor/services.ts";
+import {
+  deviceRouteCandidates,
+  formatOnlineDeviceTools,
+  resolveDeviceRoutes,
+} from "@astronexus/dsh-domain/executor/device-routes.ts";
 
 /** Stable Loader identity. */
 const name = "astronexus-device-provider";
@@ -62,24 +67,49 @@ function apply(ctx, config = {}) {
   const timeoutMs = Number(config.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const pollMs = Number(config.pollMs ?? 200);
   const startedLabel = String(config.label ?? agentId);
+  // D1f extension point only: absent by default, so delegation is unchanged unless a deployment
+  // explicitly wires an approval. When present it must answer `true`; false/undefined/throw deny.
+  const authorizeDelegation = config.authorizeDelegation;
+  if (authorizeDelegation !== undefined && typeof authorizeDelegation !== "function") {
+    throw new Error("device-provider config.authorizeDelegation must be a function when set");
+  }
 
   /** One activation: queue a task, wait for its outcome, translate the result. */
   async function start(request) {
     const objective = textOf(request.prompt);
+    // The spawning cloud session, per DSH 0.3 `ResolvedSubagentStartRequest.parent.id`. The
+    // device cannot report this itself: permissions are scoped to the cloud session that owns
+    // the delegation. DSH always supplies a parent, so a request without one is refused rather
+    // than queued as an unattributable, permission-less task.
+    const originSessionId = sessionIdOf(request?.parent);
+    if (originSessionId === null) {
+      throw new Error(
+        "device-provider requires request.parent.id: the spawning cloud session owns the delegation",
+      );
+    }
+    // Preflight before approval and before queueing. If the target is revoked/offline/lacks a
+    // required capability, the model gets a diagnostic plus the tools it can actually call now;
+    // no task is enqueued. A task that fails or times out after this point is reported as that
+    // task's diagnostic and is never replayed on another device.
+    await precheckDevice(gateway, agentId, requires);
+    if (authorizeDelegation !== undefined && (await authorizeDelegation(request)) !== true) {
+      throw new Error("device delegation was not authorized");
+    }
+    const deadlineAt = Date.now() + timeoutMs;
     const task = await gateway.tasks.submit({
       agentId,
       objective,
       requires,
-      // The device is a full agent: the directory it should work in comes from the caller
-      // (the model passes `cwd`), never from the cloud process's own working directory.
-      ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+      originSessionId,
+      // 0.3 resolves `cwd` to an absolute cloud-side directory. The device must use its own
+      // default/configured directory instead; forwarding this would leak the cloud filesystem.
       origin: "agent",
-      deadlineAt: Date.now() + timeoutMs,
+      deadlineAt,
     });
 
     // Fulfil as soon as the task is queued: the seam wants a published run with a *pending*
     // result, and awaiting the answer here would make `start()` block for the whole execution.
-    const result = waitFor(task.taskId, request.signal);
+    const result = waitFor(task.taskId, request.signal, deadlineAt);
     return {
       id: task.taskId,
       result,
@@ -92,7 +122,7 @@ function apply(ctx, config = {}) {
   }
 
   /** Poll the queue until the task is terminal, the caller aborts, or the deadline passes. */
-  async function waitFor(taskId, signal) {
+  async function waitFor(taskId, signal, deadlineAt) {
     for (;;) {
       if (signal?.aborted === true) {
         return { output: [], stopReason: "aborted" };
@@ -117,6 +147,18 @@ function apply(ctx, config = {}) {
         const diagnostic = task.outcome !== null && task.outcome.kind === "failed" ? task.outcome.error : "";
         return { output: [], stopReason: "error", diagnostic: diagnostic.slice(0, 4096) };
       }
+      // The gateway owns the task deadline too, but a queue that never reaps must not leave this
+      // activation polling forever. Give up locally with a diagnostic; never queue the same work
+      // on another device behind the caller's back.
+      if (deadlineAt !== undefined && Date.now() >= deadlineAt) {
+        return {
+          output: [],
+          stopReason: "error",
+          diagnostic:
+            "device delegation timed out while the queued task was still active; " +
+            "it was not replayed on another device",
+        };
+      }
       await sleep(pollMs);
     }
   }
@@ -140,6 +182,70 @@ function apply(ctx, config = {}) {
   return { label: startedLabel, providerName };
 }
 
+/**
+ * Read routes from the gateway's read-only device directory, when this gateway provides one.
+ * Older/minimal hosts (and unit-test stand-ins) may omit it: in that case preflight is skipped
+ * rather than inventing a second source of truth. A present-but-broken mapping fails closed.
+ */
+async function readDeviceRoutes(gateway) {
+  const directory = gateway?.devices;
+  if (!directory || typeof directory !== "object") return undefined;
+  if (typeof directory.routes === "function") return await directory.routes();
+  if (typeof directory.list === "function") {
+    const entries = await directory.list();
+    const online = new Map(entries.map((entry) => [entry.agentId, entry.online === true]));
+    return resolveDeviceRoutes(
+      deviceRouteCandidates(entries, [], {
+        online: (agentId) => online.get(agentId) === true,
+      }),
+    );
+  }
+  return undefined;
+}
+
+async function precheckDevice(gateway, agentId, requires) {
+  let routes;
+  try {
+    routes = await readDeviceRoutes(gateway);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`device route preflight failed: ${message}`);
+  }
+  if (routes === undefined) return;
+  const target = routes.find((route) => route.agentId === agentId);
+  const available = () => formatOnlineDeviceTools(routes, requires);
+  if (target === undefined) {
+    throw new Error(
+      `device ${agentId} is not in the device directory; currently selectable online device tools: ${available()}`,
+    );
+  }
+  if (target.status !== "active") {
+    throw new Error(
+      `device ${agentId} is revoked and cannot receive delegations; currently selectable online device tools: ${available()}`,
+    );
+  }
+  if (!target.enabled) {
+    const detail =
+      target.enablement === "disabled"
+        ? "has its delegation route disabled"
+        : "is not configured for delegation (route not enabled)";
+    throw new Error(
+      `device ${agentId} ${detail}; currently selectable online device tools: ${available()}`,
+    );
+  }
+  if (!target.online) {
+    throw new Error(
+      `device ${agentId} is offline; currently selectable online device tools: ${available()}`,
+    );
+  }
+  const missing = requires.filter((capability) => !target.effective.includes(capability));
+  if (missing.length > 0) {
+    throw new Error(
+      `device ${agentId} lacks required capabilities: ${missing.join(", ")}; currently selectable online device tools: ${available()}`,
+    );
+  }
+}
+
 /** The prompt is a content-block list; the task objective is one string. */
 function textOf(prompt) {
   const blocks = Array.isArray(prompt) ? prompt : [];
@@ -148,6 +254,12 @@ function textOf(prompt) {
     if (block !== null && typeof block === "object" && typeof block.text === "string") parts.push(block.text);
   }
   return parts.join("\n\n");
+}
+
+/** The cloud session that spawned this delegation; DSH's `Agent.id` is a SessionId. */
+function sessionIdOf(parent) {
+  const id = parent?.id;
+  return typeof id === "string" && id.trim() !== "" ? id : null;
 }
 
 function sleep(ms) {

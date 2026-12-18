@@ -71,31 +71,6 @@ export type TerminalTaskState = "done" | "failed" | "cancelled";
 /** Why a task exists; used for quota and quiet-hours policy later. */
 export type TaskOrigin = "human" | "agent" | "schedule";
 
-/**
- * What a pulled task asks the executor to do.
- *
- * `delegation` is the original shape: a self-contained brief an executor runs end to end.
- * `request` is the request/response layer added for workspaces: a bounded operation whose
- * structured answer comes back in `TaskOutcome.done.value`. See docs/26-端云通信.md.
- */
-export type TaskKind = "delegation" | "request";
-
-/** Operations a `request` task may carry. `exec` is deliberately absent from this version. */
-export type RequestOp = "probe" | "list" | "read";
-
-/** One directory a request may touch. The path is absolute on `device`. */
-export interface RequestRoot {
-  readonly device: string;
-  readonly path: string;
-}
-
-/** The payload of a `request` task: which operation, on which directory, with which arguments. */
-export interface RequestPayload {
-  readonly op: RequestOp;
-  readonly root: RequestRoot;
-  readonly args: Readonly<Record<string, unknown>>;
-}
-
 /** One delegation request, as the orchestrator submits it. The task id is server-assigned. */
 export interface TaskSubmit {
   /** Target executor, or omit to let routing pick by `requires`. */
@@ -110,10 +85,11 @@ export interface TaskSubmit {
   readonly deadlineAt?: number;
   readonly maxAttempts?: number;
   readonly origin?: TaskOrigin;
-  /** Defaults to `delegation`. A `request` task carries `payload` instead of a brief. */
-  readonly kind?: TaskKind;
-  /** Required for `request`, ignored for `delegation`. */
-  readonly payload?: RequestPayload;
+  /**
+   * Cloud session that delegated this task. Attribution only, not routing: the cloud sets it
+   * when creating the task; a device never supplies or overrides it.
+   */
+  readonly originSessionId?: string | null;
   /**
    * Directory the executor should work in, absolute **on the executor**. Absent means "the
    * default the executor was started with". The cloud cannot validate this path; the executor
@@ -128,8 +104,8 @@ export type TaskOutcome =
       readonly summary: string;
       readonly exitCode?: number;
       /**
-       * Structured answer for a `request` task. `summary` stays human-readable; this is what
-       * the waiting caller reads. Kept optional so delegation outcomes are unchanged.
+       * Structured result reported by the executor, when it has one. `summary` stays
+       * human-readable; a caller that expects structured data reads this.
        */
       readonly value?: unknown;
     }
@@ -148,9 +124,8 @@ export interface Task {
   readonly maxAttempts: number;
   readonly dedupeKey: string | null;
   readonly origin: TaskOrigin;
-  /** Present once the request layer is wired; `delegation` when omitted. */
-  readonly kind?: TaskKind;
-  readonly payload?: RequestPayload | null;
+  /** Cloud session that delegated the task; null for tasks submitted before this field existed. */
+  readonly originSessionId: string | null;
   /** Absolute directory on the executor, when the submitter named one. */
   readonly cwd: string | null;
   readonly deadlineAt: number | null;
@@ -241,10 +216,6 @@ export interface RemoteToolChannel {
 export interface TaskEnvelope {
   readonly taskId: string;
   readonly lease: Lease;
-  /** Present once the request layer is wired; `delegation` when omitted. */
-  readonly kind?: TaskKind;
-  /** Present exactly when `kind` is `request`. */
-  readonly payload?: RequestPayload | null;
   /** Absolute directory on this executor, or null for its default. */
   readonly cwd: string | null;
   readonly objective: string;
@@ -277,6 +248,15 @@ export interface TaskStore {
   /** Grant up to `capacity` pending tasks to one executor, oldest first. */
   claim(request: ClaimRequest): Promise<readonly TaskEnvelope[]>;
   heartbeat(leaseId: string, now: number): Promise<Lease>;
+  /**
+   * Read a lease row that has not been released, without extending it.
+   *
+   * It may already be past `expiresAt` if the reaper has not run; callers that use it for
+   * authorization must compare `expiresAt` with their clock. This is a read path for other
+   * channels (such as a device's permission request) that need to prove a task is still held by
+   * the device that is asking.
+   */
+  getLease(leaseId: string): Promise<Lease | undefined>;
   report(leaseId: string, outcome: TaskOutcome, now: number): Promise<Task>;
   /** Cancel by task id: a pending task has no lease yet, and a human cancels outcomes, not leases. */
   cancel(taskId: string, reason: string, now: number): Promise<Task>;
@@ -303,11 +283,26 @@ export interface ExecutorClient {
 }
 
 export interface ExecutorHello {
-  readonly agentId: AgentId;
+  /**
+   * The device's self-declared id. Kept for older runners; the gateway authenticates the bearer
+   * token and rejects a mismatch. New runners may omit it.
+   */
+  readonly agentId?: AgentId;
   readonly kind: AgentKind;
   readonly version?: string;
   readonly declared: readonly AgentCapability[];
   readonly maxConcurrency: number;
+}
+
+/** What a new device sends to redeem a pairing code. Identity comes from the code, never here. */
+export interface ExecutorEnrollRequest {
+  /** The raw, one-time pairing code. Only its hash is stored, so it is never echoed back. */
+  readonly code: string;
+  readonly kind?: AgentKind;
+  readonly declared?: readonly AgentCapability[];
+  readonly maxConcurrency?: number;
+  readonly leaseTtlMs?: number;
+  readonly version?: string;
 }
 
 export interface ExecutorWelcome {
@@ -317,6 +312,22 @@ export interface ExecutorWelcome {
   readonly leaseTtlMs: number;
   /** Present when `accepted` is false. */
   readonly reason?: string;
+}
+
+/**
+ * Independent device liveness report. Unlike a lease heartbeat this is not tied to a task: a
+ * device runner sends it while idle, during long tasks, and while its lease is being retried.
+ * It carries only a small runtime summary; it never changes declared capabilities, limits, or
+ * deployment policy.
+ */
+export interface ExecutorHealth {
+  readonly version?: string;
+  readonly status: "idle" | "busy";
+  /** The task the runner is currently executing, when `status` is `busy`. */
+  readonly taskId?: string;
+  /** When that task started, on the device clock. */
+  readonly taskStartedAt?: number;
+  readonly uptimeMs?: number;
 }
 
 export interface ExecutorPullRequest {

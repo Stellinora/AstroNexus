@@ -1,6 +1,6 @@
 # plugins/ · 本地 Agent 薄插件（冻结，out of scope）
 
-**状态：不做。** 见 [ADR 0005](../docs/adr/0005-freeze-dsh-and-couple.md) 与 [15-DSH依赖策略](../docs/15-DSH依赖策略.md) §2。
+**状态：不做。** 见 [ADR 0005](../../docs/adr/0005-freeze-dsh-and-couple.md) 与 [15-DSH依赖策略](../../docs/15-DSH依赖策略.md) §2。
 
 ## 为什么
 

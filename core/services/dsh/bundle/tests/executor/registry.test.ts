@@ -118,3 +118,49 @@ test("a version reported at hello is kept without erasing the configured one", (
   registry.markSeen("pinned", 4000, "1.2.0");
   assert.equal(registry.get("pinned")?.version, "1.2.0");
 });
+
+test("runtime upsert/remove/rename/setDeclared keep reachability while replacing identity fields", () => {
+  const registry = new AgentRegistry([{ agentId: "phone", kind: "device", declared: ["notify"] }]);
+  registry.markSeen("phone", 1000);
+  assert.equal(registry.get("phone")?.online, true);
+
+  const updated = registry.upsert({
+    agentId: "phone",
+    kind: "device",
+    label: "Phone",
+    declared: ["notify", "shell"],
+    allow: ["notify"],
+    maxConcurrency: 3,
+    leaseTtlMs: 1234,
+  });
+  // No explicit `online` was passed: runtime reachability and lastSeenAt survive a sync.
+  assert.equal(updated.online, true);
+  assert.equal(updated.lastSeenAt, 1000);
+  assert.equal(updated.label, "Phone");
+  assert.equal(updated.maxConcurrency, 3);
+  assert.equal(updated.leaseTtlMs, 1234);
+  assert.deepEqual(registry.effective("phone"), ["notify"]);
+
+  assert.equal(registry.rename("phone", "Renamed")?.label, "Renamed");
+  assert.equal(registry.rename("missing", "Nope"), undefined);
+  assert.deepEqual(registry.setDeclared("phone", ["shell"])?.declared, ["shell"]);
+  assert.deepEqual(registry.setAllow("phone", ["shell"])?.allow, ["shell"]);
+  assert.deepEqual(registry.effective("phone"), ["shell"]);
+  assert.equal(registry.setLimits("phone", { maxConcurrency: 0 })?.maxConcurrency, 1);
+  assert.equal(registry.setDeclared("missing", []), undefined);
+
+  // A new device can be inserted offline and become online only through a transport event.
+  const first = registry.upsert({
+    agentId: "tablet",
+    kind: "device",
+    declared: ["notify"],
+    online: false,
+  });
+  assert.equal(first.online, false);
+  registry.markSeen("tablet", 2000);
+  assert.equal(registry.get("tablet")?.online, true);
+  const removed = registry.remove("tablet");
+  assert.equal(removed?.agentId, "tablet");
+  assert.equal(registry.get("tablet"), undefined);
+  assert.equal(registry.remove("tablet"), undefined);
+});

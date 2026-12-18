@@ -237,8 +237,8 @@ function apply(ctx, rawConfig) {
   const config = readConfig(rawConfig);
 
   /**
-   * Read-only handle for sibling plugins (the communicator asks "which directory is this
-   * workspace pointing at, on which device").
+   * Read-only handle for sibling plugins (a plugin asks "which directory is this workspace
+   * pointing at, on which device").
    *
    * Deliberately read-only: writing the trust root stays behind the `workspace_*` tools, so a
    * sibling cannot change what a workspace may reach as a side effect of asking about it.

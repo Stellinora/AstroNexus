@@ -56,6 +56,35 @@ test("a terminal task frees its dedupe key", async () => {
   }
 });
 
+test("origin session is kept across submit, claim, get, and report, and defaults to null", async () => {
+  const s = store();
+  try {
+    const attributed = await s.submit({
+      agentId: AGENT,
+      objective: "需要来源会话",
+      originSessionId: "session-cloud-1",
+    });
+    assert.equal(attributed.originSessionId, "session-cloud-1");
+
+    const [envelope] = await s.claim({ agentId: AGENT, capacity: 1, now: T0 + 1, leaseTtlMs: TTL });
+    assert.equal(envelope?.taskId, attributed.taskId);
+    // Claim itself returns a TaskEnvelope; the cloud reads attribution from the task row.
+    assert.equal((await s.get(attributed.taskId))?.originSessionId, "session-cloud-1");
+
+    const done = await s.report(
+      envelope!.lease.leaseId,
+      { kind: "done", summary: "ok" },
+      T0 + 2,
+    );
+    assert.equal(done.originSessionId, "session-cloud-1");
+
+    const plain = await s.submit({ agentId: AGENT, objective: "没有来源会话" });
+    assert.equal(plain.originSessionId, null);
+  } finally {
+    await s.close();
+  }
+});
+
 test("claim grants one lease, counts the attempt, and orders oldest first", async () => {
   const s = store();
   try {
@@ -275,6 +304,23 @@ test("submit refuses an unassigned task", async () => {
       () => s.submit({ objective: "没有目标机器" }),
       /requires an assigned agentId/,
     );
+  } finally {
+    await s.close();
+  }
+});
+
+test("getLease reads a live lease and stops returning it once released", async () => {
+  const s = store();
+  try {
+    const taskId = await submitOne(s);
+    const [envelope] = await s.claim({ agentId: AGENT, capacity: 1, now: T0 + 1, leaseTtlMs: TTL });
+    const lease = await s.getLease(envelope!.lease.leaseId);
+    assert.equal(lease?.taskId, taskId);
+    assert.equal(lease?.agentId, AGENT);
+    assert.equal(lease?.expiresAt, envelope!.lease.expiresAt);
+
+    await s.report(envelope!.lease.leaseId, { kind: "done", summary: "ok" }, T0 + 2);
+    assert.equal(await s.getLease(envelope!.lease.leaseId), undefined);
   } finally {
     await s.close();
   }

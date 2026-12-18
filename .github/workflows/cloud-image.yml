@@ -1,0 +1,70 @@
+name: cloud image
+
+# 官方云端 Docker 镜像的唯一发布入口。
+# - push v* tag：构建 linux/amd64 并推送 GHCR（正式版）
+# - workflow_dispatch：只构建、不登录、不推送（验证用）
+# 本工作流只产出镜像，不部署，不会触碰 example-cloud-host 或任何运行环境。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: cloud-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: build and publish cloud image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/stellinora/astronexus-dsh
+          # 不生成可变的 latest；正式产出只对应不可变的 tag / semver / sha。
+          flavor: latest=false
+          tags: |
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-,format=short
+          labels: |
+            org.opencontainers.image.title=AstroNexus Cloud
+            org.opencontainers.image.description=AstroNexus cloud DSH runtime image (web and worker profiles)
+            org.opencontainers.image.vendor=AstroNexus
+
+      - name: Login to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 构建上下文与 compose 一致：core/；Dockerfile 中的
+      # NODE_IMAGE（官方 digest）与 DSH_VERSION 默认值即正式构建参数，这里不重复指定。
+      # push 只在 v* tag 推送时发生；workflow_dispatch 只构建不推送。
+      - name: Build and push
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: ./core
+          file: ./core/services/dsh/Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: ${{ github.event_name == 'push' }}
+          sbom: ${{ github.event_name == 'push' }}

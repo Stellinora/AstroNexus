@@ -17,6 +17,7 @@ async function harness() {
   ]);
   const disposers = [];
   const routes = [];
+  let gateway;
   const ctx = {
     astronexus: { tasks: store, agents: registry, leaseTtlMs: 60_000 },
     webServer: {
@@ -29,11 +30,13 @@ async function harness() {
       const disposer = fn();
       if (typeof disposer === "function") disposers.push(disposer);
     },
+    provide(name, service) {
+      if (name === "astronexusGateway") gateway = service;
+      return () => {};
+    },
   };
   apply(ctx, {
     path: BASE_PATH,
-    // 会话日志不要落到用户真实目录：测试之间互相隔离，也不碰 ~/.dsh。
-    dbPath: ":memory:",
     tokens: { [TOKEN]: "phone", "tablet-token": "tablet" },
     pullTimeoutMs: 150,
     pollMs: 20,
@@ -68,6 +71,7 @@ async function harness() {
   return {
     store,
     registry,
+    gateway,
     call,
     origin,
     async close() {
@@ -254,6 +258,66 @@ test("unknown methods and oversized bodies are rejected", async () => {
   }
 });
 
+test("a plugin can register an extra device method behind the same executor token", async () => {
+  const h = await harness();
+  try {
+    const seen = [];
+    const dispose = h.gateway.registerDeviceMethod("permission.ping", async ({ agentId, method, body }) => {
+      seen.push({ agentId, method, body });
+      return { pong: body.ping, agentId };
+    });
+
+    const ok = await h.call("permission.ping", { ping: "hello" });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.body, { ok: true, result: { pong: "hello", agentId: "phone" } });
+    assert.deepEqual(seen, [{ agentId: "phone", method: "permission.ping", body: { ping: "hello" } }]);
+
+    // A device token still decides the identity; a missing or unknown token cannot reach the hook.
+    const unknown = await h.call("permission.ping", {}, "nope");
+    assert.equal(unknown.status, 401);
+    const missing = await fetch(`${h.origin}/permission.ping`, { method: "POST", body: "{}" });
+    assert.equal(missing.status, 401);
+
+    // The hook cannot replace a built-in method or double-register another plugin's method.
+    assert.throws(() => h.gateway.registerDeviceMethod("hello", async () => ({})), /reserved/);
+    assert.throws(() => h.gateway.registerDeviceMethod("permission.ping", async () => ({})), /already registered/);
+
+    dispose();
+    const removed = await h.call("permission.ping", { ping: "again" });
+    assert.equal(removed.status, 404);
+  } finally {
+    await h.close();
+  }
+});
+
+test("an extra device method is only reachable through the inbound route when a web server exists", async () => {
+  const store = new SqliteTaskStore(":memory:", { leaseTtlMs: 60_000 });
+  const registry = new AgentRegistry([
+    { agentId: "phone", kind: "device", declared: ["notify"], allow: ["notify"] },
+  ]);
+  let gateway;
+  const ctx = {
+    astronexus: { tasks: store, agents: registry, leaseTtlMs: 60_000 },
+    effect(fn) {
+      const disposer = fn();
+      return typeof disposer === "function" ? disposer : undefined;
+    },
+    provide(name, service) {
+      if (name === "astronexusGateway") gateway = service;
+      return () => {};
+    },
+  };
+  apply(ctx, { tokens: { late: "phone" }, pullTimeoutMs: 50, pollMs: 10 });
+  try {
+    assert.equal(typeof gateway.registerDeviceMethod, "function");
+    const dispose = gateway.registerDeviceMethod("permission.offline", async () => ({ ok: true }));
+    assert.equal(typeof dispose, "function");
+    assert.equal(gateway.inbound, false);
+  } finally {
+    await store.close();
+  }
+});
+
 test("the inbound route is registered when the web server shows up later", async () => {
   // 线上在 2026-12-11 就是在这里静默失败的：apply 时读一次 ctx.webServer，读到 undefined，
   // 路由永远不注册，而队列照常工作——设备侧看到的是 hello 405/404，云端日志一言不发。
@@ -285,20 +349,23 @@ test("the inbound route is registered when the web server shows up later", async
       return disposer;
     },
   };
-  apply(ctx, { path: "/_late", tokens: { late: "phone" }, pullTimeoutMs: 50, pollMs: 10, dbPath: ":memory:" });
+  apply(ctx, { path: "/_late", tokens: { late: "phone" }, pullTimeoutMs: 50, pollMs: 10 });
   try {
     assert.equal(typeof deferred, "function", "必须通过 ctx.inject 声明对 webServer 的依赖");
     assert.deepEqual(routes, [], "webServer 还没就绪时不该有路由");
     deferred();
-    // 任务路由与会话同步路由都挂在同一个 webServer 上
+    // 任务路由 + owner 设备管理路由；旧的会话同步路由已经移除。
     const paths = routes.map((candidate) => candidate.path).sort();
-    assert.deepEqual(paths, ["/_astronexus/sync", "/_late"]);
+    assert.deepEqual(paths, ["/_astronexus/devices", "/_late"]);
+    // 0.3 路由默认要求 live Peer；设备只有 bearer token、没有浏览器 cookie，必须显式匿名。
+    assert.equal(routes.find((route) => route.path === "/_late")?.auth, "anonymous");
+    assert.equal(routes.find((route) => route.path === "/_astronexus/devices")?.auth, "required");
   } finally {
     await store.close();
   }
 });
 
-/** 网关现在注册两条路由（任务 + 会话同步），按最长前缀挑一条。 */
+/** 按最长前缀从已注册路由里挑一条。 */
 function matchRoute(routes, url) {
   const path = String(url ?? "").split("?")[0];
   let best;

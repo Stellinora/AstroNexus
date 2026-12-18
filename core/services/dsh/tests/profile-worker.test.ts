@@ -12,16 +12,17 @@ const patch = readFileSync(new URL("cordis.patch.yml", profileRoot), "utf8");
  * The worker profile is the executor's identity (ADR 0007, docs/20 §十四). These assertions are
  * cheap, and they are the only thing standing between "an executor" and "a second AstroNexus".
  */
-test("the worker profile composes only the harness, never the AstroNexus bundle", () => {
+test("the worker profile composes only the harness plus the device permission bridge", () => {
   assert.deepEqual(manifest.dsh?.profile?.bundles, [
     "@deepseek-ai/dsh-base",
     "@deepseek-ai/dsh-headless",
   ]);
-  // A comment may name the bundle (it explains why it is absent); a plugin row must not.
-  assert.equal(
-    /name:\s*'@astronexus/.test(patch),
-    false,
-    "an executor must not load the memory/reflect/orchestrate plugins",
+  // A comment may name the cloud bundle/plugins (it explains why they are absent). The only
+  // AstroNexus plugin row an executor may compose is the device-side permission bridge client.
+  assert.deepEqual(
+    [...patch.matchAll(/name:\s*'(@astronexus\/[^']+)'/g)].map((match) => match[1]),
+    ["@astronexus/dsh-plugin-device-permission"],
+    "an executor must not load the memory/reflect/orchestrate or cloud bundle plugins",
   );
 });
 
@@ -33,12 +34,16 @@ test("the worker profile states its own role and drops the harness identity line
 
 test("the worker profile cannot delegate and cannot ask a human", () => {
   // Delegation belongs to the cloud; a worker that spawns subagents doubles cost and hides work.
+  // 0.3 base 新挂载 agent-team / tool-agent-team，一并禁用。Worker 只用 base+headless，
+  // 没有 web preset，因此不会挂载 tool-ask-user。
   for (const row of [
     "tool-subagent",
     "tool-subagent-fork",
     "tool-subagent-control",
-    "tool-subagent-list-agents",
+    "agent-team",
+    "tool-agent-team",
     "workflow-ptc",
+    "tool-workflow",
   ]) {
     const pattern = new RegExp(`- id: ${row}\\n\\s+disabled: true`);
     assert.match(patch, pattern, `${row} must be disabled`);

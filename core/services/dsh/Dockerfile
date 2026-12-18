@@ -1,7 +1,10 @@
-# 基础镜像按 digest 固定（linux/amd64，node:24-bookworm-slim）。
-FROM node:24-bookworm-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c
+# 基础镜像按 digest 固定（linux/amd64，node:24.22.3-bookworm-slim）。
+# DSH 0.3 的 engines 要求 node ^24.22.3 || >=26.13.1；旧 digest 的 NODE_VERSION=24.22.2，不满足。
+# Docker Hub 直连不可达时，可通过 NODE_IMAGE 指向同一 digest 的可达镜像源；默认仍钉官方 digest。
+ARG NODE_IMAGE=node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+FROM ${NODE_IMAGE}
 
-ARG DSH_VERSION=0.2.1-rc.2
+ARG DSH_VERSION=0.3.0-rc.2
 
 ENV DSH_HOME=/home/dsh/.dsh \
     NODE_ENV=production \
@@ -22,7 +25,7 @@ RUN set -eux; \
     sha256sum -c SHA256SUMS; \
     npm install -g --no-fund --no-audit \
       --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,@google/genai,protobufjs \
-      ./deepseek-ai-dsh-*.tgz \
+      "./deepseek-ai-dsh-${DSH_VERSION}.tgz" \
       "pnpm@12.15.0"; \
     npm cache clean --force
 
@@ -39,7 +42,7 @@ COPY services/dsh/profile-web ./profile-web
 COPY services/dsh/profile-worker ./profile-worker
 COPY services/dsh/bundle ./bundle
 # domain 是共享的纯逻辑层（memory / experience / episode / executor 的契约与存储实现），
-# 被四个插件包共用，所以单独成包（docs/24）。
+# 被多个插件包共用，所以单独成包（docs/24）。
 COPY packages/domain ./domain
 COPY packages/gateway ./gateway
 # 反思 Worker：独立包，只读 episode 与写记忆/经验，自己不带工具
@@ -48,12 +51,12 @@ COPY packages/reflect ./reflect
 COPY packages/memory ./memory
 # 编排：4 个 agent_* 工具 + 花名册 + 审批门，委派但不执行
 COPY packages/orchestrate ./orchestrate
-# 通信：device_probe / device_list 两个工具，靠 gateway 问、靠 workspace 定址
-COPY packages/communicator ./communicator
 # 委派：把设备包装成 DSH 原生的 subagent provider（每台设备一个实例）
 COPY packages/device-provider ./device-provider
-# 权限：授予的存储与三个工具（申请 / 回答 / 查看）
+# 权限：授予存储 + 设备侧申请通道 + owner Web API（云端不注册权限模型工具）
 COPY packages/permission ./permission
+# 设备侧权限：显式申请/结束工具、段落义务注入、0.3 审批接缝（经 runner 的每任务 loopback 桥）
+COPY packages/device-permission ./device-permission
 # 工作区信任根：独立包，和 bundle 分开装，避免又挤成一个包
 COPY packages/workspace ./workspace
 COPY services/dsh/brand ./brand
@@ -71,9 +74,9 @@ RUN set -eux; \
     ln -sfn ../../reflect /opt/astronexus/node_modules/@astronexus/dsh-plugin-reflect; \
     ln -sfn ../../memory /opt/astronexus/node_modules/@astronexus/dsh-plugin-memory; \
     ln -sfn ../../orchestrate /opt/astronexus/node_modules/@astronexus/dsh-plugin-orchestrate; \
-    ln -sfn ../../communicator /opt/astronexus/node_modules/@astronexus/dsh-plugin-communicator; \
     ln -sfn ../../device-provider /opt/astronexus/node_modules/@astronexus/dsh-plugin-device-provider; \
     ln -sfn ../../permission /opt/astronexus/node_modules/@astronexus/dsh-plugin-permission; \
+    ln -sfn ../../device-permission /opt/astronexus/node_modules/@astronexus/dsh-plugin-device-permission; \
     node -e "const fs=require('fs');const p='/opt/astronexus/bundle/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));delete d.dependencies;fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"; \
     node -e "import('/opt/astronexus/node_modules/@astronexus/dsh-domain/executor/protocol.ts').then(()=>console.log('domain 可解析'))" --experimental-strip-types
 
@@ -85,7 +88,7 @@ RUN set -eux; \
     done
 
 # 两个 profile：headless（CLI 任务/校验）与 web（云端界面）。
-# 品牌静态资源：覆盖内置前端 dist（路径按 0.2.1-rc.2 固定，升级时复核）。
+# 品牌静态资源：覆盖内置前端 dist（路径按 0.3.0-rc.2 固定，升级时复核）。
 RUN set -eux; \
     dist="$(npm root -g)/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist"; \
     cp /opt/astronexus/brand/favicon.svg "$dist/favicon.svg"; \
@@ -98,6 +101,7 @@ RUN set -eux; \
     mkdir -p "${DSH_HOME}/profiles"; \
     cp -R /opt/astronexus/profile "${DSH_HOME}/profiles/astronexus"; \
     cp -R /opt/astronexus/profile-web "${DSH_HOME}/profiles/astronexus-web"; \
+    cp -R /opt/astronexus/profile-worker "${DSH_HOME}/profiles/worker"; \
     dsh plugin --profile astronexus add /opt/astronexus/bundle; \
     dsh plugin --profile astronexus-web add /opt/astronexus/bundle; \
     dsh plugin --profile astronexus add /opt/astronexus/workspace; \
@@ -110,18 +114,28 @@ RUN set -eux; \
     dsh plugin --profile astronexus-web add /opt/astronexus/memory; \
     dsh plugin --profile astronexus add /opt/astronexus/orchestrate; \
     dsh plugin --profile astronexus-web add /opt/astronexus/orchestrate; \
-    dsh plugin --profile astronexus add /opt/astronexus/communicator; \
-    dsh plugin --profile astronexus-web add /opt/astronexus/communicator; \
     dsh plugin --profile astronexus add /opt/astronexus/device-provider; \
     dsh plugin --profile astronexus-web add /opt/astronexus/device-provider; \
     dsh plugin --profile astronexus add /opt/astronexus/permission; \
     dsh plugin --profile astronexus-web add /opt/astronexus/permission; \
+    dsh plugin --profile worker add /opt/astronexus/device-permission; \
     dsh --profile astronexus --dump-config > /opt/astronexus/composed-headless.yml; \
     dsh --profile astronexus-web --dump-config > /opt/astronexus/composed-web.yml; \
+    dsh --profile worker --dump-config > /opt/astronexus/composed-worker.yml; \
     grep -q 'headless-runner' /opt/astronexus/composed-headless.yml; \
+    grep -q 'headless-runner' /opt/astronexus/composed-worker.yml; \
+    grep -q 'astronexus-device-permission' /opt/astronexus/composed-worker.yml; \
     grep -q 'webserver' /opt/astronexus/composed-web.yml; \
     grep -q 'astronexus-workspace' /opt/astronexus/composed-web.yml; \
     awk '/id: session-log-deepseek/{f=1} f&&/disabled: true/{found=1;exit} END{exit !found}' /opt/astronexus/composed-web.yml
+
+# 现有 client-entrypoint 直接把 /opt/astronexus/profile-worker 拷进各自容器的 DSH_HOME，
+# 不会调用 `dsh plugin add`。让这份“播种源”自带与镜像内 worker profile 相同的绝对插件链接：
+# 旧播种逻辑原样复制过去即可解析到 /opt/astronexus/device-permission，无需改运行中的容器。
+RUN set -eux; \
+    mkdir -p /opt/astronexus/profile-worker/node_modules/@astronexus; \
+    ln -sfn /opt/astronexus/device-permission /opt/astronexus/profile-worker/node_modules/@astronexus/dsh-plugin-device-permission; \
+    node -e "const fs=require('fs');const p='/opt/astronexus/profile-worker/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));d.dependencies={...(d.dependencies||{}),'@astronexus/dsh-plugin-device-permission':'link:/opt/astronexus/device-permission'};fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"
 
 RUN useradd --create-home --uid 10001 dsh \
  && chown -R dsh:dsh /opt/astronexus "${DSH_HOME}"

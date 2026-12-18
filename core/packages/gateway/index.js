@@ -1,11 +1,17 @@
 /**
  * Device gateway: the single connection layer for every device-cloud link.
  *
- * It owns three things that used to be scattered:
+ * It owns four things that used to be scattered:
  *
  *   1. the device registry — who exists, what they can do, whether they are reachable;
  *   2. the task queue — one SQLite store, one writer, leases and reaping;
- *   3. the inbound protocol — hello / pull / heartbeat / report / event / log.
+ *   3. device identity — durable devices, one-time pairing, token revocation and rotation;
+ *   4. the inbound protocol — enroll / hello / pull / health / heartbeat / report / event / log.
+ *
+ * Device identity no longer lives only in deployment config. At startup the old `tokens` /
+ * `agents` rows are imported once into the device store; after that every bearer token is looked
+ * up there. A rename, revocation, or new pairing therefore survives a restart, and changing the
+ * config cannot resurrect a revoked device or overwrite an operator's rename.
  *
  * Everything that talks to a device depends on the service this plugin provides
  * (`astronexusGateway`) instead of opening its own store or connection state. That keeps one
@@ -21,12 +27,21 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { DeviceStoreError, SqliteDeviceStore } from "@astronexus/dsh-domain/executor/device-store.ts";
+import {
+  DeviceRouteError,
+  deviceRouteCandidates,
+  resolveDeviceRoutes,
+} from "@astronexus/dsh-domain/executor/device-routes.ts";
 import { AgentRegistry } from "@astronexus/dsh-domain/executor/registry.ts";
 import { SqliteTaskStore } from "@astronexus/dsh-domain/executor/sqlite-store.ts";
 import {
+  MAX_ENROLL_BODY_BYTES,
   ProtocolError,
   bearerToken,
+  parseEnrollRequest,
   parseEvent,
+  parseHealth,
   parseHello,
   parseLog,
   parsePull,
@@ -34,17 +49,31 @@ import {
 } from "@astronexus/dsh-domain/executor/protocol.ts";
 
 import { GATEWAY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
-import { SqliteSessionStore } from "@astronexus/dsh-domain/session/store.ts";
 
 import { methodOf, readJson, send } from "./http.js";
-import { RequestBroker } from "./requests.js";
-import { syncHandler } from "./sync.js";
 
 /** Stable Loader identity. */
 const name = "astronexus-gateway";
 
 /** No hard service dependency: `webServer` is read optionally, see the module comment. */
 const inject = [];
+
+/** Methods the gateway itself owns. A plugin must not replace one of these through the hook. */
+const BUILTIN_DEVICE_METHODS = new Set([
+  "enroll",
+  "hello",
+  "pull",
+  "health",
+  "heartbeat",
+  "report",
+  "event",
+  "log",
+]);
+
+/** Owner device-management API. Registered with the web server's default required auth. */
+const OWNER_DEVICES_PATH = "/_astronexus/devices";
+const MAX_OWNER_BODY_BYTES = 16 * 1024;
+const DEFAULT_ROTATION_GRACE_MS = 10 * 60 * 1000;
 
 /** Read a service without making it a hard activation requirement. */
 function optionalService(ctx, service) {
@@ -59,16 +88,17 @@ function optionalService(ctx, service) {
 }
 
 /**
- * Build the queue, the registry, and the plugin's service handle.
+ * Build the queue, the registry, the device store, and the plugin's service handle.
  * @param ctx - plugin context.
  * @param config - row configuration.
  */
 function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME || join(homedir(), ".dsh");
-  const dbPath = config.dbPath || join(home, "memory", "memory.db");
   const leaseTtlMs = Number(config.leaseTtlMs ?? 5 * 60 * 1000);
   const reapIntervalMs = Number(config.reapIntervalMs ?? 15_000);
   const staleAfterMs = Number(config.staleAfterMs ?? 5 * 60 * 1000);
+  const rotationGraceMs = positiveNumber(config.rotationGraceMs, DEFAULT_ROTATION_GRACE_MS);
+  const clock = typeof config.now === "function" ? config.now : () => Date.now();
   const log = (...args) => {
     if (config.debug === true) console.error("[astronexus-gateway]", ...args);
   };
@@ -76,61 +106,385 @@ function apply(ctx, config = {}) {
   // 嵌入接缝：组合方（组合部署或测试）可以把自己的队列与注册表交进来，
   // 这时网关只负责协议、不负责生命周期。默认自己建，自己管。
   const embedded = optionalService(ctx, "astronexus");
+  // With an embedded queue and no explicit path, never touch the real home database: tests and
+  // minimal hosts get an in-memory device store unless they name a file.
+  const dbPath = config.dbPath || (embedded === undefined ? join(home, "memory", "memory.db") : ":memory:");
   const tasks = embedded?.tasks ?? new SqliteTaskStore(dbPath, { leaseTtlMs });
-  const agents = embedded?.agents ?? new AgentRegistry(config.agents ?? [], { leaseTtlMs });
-  const ownsStore = embedded === undefined;
+  const agents = embedded?.agents ?? new AgentRegistry([], { leaseTtlMs });
 
-  /**
-   * The one handle every device-facing plugin reads. It carries the queue, the registry, and the
-   * waiting half of the request/response layer: a plugin that needs to ask a device a question
-   * calls `request` here instead of importing the broker, so there is one place to change when
-   * the transport grows.
-   */
-  // 会话日志与任务队列同库不同表：日志只追加，队列有租约，互不干扰。
-  // 嵌入接缝同样覆盖它：测试或组合方可以交进自己的日志，这时网关不负责生命周期。
-  const sessions =
-    config.sync === false ? undefined : (embedded?.sessions ?? new SqliteSessionStore(dbPath, { now: () => Date.now() }));
-  if (sessions !== undefined && embedded?.sessions === undefined) {
-    ctx.effect(() => () => sessions.close());
+  // Device identity always has a store, even when the task queue is embedded. A composition that
+  // owns its own device store may inject it; otherwise this plugin owns and closes it.
+  const ownsDeviceStore = embedded?.deviceStore === undefined;
+  const deviceStore = embedded?.deviceStore ?? new SqliteDeviceStore(dbPath, {
+    now: clock,
+    leaseTtlMs,
+    ...(config.pairingCodeTtlMs === undefined
+      ? {}
+      : { pairingCodeTtlMs: positiveNumber(config.pairingCodeTtlMs, 10 * 60 * 1000) }),
+  });
+  // Last independent health report per device, exposed in the owner/CLI device view. This is
+  // runtime observability, not identity: it is intentionally kept out of the durable device row
+  // and is cleared naturally when the process restarts.
+  const deviceHealth = new Map();
+
+  // Deployment-only fields the identity store does not carry. The store is authoritative for
+  // identity/capabilities/limits; `trusted` and `projectId` stay deployment policy, overlaid by
+  // agentId so a store rebuild does not silently drop them.
+  const configuredAgents = Array.isArray(config.agents) ? config.agents : [];
+  const embeddedAgents = embedded?.agents;
+  const embeddedDescriptors =
+    embeddedAgents && typeof embeddedAgents.list === "function" ? embeddedAgents.list() : [];
+  const configuredIds = new Set();
+  const extras = new Map();
+  const trustedAllow = new Map();
+  for (const agent of configuredAgents) {
+    if (!agent || typeof agent !== "object" || typeof agent.agentId !== "string") continue;
+    configuredIds.add(agent.agentId);
+    extras.set(agent.agentId, {
+      projectId: agent.projectId,
+      trusted: agent.trusted,
+      online: agent.online,
+    });
+    if (agent.allow !== undefined) trustedAllow.set(agent.agentId, agent.allow);
+  }
+  for (const descriptor of embeddedDescriptors) {
+    if (!extras.has(descriptor.agentId)) {
+      extras.set(descriptor.agentId, {
+        projectId: descriptor.projectId,
+        trusted: descriptor.trusted,
+      });
+    }
   }
 
-  const requests = new RequestBroker({
-    tasks,
-    agents,
-    now: () => Date.now(),
-    pollMs: Number(config.requestPollMs ?? 100),
-    defaultTimeoutMs: Number(config.requestTimeoutMs ?? 15_000),
+  // Import what the deployment config used to be the only record of. The store skips every
+  // agentId that already has a row, so a rename/revocation survives the next boot.
+  const derivedAgents = embeddedDescriptors
+    .filter((descriptor) => !configuredIds.has(descriptor.agentId))
+    .map((descriptor) => ({
+      agentId: descriptor.agentId,
+      kind: descriptor.kind,
+      label: descriptor.label,
+      declared: descriptor.declared,
+      allow: descriptor.allow,
+      maxConcurrency: descriptor.maxConcurrency,
+      leaseTtlMs: descriptor.leaseTtlMs,
+      ...(descriptor.version === undefined ? {} : { version: descriptor.version }),
+    }));
+  // Deployment config predates the device store and defaulted an agent without `kind` to `dsh`.
+  // Keep that default on the import path so a running deployment does not turn its executors into
+  // devices merely because the durable record now supplies the kind.
+  const configuredForImport = configuredAgents.map((agent) => ({
+    ...agent,
+    kind: agent.kind ?? "dsh",
+  }));
+  const imported = deviceStore.importStaticDevices(
+    {
+      ...(config.tokens === undefined ? {} : { tokens: config.tokens }),
+      agents: [...configuredForImport, ...derivedAgents],
+    },
+    clock(),
+  );
+  log(
+    "static devices:",
+    imported.imported.length,
+    "imported,",
+    imported.skipped.length,
+    "already known",
+  );
+
+  /**
+   * Rebuild/refresh the in-memory roster from the store. Identity, capabilities and limits come
+   * from the device row; reachability is runtime state. At startup a configured static agent keeps
+   * the deployment's `online` override / kind default (the pre-C1 behaviour), an embedded registry
+   * keeps its reachability, and a freshly paired device starts offline until its hello. Later
+   * passes preserve reachability and only pick up identity/config changes from the owner API/CLI.
+   */
+  const reconcileRegistry = (startup, devices) => {
+    const active = new Set();
+    for (const device of devices ?? deviceStore.listDevices(clock())) {
+      if (device.status !== "active") continue;
+      active.add(device.agentId);
+      const existing = agents.get(device.agentId);
+      const extra = extras.get(device.agentId);
+      let online;
+      if (startup) {
+        if (extra && extra.online !== undefined) online = extra.online;
+        else if (existing !== undefined) online = undefined;
+        else if (device.source === "paired") online = false;
+      } else {
+        online = existing === undefined ? false : undefined;
+      }
+      agents.upsert({
+        ...deviceToAgentConfig(device, extra),
+        ...(online === undefined ? {} : { online }),
+      });
+    }
+    for (const agent of agents.list()) {
+      if (!active.has(agent.agentId)) agents.remove(agent.agentId);
+    }
+  };
+  const startupDevices = deviceStore.listDevices(clock());
+  reconcileRegistry(true, startupDevices);
+
+  /** Apply one device row to the roster. Used after enrollment (new or re-paired devices). */
+  const syncDeviceToRegistry = (device, online) => {
+    if (device.status !== "active") {
+      agents.remove(device.agentId);
+      return;
+    }
+    agents.upsert({
+      ...deviceToAgentConfig(device, extras.get(device.agentId)),
+      ...(online === undefined ? {} : { online }),
+    });
+  };
+
+  /**
+   * Extra methods device-side plugins may expose over the same authenticated route.
+   *
+   * The permission channel is device → cloud and needs the same executor token mapping as
+   * hello/pull, but it is not part of the queue protocol. This hook is deliberately narrow:
+   * one named method, one handler, no new transport and no cloud tool surface.
+   */
+  const deviceMethods = new Map();
+
+  // Listeners another plugin (permission) can register so a device revocation also withdraws its
+  // grants and pending requests. The gateway does not touch permission rows itself.
+  const revocationListeners = new Set();
+  // Per-process delivery marker: agentId -> the revokedAt that was already announced. Keying by
+  // revokedAt means a re-paired device that is revoked again (a new timestamp) is announced again,
+  // while the same revoked row is skipped by every later reaper pass.
+  const notifiedRevocations = new Map();
+  let disposed = false;
+
+  /** The event shape shared by owner-API and reconciliation notifications. Never any credential. */
+  const revocationEvent = (device, fallbackReason, now) => ({
+    agentId: device.agentId,
+    label: device.label,
+    kind: device.kind,
+    source: device.source,
+    revokedAt: device.revokedAt ?? now,
+    reason: device.revokeReason ?? fallbackReason,
   });
+
+  const notifyDeviceRevoked = async (event) => {
+    if (disposed) return;
+    for (const listener of [...revocationListeners]) {
+      if (disposed) return;
+      try {
+        await listener(event);
+      } catch {
+        // One listener's failure must not block the owner response or the other listeners.
+        log("device revocation listener failed");
+      }
+    }
+  };
+
+  // Announce one committed store revocation and remember it. If no listener exists yet, nothing
+  // received the event, so it stays unmarked and a later reconciliation pass (or a listener
+  // registration) delivers it.
+  const notifyRevocation = async (device, fallbackReason) => {
+    if (disposed || revocationListeners.size === 0) return;
+    notifiedRevocations.set(device.agentId, device.revokedAt ?? 0);
+    await notifyDeviceRevoked(revocationEvent(device, fallbackReason, clock()));
+  };
+
+  /**
+   * Catch up revocations this process has not announced: a device revoked through the local CLI
+   * or another process writes the store without calling this gateway's listeners. The caller may
+   * pass an already-read device snapshot so the reaper reuses its registry read; otherwise the
+   * store is read here. Only `status=revoked` rows are announced, each once per process.
+   */
+  const reconcileRevocations = async (devices) => {
+    if (disposed || revocationListeners.size === 0) return;
+    let rows = devices;
+    if (rows === undefined) {
+      try {
+        rows = deviceStore.listDevices(clock());
+      } catch {
+        log("device revocation reconciliation failed");
+        return;
+      }
+    }
+    const pending = [];
+    for (const device of rows) {
+      if (device.status !== "revoked") {
+        // The row was re-paired; a later revocation is a new event and must be announced.
+        notifiedRevocations.delete(device.agentId);
+        continue;
+      }
+      const stamp = device.revokedAt ?? 0;
+      if (notifiedRevocations.get(device.agentId) === stamp) continue;
+      notifiedRevocations.set(device.agentId, stamp);
+      pending.push(revocationEvent(device, "device revoked", clock()));
+    }
+    for (const event of pending) {
+      if (disposed) return;
+      await notifyDeviceRevoked(event);
+    }
+  };
+
+  // A device may have been revoked while this gateway was not running. If no listener has loaded
+  // yet this is a no-op; registering the first listener catches the same rows up.
+  void reconcileRevocations(startupDevices).catch(() => {
+    log("device revocation reconciliation failed");
+  });
+
+  const deviceView = (device) => ({
+    ...device,
+    online: device.status === "active" && agents.get(device.agentId)?.online === true,
+    ...(device.status === "active" && deviceHealth.has(device.agentId)
+      ? { health: { ...deviceHealth.get(device.agentId) } }
+      : {}),
+  });
+
+  /**
+   * The one device→provider/tool mapping. The roster, owner/CLI views, and the deployment-config
+   * generator all call this same domain function; only runtime reachability/effective
+   * capabilities come from the live registry.
+   */
+  const resolveRoutes = () =>
+    resolveDeviceRoutes(
+      deviceRouteCandidates(deviceStore.listDevices(clock()), deviceStore.listRouteOverrides(), {
+        online: (agentId) => agents.get(agentId)?.online === true,
+        effective: (device) => agents.effective(device.agentId),
+      }),
+    );
+
+  /**
+   * The one handle every device-facing plugin reads: the task queue, the device registry, and the
+   * read-only device directory. Plugins delegate whole tasks through `tasks`; there is no
+   * cloud-side per-tool request path.
+   */
   const service = {
     tasks,
     agents,
+    devices: {
+      list() {
+        return deviceStore.listDevices(clock()).map(deviceView);
+      },
+      get(agentId) {
+        const device = deviceStore.getDevice(agentId, clock());
+        return device === undefined ? undefined : deviceView(device);
+      },
+      routes() {
+        return resolveRoutes();
+      },
+    },
     leaseTtlMs,
     staleAfterMs,
-    /** Submit one request task and wait for the answer; see requests.js. */
-    request: (request) => requests.request(request),
-    /** The broker itself, for callers that would rather hold it than call through us. */
-    requests,
-    /** The append-only session log; undefined when sync is switched off for this row. */
-    sessions,
     /** Whether this deployment can accept inbound device connections at all. */
     inbound: false,
+    /**
+     * Register one additional device-facing method on this route.
+     *
+     * The handler receives the token-authenticated agentId and the parsed body and returns the
+     * `result` of `{ok:true,result}`. It must not answer or expose human credentials. The call is
+     * scoped to the caller's lifetime; dispose the returned function when the plugin unloads.
+     * @param name - single path segment, e.g. `permission.authorize`.
+     * @param handler - async (context) => result.
+     * @returns disposer that removes exactly this registration.
+     */
+    registerDeviceMethod(name, handler) {
+      if (typeof name !== "string" || name === "" || name.includes("/")) {
+        throw new Error(`invalid device method name: ${String(name)}`);
+      }
+      if (BUILTIN_DEVICE_METHODS.has(name)) {
+        throw new Error(`device method is reserved by the gateway: ${name}`);
+      }
+      if (typeof handler !== "function") throw new Error(`device method ${name} needs a handler`);
+      if (deviceMethods.has(name)) throw new Error(`device method already registered: ${name}`);
+      deviceMethods.set(name, handler);
+      return () => {
+        if (deviceMethods.get(name) === handler) deviceMethods.delete(name);
+      };
+    },
+    /**
+     * Be told after the owner revokes a device. The event contains no credentials. Errors in a
+     * listener are logged and ignored; the revocation itself has already committed.
+     */
+    registerDeviceRevocationListener(listener) {
+      if (typeof listener !== "function") {
+        throw new Error("device revocation listener must be a function");
+      }
+      revocationListeners.add(listener);
+      // A listener often loads after the gateway (the permission plugin does). Catch it up on
+      // revocations recorded before it existed instead of waiting a reaper interval; already
+      // announced rows are skipped by the per-process marker.
+      void reconcileRevocations().catch(() => {
+        log("device revocation reconciliation failed");
+      });
+      return () => {
+        revocationListeners.delete(listener);
+      };
+    },
   };
+
+  // Device roster: one tool per device, distilled from the same mapping the owner API/CLI and
+  // the deployment generator use. It is dynamic (read at prompt-render time) so an offline/
+  // revoked/re-paired device is reflected without restarting the gateway. A profile without a
+  // system prompt service simply skips this.
+  const registerRoster = (host) => {
+    const systemPrompt = host.systemPrompt;
+    if (!systemPrompt || typeof systemPrompt.context !== "function") return;
+    host.effect(() =>
+      systemPrompt.context({
+        name: "astronexus-devices",
+        order: 1220,
+        required: false,
+        text: () => renderDeviceRoster(service, log),
+      }),
+    );
+  };
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["systemPrompt"], registerRoster);
+  } else if (optionalService(ctx, "systemPrompt") !== undefined) {
+    registerRoster(ctx);
+  }
+
   // 测试或极简宿主可能没有 provide；此时网关仍可被嵌入方直接使用。
   // 名字来自 domain 的常量：提供方和消费方共用一个定义，改名不会再变成「静默不激活」。
   if (typeof ctx.provide === "function") {
     ctx.effect(() => ctx.provide(GATEWAY_SERVICE, service));
   }
 
-  // Close the store last: the reaper below is cleared first, so no write races the close.
+  // Close the stores last: the reaper below is cleared first, so no write races the close.
   // An embedded queue belongs to its owner; closing it here would pull it out from under them.
-  if (ownsStore) {
+  if (embedded === undefined) {
     ctx.effect(() => () => {
       tasks.close().catch(() => {});
+    });
+  }
+  if (ownsDeviceStore) {
+    ctx.effect(() => () => {
+      try {
+        deviceStore.close();
+      } catch {
+        // Closing an already-closed store is not worth failing shutdown for.
+      }
     });
   }
 
   const timer = setInterval(() => {
     const now = Date.now();
+    let devices;
+    try {
+      // One store read serves both the roster and the revocation catch-up pass.
+      devices = deviceStore.listDevices(clock());
+    } catch {
+      log("device store reconciliation failed");
+    }
+    if (devices !== undefined) {
+      try {
+        // The CLI may rename/revoke in a different process; keep the roster aligned with the store.
+        reconcileRegistry(false, devices);
+      } catch {
+        log("device roster reconciliation failed");
+      }
+      // A revocation written by another process never calls this process's listeners.
+      void reconcileRevocations(devices).catch(() => {
+        log("device revocation reconciliation failed");
+      });
+    }
     // Stale devices stop being routing candidates in the same pass that reclaims their leases.
     const dropped = agents.expireStale(now, staleAfterMs);
     if (dropped.length > 0) log("offline:", dropped.map((agent) => agent.agentId).join(","));
@@ -143,6 +497,11 @@ function apply(ctx, config = {}) {
   }, reapIntervalMs);
   if (typeof timer.unref === "function") timer.unref();
   ctx.effect(() => () => clearInterval(timer));
+  ctx.effect(() => () => {
+    // Shutdown must not deliver a revocation after listeners and stores have been torn down.
+    disposed = true;
+    revocationListeners.clear();
+  });
 
   /**
    * The inbound route needs a web server; a headless profile has none.
@@ -161,19 +520,39 @@ function apply(ctx, config = {}) {
       webServer.register({
         kind: "prefix",
         path: String(config.path || "/_astronexus/executor").replace(/\/+$/, ""),
-        handler: inbound(config, service, log),
+        // Devices authenticate with their executor bearer token, not a browser cookie, so the
+        // route must admit anonymous requests; the handler still rejects every unknown token.
+        auth: "anonymous",
+        handler: inbound({
+          config,
+          service,
+          log,
+          deviceMethods,
+          deviceStore,
+          clock,
+          rotationGraceMs,
+          trustedAllow,
+          deviceHealth,
+          onDeviceEnrolled: (device) => syncDeviceToRegistry(device, false),
+        }),
       }),
     );
-    // 同一条连接、同一个 token：设备与入口机都用它同步会话记录。
-    if (sessions !== undefined) {
-      host.effect(() =>
-        webServer.register({
-          kind: "prefix",
-          path: String(config.syncPath || "/_astronexus/sync").replace(/\/+$/, ""),
-          handler: syncHandler(config, sessions, log),
+    host.effect(() =>
+      webServer.register({
+        kind: "prefix",
+        path: OWNER_DEVICES_PATH,
+        // Defaults to required; be explicit so no device bearer token can ever be admitted here.
+        auth: "required",
+        handler: ownerDevices({
+          config,
+          service,
+          log,
+          deviceStore,
+          clock,
+          notifyRevocation,
         }),
-      );
-    }
+      }),
+    );
   };
   if (typeof ctx.inject === "function") {
     ctx.inject(["webServer"], registerInbound);
@@ -187,17 +566,23 @@ function apply(ctx, config = {}) {
 
 /**
  * The inbound protocol handler.
- * @param config - row configuration.
- * @param service - the gateway service (queue + registry).
- * @param log - debug logger.
+ * @param options - gateway state.
  * @returns a `node:http` request handler.
  */
-function inbound(config, service, log) {
+function inbound(options) {
+  const {
+    config,
+    service,
+    log,
+    deviceMethods,
+    deviceStore,
+    clock,
+    rotationGraceMs,
+    trustedAllow,
+    deviceHealth,
+    onDeviceEnrolled,
+  } = options;
   const basePath = String(config.path || "/_astronexus/executor").replace(/\/+$/, "");
-  const tokens = new Map();
-  for (const [token, agentId] of Object.entries(config.tokens ?? {})) {
-    tokens.set(String(token), String(agentId));
-  }
   const pullTimeoutMs = Number(config.pullTimeoutMs ?? 15_000);
   const pollMs = Number(config.pollMs ?? 250);
   const tasks = service.tasks;
@@ -210,6 +595,16 @@ function inbound(config, service, log) {
     });
   };
 
+  function unauthorized(res) {
+    // One message for unknown, expired, revoked and device-revoked tokens: no credential oracle.
+    send(res, 401, { ok: false, error: { message: "device token is not valid" } });
+  }
+
+  function logAuthFailure(method, error) {
+    if (error instanceof DeviceStoreError) log(method, "authentication failed:", error.code);
+    else log(method, "authentication failed");
+  }
+
   async function dispatch(req, res) {
     const method = methodOf(req.url, basePath);
     if (method === undefined) {
@@ -220,10 +615,33 @@ function inbound(config, service, log) {
       send(res, 405, { ok: false, error: { message: "POST only" } });
       return;
     }
-    const token = bearerToken(req.headers.authorization);
-    const agentId = token === undefined ? undefined : tokens.get(token);
-    if (agentId === undefined) {
-      send(res, 401, { ok: false, error: { message: "unknown executor token" } });
+    // Enrollment is the one anonymous operation: the pairing code is the credential. It is
+    // validated and consumed atomically by the store; no bearer token is accepted or needed.
+    if (method === "enroll") {
+      await enroll(req, res);
+      return;
+    }
+
+    const rawToken = bearerToken(req.headers.authorization);
+    if (rawToken === undefined) {
+      unauthorized(res);
+      return;
+    }
+    let auth;
+    try {
+      auth = deviceStore.authenticateToken(rawToken, clock());
+    } catch (error) {
+      logAuthFailure(method, error);
+      unauthorized(res);
+      return;
+    }
+    const agentId = auth.device.agentId;
+    try {
+      // The store records usage separately from authentication so probes and real work differ.
+      deviceStore.markTokenUsed(rawToken, clock());
+    } catch (error) {
+      logAuthFailure(method, error);
+      unauthorized(res);
       return;
     }
 
@@ -236,49 +654,102 @@ function inbound(config, service, log) {
       return;
     }
 
-    try {
-      switch (method) {
-        case "hello":
-          return send(res, 200, { ok: true, result: hello(agentId, body) });
-        case "pull":
-          return send(res, 200, { ok: true, result: await pull(agentId, body, req) });
-        case "heartbeat":
-          return send(res, 200, { ok: true, result: await heartbeat(stringField(body, "leaseId")) });
-        case "report": {
-          const report = parseReport(body);
-          if (report.taskId === "" || report.leaseId === "") throw new ProtocolError("body", "incomplete");
-          const task = await tasks.report(report.leaseId, report.outcome, Date.now());
-          return send(res, 200, { ok: true, result: { accepted: true, state: task.state } });
-        }
-        case "event": {
-          const event = parseEvent(body);
-          await tasks.appendEvent(event);
-          // A progress event carrying text is by definition a rolling-log line; devices that
-          // only speak `event` should not have to send the same sentence twice.
-          if (event.kind === "progress" && typeof event.payload.text === "string") {
-            const text = event.payload.text.trim();
-            if (text !== "") {
-              await tasks.appendLog({
-                taskId: event.taskId,
-                leaseId: event.leaseId,
-                at: event.at,
-                kind: "progress",
-                text: text.slice(0, 2000),
-              });
-            }
-          }
-          return send(res, 200, { ok: true, result: { accepted: true } });
-        }
-        case "log": {
-          const entry = parseLog(body);
-          await tasks.appendLog(entry);
-          return send(res, 200, { ok: true, result: { accepted: true } });
-        }
-        default:
-          return send(res, 404, { ok: false, error: { message: "unknown method" } });
+    // A pull may stay open for a while; re-check the credential on each polling pass so a
+    // revocation is observed while a request is already in flight.
+    const revalidate = () => {
+      try {
+        deviceStore.authenticateToken(rawToken, clock());
+        return true;
+      } catch {
+        return false;
       }
+    };
+
+    try {
+      const extra = deviceMethods.get(method);
+      let result;
+      if (extra !== undefined) {
+        result = await extra({ agentId, method, body });
+      } else {
+        switch (method) {
+          case "hello":
+            result = hello(agentId, body);
+            break;
+          case "pull":
+            result = await pull(agentId, body, req, revalidate);
+            break;
+          case "health":
+            result = health(agentId, body);
+            break;
+          case "heartbeat":
+            result = await heartbeat(agentId, stringField(body, "leaseId"));
+            break;
+          case "report": {
+            const report = parseReport(body);
+            if (report.taskId === "" || report.leaseId === "") {
+              throw new ProtocolError("body", "incomplete");
+            }
+            const task = await tasks.report(report.leaseId, report.outcome, clock());
+            result = { accepted: true, state: task.state };
+            break;
+          }
+          case "event": {
+            const event = parseEvent(body);
+            await tasks.appendEvent(event);
+            // A progress event carrying text is by definition a rolling-log line; devices that
+            // only speak `event` should not have to send the same sentence twice.
+            if (event.kind === "progress" && typeof event.payload.text === "string") {
+              const text = event.payload.text.trim();
+              if (text !== "") {
+                await tasks.appendLog({
+                  taskId: event.taskId,
+                  leaseId: event.leaseId,
+                  at: event.at,
+                  kind: "progress",
+                  text: text.slice(0, 2000),
+                });
+              }
+            }
+            result = { accepted: true };
+            break;
+          }
+          case "log": {
+            const entry = parseLog(body);
+            await tasks.appendLog(entry);
+            result = { accepted: true };
+            break;
+          }
+          default:
+            send(res, 404, { ok: false, error: { message: "unknown method" } });
+            return;
+        }
+      }
+      sendSuccess(res, agentId, result);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // A dead credential, revoked mid-request or in a long poll, is still a 401.
+      if (
+        error instanceof DeviceStoreError &&
+        (error.code === "token-unknown" ||
+          error.code === "token-revoked" ||
+          error.code === "token-expired" ||
+          error.code === "device-revoked" ||
+          error.code === "device-not-found")
+      ) {
+        logAuthFailure(method, error);
+        unauthorized(res);
+        return;
+      }
+      // A hello that claims another device's identity is an authorization mismatch, not a
+      // malformed frame: reject it without touching the roster or the device record.
+      if (
+        error instanceof ProtocolError &&
+        error.field === "agentId" &&
+        /does not match the authenticated device/.test(message)
+      ) {
+        send(res, 403, { ok: false, error: { message: "agentId does not match the authenticated device" } });
+        return;
+      }
       log(method, "rejected:", message);
       // A stale lease or an unknown task is a client-side fact, not a server fault.
       if (/lease is not live|task not found|does not own task/.test(message)) {
@@ -289,8 +760,124 @@ function inbound(config, service, log) {
     }
   }
 
+  /**
+   * A successful authenticated response. If the owner asked for rotation, this response is the
+   * moment the new token is handed to the device — at the JSON top level, never inside `result`,
+   * where a device plugin or worker-facing bridge could mistake it for task data. The old token
+   * keeps working until the device authenticates with the new one (or the grace window closes).
+   */
+  function sendSuccess(res, agentId, result) {
+    const rotation = issueRequestedRotation(agentId);
+    send(res, 200, {
+      ok: true,
+      result,
+      ...(rotation === undefined
+        ? {}
+        : { rotationToken: rotation.token, rotationGraceUntil: rotation.graceUntil }),
+    });
+  }
+
+  function issueRequestedRotation(agentId) {
+    const now = clock();
+    const device = deviceStore.getDevice(agentId, now);
+    if (device === undefined || device.status !== "active") return undefined;
+    // Only an operator's outstanding request triggers issuance. A pending token means the device
+    // already received one; issueRotationToken would refuse anyway, and the raw value cannot be
+    // recovered. Wait for the device to pick it up or for the grace window to close.
+    if (device.rotationRequestedAt === null || device.rotationPending) return undefined;
+    try {
+      const issued = deviceStore.issueRotationToken(agentId, now, rotationGraceMs);
+      log("rotation token issued for", agentId);
+      return issued;
+    } catch (error) {
+      if (error instanceof DeviceStoreError) {
+        log("rotation issued failed:", error.code);
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  async function enroll(req, res) {
+    let body;
+    try {
+      body = await readJson(req, MAX_ENROLL_BODY_BYTES);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const tooLarge = message === "payload too large";
+      send(res, tooLarge ? 413 : 400, {
+        ok: false,
+        error: { message: tooLarge ? "payload too large" : "invalid json" },
+      });
+      return;
+    }
+    let parsed;
+    try {
+      parsed = parseEnrollRequest(body);
+    } catch (error) {
+      log("enroll", "rejected:", error instanceof ProtocolError ? error.field : "invalid request");
+      send(res, 400, { ok: false, error: { message: "invalid enrollment request" } });
+      return;
+    }
+    let redeemed;
+    try {
+      redeemed = deviceStore.redeemPairingCode(
+        parsed.code,
+        {
+          ...(parsed.kind === undefined ? {} : { kind: parsed.kind }),
+          ...(parsed.declared === undefined ? {} : { declared: parsed.declared }),
+          ...(parsed.maxConcurrency === undefined
+            ? {}
+            : { maxConcurrency: parsed.maxConcurrency }),
+          ...(parsed.leaseTtlMs === undefined ? {} : { leaseTtlMs: parsed.leaseTtlMs }),
+          ...(parsed.version === undefined ? {} : { version: parsed.version }),
+        },
+        clock(),
+      );
+    } catch (error) {
+      if (error instanceof DeviceStoreError) {
+        // Unknown, used, expired, and mismatched codes all look the same to an unauthenticated
+        // caller; logging the store code must not include the raw code or a device identifier.
+        log("enroll", "rejected:", error.code);
+        if (error.code === "invalid-input") {
+          send(res, 400, { ok: false, error: { message: "invalid enrollment request" } });
+          return;
+        }
+        send(res, 401, {
+          ok: false,
+          error: { code: "enrollment_failed", message: "pairing code is not valid or has expired" },
+        });
+        return;
+      }
+      throw error;
+    }
+    // The new device can appear in the roster immediately, but stays offline until its hello.
+    onDeviceEnrolled(redeemed.device);
+    const device = redeemed.device;
+    send(res, 200, {
+      ok: true,
+      result: {
+        agentId: device.agentId,
+        token: redeemed.token.token,
+        tokenExpiresAt: redeemed.token.expiresAt,
+        label: device.label,
+        kind: device.kind,
+        declared: device.declared,
+        allow: device.allow,
+        maxConcurrency: device.maxConcurrency,
+        leaseTtlMs: device.leaseTtlMs,
+        ...(device.version === null ? {} : { version: device.version }),
+      },
+    });
+  }
+
   function hello(agentId, body) {
     const parsed = parseHello(body);
+    // The body's self-claimed id is never trusted. Older runners send it for compatibility, so it
+    // is accepted only when it matches the bearer token's identity.
+    if (parsed.agentId !== undefined && parsed.agentId !== agentId) {
+      throw new ProtocolError("agentId", "does not match the authenticated device");
+    }
     const descriptor = agents.get(agentId);
     if (!descriptor) {
       return { accepted: false, granted: [], leaseTtlMs: service.leaseTtlMs, reason: "unknown executor" };
@@ -303,38 +890,384 @@ function inbound(config, service, log) {
         reason: `kind mismatch: configured ${descriptor.kind}, declared ${parsed.kind}`,
       };
     }
-    // A device may report the build it runs; keeping it on the descriptor is what lets an
-    // operator see which machines still run an old runner (the roster shows it).
-    agents.markSeen(agentId, Date.now(), parsed.version);
-    return { accepted: true, granted: [...agents.effective(agentId)], leaseTtlMs: descriptor.leaseTtlMs };
+    const now = clock();
+    const reportedAllow = trustedAllow.get(agentId);
+    const device = deviceStore.markHello(
+      agentId,
+      {
+        kind: parsed.kind,
+        declared: parsed.declared,
+        // A missing maxConcurrency means "no news"; a present one is a device limit we persist.
+        ...(hasField(body, "maxConcurrency") ? { maxConcurrency: parsed.maxConcurrency } : {}),
+        ...(parsed.version === undefined ? {} : { version: parsed.version }),
+        // `allow` is deployment data from config only, never from the hello body.
+        ...(reportedAllow === undefined ? {} : { allow: reportedAllow }),
+      },
+      now,
+    );
+    // Keep the runtime roster in step with the durable record.
+    agents.markSeen(agentId, now, device.version ?? undefined);
+    agents.setDeclared(agentId, device.declared);
+    agents.setAllow(agentId, device.allow);
+    agents.setLimits(agentId, {
+      maxConcurrency: device.maxConcurrency,
+      leaseTtlMs: device.leaseTtlMs,
+    });
+    return { accepted: true, granted: [...agents.effective(agentId)], leaseTtlMs: device.leaseTtlMs };
   }
 
-  async function pull(agentId, body, req) {
+  async function pull(agentId, body, req, revalidate) {
     const { capacity } = parsePull(body);
     const descriptor = agents.get(agentId);
     if (!descriptor) throw new ProtocolError("agentId", "unknown executor");
-    agents.markSeen(agentId, Date.now());
+    agents.markSeen(agentId, clock());
 
     const budget = Math.min(capacity, descriptor.maxConcurrency);
-    const deadline = Date.now() + pullTimeoutMs;
+    const deadline = clock() + pullTimeoutMs;
     let closed = false;
     req.on("close", () => {
       closed = true;
     });
 
     for (;;) {
-      const granted = await tasks.claim({ agentId, capacity: budget, now: Date.now(), leaseTtlMs: descriptor.leaseTtlMs });
+      if (!revalidate()) {
+        throw new DeviceStoreError("token-revoked", "device token is no longer valid");
+      }
+      const granted = await tasks.claim({
+        agentId,
+        capacity: budget,
+        now: clock(),
+        leaseTtlMs: descriptor.leaseTtlMs,
+      });
       if (granted.length > 0) return { tasks: granted };
-      if (closed || Date.now() >= deadline) return { tasks: [] };
-      await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
+      if (closed || clock() >= deadline) return { tasks: [] };
+      await sleep(Math.min(pollMs, Math.max(0, deadline - clock())));
       if (closed) return { tasks: [] };
     }
   }
 
-  async function heartbeat(leaseId) {
-    const lease = await tasks.heartbeat(leaseId, Date.now());
+  async function heartbeat(agentId, leaseId) {
+    const now = clock();
+    // Ownership is checked before extending anything. A device that learns another leaseId must
+    // neither keep that lease alive nor mark itself seen by guessing it.
+    const current = await tasks.getLease(leaseId);
+    if (!current) throw new Error(`lease is not live: ${leaseId}`);
+    if (current.agentId !== agentId) {
+      throw new ProtocolError("leaseId", "lease does not belong to this device");
+    }
+    const lease = await tasks.heartbeat(leaseId, now);
+    // A healthy heartbeat is evidence the device is alive even when its task runs longer than
+    // staleAfterMs. It happens only after the ownership check and a successful lease extension.
+    agents.markSeen(agentId, now);
     return { accepted: true, expiresAt: lease.expiresAt };
   }
+
+  /**
+   * Independent liveness: record the runner's version and a small runtime summary, then mark it
+   * seen. A malformed frame is rejected before anything is marked, exactly like a failed lease
+   * heartbeat. This path never touches the task queue or any lease.
+   */
+  function health(agentId, body) {
+    const report = parseHealth(body);
+    const now = clock();
+    deviceStore.markSeen(agentId, now, report.version);
+    agents.markSeen(agentId, now, report.version);
+    deviceHealth.set(agentId, {
+      at: now,
+      status: report.status,
+      ...(report.version === undefined ? {} : { version: report.version }),
+      ...(report.taskId === undefined ? {} : { taskId: report.taskId }),
+      ...(report.taskStartedAt === undefined ? {} : { taskStartedAt: report.taskStartedAt }),
+      ...(report.uptimeMs === undefined ? {} : { uptimeMs: report.uptimeMs }),
+    });
+    return { accepted: true, now };
+  }
+}
+
+/**
+ * The owner-only device management API. Authentication is the web server's default required
+ * auth, and the handler independently requires an owner principal, exactly as the permission
+ * plugin's owner route does. Device bearer tokens and non-owner principals never reach the body
+ * of these handlers.
+ */
+function ownerDevices({ config, service, log, deviceStore, clock, notifyRevocation }) {
+  return async (req, res, peer) => {
+    try {
+      if (peer?.principal?.kind !== "owner") {
+        send(res, 403, { ok: false, error: { message: "owner access required" } });
+        return;
+      }
+      const route = methodOf(req.url, OWNER_DEVICES_PATH);
+      if (route === undefined) {
+        send(res, 404, { ok: false, error: { message: "unknown route" } });
+        return;
+      }
+      const verb = String(req.method ?? "GET").toUpperCase();
+      switch (route) {
+        case "list": {
+          if (verb !== "GET") return methodNotAllowed(res, "GET");
+          let routes;
+          try {
+            routes = service.devices.routes();
+          } catch (error) {
+            routes = undefined;
+            log("device route mapping unavailable:", error instanceof DeviceRouteError ? error.code : "mapping error");
+          }
+          const routeByAgent = new Map((routes ?? []).map((route) => [route.agentId, route]));
+          send(res, 200, {
+            ok: true,
+            devices: service.devices.list().map((device) => ({
+              ...device,
+              ...(routeByAgent.has(device.agentId) ? { route: routeByAgent.get(device.agentId) } : {}),
+            })),
+            ...(routes === undefined ? { routeError: "device route mapping is unavailable" } : {}),
+          });
+          return;
+        }
+        case "routes": {
+          if (verb !== "GET") return methodNotAllowed(res, "GET");
+          send(res, 200, { ok: true, routes: service.devices.routes() });
+          return;
+        }
+        case "route": {
+          if (verb !== "POST") return methodNotAllowed(res, "POST");
+          const input = await readOwnerBody(req);
+          rejectUnknownFields(input, [
+            "agentId",
+            "providerName",
+            "toolName",
+            "requires",
+            "enabled",
+            "primary",
+            "clear",
+          ]);
+          const agentId = requiredTextField(input, "agentId");
+          if (Object.hasOwn(input, "clear")) {
+            if (typeof input.clear !== "boolean") {
+              throw new OwnerHttpError(400, "clear must be a boolean");
+            }
+            if (input.clear === true) {
+              deviceStore.clearRouteOverride(agentId);
+              send(res, 200, { ok: true, cleared: true, device: safeDevice(service, agentId, clock) });
+              return;
+            }
+          }
+          const record = deviceStore.setRouteOverride(
+            agentId,
+            {
+              ...(Object.hasOwn(input, "providerName") ? { providerName: input.providerName } : {}),
+              ...(Object.hasOwn(input, "toolName") ? { toolName: input.toolName } : {}),
+              ...(Object.hasOwn(input, "requires") ? { requires: input.requires } : {}),
+              ...(Object.hasOwn(input, "enabled") ? { enabled: input.enabled } : {}),
+              ...(Object.hasOwn(input, "primary") ? { primary: input.primary } : {}),
+            },
+            clock(),
+          );
+          const route = service.devices.routes().find((candidate) => candidate.agentId === agentId);
+          send(res, 200, { ok: true, route: route ?? null, override: record });
+          return;
+        }
+        case "pair": {
+          if (verb !== "POST") return methodNotAllowed(res, "POST");
+          const input = await readOwnerBody(req);
+          rejectUnknownFields(input, ["label", "kind", "allow", "agentId", "expiresInMs"]);
+          const issued = deviceStore.createPairingCode(input, clock());
+          const label = input.label ?? (issued.agentId ?? "Paired device");
+          const kind = input.kind ?? "device";
+          const allow = input.allow ?? [];
+          // The raw code is returned here exactly once and never stored in plaintext.
+          send(res, 200, {
+            ok: true,
+            pairing: {
+              code: issued.code,
+              expiresAt: issued.expiresAt,
+              agentId: issued.agentId,
+              label,
+              kind,
+              allow,
+            },
+          });
+          return;
+        }
+        case "rename": {
+          if (verb !== "POST") return methodNotAllowed(res, "POST");
+          const input = await readOwnerBody(req);
+          rejectUnknownFields(input, ["agentId", "label"]);
+          const agentId = requiredTextField(input, "agentId");
+          const label = requiredTextField(input, "label");
+          const device = deviceStore.rename(agentId, label);
+          service.agents.rename(agentId, label);
+          send(res, 200, { ok: true, device: safeDevice(service, device.agentId, clock) });
+          return;
+        }
+        case "revoke": {
+          if (verb !== "POST") return methodNotAllowed(res, "POST");
+          const input = await readOwnerBody(req);
+          rejectUnknownFields(input, ["agentId", "reason"]);
+          const agentId = requiredTextField(input, "agentId");
+          const reason = optionalReason(input, "owner revoked device");
+          const before = deviceStore.getDevice(agentId, clock());
+          if (before === undefined) throw new OwnerHttpError(404, "device not found");
+          const revoked = deviceStore.revoke(agentId, reason, clock());
+          service.agents.remove(agentId);
+          if (before.status === "active") {
+            await notifyRevocation(revoked, reason);
+          }
+          send(res, 200, { ok: true, device: safeDevice(service, revoked.agentId, clock) });
+          return;
+        }
+        case "rotate": {
+          if (verb !== "POST") return methodNotAllowed(res, "POST");
+          const input = await readOwnerBody(req);
+          rejectUnknownFields(input, ["agentId"]);
+          const agentId = requiredTextField(input, "agentId");
+          // A rotation request only sets the marker. The next successful authentication of the
+          // device receives the raw new token at the response's JSON top level.
+          const device = deviceStore.requestRotation(agentId, clock());
+          send(res, 200, { ok: true, device: safeDevice(service, device.agentId, clock) });
+          return;
+        }
+        default:
+          send(res, 404, { ok: false, error: { message: "unknown route" } });
+          return;
+      }
+    } catch (error) {
+      if (error instanceof OwnerHttpError) {
+        send(res, error.status, { ok: false, error: { message: error.message } });
+        return;
+      }
+      if (error instanceof DeviceRouteError) {
+        send(res, 409, { ok: false, error: { code: error.code, message: error.message } });
+        return;
+      }
+      if (error instanceof DeviceStoreError) {
+        // Do not echo store text or request values. The codes are the contract.
+        const status =
+          error.code === "device-not-found"
+            ? 404
+            : error.code === "device-revoked" ||
+                error.code === "conflict" ||
+                error.code === "rotation-pending"
+              ? 409
+              : 400;
+        const message =
+          error.code === "device-not-found"
+            ? "device not found"
+            : error.code === "device-revoked"
+              ? "device is revoked"
+              : error.code === "conflict" || error.code === "rotation-pending"
+                ? "device state conflicts with the request"
+                : "invalid request";
+        send(res, status, { ok: false, error: { message } });
+        return;
+      }
+      log("owner devices route failed");
+      send(res, 500, { ok: false, error: { message: "internal error" } });
+    }
+  };
+}
+
+/**
+ * Prompt text for the current device tools. Only active, explicitly enabled routes appear;
+ * unconfigured and disabled rows stay hidden, and revoked rows are never advertised even if
+ * their historical override still carries an enabled flag. A mapping conflict is logged and
+ * omitted rather than injected as an instruction to the model.
+ */
+function renderDeviceRoster(service, log) {
+  let routes;
+  try {
+    routes = service.devices.routes();
+  } catch (error) {
+    log("device roster unavailable:", error instanceof DeviceRouteError ? error.code : "mapping error");
+    return "";
+  }
+  const lines = routes
+    .filter((route) => route.status === "active" && route.enabled)
+    .map((route) => {
+      const capabilities = route.effective.length > 0 ? route.effective.join(", ") : "no capabilities";
+      const state = route.online ? "online" : "offline";
+      return (
+        `- ${route.toolName} → "${route.label}" (${route.agentId}) [${state}] ` +
+        `capabilities: ${capabilities} (provider: ${route.providerName})`
+      );
+    });
+  if (lines.length === 0) return "";
+  return [
+    "Device delegation tools (one tool per device; use a tool only when the work must happen on that device):",
+    ...lines,
+  ].join("\n");
+}
+
+/** A safe device view for an owner mutation response. Never reads a raw credential or a hash. */
+function safeDevice(service, agentId, clock) {
+  return service.devices.get(agentId);
+}
+
+async function readOwnerBody(req) {
+  try {
+    const body = await readJson(req, MAX_OWNER_BODY_BYTES);
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      throw new OwnerHttpError(400, "body must be a JSON object");
+    }
+    return body;
+  } catch (error) {
+    if (error instanceof OwnerHttpError) throw error;
+    const message = error instanceof Error ? error.message : "";
+    if (message === "payload too large") throw new OwnerHttpError(413, "payload too large");
+    throw new OwnerHttpError(400, "invalid json");
+  }
+}
+
+function rejectUnknownFields(input, allowed) {
+  const known = new Set(allowed);
+  for (const key of Object.keys(input)) {
+    if (!known.has(key)) throw new OwnerHttpError(400, `unexpected field: ${key}`);
+  }
+}
+
+function requiredTextField(input, field) {
+  const value = input[field];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new OwnerHttpError(400, `${field} must be a non-empty string`);
+  }
+  return value;
+}
+
+function optionalReason(input, fallback) {
+  if (input.reason === undefined || input.reason === null) return fallback;
+  if (typeof input.reason !== "string" || input.reason.trim() === "") {
+    throw new OwnerHttpError(400, "reason must be a non-empty string");
+  }
+  return input.reason;
+}
+
+function methodNotAllowed(res, allow) {
+  res.setHeader?.("allow", allow);
+  send(res, 405, { ok: false, error: { message: "method not allowed" } });
+}
+
+class OwnerHttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.name = "OwnerHttpError";
+    this.status = status;
+  }
+}
+
+/** Build the registry's configuration record from the durable device row. */
+function deviceToAgentConfig(device, extra) {
+  return {
+    agentId: device.agentId,
+    kind: device.kind,
+    label: device.label,
+    declared: [...device.declared],
+    allow: [...device.allow],
+    maxConcurrency: device.maxConcurrency,
+    leaseTtlMs: device.leaseTtlMs,
+    ...(extra && extra.projectId !== undefined ? { projectId: extra.projectId } : {}),
+    ...(extra && extra.trusted !== undefined ? { trusted: extra.trusted } : {}),
+    ...(device.version === null ? {} : { version: device.version }),
+  };
 }
 
 function stringField(body, field) {
@@ -343,6 +1276,22 @@ function stringField(body, field) {
     throw new ProtocolError(field, "expected a non-empty string");
   }
   return value;
+}
+
+function hasField(body, field) {
+  return (
+    body !== null &&
+    typeof body === "object" &&
+    !Array.isArray(body) &&
+    body[field] !== undefined &&
+    body[field] !== null
+  );
+}
+
+function positiveNumber(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : fallback;
 }
 
 function sleep(ms) {

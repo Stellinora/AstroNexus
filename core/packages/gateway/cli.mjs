@@ -1,0 +1,503 @@
+#!/usr/bin/env node
+/**
+ * Local device-identity management CLI.
+ *
+ * This opens the same SQLite device store the gateway uses and performs one operator action. It
+ * is deliberately not a network service and adds no authentication path of its own: it is meant
+ * to be run by someone who can already open the database file. Use the owner-authenticated
+ * `/_astronexus/devices/*` API when the gateway is running remotely.
+ *
+ * Secrets:
+ *   - `pair` prints the raw pairing code once, to stdout, because it can never be recovered from
+ *     the store. Do not paste it into logs or config.
+ *   - `list`, `routes`, `render`, `rename`, `revoke` and `rotate` never print raw tokens, token
+ *     hashes, or code hashes; `render` emits only provider/tool deployment rows from the safe
+ *     directory and route mapping.
+ *   - `rotate` only sets the rotation marker; the gateway hands the new raw token to the device on
+ *     its next successful authentication.
+ *
+ * Usage:
+ *   node cli.mjs [--db PATH] [--json] list
+ *   node cli.mjs [--db PATH] [--json] pair [--label L] [--kind device|dsh]
+ *                                            [--allow a,b] [--agent ID] [--ttl-ms N]
+ *   node cli.mjs [--db PATH] [--json] rename <agentId> <label>
+ *                                      | rename --agent ID --label L
+ *   node cli.mjs [--db PATH] [--json] revoke <agentId> [reason]
+ *                                      | revoke --agent ID [--reason R]
+ *   node cli.mjs [--db PATH] [--json] rotate <agentId> | rotate --agent ID
+ *   node cli.mjs [--db PATH] [--json] routes
+ *   node cli.mjs [--db PATH] [--json] route <agentId> [--provider NAME] [--tool NAME]
+ *                                            [--requires a,b] [--enable|--disable]
+ *                                            [--primary|--no-primary] [--clear]
+ *   node cli.mjs [--db PATH] render [--requires a,b] [--timeout-ms N] [--poll-ms N]
+ *
+ * Without `--db`, the store is `$DSH_HOME/memory/memory.db` (or `~/.dsh/memory/memory.db`).
+ *
+ * @module @astronexus/dsh-plugin-gateway/cli
+ */
+import { DeviceStoreError, SqliteDeviceStore, defaultDeviceStorePath } from "@astronexus/dsh-domain/executor/device-store.ts";
+import {
+  DeviceRouteError,
+  deviceRouteCandidates,
+  renderDeviceRouteYaml,
+  resolveDeviceRoutes,
+} from "@astronexus/dsh-domain/executor/device-routes.ts";
+
+const USAGE = `Usage: node cli.mjs [--db PATH] [--json] <command> [args]
+
+Commands:
+  list
+  pair   [--label L] [--kind device|dsh] [--allow a,b] [--agent ID] [--ttl-ms N]
+  rename <agentId> <label> | --agent ID --label L
+  revoke <agentId> [reason] | --agent ID [--reason R]
+  rotate <agentId> | --agent ID
+  routes
+  route  <agentId> [--provider NAME] [--tool NAME] [--requires a,b]
+                   [--enable|--disable] [--primary|--no-primary] [--clear]
+  render [--requires a,b] [--timeout-ms N] [--poll-ms N]
+
+The store defaults to $DSH_HOME/memory/memory.db. \`pair\` prints the raw code once;
+the other commands never print tokens or hashes. \`rotate\` only sets the marker: the
+gateway returns the new token to the device on its next successful authentication.
+Routes start unconfigured and are not advertised or generated until explicitly enabled with
+\`route <agentId> --enable\`. \`render\` prints a deployment patch overlay: one provider/tool
+pair per active, explicitly enabled device; it never prints credentials. Apply it to the
+deployment config and restart.`;
+
+const VALUE_FLAGS = new Set([
+  "--db",
+  "--label",
+  "--kind",
+  "--allow",
+  "--agent",
+  "--ttl-ms",
+  "--expires-in-ms",
+  "--reason",
+  "--provider",
+  "--tool",
+  "--requires",
+  "--timeout-ms",
+  "--poll-ms",
+]);
+const BOOL_FLAGS = new Set([
+  "--json",
+  "--help",
+  "-h",
+  "--enable",
+  "--disable",
+  "--primary",
+  "--no-primary",
+  "--clear",
+]);
+
+/** Parse flags anywhere in argv. Unknown or value-less flags are usage errors. */
+function parseArgs(argv) {
+  const options = {};
+  const positional = [];
+  let command;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--") {
+      positional.push(...argv.slice(index + 1));
+      break;
+    }
+    if (arg === "-h") {
+      options.help = true;
+      continue;
+    }
+    if (arg.startsWith("--")) {
+      const equals = arg.indexOf("=");
+      const name = equals === -1 ? arg : arg.slice(0, equals);
+      if (BOOL_FLAGS.has(name)) {
+        if (equals !== -1) throw new UsageError(`--${name} does not take a value`);
+        options[name.slice(2)] = true;
+        continue;
+      }
+      if (!VALUE_FLAGS.has(name)) throw new UsageError(`unknown option: ${name}`);
+      let value;
+      if (equals === -1) {
+        value = argv[index + 1];
+        index += 1;
+        if (value === undefined) throw new UsageError(`${name} needs a value`);
+      } else {
+        value = arg.slice(equals + 1);
+      }
+      options[name.slice(2)] = value;
+      continue;
+    }
+    if (command === undefined) command = arg;
+    else positional.push(arg);
+  }
+  return { command, options, positional };
+}
+
+class UsageError extends Error {}
+
+function positiveMillis(value, field) {
+  if (value === undefined) return undefined;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) throw new UsageError(`${field} must be a positive number`);
+  return number;
+}
+
+function csv(value) {
+  if (value === undefined) return undefined;
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+/** A deliberately narrow view: no token bytes, hashes, or store internals. */
+function cliDeviceView(device) {
+  const tokens = { active: 0, pending: 0, revoked: 0 };
+  for (const token of device.tokens) tokens[token.state] += 1;
+  return {
+    agentId: device.agentId,
+    label: device.label,
+    kind: device.kind,
+    status: device.status,
+    source: device.source,
+    declared: [...device.declared],
+    allow: [...device.allow],
+    maxConcurrency: device.maxConcurrency,
+    leaseTtlMs: device.leaseTtlMs,
+    version: device.version,
+    createdAt: device.createdAt,
+    updatedAt: device.updatedAt,
+    lastSeenAt: device.lastSeenAt,
+    revokedAt: device.revokedAt,
+    revokeReason: device.revokeReason,
+    rotationRequestedAt: device.rotationRequestedAt,
+    rotationPending: device.rotationPending,
+    tokenCounts: tokens,
+  };
+}
+
+function printDevice(device, json, route = undefined) {
+  if (json) {
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          ...cliDeviceView(device),
+          ...(route === undefined ? {} : { route: cliRouteView(route) }),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return;
+  }
+  const counts = { active: 0, pending: 0, revoked: 0 };
+  for (const token of device.tokens) counts[token.state] += 1;
+  const rotation = device.rotationPending
+    ? "pending"
+    : device.rotationRequestedAt === null
+      ? "-"
+      : `requested@${device.rotationRequestedAt}`;
+  process.stdout.write(
+    `${device.agentId}\t${device.status}\t${device.source}\t${device.kind}\t${device.label}` +
+      `\tdeclared=[${device.declared.join(",")}]\tallow=[${device.allow.join(",")}]` +
+      `\ttokens=${counts.active}/${counts.pending}/${counts.revoked}` +
+      `\trotation=${rotation}\tversion=${device.version ?? "-"}` +
+      `${route === undefined ? "" : `\troute=${route.toolName}${route.advertised ? "" : `(${route.enablement})`}`}\n`,
+  );
+}
+
+/** Recompute the shared mapping from this CLI's durable view (no live registry here). */
+function storeRoutes(store) {
+  return resolveDeviceRoutes(
+    deviceRouteCandidates(store.listDevices(Date.now()), store.listRouteOverrides()),
+  );
+}
+
+/** Safe route view: names, requirements and state; never credentials or runtime secrets. */
+function cliRouteView(route) {
+  return {
+    agentId: route.agentId,
+    label: route.label,
+    status: route.status,
+    primary: route.primary,
+    enabled: route.enabled,
+    enablement: route.enablement,
+    advertised: route.advertised,
+    providerName: route.providerName,
+    toolName: route.toolName,
+    requires: [...route.requires],
+    providerRowId: route.providerRowId,
+    toolRowId: route.toolRowId,
+  };
+}
+
+function printRoute(route, json) {
+  if (json) {
+    process.stdout.write(`${JSON.stringify(cliRouteView(route), null, 2)}\n`);
+    return;
+  }
+  process.stdout.write(
+    `${route.primary ? "primary" : "secondary"}\t${route.agentId}\t${route.status}` +
+      `\t${route.enablement}\tprovider=${route.providerName}` +
+      `\ttool=${route.toolName}\trequires=[${route.requires.join(",")}]\n`,
+  );
+}
+
+function routeOverrideView(record) {
+  return {
+    agentId: record.agentId,
+    providerName: record.providerName,
+    toolName: record.toolName,
+    requires: record.requires === null ? null : [...record.requires],
+    enabled: record.enabled,
+    primary: record.primary,
+    updatedAt: record.updatedAt,
+  };
+}
+
+function main(argv) {
+  const { command, options, positional } = parseArgs(argv);
+  if (options.help === true || command === undefined) {
+    (command === undefined && options.help !== true ? process.stderr : process.stdout).write(`${USAGE}\n`);
+    return command === undefined && options.help !== true ? 2 : 0;
+  }
+  const json = options.json === true;
+  const dbPath = typeof options.db === "string" && options.db !== "" ? options.db : defaultDeviceStorePath(process.env);
+  const store = new SqliteDeviceStore(dbPath);
+  try {
+    switch (command) {
+      case "list": {
+        if (positional.length > 0) throw new UsageError("list takes no positional arguments");
+        const devices = store.listDevices(Date.now());
+        let routes = [];
+        try {
+          routes = storeRoutes(store);
+        } catch {
+          // A conflicting route mapping must not break the C1 device list; `routes` reports it.
+          routes = [];
+        }
+        const routeByAgent = new Map(routes.map((route) => [route.agentId, route]));
+        if (json) {
+          process.stdout.write(
+            `${JSON.stringify(
+              devices.map((device) => ({
+                ...cliDeviceView(device),
+                ...(routeByAgent.has(device.agentId)
+                  ? { route: cliRouteView(routeByAgent.get(device.agentId)) }
+                  : {}),
+              })),
+              null,
+              2,
+            )}\n`,
+          );
+        }
+        else if (devices.length === 0) process.stdout.write("no devices\n");
+        else {
+          for (const device of devices) {
+            printDevice(device, false, routeByAgent.get(device.agentId));
+          }
+        }
+        return 0;
+      }
+      case "routes": {
+        if (positional.length > 0) throw new UsageError("routes takes no positional arguments");
+        const routes = storeRoutes(store);
+        if (json) {
+          process.stdout.write(`${JSON.stringify(routes.map(cliRouteView), null, 2)}\n`);
+        } else if (routes.length === 0) {
+          process.stdout.write("no device routes\n");
+        } else {
+          for (const route of routes) printRoute(route, false);
+        }
+        return 0;
+      }
+      case "route": {
+        const agentId = options.agent ?? positional[0];
+        if (typeof agentId !== "string" || positional.length > 1) {
+          throw new UsageError("route needs exactly one agentId");
+        }
+        const wantsClear = options.clear === true;
+        const routeFlags = [
+          "provider",
+          "tool",
+          "requires",
+          "enable",
+          "disable",
+          "primary",
+          "no-primary",
+        ].filter((flag) => options[flag] !== undefined);
+        if (wantsClear) {
+          if (routeFlags.length > 0) {
+            throw new UsageError("--clear cannot be combined with other route fields");
+          }
+          store.clearRouteOverride(agentId);
+          const clearedRoute = storeRoutes(store).find((route) => route.agentId === agentId);
+          if (json) {
+            process.stdout.write(
+              `${JSON.stringify(
+                {
+                  cleared: true,
+                  agentId,
+                  route: clearedRoute === undefined ? null : cliRouteView(clearedRoute),
+                },
+                null,
+                2,
+              )}\n`,
+            );
+          } else {
+            process.stdout.write(`route override cleared for ${agentId}\n`);
+          }
+          return 0;
+        }
+        if (routeFlags.length === 0) throw new UsageError("route needs at least one field or --clear");
+        if (options.enable === true && options.disable === true) {
+          throw new UsageError("--enable and --disable cannot be combined");
+        }
+        if (options.primary === true && options["no-primary"] === true) {
+          throw new UsageError("--primary and --no-primary cannot be combined");
+        }
+        const record = store.setRouteOverride(
+          agentId,
+          {
+            ...(options.provider === undefined ? {} : { providerName: options.provider }),
+            ...(options.tool === undefined ? {} : { toolName: options.tool }),
+            ...(options.requires === undefined ? {} : { requires: csv(options.requires) }),
+            ...(options.enable === true ? { enabled: true } : {}),
+            ...(options.disable === true ? { enabled: false } : {}),
+            ...(options.primary === true ? { primary: true } : {}),
+            ...(options["no-primary"] === true ? { primary: false } : {}),
+          },
+          Date.now(),
+        );
+        const updatedRoute = storeRoutes(store).find((route) => route.agentId === agentId);
+        if (json) {
+          process.stdout.write(
+            `${JSON.stringify(
+              {
+                override: routeOverrideView(record),
+                route: updatedRoute === undefined ? null : cliRouteView(updatedRoute),
+              },
+              null,
+              2,
+            )}\n`,
+          );
+        } else if (updatedRoute !== undefined) {
+          printRoute(updatedRoute, false);
+        } else {
+          process.stdout.write(`route override updated for ${agentId}\n`);
+        }
+        return 0;
+      }
+      case "render": {
+        if (positional.length > 0) throw new UsageError("render takes flags, not positional arguments");
+        const requires = options.requires === undefined ? undefined : csv(options.requires);
+        const timeoutMs =
+          options["timeout-ms"] === undefined
+            ? undefined
+            : positiveMillis(options["timeout-ms"], "--timeout-ms");
+        const pollMs =
+          options["poll-ms"] === undefined
+            ? undefined
+            : positiveMillis(options["poll-ms"], "--poll-ms");
+        process.stdout.write(
+          renderDeviceRouteYaml(storeRoutes(store), {
+            ...(requires === undefined ? {} : { requires }),
+            ...(timeoutMs === undefined ? {} : { timeoutMs }),
+            ...(pollMs === undefined ? {} : { pollMs }),
+          }),
+        );
+        return 0;
+      }
+      case "pair": {
+        if (positional.length > 0) throw new UsageError("pair takes flags, not positional arguments");
+        const issued = store.createPairingCode(
+          {
+            ...(options.label === undefined ? {} : { label: options.label }),
+            ...(options.kind === undefined ? {} : { kind: options.kind }),
+            ...(csv(options.allow) === undefined ? {} : { allow: csv(options.allow) }),
+            ...(options.agent === undefined ? {} : { agentId: options.agent }),
+            ...(positiveMillis(options["ttl-ms"] ?? options["expires-in-ms"], "--ttl-ms") === undefined
+              ? {}
+              : { expiresInMs: positiveMillis(options["ttl-ms"] ?? options["expires-in-ms"], "--ttl-ms") }),
+          },
+          Date.now(),
+        );
+        if (json) {
+          process.stdout.write(
+            `${JSON.stringify(
+              {
+                code: issued.code,
+                expiresAt: issued.expiresAt,
+                agentId: issued.agentId,
+                label: options.label ?? issued.agentId ?? "Paired device",
+                kind: options.kind ?? "device",
+                allow: csv(options.allow) ?? [],
+              },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
+          process.stdout.write(`pairing code: ${issued.code}\n`);
+          process.stdout.write(`expires at: ${new Date(issued.expiresAt).toISOString()} (${issued.expiresAt})\n`);
+          process.stdout.write(`agent: ${issued.agentId ?? "(new device)"}\n`);
+          process.stdout.write("The raw code is shown once and is not stored in plaintext.\n");
+        }
+        return 0;
+      }
+      case "rename": {
+        const agentId = options.agent ?? positional[0];
+        const label = options.label ?? positional[1];
+        if (typeof agentId !== "string" || typeof label !== "string") {
+          throw new UsageError("rename needs an agentId and a label");
+        }
+        const device = store.rename(agentId, label);
+        if (json) printDevice(device, true);
+        else process.stdout.write(`renamed ${device.agentId}: ${device.label}\n`);
+        return 0;
+      }
+      case "revoke": {
+        const agentId = options.agent ?? positional[0];
+        if (typeof agentId !== "string") throw new UsageError("revoke needs an agentId");
+        const reason = options.reason ?? (positional.length > 1 ? positional.slice(1).join(" ") : "revoked via CLI");
+        const device = store.revoke(agentId, reason, Date.now());
+        if (json) printDevice(device, true);
+        else process.stdout.write(`revoked ${device.agentId} at ${device.revokedAt ?? Date.now()}: ${device.revokeReason ?? reason}\n`);
+        return 0;
+      }
+      case "rotate": {
+        const agentId = options.agent ?? positional[0];
+        if (typeof agentId !== "string") throw new UsageError("rotate needs an agentId");
+        const device = store.requestRotation(agentId, Date.now());
+        if (json) printDevice(device, true);
+        else {
+          process.stdout.write(
+            `rotation requested for ${device.agentId} at ${device.rotationRequestedAt ?? Date.now()}\n` +
+              "The gateway returns the new token to the device on its next successful authentication.\n",
+          );
+        }
+        return 0;
+      }
+      default:
+        throw new UsageError(`unknown command: ${command}`);
+    }
+  } finally {
+    store.close();
+  }
+}
+
+try {
+  process.exitCode = main(process.argv.slice(2));
+} catch (error) {
+  if (error instanceof UsageError) {
+    process.stderr.write(`error: ${error.message}\n\n${USAGE}\n`);
+    process.exitCode = 2;
+  } else if (error instanceof DeviceRouteError) {
+    process.stderr.write(`error: ${error.code}: ${error.message}\n`);
+    process.exitCode = 1;
+  } else if (error instanceof DeviceStoreError) {
+    process.stderr.write(`error: ${error.code}: ${error.message}\n`);
+    process.exitCode = 1;
+  } else {
+    process.stderr.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  }
+}

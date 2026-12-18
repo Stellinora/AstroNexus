@@ -1,197 +1,908 @@
 /**
- * The permission plugin: where a grant is asked for, answered, and checked.
+ * The permission plugin: the device-facing request channel and the human owner API.
  *
- * One store decides what "granted" means (permission/store.ts); this plugin is the surface over
- * it — three model-facing tools plus a service other plugins read. Nothing else may invent its
- * own rule for "is this allowed".
+ * The cloud model has no permission tools. A device-side agent asks for extra permission through
+ * its authenticated executor route; a logged-in owner records the decision through the owner
+ * route; the device retrieves/claims the decision through the same executor route.
  *
- * The person is the only one who answers. `permission_request` only records what is being asked
- * for and the intent behind it; `permission_answer` records the person's reply. The model may
- * call both, but it cannot grant itself anything without a request that names what and why.
+ * Security boundaries:
+ *
+ *   - device methods use only the token-authenticated `agentId` supplied by the gateway; task,
+ *     lease and origin session come from the task store, never from the body;
+ *   - an origin session that is archived or no longer stored is rejected at creation/claim time
+ *     when the 0.3 session services are composed;
+ *   - the owner API requires `peer.principal.kind === "owner"` and registers with the web
+ *     server's default required auth;
+ *   - no request/answer/list model tool is registered anywhere in this plugin.
  *
  * @module @astronexus/dsh-plugin-permission
  */
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { SqlitePermissionStore } from "@astronexus/dsh-domain/permission/store.ts";
-import { PERMISSION_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+import { MAX_BODY_BYTES } from "@astronexus/dsh-domain/executor/protocol.ts";
+import {
+  normalizeIntent,
+  REQUEST_HISTORY_DEFAULTS,
+  SqlitePermissionStore,
+} from "@astronexus/dsh-domain/permission/store.ts";
+import { GATEWAY_SERVICE, PERMISSION_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+
+import { HttpError, readJson, sendJson, splitRoute } from "./http.js";
 
 /** Stable Loader identity. */
 const name = "astronexus-permission";
 
-/**
- * Only `tools`. The next-user-message expiry listens on `session/event`, an event, not a
- * service — and the headless profile has no `sessions` service, so injecting it would make this
- * plugin silently never activate there (learned the hard way).
- */
-const inject = ["tools"];
+/** No hard dependency: gateway, webServer and 0.3 session services are read optionally. */
+const inject = [];
 
-const KIND = ["permanent", "single", "paragraph"];
+const OWNER_PATH = "/_astronexus/permissions";
+const OWNER_ACTOR = "owner";
+
+// DSH 0.3 services used to verify that an origin cloud conversation still exists and is usable.
+// They are optional reads: minimal hosts and worker profiles do not compose them.
+const SESSIONS_SERVICE = "sessions";
+const SESSION_PERSISTENCE_SERVICE = "sessionPersistence";
+const WORKSPACE_REGISTRY_SERVICE = "workspaceRegistry";
+
+const DEVICE_METHODS = [
+  "permission.authorize",
+  "permission.wait",
+  "permission.context",
+  "permission.end",
+  "permission.cancel",
+];
 
 /**
- * @param ctx - plugin context carrying `tools` and `sessions`.
- * @param config - `{ dbPath?, singleMaxAgeMs? }`.
+ * @param ctx - plugin context.
+ * @param config - `{ dbPath?, requestTtlMs?, singleMaxAgeMs?, waitPollMs?, waitDefaultMs?,
+ *   waitMaxMs?, maxBodyBytes?, now?, debug? }`.
  */
 function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME || join(homedir(), ".dsh");
-  const dbPath = String(config.dbPath || join(home, "memory", "memory.db"));
+  const dbPath = config.dbPath || join(home, "memory", "memory.db");
+  const clock = typeof config.now === "function" ? config.now : () => Date.now();
+  const debug = config.debug === true;
+  const log = (...args) => {
+    if (debug) console.error("[astronexus-permission]", ...args);
+  };
+  const waitPollMs = positiveNumber(config.waitPollMs, 250);
+  const waitMaxMs = positiveNumber(config.waitMaxMs, 60_000);
+  const waitDefaultMs = Math.min(positiveNumber(config.waitDefaultMs, 20_000), waitMaxMs);
+  const maxBodyBytes = positiveNumber(config.maxBodyBytes, MAX_BODY_BYTES);
+
   const store = new SqlitePermissionStore(dbPath, {
+    now: clock,
+    ...(config.requestTtlMs === undefined ? {} : { requestTtlMs: Number(config.requestTtlMs) }),
     ...(config.singleMaxAgeMs === undefined ? {} : { singleMaxAgeMs: Number(config.singleMaxAgeMs) }),
   });
-  ctx.effect(() => () => store.close());
 
+  /**
+   * The service handle consumed by sibling plugins. It is the same store API; there are no old
+   * `request/check/consume` entry points, and no `answer`: recording a human decision is
+   * structurally confined to the owner-authenticated route below.
+   */
   const service = {
-    request: (input) => store.request(input),
-    answer: (requestId, answer) => store.answer(requestId, answer),
-    check: (query) => store.check(query),
-    consume: (grantId) => store.consume(grantId),
-    revoke: (grantId, reason) => store.revoke(grantId, reason),
+    authorize: (input) => store.authorize(input),
+    wait: (input) => store.wait(input),
+    context: (query) => store.context(query),
+    end: (input) => store.end(input),
+    cancel: (input) => store.cancel(input),
+    revoke: (input) => store.revoke(input),
+    expire: () => store.expire(),
     pending: (sessionId) => store.pending(sessionId),
-    grants: (sessionId) => store.grants(sessionId),
+    requests: (sessionId, options) => store.requests(sessionId, options),
+    grants: (sessionId, options) => store.grants(sessionId, options),
+    closeSession: (sessionId) => store.closeSession(sessionId),
+    revokeDevice: (agentId, reason, now) => store.revokeDevice(agentId, reason, now),
+    onUserMessage: (sessionId) => store.onUserMessage(sessionId),
+    getRequest: (requestId) => store.getRequest(requestId),
+    getGrant: (grantId) => store.getGrant(grantId),
   };
-  if (typeof ctx.provide === "function") ctx.effect(() => ctx.provide(PERMISSION_SERVICE, service));
 
-  // 下一条用户消息到达：没用掉的单次授予失效。别人（runtime-context 注入）不算"人说的话"。
-  ctx.on("session/event", (session, event) => {
-    if (event?.type !== "user/message") return;
-    const kind = event?.data?.source?.kind;
-    if (kind !== undefined && kind !== "user") return;
-    const sessionId = String(session?.id ?? "");
-    if (sessionId === "") return;
-    const ended = store.onUserMessage(sessionId);
-    if (config.debug === true && ended > 0) console.error(`[astronexus-permission] ${ended} single grant(s) expired by user message`);
+  if (typeof ctx.provide === "function") {
+    effect(ctx, () => ctx.provide(PERMISSION_SERVICE, service));
+  }
+  effect(ctx, () => () => store.close());
+
+  let gatewayService;
+  const resolveGateway = () => readService(ctx, GATEWAY_SERVICE) ?? gatewayService;
+
+  const requireActiveTask = createTaskGuard(resolveGateway, clock);
+  const assertOriginSessionUsable = createSessionGuard(ctx);
+  const deviceHandlers = buildDeviceHandlers({
+    store,
+    requireActiveTask,
+    assertOriginSessionUsable,
+    clock,
+    waitPollMs,
+    waitDefaultMs,
+    waitMaxMs,
   });
 
-  ctx.tools.register({
-    name: "permission_request",
-    description:
-      "Ask the person for a permission the task needs, naming what it is for. Nothing is granted by this call: " +
-      "it records the request (with what/why/how/risk/fallback) and returns its id, which you then present to the " +
-      "person in your own words. When they answer, call permission_answer with the decision.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["device", "capability", "requested", "intent"],
-      properties: {
-        device: { type: "string", description: "Which machine the permission applies to." },
-        capability: { type: "string", description: "What is being asked for, e.g. shell or fs.write." },
-        requested: { type: "string", enum: KIND, description: "How long to ask for." },
-        stopWhen: { type: "string", description: "Required when requested is paragraph: when this permission should end." },
-        scope: { type: "object", description: "Optional scope, e.g. which directory or which command." },
-        intent: {
-          type: "object",
-          additionalProperties: false,
-          required: ["what", "why"],
-          properties: {
-            what: { type: "string" },
-            why: { type: "string" },
-            how: { type: "array", items: { type: "string" } },
-            risk: { type: "string" },
-            fallback: { type: "string", description: "What you will do if the answer is no." },
-          },
-        },
-      },
-    },
-    output: { schema: { type: "object" }, render: (_args, value) => [text(String(value?.message ?? ""))] },
-    execute: async (args, exec) => {
-      const sessionId = sessionOf(exec);
-      if (sessionId === undefined) return { ok: false, message: "no session in the tool context; cannot record a request" };
-      let request;
-      try {
-        request = store.request({
-          sessionId,
-          deviceId: String(args.device),
-          capability: String(args.capability),
-          requested: String(args.requested),
-          ...(args.scope === undefined ? {} : { scope: args.scope }),
-          ...(typeof args.stopWhen === "string" ? { stopWhen: args.stopWhen } : {}),
-          intent: args.intent,
-        });
-      } catch (error) {
-        // 例如"段落授予没给 stopWhen"：这是请求本身的错，应该作为结果告诉模型
-        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  /**
+   * Owner revocation is the primary path that removes a device's permissions. The gateway has
+   * already committed the device revocation when it calls this; withdraw every grant and
+   * undelivered request for exactly that agentId. The event carries no credential, and the debug
+   * line below names only the agent id and counts, never any secret or event label/reason.
+   */
+  const onDeviceRevoked = (event) => {
+    try {
+      const agentId = typeof event?.agentId === "string" ? event.agentId : "";
+      if (agentId.trim() === "") return;
+      const reason =
+        typeof event?.reason === "string" && event.reason.trim() !== ""
+          ? event.reason.trim()
+          : "device revoked";
+      const revokedAt =
+        typeof event?.revokedAt === "number" && Number.isFinite(event.revokedAt)
+          ? event.revokedAt
+          : clock();
+      const result = store.revokeDevice(agentId, reason, revokedAt);
+      if (result.revokedGrants > 0 || result.cancelledRequests > 0) {
+        log(
+          `device ${agentId} revoked: ${result.revokedGrants} grant(s) revoked, ${result.cancelledRequests} request(s) cancelled`,
+        );
       }
-      return {
-        ok: true,
-        requestId: request.requestId,
-        message:
-          `已记录请求 ${request.requestId}（${request.requested}），还没有任何授权。` +
-          `请把下面这段给用户看并等他回答：要 ${request.capability} on ${request.device}；` +
-          `为什么：${request.intent.why}${request.intent.fallback === undefined ? "" : `；不批的话：${request.intent.fallback}`}。` +
-          `用户回答后用 permission_answer 记录。`,
-      };
-    },
-  });
+    } catch {
+      // A malformed event or a closed store must not destabilize the gateway response.
+      log("device revocation cleanup failed");
+    }
+  };
 
-  ctx.tools.register({
-    name: "permission_answer",
-    description:
-      "Record the person's reply to a pending permission request. grant with a kind (or deny). " +
-      "A kind may be narrower than what was requested — that is the person's choice.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["requestId", "decision"],
-      properties: {
-        requestId: { type: "string" },
-        decision: { type: "string", enum: ["grant", "deny"] },
-        kind: { type: "string", enum: KIND, description: "Required when decision is grant." },
-      },
-    },
-    output: { schema: { type: "object" }, render: (_args, value) => [text(String(value?.message ?? ""))] },
-    execute: async (args) => {
-      try {
-        if (String(args.decision) === "deny") {
-          store.answer(String(args.requestId), { deny: true });
-          return { ok: true, message: "已记录：不予。" };
+  const installDeviceMethods = (host) => {
+    const gateway = readService(host, GATEWAY_SERVICE) ?? readService(ctx, GATEWAY_SERVICE);
+    if (!gateway || typeof gateway.registerDeviceMethod !== "function") return;
+    gatewayService = gateway;
+    const disposers = [];
+    for (const method of DEVICE_METHODS) {
+      const handler = deviceHandlers[method];
+      if (typeof handler !== "function") continue;
+      const dispose = gateway.registerDeviceMethod(method, handler);
+      if (typeof dispose === "function") disposers.push(dispose);
+    }
+    if (typeof gateway.registerDeviceRevocationListener === "function") {
+      const dispose = gateway.registerDeviceRevocationListener(onDeviceRevoked);
+      if (typeof dispose === "function") disposers.push(dispose);
+    }
+    effect(host, () => () => {
+      for (const dispose of disposers.reverse()) {
+        try {
+          dispose();
+        } catch {
+          // Unloading one registration must not prevent the others from being removed.
         }
-        const kind = String(args.kind ?? "");
-        if (!KIND.includes(kind)) return { ok: false, message: "grant 需要 kind（permanent / single / paragraph）" };
-        const grant = store.answer(String(args.requestId), { kind });
-        return {
-          ok: true,
-          grantId: grant?.grantId,
-          kind: grant?.kind,
-          message:
-            `已记录：${grant?.kind} 授权，范围 ${grant?.capability} @ ${grant?.deviceId}` +
-            `${grant?.stopWhen === undefined ? "" : `，应在「${grant.stopWhen}」时结束`}。`,
-        };
-      } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : String(error) };
       }
-    },
-  });
+    });
+  };
 
-  ctx.tools.register({
-    name: "permission_list",
-    description: "List the pending permission requests and the grants in force for this conversation.",
-    parameters: { type: "object", additionalProperties: false, properties: {} },
-    output: { schema: { type: "object" }, render: (_args, value) => [text(String(value?.message ?? ""))] },
-    execute: async (_args, exec) => {
-      const sessionId = sessionOf(exec);
-      if (sessionId === undefined) return { ok: false, message: "no session in the tool context" };
-      const pending = store.pending(sessionId);
-      const grants = store.grants(sessionId).filter((grant) => grant.revokedAt === null);
-      const lines = [
-        pending.length === 0 ? "待回答：无" : `待回答：${pending.map((r) => `${r.requestId}（${r.capability}@${r.deviceId}）`).join("、")}`,
-        grants.length === 0
-          ? "生效中：无"
-          : `生效中：${grants.map((g) => `${g.kind} ${g.capability}@${g.deviceId}${g.stopWhen === undefined ? "" : `（到「${g.stopWhen}」）`}`).join("、")}`,
-      ];
-      return { ok: true, pending, grants, message: lines.join("\n") };
-    },
-  });
+  const installOwnerRoutes = (host) => {
+    const webServer = host?.webServer ?? readService(ctx, "webServer");
+    if (!webServer || typeof webServer.register !== "function") return;
+    const handler = createOwnerHandler({
+      store,
+      clock,
+      maxBodyBytes,
+      requireActiveTask,
+      assertOriginSessionUsable,
+    });
+    const dispose = webServer.register({
+      kind: "prefix",
+      path: OWNER_PATH,
+      // Defaults to required; be explicit so no device bearer token can ever be admitted here.
+      auth: "required",
+      handler,
+    });
+    if (typeof dispose === "function") effect(host, () => dispose);
+  };
+
+  // Lifecycle: human message is only a fast path for unclaimed single grants; TTL/consumption
+  // remain the correctness guarantees. Archiving the origin cloud session ends all its grants.
+  const onSessionEvent = (session, event) => {
+    try {
+      if (!event || event.type !== "user/message") return;
+      const sourceKind = event?.data?.source?.kind;
+      if (sourceKind !== undefined && sourceKind !== "user") return;
+      const sessionId = typeof session?.id === "string" ? session.id : "";
+      if (sessionId === "") return;
+      const ended = store.onUserMessage(sessionId);
+      if (ended > 0) log(`${ended} single grant(s) ended by a user message`);
+    } catch {
+      // A malformed session event must never break the session feed.
+    }
+  };
+  const onSessionArchived = (request) => {
+    try {
+      const sessionId = archivedSessionId(request);
+      if (sessionId === undefined) return;
+      const result = store.closeSession(sessionId);
+      if (result.revokedGrants > 0 || result.cancelledRequests > 0) {
+        log(
+          `session archived: revoked ${result.revokedGrants} grant(s), cancelled ${result.cancelledRequests} request(s)`,
+        );
+      }
+    } catch {
+      // The event is an optimization/callback; it must not destabilize the host.
+    }
+  };
+  listen(ctx, "session/event", onSessionEvent);
+  listen(ctx, "workspace/session-archived", onSessionArchived);
+
+  // Startup cleanup of conversations that are archived or no longer stored. DSH 0.3 exposes
+  // both facts through optional services; each arrival schedules the idempotent sweep.
+  const scheduleSessionSweep = createSessionSweep({ store, host: ctx, log });
+
+  // `ctx.inject` is how DSH 0.3 declares optional dependencies. Minimal test hosts may not have it:
+  // then read whatever is already in the context, as the gateway plugin does.
+  if (typeof ctx.inject === "function") {
+    ctx.inject([GATEWAY_SERVICE], installDeviceMethods);
+    ctx.inject(["webServer"], installOwnerRoutes);
+    ctx.inject([SESSION_PERSISTENCE_SERVICE], () => {
+      void scheduleSessionSweep();
+    });
+    ctx.inject([WORKSPACE_REGISTRY_SERVICE], () => {
+      void scheduleSessionSweep();
+    });
+  } else {
+    installDeviceMethods(ctx);
+    installOwnerRoutes(ctx);
+    void scheduleSessionSweep();
+  }
 }
 
-/** The live session id a tool call belongs to; DSH sets it on the agent the call runs for. */
-function sessionOf(exec) {
-  const id = exec?.agent?.id ?? exec?.sessionId;
-  return typeof id === "string" && id !== "" ? id : undefined;
+/**
+ * The device-side method handlers. All identity and task context comes from the gateway's
+ * token-authenticated `agentId` and the task/lease store.
+ */
+function buildDeviceHandlers({
+  store,
+  requireActiveTask,
+  assertOriginSessionUsable,
+  clock,
+  waitPollMs,
+  waitDefaultMs,
+  waitMaxMs,
+}) {
+  const authorize = async ({ agentId, body }) => {
+    const input = recordOf(body);
+    const taskId = textField(input, "taskId");
+    const leaseId = textField(input, "leaseId");
+    const clientRequestId = textField(input, "clientRequestId");
+    const capability = textField(input, "capability");
+    const requested = textField(input, "requested");
+    if (requested !== "permanent" && requested !== "single" && requested !== "paragraph") {
+      throw new Error("requested must be permanent, single, or paragraph");
+    }
+    const callId = optionalTextField(input, "callId");
+    const stopWhen = optionalTextField(input, "stopWhen");
+    const scope = optionalScope(input.scope);
+    // Validate the untrusted HTTP intent strictly here too; the store repeats the validation so
+    // another caller cannot bypass it.
+    const intent = normalizeIntent(input.intent);
+
+    const active = await requireActiveTask(agentId, taskId, leaseId);
+    await assertOriginSessionUsable(active.sessionId);
+    return store.authorize({
+      taskId,
+      leaseId,
+      clientRequestId,
+      ...(callId === undefined ? {} : { callId }),
+      sessionId: active.sessionId,
+      deviceId: agentId,
+      capability,
+      ...(scope === undefined ? {} : { scope }),
+      intent,
+      requested,
+      ...(stopWhen === undefined ? {} : { stopWhen }),
+      ...(active.task.deadlineAt === null || active.task.deadlineAt === undefined
+        ? {}
+        : { expiresAt: active.task.deadlineAt }),
+    });
+  };
+
+  const wait = async ({ agentId, body }) => {
+    const input = recordOf(body);
+    const requestId = textField(input, "requestId");
+    const taskId = textField(input, "taskId");
+    const leaseId = textField(input, "leaseId");
+    const waitMs = parseWaitMs(input.waitMs, waitDefaultMs, waitMaxMs);
+
+    let active = await requireActiveTask(agentId, taskId, leaseId);
+    await assertOriginSessionUsable(active.sessionId);
+    const request = store.getRequest(requestId);
+    if (request === undefined) throw new Error("permission request not found");
+    if (
+      request.taskId !== taskId ||
+      request.leaseId !== leaseId ||
+      request.deviceId !== agentId ||
+      request.sessionId !== active.sessionId
+    ) {
+      throw new Error("permission request does not belong to this task");
+    }
+
+    const deadline = clock() + waitMs;
+    for (;;) {
+      // Re-check immediately before the claim: an archived or vanished origin must not let this
+      // poll consume a single grant.
+      await assertOriginSessionUsable(active.sessionId);
+      const result = store.wait({ requestId, taskId, leaseId });
+      if (result.status !== "pending") return result;
+      const remaining = deadline - clock();
+      if (remaining <= 0) return result;
+      await sleep(Math.min(waitPollMs, remaining));
+      // A liveness poll, not a decision: if the lease died while waiting, fail closed instead of
+      // later consuming a decision on an old attempt.
+      active = await requireActiveTask(agentId, taskId, leaseId);
+      if (active.sessionId !== request.sessionId) {
+        throw new Error("permission task origin session mismatch");
+      }
+    }
+  };
+
+  const context = async ({ agentId, body }) => {
+    const input = recordOf(body);
+    const taskId = textField(input, "taskId");
+    const leaseId = textField(input, "leaseId");
+    const active = await requireActiveTask(agentId, taskId, leaseId);
+    await assertOriginSessionUsable(active.sessionId);
+    return {
+      grants: store.context({ sessionId: active.sessionId, deviceId: agentId }),
+    };
+  };
+
+  const end = async ({ agentId, body }) => {
+    const input = recordOf(body);
+    const grantId = textField(input, "grantId");
+    const taskId = textField(input, "taskId");
+    const leaseId = textField(input, "leaseId");
+    const reason = optionalTextField(input, "reason");
+    const active = await requireActiveTask(agentId, taskId, leaseId);
+    await assertOriginSessionUsable(active.sessionId);
+    const grant = store.getGrant(grantId);
+    if (grant === undefined) throw new Error("permission grant not found");
+    if (grant.sessionId !== active.sessionId || grant.deviceId !== agentId) {
+      throw new Error("permission grant does not belong to this task");
+    }
+    const ended = store.end({
+      grantId,
+      sessionId: active.sessionId,
+      deviceId: agentId,
+      ...(reason === undefined ? {} : { reason }),
+    });
+    return { ok: true, revokedAt: ended.revokedAt };
+  };
+
+  const cancel = async ({ agentId, body }) => {
+    const input = recordOf(body);
+    const requestId = textField(input, "requestId");
+    const taskId = textField(input, "taskId");
+    const leaseId = textField(input, "leaseId");
+    const active = await requireActiveTask(agentId, taskId, leaseId);
+    await assertOriginSessionUsable(active.sessionId);
+    const request = store.getRequest(requestId);
+    if (request === undefined) throw new Error("permission request not found");
+    if (request.sessionId !== active.sessionId || request.deviceId !== agentId) {
+      throw new Error("permission request does not belong to this task");
+    }
+    store.cancel({ requestId, taskId, leaseId });
+    return { ok: true };
+  };
+
+  return {
+    "permission.authorize": authorize,
+    "permission.wait": wait,
+    "permission.context": context,
+    "permission.end": end,
+    "permission.cancel": cancel,
+  };
 }
 
-function text(value) {
-  return { type: "text", text: value };
+/**
+ * Task/lease guard shared by device methods and the owner answer route.
+ *
+ * `expectedSessionId` is supplied only when the caller already knows the origin session (owner
+ * answer); device methods derive it from the task row instead.
+ */
+function createTaskGuard(getGateway, clock) {
+  return async function requireActiveTask(agentId, taskId, leaseId, expectedSessionId) {
+    const gateway = getGateway();
+    const tasks = gateway?.tasks;
+    if (!tasks || typeof tasks.get !== "function" || typeof tasks.getLease !== "function") {
+      throw new Error("permission gateway is unavailable");
+    }
+    const task = await tasks.get(taskId);
+    if (task === undefined) throw new Error("permission task is unknown");
+    if (task.agentId !== agentId) throw new Error("permission task does not belong to this device");
+    if (task.state !== "running") throw new Error("permission task is not running");
+    const sessionId = task.originSessionId;
+    if (typeof sessionId !== "string" || sessionId.trim() === "") {
+      throw new Error("permission task has no origin session");
+    }
+    if (expectedSessionId !== undefined && expectedSessionId !== sessionId) {
+      throw new Error("permission task origin session mismatch");
+    }
+
+    const lease = await tasks.getLease(leaseId);
+    if (lease === undefined) throw new Error("permission lease is not active");
+    if (lease.taskId !== taskId) throw new Error("permission lease does not match task");
+    if (lease.agentId !== agentId) throw new Error("permission lease does not belong to this device");
+    if (lease.attempt !== task.attempts) throw new Error("permission lease attempt is stale");
+    const now = clock();
+    if (!(lease.expiresAt > now)) throw new Error("permission lease has expired");
+    if (task.deadlineAt !== null && task.deadlineAt !== undefined && task.deadlineAt <= now) {
+      throw new Error("permission task deadline has passed");
+    }
+    return { task, lease, sessionId };
+  };
+}
+
+/**
+ * The origin cloud conversation must still exist and must not be archived. DSH 0.3 exposes the
+ * archive set through `workspaceRegistry.archivedSessionIds` and stored sessions through
+ * `sessionPersistence.stat`, while `sessions.get` covers live (possibly not yet listed) sessions.
+ * Compositions without those optional services retain the older non-empty-only check.
+ */
+function createSessionGuard(host) {
+  return async function assertOriginSessionUsable(sessionId) {
+    if (typeof sessionId !== "string" || sessionId.trim() === "") {
+      throw new Error("permission origin session is required");
+    }
+    const archived = archivedSessionIds(host);
+    if (archived !== undefined && archived.has(sessionId)) {
+      throw new Error("permission origin session is archived");
+    }
+    if (await liveSessionExists(host, sessionId)) return;
+    const persistence = readService(host, SESSION_PERSISTENCE_SERVICE);
+    if (persistence !== undefined && persistence !== null && typeof persistence.stat === "function") {
+      let stored;
+      try {
+        stored = await persistence.stat(sessionId);
+      } catch {
+        throw new Error("permission origin session could not be verified");
+      }
+      if (stored !== undefined && stored !== null) return;
+      throw new Error("permission origin session does not exist");
+    }
+  };
+}
+
+function archivedSessionIds(host) {
+  const registry = readService(host, WORKSPACE_REGISTRY_SERVICE);
+  if (registry === undefined || registry === null) return undefined;
+  try {
+    const ids = registry.archivedSessionIds;
+    if (Array.isArray(ids)) return new Set(ids.filter((id) => typeof id === "string"));
+    if (ids instanceof Set) return new Set([...ids].filter((id) => typeof id === "string"));
+  } catch {
+    // An unavailable registry is not evidence that a session is archived.
+  }
+  return undefined;
+}
+
+async function liveSessionExists(host, sessionId) {
+  const sessions = readService(host, SESSIONS_SERVICE);
+  if (sessions === undefined || sessions === null || typeof sessions.get !== "function") {
+    return undefined;
+  }
+  try {
+    const found = await sessions.get(sessionId);
+    return found !== undefined && found !== null;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Serialize startup sweeps so service arrival order cannot close a session concurrently. Only
+ * archived conversations and conversations absent from both live sessions and session storage
+ * are closed; a live or stored unarchived conversation is left alone.
+ */
+function createSessionSweep({ store, host, log }) {
+  let chain = Promise.resolve();
+  return function scheduleSessionSweep() {
+    chain = chain
+      .then(() => sweepClosedSessions({ store, host, log }))
+      .catch(() => {
+        // Sweep failures must not destabilize the host; per-operation guards still enforce.
+      });
+    return chain;
+  };
+}
+
+async function sweepClosedSessions({ store, host, log }) {
+  const persistence = readService(host, SESSION_PERSISTENCE_SERVICE);
+  const registry = readService(host, WORKSPACE_REGISTRY_SERVICE);
+  if ((persistence === undefined || persistence === null) &&
+      (registry === undefined || registry === null)) {
+    return;
+  }
+  const sessions = store.sessions();
+  if (sessions.length === 0) return;
+  const archived = archivedSessionIds(host);
+  const listed = await persistedSessionIds(persistence);
+  for (const sessionId of sessions) {
+    let closed = archived !== undefined && archived.has(sessionId);
+    if (!closed && listed !== undefined) {
+      const live = await liveSessionExists(host, sessionId);
+      if (live !== true) closed = !listed.has(sessionId);
+    }
+    if (!closed) continue;
+    const result = store.closeSession(sessionId);
+    if (result.revokedGrants > 0 || result.cancelledRequests > 0) {
+      log(
+        `startup session cleanup: session ${sessionId} revoked ${result.revokedGrants} grant(s), cancelled ${result.cancelledRequests} request(s)`,
+      );
+    }
+  }
+}
+
+async function persistedSessionIds(persistence) {
+  if (persistence === undefined || persistence === null || typeof persistence.list !== "function") {
+    return undefined;
+  }
+  try {
+    const snapshots = await persistence.list();
+    if (!Array.isArray(snapshots)) return undefined;
+    const ids = new Set();
+    for (const snapshot of snapshots) {
+      const id = snapshot?.header?.id;
+      if (typeof id === "string" && id.trim() !== "") ids.add(id);
+    }
+    return ids;
+  } catch {
+    // A failing store must not be read as "every session disappeared".
+    return undefined;
+  }
+}
+
+/** The owner-authenticated HTTP route. */
+function createOwnerHandler({ store, clock, maxBodyBytes, requireActiveTask, assertOriginSessionUsable }) {
+  return async (req, res, peer) => {
+    try {
+      if (peer?.principal?.kind !== "owner") {
+        sendJson(res, 403, { ok: false, error: { message: "owner access required" } });
+        return;
+      }
+      const route = splitRoute(req.url, OWNER_PATH);
+      if (route === undefined || route.tail === "" || route.tail.includes("/")) {
+        sendJson(res, 404, { ok: false, error: { message: "unknown route" } });
+        return;
+      }
+      const method = String(req.method ?? "GET").toUpperCase();
+      switch (route.tail) {
+        case "pending": {
+          if (method !== "GET") return methodNotAllowed(res, "GET");
+          const sessionId = queryField(route.query, "sessionId");
+          const requests = store.pending(sessionId).map(requestView);
+          sendJson(res, 200, { ok: true, requests });
+          return;
+        }
+        case "requests": {
+          if (method !== "GET") return methodNotAllowed(res, "GET");
+          const sessionId = queryField(route.query, "sessionId");
+          const limit = queryLimit(route.query);
+          const requests = store.requests(sessionId, { limit }).map(requestHistoryView);
+          sendJson(res, 200, { ok: true, requests });
+          return;
+        }
+        case "grants": {
+          if (method !== "GET") return methodNotAllowed(res, "GET");
+          const sessionId = queryField(route.query, "sessionId");
+          const now = clock();
+          const grants = store
+            .grants(sessionId, { includeInactive: true })
+            // v1 grants have no granted_by/approval_id and are not honored by the new channel;
+            // they stay readable through the store/service for audit, but must not look active
+            // in the new approval UI.
+            .filter((grant) => grant.grantedBy !== null && grant.approvalId !== null)
+            .map((grant) => grantView(grant, now));
+          sendJson(res, 200, { ok: true, grants });
+          return;
+        }
+        case "answer": {
+          if (method !== "POST") return methodNotAllowed(res, "POST");
+          await answerHandler(req, res, {
+            store,
+            requireActiveTask,
+            assertOriginSessionUsable,
+            maxBodyBytes,
+          });
+          return;
+        }
+        case "revoke": {
+          if (method !== "POST") return methodNotAllowed(res, "POST");
+          let grantId;
+          let reason;
+          try {
+            const input = recordOf(await readJson(req, maxBodyBytes));
+            grantId = textField(input, "grantId");
+            reason = "owner revoked permission";
+            if (input.reason !== undefined && input.reason !== null) {
+              if (typeof input.reason !== "string") throw new Error("reason must be a string");
+              if (input.reason.trim() !== "") reason = input.reason.trim();
+            }
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            throw new HttpError(400, error instanceof Error ? error.message : "invalid request");
+          }
+          const revoked = store.revoke({ grantId, actor: OWNER_ACTOR, reason });
+          if (revoked === undefined) throw new HttpError(404, "permission grant not found");
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+        default:
+          sendJson(res, 404, { ok: false, error: { message: "unknown route" } });
+          return;
+      }
+    } catch (error) {
+      if (error instanceof HttpError) {
+        sendJson(res, error.status, { ok: false, error: { message: error.message } });
+        return;
+      }
+      // Do not echo unexpected errors: they may contain data from the request or store.
+      sendJson(res, 500, { ok: false, error: { message: "internal error" } });
+    }
+  };
+}
+
+async function answerHandler(
+  req,
+  res,
+  { store, requireActiveTask, assertOriginSessionUsable, maxBodyBytes },
+) {
+  let input;
+  let requestId;
+  let decision;
+  let kind;
+  let stopWhen;
+  try {
+    input = recordOf(await readJson(req, maxBodyBytes));
+    requestId = textField(input, "requestId");
+    decision = textField(input, "decision");
+    if (decision !== "grant" && decision !== "deny") {
+      throw new HttpError(400, "decision must be grant or deny");
+    }
+    if (decision === "grant") {
+      if (input.kind !== "permanent" && input.kind !== "single" && input.kind !== "paragraph") {
+        throw new HttpError(400, "answer kind must be permanent, single, or paragraph");
+      }
+      kind = input.kind;
+      if (kind === "paragraph") {
+        // A human must submit/confirm the stop condition; never fall back to the device's suggestion.
+        if (typeof input.stopWhen !== "string" || input.stopWhen.trim() === "") {
+          throw new HttpError(400, "a paragraph answer needs stopWhen");
+        }
+        stopWhen = input.stopWhen.trim();
+      }
+    }
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(400, error instanceof Error ? error.message : "invalid request");
+  }
+
+  const request = store.getRequest(requestId);
+  if (request === undefined) throw new HttpError(404, "permission request not found");
+  if (request.status === "expired") throw new HttpError(409, "permission request already expired");
+  if (request.status === "cancelled") throw new HttpError(409, "permission request already cancelled");
+  if (request.taskId === null || request.leaseId === null) {
+    throw new HttpError(409, "permission request has no task");
+  }
+
+  try {
+    await requireActiveTask(request.deviceId, request.taskId, request.leaseId, request.sessionId);
+    await assertOriginSessionUsable(request.sessionId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new HttpError(/unavailable/.test(message) ? 503 : 409, message);
+  }
+
+  try {
+    store.answer({
+      requestId,
+      decision,
+      ...(kind === undefined ? {} : { kind }),
+      ...(stopWhen === undefined ? {} : { stopWhen }),
+      actor: OWNER_ACTOR,
+      approvalId: `appr_${randomUUID()}`,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/not found/.test(message)) throw new HttpError(404, message);
+    throw new HttpError(409, message);
+  }
+  sendJson(res, 200, { ok: true });
+}
+
+function requestView(request) {
+  return {
+    requestId: request.requestId,
+    sessionId: request.sessionId,
+    deviceId: request.deviceId,
+    taskId: request.taskId,
+    leaseId: request.leaseId,
+    capability: request.capability,
+    ...(request.scope === undefined ? {} : { scope: request.scope }),
+    intent: request.intent,
+    requested: request.requested,
+    ...(request.stopWhen === undefined ? {} : { stopWhen: request.stopWhen }),
+    createdAt: request.createdAt,
+    expiresAt: request.expiresAt,
+    status: request.status,
+    decision: request.decision,
+    answeredAt: request.answeredAt,
+    answeredBy: request.answeredBy,
+    deliveredAt: request.deliveredAt,
+  };
+}
+
+/**
+ * The history view always carries `scope` and `stopWhen`, using null when the requester supplied
+ * neither. The older `/pending` view keeps its original omit-if-absent shape for compatibility;
+ * both views expose the same non-secret request fields.
+ */
+function requestHistoryView(request) {
+  return {
+    ...requestView(request),
+    scope: request.scope ?? null,
+    stopWhen: request.stopWhen ?? null,
+    cancelledAt: request.cancelledAt,
+    cancelledBy: request.cancelledBy,
+    cancelReason: request.cancelReason,
+  };
+}
+
+function grantView(grant, now) {
+  return {
+    grantId: grant.grantId,
+    requestId: grant.requestId,
+    sessionId: grant.sessionId,
+    deviceId: grant.deviceId,
+    capability: grant.capability,
+    ...(grant.scope === undefined ? {} : { scope: grant.scope }),
+    kind: grant.kind,
+    ...(grant.stopWhen === undefined ? {} : { stopWhen: grant.stopWhen }),
+    createdAt: grant.createdAt,
+    usedAt: grant.usedAt,
+    revokedAt: grant.revokedAt,
+    revokeReason: grant.revokeReason,
+    expiresAt: grant.expiresAt,
+    state: grantState(grant, now),
+  };
+}
+
+function grantState(grant, now) {
+  if (grant.revokedAt !== null) return "revoked";
+  if (grant.kind === "single" && grant.usedAt !== null) return "consumed";
+  if (grant.expiresAt !== null && grant.expiresAt <= now) return "expired";
+  return "active";
+}
+
+function methodNotAllowed(res, allow) {
+  res.setHeader?.("allow", allow);
+  sendJson(res, 405, { ok: false, error: { message: "method not allowed" } });
+}
+
+function recordOf(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("body must be a JSON object");
+  }
+  return value;
+}
+
+function textField(input, field) {
+  const value = input[field];
+  if (typeof value !== "string" || value.trim() === "") throw new Error(`${field} is required`);
+  return value;
+}
+
+function optionalTextField(input, field) {
+  const value = input[field];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error(`${field} must be a non-empty string`);
+  }
+  return value;
+}
+
+function optionalScope(value) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) throw new Error("scope must be an object");
+  return value;
+}
+
+function queryField(query, field) {
+  const value = query.get(field);
+  if (value === null || value.trim() === "") throw new HttpError(400, `${field} is required`);
+  return value;
+}
+
+function queryLimit(query) {
+  const raw = query.get("limit");
+  if (raw === null) return REQUEST_HISTORY_DEFAULTS.limit;
+  const value = raw.trim();
+  if (!/^[0-9]+$/.test(value)) {
+    throw new HttpError(
+      400,
+      `limit must be an integer between 1 and ${REQUEST_HISTORY_DEFAULTS.maxLimit}`,
+    );
+  }
+  const parsed = Number(value);
+  if (
+    !Number.isSafeInteger(parsed) ||
+    parsed < 1 ||
+    parsed > REQUEST_HISTORY_DEFAULTS.maxLimit
+  ) {
+    throw new HttpError(
+      400,
+      `limit must be an integer between 1 and ${REQUEST_HISTORY_DEFAULTS.maxLimit}`,
+    );
+  }
+  return parsed;
+}
+
+function parseWaitMs(value, defaultMs, maxMs) {
+  if (value === undefined || value === null) return Math.min(defaultMs, maxMs);
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error("waitMs must be a non-negative number");
+  }
+  return Math.min(value, maxMs);
+}
+
+function archivedSessionId(request) {
+  if (typeof request === "string") return request.trim() === "" ? undefined : request;
+  if (request === null || typeof request !== "object") return undefined;
+  for (const candidate of [request.sessionId, request.session?.id, request.id]) {
+    if (typeof candidate === "string" && candidate.trim() !== "") return candidate;
+  }
+  return undefined;
+}
+
+/** Read a service without making it a hard `inject`, for minimal test hosts. */
+function readService(host, serviceName) {
+  if (host === null || host === undefined) return undefined;
+  try {
+    if (typeof host.get === "function") {
+      const found = host.get(serviceName);
+      if (found !== undefined && found !== null) return found;
+    }
+  } catch {
+    // Fall through to property-style hosts.
+  }
+  try {
+    return host[serviceName];
+  } catch {
+    return undefined;
+  }
+}
+
+/** Run an effect on hosts that support it; execute now on minimal hosts without `effect`. */
+function effect(host, fn) {
+  if (host && typeof host.effect === "function") {
+    host.effect(fn);
+    return;
+  }
+  fn();
+}
+
+/** Register an event listener on hosts that support it; unknown events are harmless. */
+function listen(host, event, handler) {
+  if (!host || typeof host.on !== "function") return;
+  try {
+    effect(host, () => host.on(event, handler));
+  } catch {
+    // The event may not exist on this host; the permission store still works without it.
+  }
+}
+
+function positiveNumber(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : fallback;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export { apply, inject, name };

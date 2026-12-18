@@ -12,6 +12,7 @@ const profiles = ["bundle", "profile-worker"] as const;
 const FORBIDDEN_ROWS = [
   "deepseek-account", // 账号登录
   "llm-deepseek-account", // 登录态 provider
+  "deepseek-auth", // 0.3 新增：DeepSeek API 凭据解析
   "llm-deepseek", // deepseek-official 路由本身
   "deepseek-llm-api-extensions", // DeepSeek 私有请求字段
   "session-log-deepseek", // 会话内容上传
@@ -19,6 +20,20 @@ const FORBIDDEN_ROWS = [
   "web-search-deepseek", // 搜索词发往 DeepSeek
   "web-deepseek-api", // 抓取经 DeepSeek 网关
   "session-telemetry-otel", // OTLP 到 dsh-otel-collector.deepseeksvc.com
+];
+
+/**
+ * 这些行只存在于 0.3 的 Web 组合；bundle/headless/worker 里没有它们，因此由 profile-web 关闭。
+ * 其中 deepseek-chat-import 与 ui-account-notifications 是 0.3 新增的行。
+ */
+const WEB_ONLY_FORBIDDEN_ROWS = [
+  "deepseek-chat-import", // 从 DeepSeek 账号导出/导入聊天
+  "ui-account-notifications", // DeepSeek 账号通知
+  "ui-settings-account", // 账号设置界面
+  "message-feedback", // 消息反馈
+  "ui-message-feedback", // 消息反馈界面
+  "desktop-product-telemetry", // 桌面端遥测
+  "product-analytics", // 产品分析
 ];
 
 for (const profile of profiles) {
@@ -40,3 +55,11 @@ for (const profile of profiles) {
     );
   });
 }
+
+test("profile-web: web 专属的 DeepSeek/账号/反馈/遥测行都被禁用", () => {
+  const patch = readFileSync(new URL("../profile-web/cordis.patch.yml", import.meta.url), "utf8");
+  for (const row of WEB_ONLY_FORBIDDEN_ROWS) {
+    const pattern = new RegExp(`- id: ${row}\\n\\s+disabled: true`);
+    assert.match(patch, pattern, `profile-web 的 ${row} 必须 disabled: true`);
+  }
+});

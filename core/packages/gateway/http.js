@@ -26,14 +26,15 @@ export function methodOf(url, basePath) {
 /**
  * Read and parse a JSON body, refusing anything above the protocol limit.
  * @param req - request stream.
+ * @param maxBytes - largest accepted body; defaults to the protocol-wide limit.
  * @returns the parsed body, `{}` when empty.
  */
-export async function readJson(req) {
+export async function readJson(req, maxBytes = MAX_BODY_BYTES) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw new Error("payload too large");
+    if (size > maxBytes) throw new Error("payload too large");
     chunks.push(chunk);
   }
   if (size === 0) return {};
@@ -52,6 +53,11 @@ export async function readJson(req) {
  */
 export function send(res, status, payload) {
   const body = JSON.stringify(payload);
-  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(body),
+    // Responses can carry a one-time pairing code or a rotation token; no cache anywhere.
+    "cache-control": "no-store",
+  });
   res.end(body);
 }

@@ -21,12 +21,31 @@
  * @module @astronexus/dsh-domain/executor/services
  */
 import type { AgentRegistry } from "./registry.ts";
-import type { RequestPayload, TaskOutcome, TaskStore } from "./contracts.ts";
+import type { TaskStore } from "./contracts.ts";
+import type { AgentKind } from "./contracts.ts";
+import type { Device, DeviceSource } from "./device-store.ts";
+import type { DeviceToolRoute } from "./device-routes.ts";
 import type { BootRequest, BootSnapshot } from "../memory/contracts.ts";
 import type { ExperienceHit, ExperienceSearchQuery } from "../experience/contracts.ts";
-import type { Grant, GrantDecision, GrantIntent, GrantKind, PermissionRequest } from "../permission/store.ts";
+import type {
+  AuthorizeInput,
+  AuthorizeResult,
+  CancelInput,
+  CloseSessionResult,
+  ContextGrant,
+  ContextQuery,
+  EndInput,
+  Grant,
+  GrantListOptions,
+  PermissionRequest,
+  RequestListOptions,
+  RevokeDeviceResult,
+  RevokeInput,
+  WaitInput,
+  WaitResult,
+} from "../permission/store.ts";
 
-/** The connection layer: queue, device registry, and the waiting half of requests. */
+/** The connection layer: task queue and device registry. */
 export const GATEWAY_SERVICE = "astronexusGateway";
 
 /** The memory plugin's read-mostly handle, used to build delegation briefs. */
@@ -44,46 +63,39 @@ export const WORKSPACE_SERVICE = "astronexusWorkspaces";
 /** What the person has allowed the assistant to do, and for how long. */
 export const PERMISSION_SERVICE = "astronexusPermissions";
 
-/** One request the gateway will put to a device and wait for. */
-export interface GatewayRequest {
-  /** Device to ask; it must be online and granted `fs.read`. */
-  readonly agentId: string;
-  /** Which operation. `exec` is deliberately not in this version (docs/26 §五). */
-  readonly op: RequestPayload["op"];
-  /** Where the device should look. The device validates this against its own roots. */
-  readonly root: { readonly device: string; readonly path: string };
-  readonly args?: Readonly<Record<string, unknown>>;
-  /** How long to wait; defaults to the gateway's configuration. */
-  readonly timeoutMs?: number;
-  readonly signal?: AbortSignal;
+/** A safe device view plus its current reachability. Never contains a token or hash. */
+export interface DeviceDirectoryEntry extends Device {
+  /** True only while the device is active and its registry entry is reachable. */
+  readonly online: boolean;
 }
 
 /**
- * Why there is no answer. Each one calls for a different fix, which is the whole reason they are
- * not collapsed into "failed" (docs/26 §六).
+ * Read-only device directory. The gateway's owner API and CLI/UI read this; writes go through the
+ * owner API or the management CLI, never through a sibling plugin.
  */
-export type GatewayAnswerReason =
-  | "offline"
-  | "denied"
-  | "unsupported"
-  | "device-error"
-  | "timeout"
-  | "cancelled";
+export interface DeviceDirectory {
+  /** Every device record, revoked ones included, with runtime reachability. */
+  list(): readonly DeviceDirectoryEntry[];
+  /** One device as a safe view, or undefined. */
+  get(agentId: string): DeviceDirectoryEntry | undefined;
+  /**
+   * The shared device→provider/tool mapping, resolved from the device directory plus explicit
+   * route overrides. Routes are unconfigured (not advertised/generated) until explicitly
+   * enabled. Includes revoked/disabled routes with their status; callers advertise only
+   * `active && explicitly enabled` entries. Throws DeviceRouteError when the mapping is ambiguous.
+   */
+  routes(): readonly DeviceToolRoute[];
+}
 
-/** The answer to one `GatewayRequest`. */
-export type GatewayAnswer =
-  | {
-      readonly ok: true;
-      readonly value: unknown;
-      readonly summary: string;
-      readonly taskId: string;
-    }
-  | {
-      readonly ok: false;
-      readonly reason: GatewayAnswerReason;
-      readonly error?: string;
-      readonly taskId?: string;
-    };
+/** What a revocation listener receives. Deliberately no credentials or hashes. */
+export interface DeviceRevocationEvent {
+  readonly agentId: string;
+  readonly label: string;
+  readonly kind: AgentKind;
+  readonly source: DeviceSource;
+  readonly revokedAt: number;
+  readonly reason: string;
+}
 
 /**
  * What the gateway plugin provides. Anything that talks to a device reads this instead of opening
@@ -94,13 +106,36 @@ export interface GatewayService {
   readonly tasks: TaskStore;
   /** The device registry: who exists, what they were granted, whether they are reachable. */
   readonly agents: AgentRegistry;
+  /** Read-only device identities, safe views, and online state. */
+  readonly devices: DeviceDirectory;
   readonly leaseTtlMs: number;
   /** After this long without a `hello` or `pull`, a device stops being a routing candidate. */
   readonly staleAfterMs: number;
-  /** Ask one device one bounded question and wait for the answer. */
-  request(request: GatewayRequest): Promise<GatewayAnswer>;
   /** Whether this deployment can accept inbound device connections at all. */
   readonly inbound: boolean;
+  /**
+   * Expose one additional method on the executor's authenticated route. The handler receives the
+   * token-authenticated `agentId`, the method name and the parsed body; it returns the `result`
+   * that the gateway wraps in `{ok:true,result}`. Device-facing plugins register here rather than
+   * adding a transport of their own.
+   */
+  registerDeviceMethod(
+    name: string,
+    handler: (context: {
+      readonly agentId: string;
+      readonly method: string;
+      readonly body: unknown;
+    }) => unknown | Promise<unknown>,
+  ): () => void;
+  /**
+   * Be told when the owner revokes a device so another plugin can withdraw that device's grants
+   * and pending requests. The listener runs after the durable revocation commits; its errors are
+   * logged and ignored so one listener cannot block the response. Dispose the returned function
+   * when the plugin unloads. The gateway does not itself know about permission rows.
+   */
+  registerDeviceRevocationListener(
+    listener: (event: DeviceRevocationEvent) => void | Promise<void>,
+  ): () => void;
 }
 
 /**
@@ -180,32 +215,44 @@ export interface WorkspaceService {
 /**
  * What the permission plugin provides.
  *
- * The grants live in one store; every other plugin checks and consumes through this handle, so
- * there is exactly one place that decides what "granted" means.
+ * The grants live in one store; every other plugin asks through this handle, so there is exactly
+ * one place that decides what "granted" means. Device routes use `authorize/wait/context/end/
+ * cancel`; human owner routes use `pending`/`revoke` and answer through the store's owner-only
+ * path. `answer` is deliberately not on this service handle, so no sibling plugin or model tool
+ * can reach self-approval through it. Task/lease liveness and the human identity are validated by
+ * the caller, beyond what the store can see.
  */
 export interface PermissionService {
-  /** Record a request with the intent a person can judge. Nothing is granted yet. */
-  request(input: {
-    readonly sessionId: string;
-    readonly deviceId: string;
-    readonly capability: string;
-    readonly scope?: Record<string, unknown>;
-    readonly intent: GrantIntent;
-    readonly requested: GrantKind;
-    readonly stopWhen?: string;
-  }): PermissionRequest;
-  /** Answer a pending request: grant a kind, or deny. */
-  answer(requestId: string, answer: { readonly kind?: GrantKind } | { readonly deny: true }): Grant | undefined;
-  /** May this session use this capability on this device? */
-  check(query: { readonly sessionId: string; readonly deviceId: string; readonly capability: string }): GrantDecision;
-  /** Mark a single-use grant as used. */
-  consume(grantId: string): Grant | undefined;
-  /** End one grant. */
-  revoke(grantId: string, reason: string): Grant | undefined;
+  /** Match a standing grant against the subject or idempotently create/reuse a pending request. */
+  authorize(input: AuthorizeInput): AuthorizeResult;
+  /** Atomically take a request's decision; a single grant is consumed here. */
+  wait(input: WaitInput): WaitResult;
+  /** Effective paragraph obligations for the task's origin session/device. */
+  context(query: ContextQuery): readonly ContextGrant[];
+  /** Device reports reaching a paragraph's stop condition. */
+  end(input: EndInput): Grant;
+  /** Device abandons a request. */
+  cancel(input: CancelInput): PermissionRequest;
+  /** Human revocation of one grant. */
+  revoke(input: RevokeInput): Grant | undefined;
+  /** Lazy expiry sweep (also safe to call from a timer). */
+  expire(): number;
   /** Requests nobody answered yet. */
   pending(sessionId?: string): readonly PermissionRequest[];
-  /** Every grant of one session. */
-  grants(sessionId: string): readonly Grant[];
+  /** Every request of one origin conversation, newest first, pending and terminal rows included. */
+  requests(sessionId: string, options?: RequestListOptions): readonly PermissionRequest[];
+  /** Effective grants of one session by default; `includeInactive` for the audit view. */
+  grants(sessionId: string, options?: GrantListOptions): readonly Grant[];
+  /** The origin conversation ended: revoke its grants and cancel undelivered requests. */
+  closeSession(sessionId: string): CloseSessionResult;
+  /** A device was revoked: withdraw all its grants and cancel its undelivered requests. */
+  revokeDevice(agentId: string, reason: string, now?: number): RevokeDeviceResult;
+  /** Next user message in the origin conversation: unclaimed single grants die. */
+  onUserMessage(sessionId: string): number;
+  /** One request by id, with lazy expiry applied. */
+  getRequest(requestId: string): PermissionRequest | undefined;
+  /** One grant by id, including consumed/revoked/expired rows. */
+  getGrant(grantId: string): Grant | undefined;
 }
 
 /** The shape a Cordis plugin context has for our purposes; a subset, not DSH's type. */
@@ -290,15 +337,4 @@ export function readWorkspaceService(ctx: unknown): WorkspaceService {
     );
   }
   return service as WorkspaceService;
-}
-
-/**
- * Narrow a device's report to the value a caller asked for, or explain what came back instead.
- * Kept here so the classification of a `request` outcome has exactly one implementation.
- * @param outcome - what the device reported.
- * @returns the value, or undefined for any non-done outcome.
- */
-export function requestValue(outcome: TaskOutcome | null): unknown {
-  if (outcome === null || outcome.kind !== "done") return undefined;
-  return outcome.value ?? null;
 }

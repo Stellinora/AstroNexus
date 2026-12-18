@@ -14,14 +14,16 @@ const T0 = 1_000_000;
  * by an older image needs raw SQL, and `node:sqlite` is only allowed in this package
  * (`.dependency-cruiser.cjs`).
  */
-test("a database created before the request layer migrates in place", async () => {
+test("a database with the retired request columns still opens and accepts delegations", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-migrate-"));
   const path = join(dir, "memory.db");
-  // The exact old shape: no kind, no payload_json, one task already in the queue.
+  // A database written while the request layer existed: it carries kind/payload_json but no
+  // cwd, and one task is already in the queue. Those columns are simply ignored now.
   const old = new DatabaseSync(path);
   old.exec(`CREATE TABLE task (
     task_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, project_id TEXT,
     objective TEXT NOT NULL, requires_json TEXT NOT NULL DEFAULT '[]',
+    kind TEXT NOT NULL DEFAULT 'delegation', payload_json TEXT,
     state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3,
     dedupe_key TEXT, origin TEXT NOT NULL DEFAULT 'agent', deadline_at INTEGER,
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, started_at INTEGER, ended_at INTEGER,
@@ -32,25 +34,22 @@ test("a database created before the request layer migrates in place", async () =
 
   const store = new SqliteTaskStore(path, { now: () => T0, leaseTtlMs: 60_000 });
   try {
-    // The old row reads back as what it always was, not as a broken request.
+    // The old row reads back as a delegation and stays claimable after the migration.
     const task = await store.get("old-1");
-    assert.equal(task?.kind, "delegation");
-    assert.equal(task?.payload, null);
+    assert.equal(task?.objective, "改一下 README");
+    assert.equal(task?.cwd, null);
+    assert.equal(task?.originSessionId, null);
 
     // New rows land in the migrated table, and the old row is still claimable.
     const fresh = await store.submit({
       agentId: "laptop",
       objective: "probe /srv/acme-api",
-      kind: "request",
-      payload: { op: "probe", root: { device: "laptop", path: "/srv/acme-api" }, args: {} },
+      originSessionId: "session-cloud-1",
     });
-    assert.equal(fresh.kind, "request");
+    assert.equal(fresh.cwd, null);
+    assert.equal(fresh.originSessionId, "session-cloud-1");
     const claimed = await store.claim({ agentId: "laptop", capacity: 2, now: T0, leaseTtlMs: 60_000 });
     assert.equal(claimed.length, 2);
-    assert.deepEqual(
-      claimed.map((envelope) => envelope.kind).sort(),
-      ["delegation", "request"],
-    );
   } finally {
     await store.close();
     rmSync(dir, { recursive: true, force: true });
@@ -67,7 +66,7 @@ test("opening the same file twice does not re-run the migration", async () => {
     // A second open on an already-migrated file must be a no-op rather than an ALTER error.
     const second = new SqliteTaskStore(path, { now: () => T0 });
     const task = await second.submit({ agentId: "laptop", objective: "第二次" });
-    assert.equal(task.kind, "delegation");
+    assert.equal(task.objective, "第二次");
     await second.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

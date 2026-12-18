@@ -1,0 +1,8 @@
+{
+  "name": "@astronexus/dsh-plugin-device-permission",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Device-side permission bridge client for DSH 0.3: explicit permission_ask/end tools, paragraph obligation injection, and an approval answerer that asks the cloud user through the runner's per-task loopback bridge.",
+  "exports": { ".": "./index.js" }
+}

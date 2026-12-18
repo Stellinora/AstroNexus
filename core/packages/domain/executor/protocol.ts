@@ -2,6 +2,8 @@ import type {
   AgentCapability,
   AgentId,
   AgentKind,
+  ExecutorEnrollRequest,
+  ExecutorHealth,
   ExecutorHello,
   ExecutorPullRequest,
   ExecutorReport,
@@ -10,8 +12,6 @@ import type {
   TaskLogEntry,
   TaskLogKind,
   TaskOutcome,
-  RequestOp,
-  RequestPayload,
 } from "./contracts.ts";
 
 /** Rejection of one protocol frame, carrying enough detail for a JSON-RPC error reply. */
@@ -58,11 +58,123 @@ export function parseHello(raw: unknown): ExecutorHello {
   const maxConcurrency = positiveInt(body["maxConcurrency"], "maxConcurrency", 1);
   const declared = capabilityList(body["declared"], "declared");
   const version = optionalString(body["version"], "version");
+  const agentId = optionalNonEmptyString(body["agentId"], "agentId");
   return {
-    agentId: requiredString(body["agentId"], "agentId"),
+    ...(agentId === undefined ? {} : { agentId }),
     kind: agentKind(body["kind"]),
     declared,
     maxConcurrency,
+    ...(version === undefined ? {} : { version }),
+  };
+}
+
+const HEALTH_FIELDS = new Set(["version", "status", "taskId", "taskStartedAt", "uptimeMs"]);
+const MAX_HEALTH_VERSION_LENGTH = 128;
+const MAX_HEALTH_TASK_ID_LENGTH = 200;
+
+/**
+ * Validate one independent device `health` frame.
+ *
+ * This body is untrusted and deliberately tiny. Unknown fields are rejected so a device cannot
+ * smuggle identity, capabilities, or future privileged fields through a liveness request. The
+ * authenticated bearer token already decides which device is speaking.
+ * @param raw - decoded JSON body.
+ * @returns the normalized health report.
+ */
+export function parseHealth(raw: unknown): ExecutorHealth {
+  const body = record(raw);
+  for (const key of Object.keys(body)) {
+    if (!HEALTH_FIELDS.has(key)) throw new ProtocolError(key, "unexpected field");
+  }
+  const status = body["status"];
+  if (status !== "idle" && status !== "busy") {
+    throw new ProtocolError("status", "expected idle or busy");
+  }
+  const version = optionalString(body["version"], "version");
+  if (version !== undefined && version.length > MAX_HEALTH_VERSION_LENGTH) {
+    throw new ProtocolError(
+      "version",
+      `expected at most ${MAX_HEALTH_VERSION_LENGTH} characters`,
+    );
+  }
+  const taskId = optionalNonEmptyString(body["taskId"], "taskId");
+  if (taskId !== undefined && taskId.length > MAX_HEALTH_TASK_ID_LENGTH) {
+    throw new ProtocolError(
+      "taskId",
+      `expected at most ${MAX_HEALTH_TASK_ID_LENGTH} characters`,
+    );
+  }
+  const taskStartedAt =
+    body["taskStartedAt"] === undefined || body["taskStartedAt"] === null
+      ? undefined
+      : nonNegativeInt(body["taskStartedAt"], "taskStartedAt");
+  const uptimeMs =
+    body["uptimeMs"] === undefined || body["uptimeMs"] === null
+      ? undefined
+      : nonNegativeInt(body["uptimeMs"], "uptimeMs");
+  return {
+    ...(version === undefined ? {} : { version }),
+    status,
+    ...(taskId === undefined ? {} : { taskId }),
+    ...(taskStartedAt === undefined ? {} : { taskStartedAt }),
+    ...(uptimeMs === undefined ? {} : { uptimeMs }),
+  };
+}
+
+/** The enrollment request is tiny: a pairing code plus the self-report. */
+export const MAX_ENROLL_BODY_BYTES = 16 * 1024;
+
+const ENROLL_FIELDS = new Set([
+  "code",
+  "kind",
+  "declared",
+  "maxConcurrency",
+  "leaseTtlMs",
+  "version",
+]);
+const MAX_CAPABILITY_NAMES = 64;
+const MAX_CAPABILITY_NAME_LENGTH = 128;
+const MAX_ENROLL_VERSION_LENGTH = 128;
+const MAX_ENROLL_CONCURRENCY = 1024;
+const MAX_ENROLL_LEASE_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Validate one enrollment request. The body is untrusted: identity comes from the pairing code
+ * and the code is the only secret it may carry. Unknown fields are rejected so a device cannot
+ * smuggle an `agentId`, an `allow` list, or future privileged fields and hope a later layer reads
+ * them. All failures are {@link ProtocolError}s that carry field names, never values.
+ * @param raw - decoded JSON body.
+ * @returns the normalized enrollment request.
+ */
+export function parseEnrollRequest(raw: unknown): ExecutorEnrollRequest {
+  const body = record(raw);
+  for (const key of Object.keys(body)) {
+    if (!ENROLL_FIELDS.has(key)) throw new ProtocolError(key, "unexpected field");
+  }
+  const code = requiredString(body["code"], "code");
+  if (code.length > 512) throw new ProtocolError("code", "expected at most 512 characters");
+  const kind = body["kind"] === undefined || body["kind"] === null ? undefined : agentKind(body["kind"]);
+  const declared = enrollDeclared(body["declared"]);
+  const maxConcurrency = optionalPositiveInt(
+    body["maxConcurrency"],
+    "maxConcurrency",
+    MAX_ENROLL_CONCURRENCY,
+  );
+  const leaseTtlMs = optionalPositiveInt(
+    body["leaseTtlMs"],
+    "leaseTtlMs",
+    MAX_ENROLL_LEASE_TTL_MS,
+  );
+  const version = optionalString(body["version"], "version");
+  if (version !== undefined && version.length > MAX_ENROLL_VERSION_LENGTH) {
+    throw new ProtocolError("version", "expected at most 128 characters");
+  }
+  return {
+    code,
+    ...(kind === undefined ? {} : { kind }),
+    ...(declared === undefined ? {} : { declared }),
+    ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
+    ...(leaseTtlMs === undefined ? {} : { leaseTtlMs }),
     ...(version === undefined ? {} : { version }),
   };
 }
@@ -129,43 +241,14 @@ export function parseLog(raw: unknown): TaskLogEntry {
   };
 }
 
-/**
- * Validate one `request` payload: which operation, on which directory, with which arguments.
- *
- * The cloud and the device both call this. Validating on the device matters as much as on the
- * cloud: a payload that reaches an executor has crossed a store and a lease, so what arrives is
- * a claim about what was asked, not a guarantee.
- *
- * @param raw - the task's `payload` field.
- * @returns the normalized payload.
- */
-export function parseRequestPayload(raw: unknown): RequestPayload {
-  const body = record(raw);
-  const op = requiredString(body["op"], "payload.op");
-  if (!REQUEST_OPS.includes(op as RequestOp)) throw new ProtocolError("payload.op", `unknown op ${op}`);
-  const root = record(body["root"]);
-  const args = body["args"] === undefined || body["args"] === null ? {} : record(body["args"]);
-  return {
-    op: op as RequestOp,
-    root: {
-      device: requiredString(root["device"], "payload.root.device"),
-      path: requiredString(root["path"], "payload.root.path"),
-    },
-    args: plainJson(args, "payload.args") as Record<string, unknown>,
-  };
-}
-
 /** Reject payloads above this size before parsing; a task brief is never this large. */
 export const MAX_BODY_BYTES = 256 * 1024;
-
-/** Operations a `request` task may carry in this version. */
-export const REQUEST_OPS = ["probe", "list", "read"] as const;
 
 /**
  * Reject anything that cannot survive a JSON round trip unchanged.
  *
- * A request result is persisted as JSON and read back by a different process, so Date,
- * Map, class instances, undefined holes and cycles are all errors here rather than a
+ * A structured outcome value is persisted as JSON and read back by a different process, so
+ * Date, Map, class instances, undefined holes and cycles are all errors here rather than a
  * silent shape change later.
  */
 export function plainJson(value: unknown, field: string): unknown {
@@ -220,6 +303,11 @@ function optionalString(value: unknown, field: string): string | undefined {
   return value;
 }
 
+function optionalNonEmptyString(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  return requiredString(value, field);
+}
+
 function nonNegativeInt(value: unknown, field: string): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
     throw new ProtocolError(field, "expected a non-negative integer");
@@ -235,10 +323,36 @@ function positiveInt(value: unknown, field: string, fallback: number): number {
   return value;
 }
 
+function optionalPositiveInt(value: unknown, field: string, max: number): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) {
+    throw new ProtocolError(field, `expected a positive integer no larger than ${max}`);
+  }
+  return value;
+}
+
 function capabilityList(value: unknown, field: string): readonly AgentCapability[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) throw new ProtocolError(field, "expected an array");
   return value.map((item, index) => requiredString(item, `${field}[${index}]`)) as AgentCapability[];
+}
+
+function enrollDeclared(value: unknown): readonly AgentCapability[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw new ProtocolError("declared", "expected an array");
+  if (value.length > MAX_CAPABILITY_NAMES) {
+    throw new ProtocolError("declared", `expected at most ${MAX_CAPABILITY_NAMES} capabilities`);
+  }
+  return value.map((item, index) => {
+    const name = requiredString(item, `declared[${index}]`);
+    if (name.length > MAX_CAPABILITY_NAME_LENGTH) {
+      throw new ProtocolError(
+        `declared[${index}]`,
+        `expected at most ${MAX_CAPABILITY_NAME_LENGTH} characters`,
+      );
+    }
+    return name as AgentCapability;
+  });
 }
 
 function agentKind(value: unknown): AgentKind {

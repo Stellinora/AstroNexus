@@ -1,67 +1,1654 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
-import { apply } from "@astronexus/dsh-plugin-permission";
+import { SqliteTaskStore } from "@astronexus/dsh-domain/executor/sqlite-store.ts";
+import { apply, inject } from "@astronexus/dsh-plugin-permission";
 
-function boot(config = {}) {
-  const tools = new Map();
-  const provided = new Map();
-  const listeners = [];
-  const ctx = {
-    tools: { register(tool) { tools.set(tool.name, tool); return () => {}; } },
-    on(event, handler) { if (event === "session/event") listeners.push(handler); return () => {}; },
-    effect(fn) { const d = fn(); return typeof d === "function" ? d : undefined; },
-    provide(name, service) { provided.set(name, service); return () => {}; },
-  };
-  apply(ctx, { dbPath: ":memory:", ...config });
-  const session = { id: "s1" };
-  const exec = { agent: { id: "s1" } };
-  return { tools, provided, listeners, session, exec };
-}
-
-const REQUEST = {
-  device: "examplePc",
-  capability: "shell",
-  requested: "single",
-  intent: { what: "在 examplePc 跑 shell", why: "跑迁移脚本", fallback: "只列出命令" },
+const T0 = 1_000_000;
+const OWNER_PATH = "/_astronexus/permissions";
+const OWNER_PEER = { principal: { kind: "owner" } };
+const LEASE_TTL_MS = 60_000;
+const DEVICE_METHODS = [
+  "permission.authorize",
+  "permission.cancel",
+  "permission.context",
+  "permission.end",
+  "permission.wait",
+];
+const INTENT = {
+  what: "在 examplePc 上跑 shell",
+  why: "跑数据库迁移并读回结果",
+  how: ["npm run migrate"],
+  risk: "会改 schema 文件，可用 git 回滚",
+  fallback: "只列出将执行的命令",
 };
 
-test("permission_request records a request but grants nothing", async () => {
-  const { tools, provided } = boot();
-  const result = await tools.get("permission_request").execute(REQUEST, { agent: { id: "s1" } });
-  assert.equal(result.ok, true);
-  assert.ok(result.requestId);
-  const service = provided.get("astronexusPermissions");
-  assert.equal(service.check({ sessionId: "s1", deviceId: "examplePc", capability: "shell" }).allowed, false);
-  assert.equal(service.pending("s1").length, 1);
-  // 给模型看的是意图与 fallback，不是一条权限名
-  assert.match(result.message, /为什么：跑迁移脚本/);
-  assert.match(result.message, /不批的话：只列出命令/);
+function authorizeBody(taskId, leaseId, overrides = {}) {
+  const body = {
+    taskId,
+    leaseId,
+    clientRequestId: "client-1",
+    callId: "call-1",
+    capability: "dsh.tool.bash",
+    scope: { cwd: "/srv/acme-api" },
+    intent: INTENT,
+    requested: "permanent",
+    ...overrides,
+  };
+  if (overrides.scope === null) delete body.scope;
+  return body;
+}
+
+/**
+ * End-to-end harness: one real SQLite file shared by the real task store and the permission
+ * plugin's store, plus a captured gateway hook, a fake web server route table, and a real HTTP
+ * server for the owner API.
+ */
+async function harness(options = {}) {
+  const {
+    config = {},
+    useInject = false,
+    withWebServer = true,
+    leaseTtlMs = LEASE_TTL_MS,
+    realtime = false,
+    extraServices = {},
+  } = options;
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-permission-plugin-"));
+  const dbPath = join(dir, "memory.db");
+  const wallStart = Date.now();
+  let now = T0;
+  const clock = realtime ? () => now + (Date.now() - wallStart) : () => now;
+  const tasks = new SqliteTaskStore(dbPath, { now: clock, leaseTtlMs });
+
+  const services = new Map();
+  const deviceMethods = new Map();
+  const revocationListeners = new Set();
+  const routes = [];
+  const listeners = new Map();
+  const disposers = [];
+  const tools = [];
+  const injectWaiters = [];
+  let currentPeer = OWNER_PEER;
+  let server;
+
+  const gateway = {
+    tasks,
+    leaseTtlMs,
+    staleAfterMs: 5 * 60_000,
+    inbound: true,
+    registerDeviceMethod(method, handler) {
+      if (deviceMethods.has(method)) throw new Error(`device method already registered: ${method}`);
+      deviceMethods.set(method, handler);
+      return () => {
+        if (deviceMethods.get(method) === handler) deviceMethods.delete(method);
+      };
+    },
+    registerDeviceRevocationListener(listener) {
+      if (typeof listener !== "function") {
+        throw new Error("device revocation listener must be a function");
+      }
+      revocationListeners.add(listener);
+      return () => {
+        revocationListeners.delete(listener);
+      };
+    },
+  };
+  const webServer = {
+    register(registration) {
+      routes.push(registration);
+      return () => {
+        const index = routes.indexOf(registration);
+        if (index >= 0) routes.splice(index, 1);
+      };
+    },
+  };
+
+  function runInjections() {
+    for (let index = injectWaiters.length - 1; index >= 0; index -= 1) {
+      const waiter = injectWaiters[index];
+      if (!waiter.deps.every((dep) => services.has(dep))) continue;
+      injectWaiters.splice(index, 1);
+      const scope = {
+        effect: (fn) => ctx.effect(fn),
+        get: (name) => ctx.get(name),
+      };
+      for (const dep of waiter.deps) scope[dep] = services.get(dep);
+      waiter.callback(scope);
+    }
+  }
+
+  const ctx = {
+    get(name) {
+      return services.get(name);
+    },
+    provide(name, service) {
+      services.set(name, service);
+      runInjections();
+      return () => {
+        services.delete(name);
+      };
+    },
+    effect(fn) {
+      const disposer = fn();
+      if (typeof disposer === "function") disposers.push(disposer);
+    },
+    on(event, handler) {
+      const list = listeners.get(event) ?? [];
+      list.push(handler);
+      listeners.set(event, list);
+      return () => {
+        const index = list.indexOf(handler);
+        if (index >= 0) list.splice(index, 1);
+      };
+    },
+    tools: {
+      register(tool) {
+        tools.push(tool);
+        return () => {};
+      },
+    },
+  };
+  if (useInject) {
+    ctx.inject = (deps, callback) => {
+      injectWaiters.push({ deps: [...deps], callback });
+      runInjections();
+    };
+  }
+
+  for (const [name, service] of Object.entries(extraServices)) services.set(name, service);
+  services.set("astronexusGateway", gateway);
+  if (withWebServer) services.set("webServer", webServer);
+
+  apply(ctx, {
+    dbPath,
+    now: clock,
+    requestTtlMs: 60_000,
+    singleMaxAgeMs: 120_000,
+    waitPollMs: 5,
+    waitDefaultMs: 100,
+    waitMaxMs: 500,
+    debug: false,
+    ...config,
+  });
+
+  server = createServer((req, res) => {
+    const path = String(req.url ?? "").split("?")[0];
+    const route = pickRoute(routes, path);
+    if (route === undefined) {
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end("no route");
+      return;
+    }
+    void Promise.resolve(route.handler(req, res, currentPeer)).catch(() => {
+      if (!res.writableEnded) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: { message: "internal error" } }));
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const origin = `http://127.0.0.1:${address.port}`;
+
+  async function callDevice(method, agentId, body) {
+    const handler = deviceMethods.get(method);
+    if (handler === undefined) throw new Error(`device method not registered: ${method}`);
+    return handler({ agentId, method, body });
+  }
+
+  async function owner(method, route, options = {}) {
+    const headers = { ...(options.headers ?? {}) };
+    let body;
+    if (options.body !== undefined) {
+      headers["content-type"] = "application/json";
+      body = JSON.stringify(options.body);
+    } else if (options.rawBody !== undefined) {
+      headers["content-type"] = "application/json";
+      body = options.rawBody;
+    }
+    const response = await fetch(`${origin}${OWNER_PATH}${route}`, {
+      method,
+      headers,
+      ...(body === undefined ? {} : { body }),
+    });
+    const text = await response.text();
+    let parsed;
+    try {
+      parsed = text === "" ? undefined : JSON.parse(text);
+    } catch {
+      parsed = undefined;
+    }
+    return { status: response.status, headers: response.headers, text, body: parsed };
+  }
+
+  async function startTask(options = {}) {
+    const {
+      agentId = "examplePc",
+      originSessionId = "session-1",
+      deadlineAt,
+      objective = "probe /srv/acme-api",
+    } = options;
+    const task = await tasks.submit({
+      agentId,
+      objective,
+      ...(originSessionId === null || originSessionId === undefined ? {} : { originSessionId }),
+      ...(deadlineAt === undefined ? {} : { deadlineAt }),
+    });
+    const envelopes = await tasks.claim({ agentId, capacity: 1, now: clock(), leaseTtlMs });
+    const envelope = envelopes[0];
+    if (envelope === undefined) throw new Error("task was not claimed");
+    return { task, lease: envelope.lease };
+  }
+
+  return {
+    dbPath,
+    gateway,
+    webServer,
+    services,
+    deviceMethods,
+    revocationListeners,
+    routes,
+    tools,
+    listeners,
+    origin,
+    tasks,
+    leaseTtlMs,
+    callDevice,
+    owner,
+    startTask,
+    now: clock,
+    advance(ms) {
+      now += ms;
+    },
+    setPeer(peer) {
+      currentPeer = peer;
+    },
+    async emit(event, ...args) {
+      const list = listeners.get(event) ?? [];
+      for (const listener of [...list]) await listener(...args);
+    },
+    async emitDeviceRevocation(event) {
+      for (const listener of [...revocationListeners]) await listener(event);
+    },
+    addWebServer() {
+      ctx.provide("webServer", webServer);
+    },
+    provideService(name, service) {
+      return ctx.provide(name, service);
+    },
+    async close() {
+      for (const disposer of disposers.reverse()) {
+        try {
+          disposer();
+        } catch {
+          // best-effort cleanup
+        }
+      }
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+      await tasks.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+function pickRoute(routes, path) {
+  let best;
+  for (const route of routes) {
+    if (route.kind === "exact") {
+      if (path === route.path) return route;
+      continue;
+    }
+    if (path === route.path || path.startsWith(`${route.path}/`)) {
+      if (best === undefined || route.path.length > best.path.length) best = route;
+    }
+  }
+  return best;
+}
+
+async function waitFor(predicate, timeoutMs = 2_000) {
+  const started = Date.now();
+  for (;;) {
+    if (await predicate()) return;
+    if (Date.now() - started > timeoutMs) throw new Error("timed out waiting for condition");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test("no model permission tools, new service shape, device methods and required-auth owner route", async () => {
+  const h = await harness();
+  try {
+    assert.deepEqual(inject, [], "the plugin must not hard-inject tools or sessions");
+    assert.equal(h.tools.length, 0, "no model-facing tool may be registered");
+    assert.deepEqual([...h.deviceMethods.keys()].sort(), DEVICE_METHODS);
+    assert.equal(h.deviceMethods.has("permission.answer"), false, "devices cannot answer");
+
+    const service = h.services.get("astronexusPermissions");
+    assert.ok(service);
+    for (const method of [
+      "authorize",
+      "wait",
+      "context",
+      "end",
+      "cancel",
+      "revoke",
+      "revokeDevice",
+      "expire",
+      "pending",
+      "requests",
+      "grants",
+      "closeSession",
+      "onUserMessage",
+      "getRequest",
+      "getGrant",
+    ]) {
+      assert.equal(typeof service[method], "function", `${method} must be exposed`);
+    }
+    assert.equal(service.check, undefined);
+    assert.equal(service.consume, undefined);
+    assert.equal(service.request, undefined);
+    assert.equal(service.answer, undefined, "answer must only be reachable through the owner route");
+    assert.equal(h.revocationListeners.size, 1, "the plugin listens for gateway device revocations");
+
+    assert.equal(h.routes.length, 1);
+    assert.equal(h.routes[0].path, OWNER_PATH);
+    assert.equal(h.routes[0].kind, "prefix");
+    assert.equal(h.routes[0].auth, "required");
+    assert.notEqual(h.routes[0].auth, "anonymous");
+  } finally {
+    await h.close();
+  }
 });
 
-test("the answer is recorded once, and a single grant expires on the next user message", async () => {
-  const { tools, provided, listeners } = boot();
-  const service = provided.get("astronexusPermissions");
-  const { requestId } = await tools.get("permission_request").execute(REQUEST, { agent: { id: "s1" } });
-  const answered = await tools.get("permission_answer").execute({ requestId, decision: "grant", kind: "single" }, { agent: { id: "s1" } });
-  assert.equal(answered.ok, true);
-  assert.equal(service.check({ sessionId: "s1", deviceId: "examplePc", capability: "shell" }).allowed, true);
-
-  // 下一条"人说的"消息让没用掉的单次授予失效
-  for (const listener of listeners) listener({ id: "s1" }, { type: "user/message", data: { source: { kind: "user" } } });
-  assert.equal(service.check({ sessionId: "s1", deviceId: "examplePc", capability: "shell" }).allowed, false);
+test("optional injection waits for webServer without blocking the store, service or device methods", async () => {
+  const h = await harness({ useInject: true, withWebServer: false });
+  try {
+    assert.equal(h.routes.length, 0);
+    assert.ok(h.services.get("astronexusPermissions"));
+    assert.deepEqual([...h.deviceMethods.keys()].sort(), DEVICE_METHODS);
+    h.addWebServer();
+    assert.equal(h.routes.length, 1);
+    assert.equal(h.routes[0].auth, "required");
+  } finally {
+    await h.close();
+  }
 });
 
-test("a tool call outside any session cannot record a request", async () => {
-  const { tools } = boot();
-  const result = await tools.get("permission_request").execute(REQUEST, {});
-  assert.equal(result.ok, false);
-  assert.match(result.message, /no session/);
+test("the legacy no-inject test host still gets device methods even without a webServer", async () => {
+  const h = await harness({ useInject: false, withWebServer: false });
+  try {
+    assert.equal(h.routes.length, 0);
+    assert.ok(h.services.get("astronexusPermissions"));
+    assert.deepEqual([...h.deviceMethods.keys()].sort(), DEVICE_METHODS);
+  } finally {
+    await h.close();
+  }
 });
 
-test("a paragraph grant needs stopWhen", async () => {
-  const { tools } = boot();
-  const result = await tools.get("permission_request").execute({ ...REQUEST, requested: "paragraph" }, { agent: { id: "s1" } });
-  assert.equal(result.ok, false);
-  assert.match(result.message, /stopWhen/);
+test("a gateway device revocation withdraws that device's grants and pending requests, and the listener is disposed", async () => {
+  const h = await harness();
+  try {
+    const examplePc = await h.startTask({ agentId: "examplePc", originSessionId: "session-1" });
+    const make = (started, capability, clientRequestId) =>
+      authorizeBody(started.task.taskId, started.lease.leaseId, {
+        capability,
+        clientRequestId,
+      });
+
+    // examplePc: one active permanent grant and one still-pending request.
+    const permanent = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make(examplePc, "cap.permanent", "device-revoke-permanent"),
+    );
+    assert.equal(permanent.status, "pending");
+    assert.equal(
+      (await h.owner("POST", "/answer", {
+        body: { requestId: permanent.requestId, decision: "grant", kind: "permanent" },
+      })).status,
+      200,
+    );
+    const permanentWait = await h.callDevice("permission.wait", "examplePc", {
+      taskId: examplePc.task.taskId,
+      leaseId: examplePc.lease.leaseId,
+      requestId: permanent.requestId,
+    });
+    assert.equal(permanentWait.status, "granted");
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make(examplePc, "cap.pending", "device-revoke-pending"),
+    );
+    assert.equal(pending.status, "pending");
+
+    // A different device is not touched by examplePc's revocation.
+    const desktop = await h.startTask({ agentId: "desktop", originSessionId: "session-1" });
+    const desktopRequest = await h.callDevice(
+      "permission.authorize",
+      "desktop",
+      make(desktop, "cap.desktop", "device-revoke-desktop"),
+    );
+    assert.equal(
+      (await h.owner("POST", "/answer", {
+        body: { requestId: desktopRequest.requestId, decision: "grant", kind: "permanent" },
+      })).status,
+      200,
+    );
+    const desktopWait = await h.callDevice("permission.wait", "desktop", {
+      taskId: desktop.task.taskId,
+      leaseId: desktop.lease.leaseId,
+      requestId: desktopRequest.requestId,
+    });
+    assert.equal(desktopWait.status, "granted");
+
+    const service = h.services.get("astronexusPermissions");
+    assert.equal(h.revocationListeners.size, 1);
+    const revokedAt = h.now() + 5;
+    const event = {
+      agentId: "examplePc",
+      label: "examplePc",
+      kind: "device",
+      source: "paired",
+      revokedAt,
+      reason: "stolen",
+    };
+    await h.emitDeviceRevocation(event);
+
+    const revokedGrant = service.getGrant(permanentWait.grantId);
+    assert.equal(revokedGrant.revokedAt, revokedAt);
+    assert.equal(revokedGrant.revokedBy, "device-revocation");
+    assert.equal(revokedGrant.revokeReason, "stolen");
+    const cancelledRequest = service.getRequest(pending.requestId);
+    assert.equal(cancelledRequest.status, "cancelled");
+    assert.equal(cancelledRequest.cancelledAt, revokedAt);
+    assert.equal(cancelledRequest.cancelledBy, "device-revocation");
+    assert.equal(cancelledRequest.cancelReason, "stolen");
+
+    // The other device keeps its grant and can still authorize.
+    assert.equal(service.getGrant(desktopWait.grantId).revokedAt, null);
+    assert.equal(
+      (await h.callDevice(
+        "permission.authorize",
+        "desktop",
+        make(desktop, "cap.desktop", "device-revoke-desktop-after"),
+      )).status,
+      "granted",
+    );
+
+    // A fresh request under the same agentId cannot resurrect the revoked grant.
+    const fresh = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make(examplePc, "cap.permanent", "device-revoke-after"),
+    );
+    assert.equal(fresh.status, "pending");
+    assert.notEqual(fresh.requestId, permanent.requestId);
+
+    // A duplicate event is idempotent and preserves the first revocation audit.
+    await h.emitDeviceRevocation({ ...event, revokedAt: revokedAt + 1_000, reason: "again" });
+    assert.equal(service.getGrant(permanentWait.grantId).revokedAt, revokedAt);
+    assert.equal(service.getGrant(permanentWait.grantId).revokeReason, "stolen");
+  } finally {
+    await h.close();
+  }
+  assert.equal(h.revocationListeners.size, 0, "disposing the plugin removes the revocation listener");
+});
+
+test("authorize uses the token agentId and task origin session, ignores forged identity and clamps TTL to the task deadline", async () => {
+  const h = await harness();
+  try {
+    const deadlineAt = T0 + 5_000;
+    const { task, lease } = await h.startTask({ deadlineAt });
+    const body = authorizeBody(task.taskId, lease.leaseId, {
+      capability: "cap.permanent",
+      scope: { cwd: "/srv/acme-api", host: "examplePc" },
+      // These are ignored: identity must come from the token/task row, never the body.
+      agentId: "attacker",
+      deviceId: "attacker",
+      sessionId: "forged-session",
+      expiresAt: T0 + 1,
+    });
+    const first = await h.callDevice("permission.authorize", "examplePc", body);
+    assert.equal(first.status, "pending");
+    assert.ok(first.requestId);
+    const retry = await h.callDevice("permission.authorize", "examplePc", body);
+    assert.equal(retry.status, "pending");
+    assert.equal(retry.requestId, first.requestId, "authorize is idempotent per task/lease/clientRequestId");
+
+    const request = h.services.get("astronexusPermissions").getRequest(first.requestId);
+    assert.equal(request.sessionId, "session-1");
+    assert.equal(request.deviceId, "examplePc");
+    assert.equal(request.taskId, task.taskId);
+    assert.equal(request.leaseId, lease.leaseId);
+    assert.equal(request.clientRequestId, "client-1");
+    assert.equal(request.callId, "call-1");
+    assert.equal(request.capability, "cap.permanent");
+    assert.deepEqual(request.scope, { cwd: "/srv/acme-api", host: "examplePc" });
+    assert.deepEqual(request.intent, INTENT);
+    assert.equal(request.requested, "permanent");
+    assert.equal(request.status, "pending");
+    assert.equal(request.expiresAt, deadlineAt, "body expiresAt is ignored; task deadline is authoritative");
+
+    // Absent scope stays absent in the store and in the owner pending view.
+    const noScope = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        clientRequestId: "client-no-scope",
+        capability: "cap.no-scope",
+        scope: null,
+      }),
+    );
+    const noScopeRequest = h.services.get("astronexusPermissions").getRequest(noScope.requestId);
+    assert.equal("scope" in noScopeRequest, false);
+    const pending = await h.owner("GET", "/pending?sessionId=session-1");
+    assert.equal(pending.status, 200);
+    const view = pending.body.requests.find((item) => item.requestId === noScope.requestId);
+    assert.ok(view);
+    assert.equal("scope" in view, false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("device methods reject tasks for other devices, unknown tasks, mismatched leases, missing origin sessions and past deadlines", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask({ deadlineAt: T0 + 10_000 });
+    const body = authorizeBody(task.taskId, lease.leaseId, { capability: "cap.guard" });
+
+    await assert.rejects(
+      () => h.callDevice("permission.authorize", "desktop", body),
+      /does not belong to this device/,
+    );
+    await assert.rejects(
+      () => h.callDevice("permission.authorize", "examplePc", { ...body, taskId: "task_missing" }),
+      /task is unknown/,
+    );
+
+    // A live lease that belongs to a different task.
+    const other = await h.startTask({ agentId: "desktop", originSessionId: "session-2" });
+    await assert.rejects(
+      () =>
+        h.callDevice("permission.authorize", "examplePc", {
+          ...body,
+          leaseId: other.lease.leaseId,
+        }),
+      /lease does not match task/,
+    );
+
+    // A task submitted without an origin session cannot be used by the new channel.
+    const noSession = await h.startTask({ agentId: "tablet", originSessionId: null });
+    await assert.rejects(
+      () =>
+        h.callDevice(
+          "permission.authorize",
+          "tablet",
+          authorizeBody(noSession.task.taskId, noSession.lease.leaseId, {
+            capability: "cap.guard",
+            sessionId: "forged-session",
+          }),
+        ),
+      /origin session/,
+    );
+
+    // The task deadline is enforced even though the lease is still live.
+    h.advance(10_001);
+    await assert.rejects(() => h.callDevice("permission.authorize", "examplePc", body), /deadline/);
+
+    // Error messages never echo a token/body secret.
+    const secret = "super-secret-device-token-123";
+    await assert.rejects(
+      () =>
+        h.callDevice("permission.authorize", "examplePc", {
+          ...body,
+          capability: "",
+          token: secret,
+        }),
+      (error) => {
+        assert.equal(String(error.message).includes(secret), false);
+        return true;
+      },
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("device methods reject expired leases, released leases, stale attempts and terminal tasks", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask();
+    const body = authorizeBody(task.taskId, lease.leaseId, { capability: "cap.guard2" });
+    h.advance(h.leaseTtlMs + 1);
+    await assert.rejects(() => h.callDevice("permission.authorize", "examplePc", body), /expired/);
+
+    // Reap and re-claim: the old lease id must not be usable on the new attempt.
+    await h.tasks.reapExpired(h.now());
+    const claimed = await h.tasks.claim({
+      agentId: "examplePc",
+      capacity: 1,
+      now: h.now(),
+      leaseTtlMs: h.leaseTtlMs,
+    });
+    const refreshed = claimed[0];
+    assert.ok(refreshed);
+    assert.equal(refreshed.lease.attempt, 2);
+    await assert.rejects(
+      () => h.callDevice("permission.authorize", "examplePc", body),
+      /lease is not active/,
+    );
+
+    const accepted = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      { ...body, leaseId: refreshed.lease.leaseId },
+    );
+    assert.equal(accepted.status, "pending");
+
+    await h.tasks.report(refreshed.lease.leaseId, { kind: "done", summary: "done" }, h.now());
+    await assert.rejects(
+      () =>
+        h.callDevice("permission.authorize", "examplePc", {
+          ...body,
+          leaseId: refreshed.lease.leaseId,
+        }),
+      /not running/,
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("device authorize rejects malformed intent types instead of coercing them to strings", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask();
+    const base = authorizeBody(task.taskId, lease.leaseId, { capability: "cap.intent" });
+    const badIntents = [
+      { what: {}, why: "because" },
+      { what: "ask", why: ["because"] },
+      { what: "ask", why: "because", how: "one step" },
+      { what: "ask", why: "because", how: ["ok", 7] },
+      { what: "ask", why: "because", risk: 1 },
+      { what: "ask", why: "because", fallback: [] },
+      { what: " ", why: "because" },
+    ];
+    for (const [index, intent] of badIntents.entries()) {
+      await assert.rejects(
+        () =>
+          h.callDevice("permission.authorize", "examplePc", {
+            ...base,
+            intent,
+          }),
+        /intent/,
+        `malformed HTTP intent case ${index}`,
+      );
+    }
+    assert.equal(
+      h.services.get("astronexusPermissions").pending("session-1").length,
+      0,
+      "rejected intents must not create a pending request",
+    );
+
+    const accepted = await h.callDevice("permission.authorize", "examplePc", {
+      ...base,
+      intent: {
+        what: "ask",
+        why: "because",
+        how: ["one step"],
+        risk: "low",
+        fallback: "skip",
+      },
+    });
+    assert.equal(accepted.status, "pending");
+    assert.deepEqual(
+      h.services.get("astronexusPermissions").getRequest(accepted.requestId).intent,
+      {
+        what: "ask",
+        why: "because",
+        how: ["one step"],
+        risk: "low",
+        fallback: "skip",
+      },
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("permanent path: pending -> owner answer -> wait -> automatic allow; revoke stops the next authorize", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask();
+    const body = authorizeBody(task.taskId, lease.leaseId, {
+      capability: "cap.permanent",
+      scope: { cwd: "/srv/permanent" },
+    });
+    const pending = await h.callDevice("permission.authorize", "examplePc", body);
+    assert.equal(pending.status, "pending");
+
+    const pendingResponse = await h.owner("GET", "/pending?sessionId=session-1", {
+      headers: { authorization: "Bearer very-secret-owner-token" },
+    });
+    assert.equal(pendingResponse.status, 200);
+    assert.equal(pendingResponse.body.ok, true);
+    const listed = pendingResponse.body.requests.find((item) => item.requestId === pending.requestId);
+    assert.ok(listed);
+    assert.equal(listed.sessionId, "session-1");
+    assert.equal(listed.deviceId, "examplePc");
+    assert.equal(listed.taskId, task.taskId);
+    assert.equal(listed.capability, "cap.permanent");
+    assert.deepEqual(listed.scope, { cwd: "/srv/permanent" });
+    assert.equal(listed.intent.what, INTENT.what);
+    assert.equal(listed.intent.why, INTENT.why);
+    assert.equal(listed.requested, "permanent");
+    assert.equal(listed.status, "pending");
+    assert.equal(typeof listed.createdAt, "number");
+    assert.ok(listed.expiresAt > listed.createdAt);
+    assert.equal(pendingResponse.text.includes("very-secret-owner-token"), false);
+
+    const answered = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
+    });
+    assert.equal(answered.status, 200);
+    assert.deepEqual(answered.body, { ok: true });
+    const storedRequest = h.services.get("astronexusPermissions").getRequest(pending.requestId);
+    assert.equal(storedRequest.answeredBy, "owner");
+    assert.match(storedRequest.approvalId, /^appr_/);
+
+    const decision = await h.callDevice("permission.wait", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+    });
+    assert.equal(decision.status, "granted");
+    assert.equal(decision.kind, "permanent");
+
+    const again = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      { ...body, clientRequestId: "client-2" },
+    );
+    assert.equal(again.status, "granted");
+    assert.equal(again.kind, "permanent");
+    assert.equal(again.grantId, decision.grantId);
+
+    const grants = await h.owner("GET", "/grants?sessionId=session-1");
+    assert.equal(grants.status, 200);
+    assert.equal(grants.body.grants.length, 1);
+    const grantView = grants.body.grants[0];
+    assert.equal(grantView.grantId, decision.grantId);
+    assert.equal(grantView.requestId, pending.requestId);
+    assert.equal(grantView.sessionId, "session-1");
+    assert.equal(grantView.deviceId, "examplePc");
+    assert.equal(grantView.capability, "cap.permanent");
+    assert.deepEqual(grantView.scope, { cwd: "/srv/permanent" });
+    assert.equal(grantView.kind, "permanent");
+    assert.equal(grantView.createdAt, T0);
+    assert.equal(grantView.usedAt, null);
+    assert.equal(grantView.revokedAt, null);
+    assert.equal(grantView.revokeReason, null);
+    assert.equal(grantView.expiresAt, null);
+    assert.equal(grantView.state, "active");
+
+    const revoked = await h.owner("POST", "/revoke", { body: { grantId: decision.grantId } });
+    assert.equal(revoked.status, 200);
+    const afterRevoke = await h.owner("GET", "/grants?sessionId=session-1");
+    assert.equal(afterRevoke.body.grants[0].state, "revoked");
+    assert.equal(afterRevoke.body.grants[0].revokeReason, "owner revoked permission");
+    assert.notEqual(afterRevoke.body.grants[0].revokedAt, null);
+
+    const next = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      { ...body, clientRequestId: "client-3" },
+    );
+    assert.equal(next.status, "pending", "a revoked grant must not allow the next authorize");
+  } finally {
+    await h.close();
+  }
+});
+
+test("single path: wait consumes once, a retry sees consumed, and the next authorize needs a new decision", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask();
+    const body = authorizeBody(task.taskId, lease.leaseId, {
+      capability: "cap.single",
+      requested: "single",
+    });
+    const pending = await h.callDevice("permission.authorize", "examplePc", body);
+    const answered = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "single" },
+    });
+    assert.equal(answered.status, 200);
+
+    const first = await h.callDevice("permission.wait", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+    });
+    assert.equal(first.status, "granted");
+    assert.equal(first.kind, "single");
+    const retry = await h.callDevice("permission.wait", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+    });
+    assert.equal(retry.status, "consumed");
+
+    const next = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      { ...body, clientRequestId: "client-after-single" },
+    );
+    assert.equal(next.status, "pending", "a consumed single must not authorize another action");
+
+    const grants = await h.owner("GET", "/grants?sessionId=session-1");
+    assert.equal(grants.body.grants.length, 1);
+    assert.equal(grants.body.grants[0].state, "consumed");
+    assert.equal(grants.body.grants[0].usedAt, T0);
+    assert.equal(grants.body.grants[0].kind, "single");
+    assert.equal(grants.body.grants[0].expiresAt, T0 + 120_000);
+  } finally {
+    await h.close();
+  }
+});
+
+test("paragraph path: human stopWhen, context obligation, device-scoped end, and next authorize denied", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask();
+    const body = authorizeBody(task.taskId, lease.leaseId, {
+      capability: "cap.paragraph",
+      requested: "paragraph",
+      stopWhen: "设备建议的停止条件",
+    });
+    const pending = await h.callDevice("permission.authorize", "examplePc", body);
+    const pendingView = await h.owner("GET", "/pending?sessionId=session-1");
+    assert.equal(pendingView.body.requests[0].stopWhen, "设备建议的停止条件");
+
+    const missingStop = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "paragraph" },
+    });
+    assert.equal(missingStop.status, 400);
+    assert.equal(missingStop.body.ok, false);
+    assert.match(missingStop.body.error.message, /stopWhen/);
+    assert.equal(
+      h.services.get("astronexusPermissions").getRequest(pending.requestId).status,
+      "pending",
+      "a rejected answer must not consume the request",
+    );
+
+    const answered = await h.owner("POST", "/answer", {
+      body: {
+        requestId: pending.requestId,
+        decision: "grant",
+        kind: "paragraph",
+        stopWhen: "迁移完成",
+      },
+    });
+    assert.equal(answered.status, 200);
+
+    const decision = await h.callDevice("permission.wait", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+    });
+    assert.equal(decision.status, "granted");
+    assert.equal(decision.kind, "paragraph");
+    assert.equal(decision.stopWhen, "迁移完成");
+
+    const context = await h.callDevice("permission.context", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      // Device-supplied identity is ignored.
+      sessionId: "forged-session",
+      deviceId: "attacker",
+    });
+    assert.equal(context.grants.length, 1);
+    assert.equal(context.grants[0].grantId, decision.grantId);
+    assert.equal(context.grants[0].capability, "cap.paragraph");
+    assert.deepEqual(context.grants[0].scope, { cwd: "/srv/acme-api" });
+    assert.equal(context.grants[0].stopWhen, "迁移完成");
+    assert.deepEqual(context.grants[0].intent, INTENT);
+
+    // Another device/session cannot end this paragraph.
+    const other = await h.startTask({ agentId: "desktop", originSessionId: "session-2" });
+    await assert.rejects(
+      () =>
+        h.callDevice("permission.end", "desktop", {
+          grantId: decision.grantId,
+          taskId: other.task.taskId,
+          leaseId: other.lease.leaseId,
+        }),
+      /does not belong to this task/,
+    );
+
+    const ended = await h.callDevice("permission.end", "examplePc", {
+      grantId: decision.grantId,
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      reason: "stopWhen reached",
+    });
+    assert.equal(ended.ok, true);
+    assert.notEqual(ended.revokedAt, null);
+    const endedGrant = h.services.get("astronexusPermissions").getGrant(decision.grantId);
+    assert.equal(endedGrant.revokedBy, "device");
+    assert.equal(endedGrant.revokeReason, "device: stopWhen reached");
+
+    const contextAfterEnd = await h.callDevice("permission.context", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+    });
+    assert.equal(contextAfterEnd.grants.length, 0);
+
+    const next = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      { ...body, clientRequestId: "client-after-paragraph" },
+    );
+    assert.equal(next.status, "pending");
+  } finally {
+    await h.close();
+  }
+});
+
+test("deny is audited and leaves no grant; a conflicting second owner answer is rejected", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask();
+    const body = authorizeBody(task.taskId, lease.leaseId, {
+      capability: "cap.deny",
+      requested: "single",
+    });
+    const pending = await h.callDevice("permission.authorize", "examplePc", body);
+
+    const badKind = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "forever" },
+    });
+    assert.equal(badKind.status, 400);
+
+    const denied = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "deny" },
+    });
+    assert.equal(denied.status, 200);
+
+    const decision = await h.callDevice("permission.wait", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+    });
+    assert.equal(decision.status, "denied");
+    const stored = h.services.get("astronexusPermissions").getRequest(pending.requestId);
+    assert.equal(stored.decision, "deny");
+    assert.equal(stored.answeredBy, "owner");
+    const grants = await h.owner("GET", "/grants?sessionId=session-1");
+    assert.equal(grants.body.grants.length, 0);
+    const pendingList = await h.owner("GET", "/pending?sessionId=session-1");
+    assert.equal(pendingList.body.requests.length, 0);
+
+    const second = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
+    });
+    assert.equal(second.status, 409);
+    assert.equal(second.body.ok, false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("owner request history lists pending and terminal states newest first, bounded, with no token leak", async () => {
+  const h = await harness({ config: { requestTtlMs: 1_000 } });
+  try {
+    const { task, lease } = await h.startTask();
+    const make = (capability, clientRequestId, overrides = {}) =>
+      authorizeBody(task.taskId, lease.leaseId, { capability, clientRequestId, ...overrides });
+
+    const expired = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make("cap.history-expired", "history-expired"),
+    );
+    h.advance(1_000);
+    const denied = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make("cap.history-denied", "history-denied", {
+        requested: "paragraph",
+        stopWhen: "迁移完成",
+      }),
+    );
+    assert.equal(
+      (await h.owner("POST", "/answer", {
+        body: { requestId: denied.requestId, decision: "deny" },
+      })).status,
+      200,
+    );
+    h.advance(10);
+    const cancelled = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make("cap.history-cancelled", "history-cancelled"),
+    );
+    await h.callDevice("permission.cancel", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: cancelled.requestId,
+    });
+    h.advance(10);
+    const delivered = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make("cap.history-delivered", "history-delivered"),
+    );
+    assert.equal(
+      (await h.owner("POST", "/answer", {
+        body: { requestId: delivered.requestId, decision: "grant", kind: "permanent" },
+      })).status,
+      200,
+    );
+    assert.equal(
+      (await h.callDevice("permission.wait", "examplePc", {
+        taskId: task.taskId,
+        leaseId: lease.leaseId,
+        requestId: delivered.requestId,
+      })).status,
+      "granted",
+    );
+    h.advance(10);
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make("cap.history-pending", "history-pending"),
+    );
+
+    const response = await h.owner("GET", "/requests?sessionId=session-1", {
+      headers: { authorization: "Bearer owner-secret-token" },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.ok, true);
+    assert.deepEqual(
+      response.body.requests.map((request) => request.requestId),
+      [
+        pending.requestId,
+        delivered.requestId,
+        cancelled.requestId,
+        denied.requestId,
+        expired.requestId,
+      ],
+      "newest first, including pending and every terminal row",
+    );
+    assert.deepEqual(
+      response.body.requests.map((request) => request.status),
+      ["pending", "delivered", "cancelled", "answered", "expired"],
+    );
+    for (const request of response.body.requests) {
+      for (const field of [
+        "requestId",
+        "sessionId",
+        "deviceId",
+        "taskId",
+        "capability",
+        "scope",
+        "intent",
+        "requested",
+        "stopWhen",
+        "createdAt",
+        "expiresAt",
+        "status",
+        "decision",
+        "answeredAt",
+        "answeredBy",
+        "deliveredAt",
+      ]) {
+        assert.equal(Object.hasOwn(request, field), true, `request history is missing ${field}`);
+      }
+      assert.equal(request.sessionId, "session-1");
+      assert.equal(request.deviceId, "examplePc");
+      assert.equal(request.taskId, task.taskId);
+      assert.equal(request.leaseId, lease.leaseId);
+      assert.equal(Object.hasOwn(request, "approvalId"), false);
+      assert.equal(Object.hasOwn(request, "token"), false);
+    }
+    const deniedView = response.body.requests.find(
+      (request) => request.requestId === denied.requestId,
+    );
+    assert.equal(deniedView.decision, "deny");
+    assert.equal(deniedView.answeredBy, "owner");
+    assert.equal(deniedView.answeredAt, T0 + 1_000);
+    assert.equal(deniedView.stopWhen, "迁移完成");
+    assert.deepEqual(deniedView.scope, { cwd: "/srv/acme-api" });
+    assert.deepEqual(deniedView.intent, INTENT);
+    const deliveredView = response.body.requests.find(
+      (request) => request.requestId === delivered.requestId,
+    );
+    assert.equal(deliveredView.decision, "grant");
+    assert.equal(typeof deliveredView.deliveredAt, "number");
+    const expiredView = response.body.requests.find(
+      (request) => request.requestId === expired.requestId,
+    );
+    assert.equal(expiredView.status, "expired");
+    assert.equal(expiredView.decision, null);
+    assert.equal(expiredView.stopWhen, null, "history exposes absent optional fields as null");
+    assert.equal(response.text.includes("owner-secret-token"), false);
+
+    // The old pending route still lists only unanswered requests.
+    const pendingView = await h.owner("GET", "/pending?sessionId=session-1");
+    assert.deepEqual(
+      pendingView.body.requests.map((request) => request.requestId),
+      [pending.requestId],
+    );
+    // The history limit is part of the read contract, not a client hint.
+    const limited = await h.owner("GET", "/requests?sessionId=session-1&limit=2");
+    assert.deepEqual(
+      limited.body.requests.map((request) => request.requestId),
+      [pending.requestId, delivered.requestId],
+    );
+
+    assert.equal((await h.owner("GET", "/requests")).status, 400);
+    for (const limit of ["0", "-1", "1.5", "abc", "501", ""]) {
+      assert.equal(
+        (await h.owner("GET", `/requests?sessionId=session-1&limit=${limit}`)).status,
+        400,
+        `invalid limit ${limit} must be rejected`,
+      );
+    }
+    const wrongMethod = await h.owner("POST", "/requests?sessionId=session-1", { body: {} });
+    assert.equal(wrongMethod.status, 405);
+    assert.equal(wrongMethod.headers.get("allow"), "GET");
+    assert.equal(h.routes[0].auth, "required");
+    h.setPeer({ principal: { kind: "guest" } });
+    const forbidden = await h.owner("GET", "/requests?sessionId=session-1", {
+      headers: { authorization: "Bearer device-token" },
+    });
+    assert.equal(forbidden.status, 403);
+    assert.equal(forbidden.body.ok, false);
+    assert.equal(forbidden.text.includes("device-token"), false);
+    h.setPeer(undefined);
+    assert.equal((await h.owner("GET", "/requests?sessionId=session-1")).status, 403);
+  } finally {
+    await h.close();
+  }
+});
+
+test("owner answer rejects cancelled, expired and terminal-task requests", async () => {
+  const h = await harness({ config: { requestTtlMs: 1_000 } });
+  try {
+    const { task, lease } = await h.startTask();
+    const make = (capability, clientRequestId) =>
+      authorizeBody(task.taskId, lease.leaseId, { capability, clientRequestId });
+
+    const cancelledRequest = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make("cap.cancelled", "client-cancelled"),
+    );
+    await h.callDevice("permission.cancel", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: cancelledRequest.requestId,
+    });
+    const cancelledAnswer = await h.owner("POST", "/answer", {
+      body: { requestId: cancelledRequest.requestId, decision: "grant", kind: "permanent" },
+    });
+    assert.equal(cancelledAnswer.status, 409);
+    assert.match(cancelledAnswer.body.error.message, /cancelled/);
+
+    const expiringRequest = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make("cap.expiring", "client-expiring"),
+    );
+    h.advance(1_000);
+    const expiredAnswer = await h.owner("POST", "/answer", {
+      body: { requestId: expiringRequest.requestId, decision: "grant", kind: "permanent" },
+    });
+    assert.equal(expiredAnswer.status, 409);
+    assert.match(expiredAnswer.body.error.message, /expired/);
+
+    const terminalRequest = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make("cap.terminal", "client-terminal"),
+    );
+    await h.tasks.report(lease.leaseId, { kind: "done", summary: "done" }, h.now());
+    const terminalAnswer = await h.owner("POST", "/answer", {
+      body: { requestId: terminalRequest.requestId, decision: "grant", kind: "permanent" },
+    });
+    assert.equal(terminalAnswer.status, 409);
+    assert.match(terminalAnswer.body.error.message, /not running/);
+  } finally {
+    await h.close();
+  }
+});
+
+test("concurrent owner answers with different decisions have exactly one winner", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask();
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        capability: "cap.concurrent",
+        clientRequestId: "client-concurrent",
+      }),
+    );
+    const [grantAnswer, denyAnswer] = await Promise.all([
+      h.owner("POST", "/answer", {
+        body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
+      }),
+      h.owner("POST", "/answer", {
+        body: { requestId: pending.requestId, decision: "deny" },
+      }),
+    ]);
+    const statuses = [grantAnswer.status, denyAnswer.status].sort();
+    assert.deepEqual(statuses, [200, 409]);
+    const stored = h.services.get("astronexusPermissions").getRequest(pending.requestId);
+    assert.equal(stored.status, "answered");
+    assert.ok(stored.decision === "grant" || stored.decision === "deny");
+    const grants = await h.owner("GET", "/grants?sessionId=session-1");
+    assert.equal(grants.body.grants.length, stored.decision === "grant" ? 1 : 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("owner API: owner-only, no anonymous route, 404/405, bad JSON, oversized body, no token echo", async () => {
+  const h = await harness({ config: { maxBodyBytes: 256 } });
+  try {
+    const route = h.routes[0];
+    assert.equal(route.auth, "required");
+    assert.notEqual(route.auth, "anonymous");
+
+    h.setPeer(undefined);
+    let response = await h.owner("GET", "/pending?sessionId=session-1");
+    assert.equal(response.status, 403);
+    assert.equal(response.body.ok, false);
+
+    h.setPeer({ principal: { kind: "guest" } });
+    response = await h.owner("POST", "/answer", {
+      body: { requestId: "req_any", decision: "deny" },
+      headers: { authorization: "Bearer device-secret-token" },
+    });
+    assert.equal(response.status, 403);
+    assert.equal(response.text.includes("device-secret-token"), false);
+
+    h.setPeer(OWNER_PEER);
+    response = await h.owner("GET", "/nope?sessionId=session-1");
+    assert.equal(response.status, 404);
+    response = await h.owner("GET", "/");
+    assert.equal(response.status, 404);
+
+    response = await h.owner("POST", "/pending?sessionId=session-1", { body: {} });
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get("allow"), "GET");
+    response = await h.owner("GET", "/answer");
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get("allow"), "POST");
+
+    response = await h.owner("GET", "/pending");
+    assert.equal(response.status, 400);
+    response = await h.owner("POST", "/answer", { rawBody: "{not json" });
+    assert.equal(response.status, 400);
+    assert.equal(response.body.ok, false);
+    response = await h.owner("POST", "/answer", { body: {} });
+    assert.equal(response.status, 400);
+    response = await h.owner("POST", "/revoke", { body: {} });
+    assert.equal(response.status, 400);
+
+    response = await h.owner("POST", "/answer", {
+      rawBody: JSON.stringify({ requestId: "x", decision: "deny", padding: "a".repeat(1000) }),
+    });
+    assert.equal(response.status, 413);
+    assert.equal(response.body.ok, false);
+
+    response = await h.owner("GET", "/pending?sessionId=session-1", {
+      headers: { authorization: "Bearer secret-owner-cookie" },
+    });
+    assert.equal(response.text.includes("secret-owner-cookie"), false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("device authorization and claim reject a missing or archived origin session", async () => {
+  const h = await harness({ useInject: true });
+  try {
+    const { task, lease } = await h.startTask();
+    const state = { stored: new Set(["session-1"]), archived: [] };
+    const persistence = {
+      async stat(id) {
+        return state.stored.has(id) ? { header: { id } } : undefined;
+      },
+      async list() {
+        return [...state.stored].map((id) => ({ header: { id } }));
+      },
+    };
+    const registry = {
+      get archivedSessionIds() {
+        return [...state.archived];
+      },
+    };
+    h.provideService("sessionPersistence", persistence);
+    h.provideService("workspaceRegistry", registry);
+    const service = h.services.get("astronexusPermissions");
+    const make = (capability, clientRequestId) =>
+      authorizeBody(task.taskId, lease.leaseId, { capability, clientRequestId });
+
+    const first = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      make("cap.session", "session-first"),
+    );
+    assert.equal(first.status, "pending");
+
+    state.stored.delete("session-1");
+    await assert.rejects(
+      () =>
+        h.callDevice(
+          "permission.authorize",
+          "examplePc",
+          make("cap.session-missing", "session-missing"),
+        ),
+      /does not exist/,
+    );
+    assert.equal(
+      service.requests("session-1").filter((request) => request.capability === "cap.session-missing")
+        .length,
+      0,
+      "a rejected authorize must not leave a pending request",
+    );
+
+    state.stored.add("session-1");
+    state.archived.push("session-1");
+    await assert.rejects(
+      () =>
+        h.callDevice(
+          "permission.authorize",
+          "examplePc",
+          make("cap.session-archived", "session-archived"),
+        ),
+      /archived/,
+    );
+    state.archived.length = 0;
+
+    assert.equal(
+      (await h.owner("POST", "/answer", {
+        body: { requestId: first.requestId, decision: "grant", kind: "permanent" },
+      })).status,
+      200,
+    );
+    const grant = service.grants("session-1")[0];
+    state.archived.push("session-1");
+    await assert.rejects(
+      () =>
+        h.callDevice("permission.wait", "examplePc", {
+          taskId: task.taskId,
+          leaseId: lease.leaseId,
+          requestId: first.requestId,
+        }),
+      /archived/,
+    );
+    assert.equal(
+      service.getGrant(grant.grantId).usedAt,
+      null,
+      "a rejected claim must not consume the grant",
+    );
+    state.archived.length = 0;
+    const delivered = await h.callDevice("permission.wait", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: first.requestId,
+    });
+    assert.equal(delivered.status, "granted");
+    assert.equal(delivered.kind, "permanent");
+  } finally {
+    await h.close();
+  }
+});
+
+test("startup session sweep closes archived or missing origins without touching active ones", async () => {
+  const h = await harness({ useInject: true });
+  try {
+    const state = {
+      stored: new Set(["session-active", "session-archived"]),
+      archived: [],
+      live: new Set(["session-live"]),
+    };
+    h.provideService("sessions", {
+      get(id) {
+        return state.live.has(id) ? { id } : undefined;
+      },
+    });
+
+    const authorizeFor = async (sessionId, capability, clientRequestId, overrides = {}) => {
+      const { task, lease } = await h.startTask({ originSessionId: sessionId });
+      return h.callDevice(
+        "permission.authorize",
+        "examplePc",
+        authorizeBody(task.taskId, lease.leaseId, { capability, clientRequestId, ...overrides }),
+      );
+    };
+    const grant = (requestId, kind, stopWhen) =>
+      h.owner("POST", "/answer", {
+        body: {
+          requestId,
+          decision: "grant",
+          kind,
+          ...(stopWhen === undefined ? {} : { stopWhen }),
+        },
+      });
+
+    const active = await authorizeFor("session-active", "cap.sweep-active", "sweep-active");
+    assert.equal((await grant(active.requestId, "permanent")).status, 200);
+    const activePending = await authorizeFor(
+      "session-active",
+      "cap.sweep-active-pending",
+      "sweep-active-pending",
+    );
+    const live = await authorizeFor("session-live", "cap.sweep-live", "sweep-live");
+    assert.equal((await grant(live.requestId, "permanent")).status, 200);
+    const missing = await authorizeFor("session-missing", "cap.sweep-missing", "sweep-missing");
+    assert.equal((await grant(missing.requestId, "permanent")).status, 200);
+    const archived = await authorizeFor(
+      "session-archived",
+      "cap.sweep-archived",
+      "sweep-archived",
+      { requested: "paragraph", stopWhen: "部署完成" },
+    );
+    assert.equal((await grant(archived.requestId, "paragraph", "部署完成")).status, 200);
+    const archivedPending = await authorizeFor(
+      "session-archived",
+      "cap.sweep-archived-pending",
+      "sweep-archived-pending",
+    );
+
+    const service = h.services.get("astronexusPermissions");
+    const activeGrant = service.grants("session-active").find(
+      (item) => item.capability === "cap.sweep-active",
+    );
+    const liveGrant = service.grants("session-live").find(
+      (item) => item.capability === "cap.sweep-live",
+    );
+    const missingGrant = service.grants("session-missing").find(
+      (item) => item.capability === "cap.sweep-missing",
+    );
+    const archivedGrant = service.grants("session-archived").find(
+      (item) => item.capability === "cap.sweep-archived",
+    );
+    assert.ok(activeGrant && liveGrant && missingGrant && archivedGrant);
+
+    // Session storage lists active/archived but not the live-only or missing sessions; the archive
+    // set separately marks session-archived. Both service arrivals schedule the same sweep.
+    state.archived.push("session-archived");
+    h.provideService("sessionPersistence", {
+      async stat(id) {
+        return state.stored.has(id) ? { header: { id } } : undefined;
+      },
+      async list() {
+        return [...state.stored].map((id) => ({ header: { id } }));
+      },
+    });
+    h.provideService("workspaceRegistry", {
+      get archivedSessionIds() {
+        return [...state.archived];
+      },
+    });
+
+    await waitFor(
+      () =>
+        service.getGrant(missingGrant.grantId).revokedAt !== null &&
+        service.getGrant(archivedGrant.grantId).revokedAt !== null &&
+        service.getRequest(archivedPending.requestId).status === "cancelled",
+    );
+    assert.equal(service.getGrant(missingGrant.grantId).revokedBy, "session");
+    assert.equal(service.getGrant(missingGrant.grantId).revokeReason, "session closed");
+    assert.equal(service.getGrant(archivedGrant.grantId).revokedBy, "session");
+    assert.equal(service.getGrant(archivedGrant.grantId).revokeReason, "session closed");
+    assert.equal(service.getGrant(activeGrant.grantId).revokedAt, null, "stored active stays");
+    assert.equal(service.getGrant(liveGrant.grantId).revokedAt, null, "live active stays");
+    assert.equal(service.getRequest(activePending.requestId).status, "pending");
+  } finally {
+    await h.close();
+  }
+});
+
+test("workspace/session-archived ends the session's grants and cancel/liveness keep wait honest", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask();
+    const permanent = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        capability: "cap.archive-permanent",
+        clientRequestId: "client-perm",
+      }),
+    );
+    await h.owner("POST", "/answer", {
+      body: { requestId: permanent.requestId, decision: "grant", kind: "permanent" },
+    });
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        capability: "cap.archive-pending",
+        clientRequestId: "client-pending",
+      }),
+    );
+
+    // A human message ends an unclaimed single grant; a non-human injected message does not.
+    const single = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        capability: "cap.message-single",
+        clientRequestId: "client-single",
+        requested: "single",
+      }),
+    );
+    await h.owner("POST", "/answer", {
+      body: { requestId: single.requestId, decision: "grant", kind: "single" },
+    });
+    await h.emit("session/event", { id: "session-1" }, {
+      type: "user/message",
+      data: { source: { kind: "agent.inject" } },
+    });
+    assert.equal(
+      h.services.get("astronexusPermissions").getRequest(single.requestId).status,
+      "answered",
+    );
+    await h.emit("session/event", { id: "session-1" }, {
+      type: "user/message",
+      data: { source: { kind: "user" } },
+    });
+    assert.equal(
+      h.services.get("astronexusPermissions").getRequest(single.requestId).status,
+      "expired",
+    );
+    const expiredWait = await h.callDevice("permission.wait", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: single.requestId,
+    });
+    assert.equal(expiredWait.status, "expired");
+
+    const grantId = h.services.get("astronexusPermissions").grants("session-1")[0].grantId;
+    await h.emit("workspace/session-archived", { sessionId: "session-1" });
+    assert.notEqual(
+      h.services.get("astronexusPermissions").getGrant(grantId).revokedAt,
+      null,
+    );
+    assert.equal(
+      h.services.get("astronexusPermissions").getRequest(pending.requestId).status,
+      "cancelled",
+    );
+    const next = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        capability: "cap.archive-permanent",
+        clientRequestId: "client-after-archive",
+      }),
+    );
+    assert.equal(next.status, "pending");
+  } finally {
+    await h.close();
+  }
+});
+
+test("wait polls until its timeout and returns pending when nobody answered; an answer during wait is delivered", async () => {
+  const h = await harness({
+    realtime: true,
+    config: { waitPollMs: 5, waitDefaultMs: 40, waitMaxMs: 500 },
+  });
+  try {
+    const { task, lease } = await h.startTask();
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        capability: "cap.wait",
+        clientRequestId: "client-wait",
+      }),
+    );
+    const started = Date.now();
+    const noAnswer = await h.callDevice("permission.wait", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+      waitMs: 40,
+    });
+    const elapsed = Date.now() - started;
+    assert.equal(noAnswer.status, "pending", "no answer must stay pending, never a fake denial");
+    assert.ok(elapsed >= 20, `wait should poll, elapsed ${elapsed}ms`);
+    assert.equal(
+      h.services.get("astronexusPermissions").getRequest(pending.requestId).status,
+      "pending",
+    );
+
+    const waiting = h.callDevice("permission.wait", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+      waitMs: 500,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const answered = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
+    });
+    assert.equal(answered.status, 200);
+    const delivered = await waiting;
+    assert.equal(delivered.status, "granted");
+    assert.equal(delivered.kind, "permanent");
+  } finally {
+    await h.close();
+  }
 });

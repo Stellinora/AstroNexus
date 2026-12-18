@@ -66,7 +66,7 @@ function tool(ctx, name) {
   return definition;
 }
 
-test("orchestrate registers its tools, service, and roster context", () => {
+test("orchestrate keeps the legacy agent_* tools but no longer registers the device roster", () => {
   const ctx = boot();
   try {
     assert.deepEqual([...ctx.defs.keys()].sort(), [
@@ -79,11 +79,9 @@ test("orchestrate registers its tools, service, and roster context", () => {
     assert.ok(service?.tasks);
     assert.ok(service?.agents);
 
-    const spec = ctx.specs.find((item) => item.name === "astronexus-agents");
-    assert.ok(spec);
-    const roster = spec.text();
-    assert.match(roster, /pc-dev \[dsh, online\] shell, fs\.write, git/);
-    assert.match(roster, /phone \[device, online\] notify, clipboard/);
+    // D2 has not retired agent_* yet, but the roster belongs to the gateway now.
+    assert.equal(ctx.specs.find((item) => item.name === "astronexus-agents"), undefined);
+    assert.ok(ctx.specs.some((item) => item.name === "astronexus-devices"));
   } finally {
     ctx.dispose();
   }

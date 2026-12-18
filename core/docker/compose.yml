@@ -6,13 +6,16 @@ services:
       context: ..
       dockerfile: services/dsh/Dockerfile
       args:
-        DSH_VERSION: 0.2.1-rc.2
-    image: astronexus/dsh:0.2.1-rc.2
+        DSH_VERSION: 0.3.0-rc.2
+        NODE_IMAGE: ${NODE_IMAGE:-node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530}
+    # 回滚：把 DSH_VERSION 与 image tag 改回 0.2.1-rc.2（旧 tarball 仍在 vendor/dsh）。
+    image: astronexus/dsh:0.3.0-rc.2
     environment:
       DSH_HOME: /home/dsh/.dsh
       DSH_PROFILE: astronexus-web
       DSH_PERMISSION_MODE: ${DSH_PERMISSION_MODE:-workspace-write}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # 默认 provider 是 opencode-go；DEEPSEEK_API_KEY 只属于已禁用的旧 DeepSeek 路由。
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
       DSH_TELEMETRY_MODE: DISABLED
       DSH_TELEMETRY_DISABLED: "1"
       # 反代时设置：https://your.domain/ 与该域名
