@@ -12,6 +12,7 @@
 import {
   appendFileSync,
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -33,7 +34,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const USAGE = `client release metadata and asset builder
 
   meta  Validate release/client.json against the client package and print CI outputs.
-  build Validate metadata, pack the client-agent tarball, and stage release assets.
+  pack  Validate metadata and pack the client-agent tarball without staging release assets.
+  build Validate metadata, pack (or consume a prebuilt) tarball, and stage release assets.
 
   meta options:
     --mode release|verification   Default: release
@@ -46,15 +48,23 @@ const USAGE = `client release metadata and asset builder
     --out <dir>                   Required; must be absent or empty
     --commit <40-hex sha>         Required
     --source-ref <refs/...>       Required; release mode requires refs/tags/client-v<version>
+    --prebuilt-tarball <file>     Use a tarball produced by pack instead of running pnpm pack
     --run-id <id>                 Optional workflow run id
     --generated-at <UTC time>     Optional YYYY-MM-DDTHH:MM:SSZ override
 
+  pack options:
+    --mode release|verification   Default: release
+    --out <dir>                   Required; must be absent or empty
+
   Examples:
     node release/scripts/client-release.mjs meta --mode release --check-tag client-v0.1.0-beta.1 --github-output
+    node release/scripts/client-release.mjs pack --mode release --out /tmp/client-pack
     node release/scripts/client-release.mjs build --mode release --out /tmp/client-assets \\
-      --commit <40-hex> --source-ref refs/tags/client-v0.1.0-beta.1
+      --commit <40-hex> --source-ref refs/tags/client-v0.1.0-beta.1 \\
+      --prebuilt-tarball /tmp/client-pack/astronexus-client-0.1.0-beta.1.tgz
 
-  Prerequisites for build: pnpm and GNU tar on PATH. The workflow pins pnpm 12.15.0.`
+  Prerequisites: pnpm (unless build uses --prebuilt-tarball) and GNU tar on PATH.
+  The workflow pins pnpm 12.15.0.`
 ;
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?$/;
@@ -397,7 +407,7 @@ function validateTarball(tarballPath, packageDir) {
 
 function runBuild(argv) {
   const options = parseOptions(argv);
-  ensureKnownOptions(options, new Set(["mode", "out", "commit", "source-ref", "run-id", "generated-at"]));
+  ensureKnownOptions(options, new Set(["mode", "out", "commit", "source-ref", "prebuilt-tarball", "run-id", "generated-at"]));
   const mode = parseMode(options.mode);
   const { meta, packageDir } = loadMetadata();
 
@@ -418,6 +428,15 @@ function runBuild(argv) {
   }
   if (mode === "release" && sourceRef !== `refs/tags/${meta.tag}`) {
     throw new Error(`release builds require --source-ref refs/tags/${meta.tag}, got ${sourceRef}`);
+  }
+
+  const prebuiltTarball = options["prebuilt-tarball"];
+  let prebuiltPath = null;
+  if (prebuiltTarball !== undefined) {
+    prebuiltPath = resolve(prebuiltTarball);
+    if (!existsSync(prebuiltPath) || !statSync(prebuiltPath).isFile()) {
+      throw new Error(`--prebuilt-tarball is not a file: ${prebuiltTarball}`);
+    }
   }
 
   const runId = options["run-id"] ?? process.env.GITHUB_RUN_ID ?? "";
@@ -444,17 +463,21 @@ function runBuild(argv) {
   mkdirSync(resolvedOut, { recursive: true });
   const workDir = mkdtempSync(join(tmpdir(), "astronexus-client-release-"));
   try {
-    const packDir = join(workDir, "pack");
-    mkdirSync(packDir);
-    const pack = spawnSync("pnpm", ["pack", "--pack-destination", packDir], {
-      cwd: packageDir,
-      encoding: "utf8",
-    });
-    if (pack.error) throw new Error(`pnpm is required to pack ${meta.package.name}: ${pack.error.message}`);
-    if (pack.status !== 0) throw new Error(`pnpm pack failed: ${pack.stderr || pack.stdout}`);
-    const packed = readdirSync(packDir).filter((name) => name.endsWith(".tgz"));
-    if (packed.length !== 1) throw new Error(`pnpm pack produced ${packed.length} tarballs; expected exactly one`);
-    renameSync(join(packDir, packed[0]), join(resolvedOut, tarballAsset));
+    if (prebuiltPath === null) {
+      const packDir = join(workDir, "pack");
+      mkdirSync(packDir);
+      const pack = spawnSync("pnpm", ["pack", "--pack-destination", packDir], {
+        cwd: packageDir,
+        encoding: "utf8",
+      });
+      if (pack.error) throw new Error(`pnpm is required to pack ${meta.package.name}: ${pack.error.message}`);
+      if (pack.status !== 0) throw new Error(`pnpm pack failed: ${pack.stderr || pack.stdout}`);
+      const packed = readdirSync(packDir).filter((name) => name.endsWith(".tgz"));
+      if (packed.length !== 1) throw new Error(`pnpm pack produced ${packed.length} tarballs; expected exactly one`);
+      renameSync(join(packDir, packed[0]), join(resolvedOut, tarballAsset));
+    } else {
+      copyFileSync(prebuiltPath, join(resolvedOut, tarballAsset));
+    }
 
     const packageJson = validateTarball(join(resolvedOut, tarballAsset), packageDir);
     const tarballSha256 = sha256File(join(resolvedOut, tarballAsset));
@@ -553,6 +576,47 @@ function runBuild(argv) {
   }
 }
 
+function runPack(argv) {
+  const options = parseOptions(argv);
+  ensureKnownOptions(options, new Set(["mode", "out"]));
+  const mode = parseMode(options.mode);
+  const { meta, packageDir } = loadMetadata();
+
+  const outDir = options.out;
+  if (!outDir) throw new Error("--out is required");
+  const resolvedOut = resolve(outDir);
+  if (existsSync(resolvedOut)) {
+    if (!statSync(resolvedOut).isDirectory()) throw new Error("--out must be a directory");
+    if (readdirSync(resolvedOut).length > 0) throw new Error("--out must be empty");
+  }
+
+  const packageStem = mode === "release" ? `astronexus-client-${meta.version}` : `astronexus-client-${meta.version}-verification`;
+  const tarballAsset = `${packageStem}.tgz`;
+  mkdirSync(resolvedOut, { recursive: true });
+
+  const workDir = mkdtempSync(join(tmpdir(), "astronexus-client-pack-"));
+  try {
+    const packDir = join(workDir, "pack");
+    mkdirSync(packDir);
+    const pack = spawnSync("pnpm", ["pack", "--pack-destination", packDir], {
+      cwd: packageDir,
+      encoding: "utf8",
+    });
+    if (pack.error) throw new Error(`pnpm is required to pack ${meta.package.name}: ${pack.error.message}`);
+    if (pack.status !== 0) throw new Error(`pnpm pack failed: ${pack.stderr || pack.stdout}`);
+    const packed = readdirSync(packDir).filter((name) => name.endsWith(".tgz"));
+    if (packed.length !== 1) throw new Error(`pnpm pack produced ${packed.length} tarballs; expected exactly one`);
+    copyFileSync(join(packDir, packed[0]), join(resolvedOut, tarballAsset));
+    validateTarball(join(resolvedOut, tarballAsset), packageDir);
+
+    console.log(`[client-release] packed ${mode} tarball ${meta.package.name}@${meta.version}`);
+    console.log(`[client-release] tarball: ${tarballAsset}`);
+    console.log(`[client-release] output: ${resolvedOut}`);
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 function main() {
   const args = process.argv.slice(2);
   if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
@@ -565,6 +629,7 @@ function main() {
     return;
   }
   if (command === "meta") runMeta(rest);
+  else if (command === "pack") runPack(rest);
   else if (command === "build") runBuild(rest);
   else throw new Error(`unknown command ${command}\n\n${USAGE}`);
 }

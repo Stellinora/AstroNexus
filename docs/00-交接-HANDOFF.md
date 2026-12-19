@@ -1,5 +1,7 @@
 # 00 · 交接说明（给接手的 AI / 开发者）
 
+> **2026-12-19 晚最新状态**：`cloud-v0.1.0-beta.1` 与 `client-v0.1.0-beta.1` 两个 prerelease 已发布；GHCR 镜像 `ghcr.io/stellinora/astronexus-dsh:cloud-v0.1.0-beta.1` 已推，未部署任何生产主机。工作流已重排为 **3×3**：`check/build/release` × `cloud/client-agent/client-ui`（9 个文件；client-ui 的三条是明确占位）。cloud 与 client-agent 的 build/release 已拆开，release 通过 `workflow_run` 消费 build 产物；旧 `core-tests` / `cloud-image` / `client-release` 已移除。新拆分 workflow 是在已发布 tag 之后落地的，尚未由新 tag 触发；Actions 结果以最新 main 的 check run 为准。仓库根本地全量检查 **436 tests / 434 pass / 0 fail / 2 skipped**；client-agent 包内测试 42 pass。未完成：真实浏览器 Configure 页、真实云端/真实模型 E2E、Windows 宿主安装、两项 opt-in 集成重跑、候选镜像隔离 staging 验收，以及部署。旧状态块中的 workflow、未发布结论与测试计数为历史记录。详见 [README](../README.md) 与 [release/README](../release/README.md)。
+
 > 更新：2026-12-19 10:55。代码基线：`main` 在 `8b4e522` 之后由本次提交撤销 Windows 便携 workflow 并同步文档（`84017e7` feat(core): finish cloud control plane and release hardening → `8b4e522` ci(windows): forward Release switch as bare flag；含 C1/C2/C8、D1、B3、B6/B7、H1/H2/M1/M2、C6/C7/D2、C1 UI、D3–D6 与 docs；当时根 workflows 为 `core-tests`、`cloud-image`、`windows-portable`，其中 Windows workflow 随后于本次提交撤销）；推送时工作树曾干净，本次文档同步与 workflow 删除一同提交，最新提交以 git log 为准。当前 active workflows 仅 `core-tests` 与 `cloud-image`；`v*` tag 之后只触发 cloud-image，Windows workflow/Release 暂停。旧生产未部署、无 cutover；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），无 cutover。
 > **先读本文**，再按 §八的文档地图挑着读。前一份 12-11 交接里的「两个仓库」「决策 A/B」「请求层待做」等内容已过时，本文覆盖它。
 >

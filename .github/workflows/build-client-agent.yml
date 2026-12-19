@@ -1,0 +1,127 @@
+name: build client agent
+
+# Client Agent build stage: DSH adapter tarball only, no release assets or GitHub Release.
+# - push client-v* tag: verify tag ancestry, pack and validate the tarball, upload build metadata.
+# - workflow_dispatch: verification pack only.
+# Packaging and GitHub Release creation live in the separate release-client-agent workflow.
+on:
+  push:
+    tags:
+      - 'client-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-client-agent-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build client agent tarball
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          # Full history lets origin/main prove tag ancestry without leaving credentials in .git/config.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.15.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.22.3
+
+      - name: Verify tag commit is on main (tag push only)
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::release push is not a tag ref"
+            exit 1
+          fi
+          if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected GITHUB_SHA: $GITHUB_SHA"
+            exit 1
+          fi
+          git show-ref --verify --quiet refs/remotes/origin/main \
+            || { echo "::error::origin/main is missing from the checkout; refusing tag build"; exit 1; }
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::tag commit $GITHUB_SHA is not an ancestor of origin/main; refusing official client release build"
+            exit 1
+          fi
+          echo "tag commit $GITHUB_SHA is on origin/main history"
+
+      - name: Resolve client release metadata
+        id: meta
+        env:
+          CLIENT_RELEASE_MODE: ${{ github.event_name == 'push' && 'release' || 'verification' }}
+        run: |
+          set -euo pipefail
+          args=(--mode "$CLIENT_RELEASE_MODE" --github-output)
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            args+=(--check-tag "$GITHUB_REF_NAME")
+          fi
+          node release/scripts/client-release.mjs meta "${args[@]}"
+
+      - name: Pack client agent tarball
+        env:
+          CLIENT_RELEASE_MODE: ${{ github.event_name == 'push' && 'release' || 'verification' }}
+        run: |
+          set -euo pipefail
+          node release/scripts/client-release.mjs pack --mode "$CLIENT_RELEASE_MODE" --out "$RUNNER_TEMP/client-agent-build"
+
+      - name: Write client build metadata
+        env:
+          PRODUCT: ${{ steps.meta.outputs.PRODUCT }}
+          PRODUCT_VERSION: ${{ steps.meta.outputs.PRODUCT_VERSION }}
+          RELEASE_TAG: ${{ steps.meta.outputs.RELEASE_TAG }}
+          PACKAGE_NAME: ${{ steps.meta.outputs.PACKAGE_NAME }}
+          PACKAGE_VERSION: ${{ steps.meta.outputs.PACKAGE_VERSION }}
+          DSH_COMPATIBILITY: ${{ steps.meta.outputs.DSH_COMPATIBILITY }}
+          DSH_VALIDATED: ${{ steps.meta.outputs.DSH_VALIDATED }}
+          PRERELEASE: ${{ steps.meta.outputs.PRERELEASE }}
+          CHANNEL: ${{ steps.meta.outputs.CHANNEL }}
+          REPOSITORY: ${{ steps.meta.outputs.REPOSITORY }}
+          COMMIT: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/client-agent-build"
+          node --input-type=module - <<'NODE'
+          import { writeFileSync } from "node:fs";
+          const metadata = {
+            product: process.env.PRODUCT,
+            productVersion: process.env.PRODUCT_VERSION,
+            releaseTag: process.env.RELEASE_TAG,
+            packageName: process.env.PACKAGE_NAME,
+            packageVersion: process.env.PACKAGE_VERSION,
+            dshCompatibility: process.env.DSH_COMPATIBILITY,
+            dshValidated: process.env.DSH_VALIDATED,
+            prerelease: process.env.PRERELEASE,
+            channel: process.env.CHANNEL,
+            repository: process.env.REPOSITORY,
+            commit: process.env.COMMIT,
+            sourceRef: process.env.SOURCE_REF,
+          };
+          writeFileSync(
+            `${process.env.RUNNER_TEMP}/client-agent-build/client-agent-build.json`,
+            `${JSON.stringify(metadata, null, 2)}\n`,
+          );
+          NODE
+
+      - name: Upload client build artifact
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: client-agent-build
+          path: ${{ runner.temp }}/client-agent-build/*
+          if-no-files-found: error
+          retention-days: 7

@@ -96,6 +96,7 @@ type WorkflowFile = {
     workflow_dispatch?: unknown;
     pull_request?: unknown;
     schedule?: unknown;
+    workflow_run?: { workflows?: string[]; types?: string[] };
   };
   permissions?: Record<string, string>;
   jobs: Record<string, WorkflowJob>;
@@ -270,46 +271,79 @@ test("meta writes the expected GitHub Actions outputs", () => {
   }
 });
 
-test("client-release workflow triggers only on client-v tags or dispatch and keeps dispatch verification-only", () => {
-  const workflow = parseYaml(readRoot(".github/workflows/client-release.yml")) as WorkflowFile;
-  const on = workflow.on;
+test("client-agent build and release workflows are separate and keep dispatch verification-only", () => {
+  const buildWorkflow = parseYaml(readRoot(".github/workflows/build-client-agent.yml")) as WorkflowFile;
+  const on = buildWorkflow.on;
   assert.deepEqual(on?.push?.tags, ["client-v*"], "only client-v* tags may trigger the client release line");
   assert.equal(on?.push?.branches, undefined);
   assert.ok(on?.workflow_dispatch !== undefined, "workflow_dispatch must stay available");
   assert.equal(Object.hasOwn(on ?? {}, "pull_request"), false, "pull requests must not publish");
   assert.equal(Object.hasOwn(on ?? {}, "schedule"), false);
-  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.deepEqual(buildWorkflow.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(buildWorkflow.jobs), ["build"]);
+  const build = buildWorkflow.jobs.build;
+  if (!build) throw new Error("missing build-job");
 
-  const jobNames = Object.keys(workflow.jobs);
-  assert.ok(jobNames.includes("package"));
-  assert.ok(jobNames.includes("release"));
-  const pkg = workflow.jobs.package;
-  const release = workflow.jobs.release;
-  if (!pkg) throw new Error("missing package job");
-  if (!release) throw new Error("missing release job");
-  assert.deepEqual(pkg.permissions, { contents: "read" });
-  assert.deepEqual(release.permissions, { contents: "write" });
-  assert.equal(jobNames.some((name) => /publish|release/i.test(name) && name !== "release"), false);
-
-  const pkgSteps = pkg.steps ?? [];
-  const releaseSteps = release.steps ?? [];
-  const tagCheck = pkgSteps.find((step) => step.name === "Verify tag commit is on main (tag push only)");
+  const buildSteps = build.steps ?? [];
+  const tagCheck = buildSteps.find((step) => step.name === "Verify tag commit is on main (tag push only)");
   assert.ok(tagCheck, "tag ancestry check exists");
   assert.equal(tagCheck.if, "github.event_name == 'push'");
   assert.match(tagCheck.run ?? "", /git merge-base --is-ancestor/);
-  const uploadRelease = pkgSteps.find((step) => step.name === "Upload release assets (tag push only)");
-  assert.ok(uploadRelease);
-  assert.equal(uploadRelease.if, "github.event_name == 'push'");
-  assert.match(String(uploadRelease.with?.name ?? ""), /^client-release-assets-/);
-  const uploadVerification = pkgSteps.find((step) => step.name === "Upload verification package (workflow_dispatch only)");
-  assert.ok(uploadVerification);
-  assert.equal(uploadVerification.if, "github.event_name == 'workflow_dispatch'");
-  assert.match(String(uploadVerification.with?.name ?? ""), /^client-package-verification-/);
+  const packStep = buildSteps.find((step) => step.name === "Pack client agent tarball");
+  assert.ok(packStep);
+  assert.match(packStep.run ?? "", /client-release\.mjs pack/);
+  assert.ok(buildSteps.find((step) => step.name === "Write client build metadata"));
+  const uploadBuild = buildSteps.find((step) => step.name === "Upload client build artifact");
+  assert.ok(uploadBuild);
+  assert.equal(String(uploadBuild.with?.name ?? ""), "client-agent-build");
+  for (const name of Object.keys(buildWorkflow.jobs)) {
+    for (const step of buildWorkflow.jobs[name]?.steps ?? []) {
+      assert.equal(/gh release create/.test(step.run ?? ""), false, "the build workflow must not create a GitHub Release");
+      assert.equal(/\b(?:npm|pnpm)\s+publish\b/.test(step.run ?? ""), false, "client release must not publish to npm");
+      if (step.uses !== undefined) {
+        assert.match(step.uses, /^(actions|pnpm|docker)\//, `${step.name ?? "step"} uses an unexpected action`);
+      }
+    }
+  }
 
-  assert.match(release.if ?? "", /github\.event_name == 'push'/);
-  assert.match(release.if ?? "", /startsWith\(github\.ref, 'refs\/tags\/client-v'\)/);
+  const releaseWorkflow = parseYaml(readRoot(".github/workflows/release-client-agent.yml")) as WorkflowFile;
+  assert.equal(Object.hasOwn(releaseWorkflow.on ?? {}, "push"), false, "release is driven by the completed build run, not by a second tag trigger");
+  assert.deepEqual(releaseWorkflow.on?.workflow_run?.workflows, ["build client agent"]);
+  assert.deepEqual(releaseWorkflow.on?.workflow_run?.types, ["completed"]);
+  assert.deepEqual(releaseWorkflow.permissions, { contents: "read", actions: "read" });
+  assert.deepEqual(Object.keys(releaseWorkflow.jobs).sort(), ["package", "release"]);
+
+  const pkg = releaseWorkflow.jobs.package;
+  const release = releaseWorkflow.jobs.release;
+  if (!pkg) throw new Error("missing package job");
+  if (!release) throw new Error("missing release job");
+  assert.deepEqual(pkg.permissions, { actions: "read", contents: "read" });
+  assert.deepEqual(release.permissions, { actions: "read", contents: "write" });
+  assert.match(pkg.if ?? "", /workflow_run\.event == 'push'/);
+  assert.match(pkg.if ?? "", /workflow_run\.conclusion == 'success'/);
+  const pkgSteps = pkg.steps ?? [];
+  const releaseSteps = release.steps ?? [];
+  for (const output of ["product", "product_version", "release_tag", "package_name", "dsh_compatibility", "prerelease"]) {
+    assert.ok(output in (pkg.outputs ?? {}), `package job must expose ${output}`);
+  }
+  const checkout = pkgSteps.find((step) => step.name === "Checkout release commit");
+  assert.ok(checkout);
+  assert.equal(String(checkout.with?.ref ?? ""), "${{ github.event.workflow_run.head_sha }}");
+  const downloadBuild = pkgSteps.find((step) => step.name === "Download client build artifact");
+  assert.ok(downloadBuild);
+  assert.equal(String(downloadBuild.with?.name ?? ""), "client-agent-build");
+  assert.equal(String(downloadBuild.with?.["run-id"] ?? ""), "${{ github.event.workflow_run.id }}");
+  assert.ok(pkgSteps.find((step) => step.name === "Read client build metadata"));
+  assert.ok(pkgSteps.find((step) => step.name === "Validate client build metadata against release metadata"));
+  const buildAssets = pkgSteps.find((step) => step.name === "Build client release assets from prebuilt tarball");
+  assert.ok(buildAssets);
+  assert.match(buildAssets.run ?? "", /--prebuilt-tarball/);
+  const uploadRelease = pkgSteps.find((step) => step.name === "Upload release assets");
+  assert.ok(uploadRelease);
+  assert.equal(String(uploadRelease.with?.name ?? ""), "client-release-assets");
+
   assert.match(release.if ?? "", /needs\.package\.result == 'success'/);
-  assert.equal(release.environment, "client-release");
+  assert.equal(release.environment, "client-agent-release");
 
   const publish = releaseSteps.find((step) => step.name === "Verify tag, manifest and checksums; publish GitHub prerelease");
   assert.ok(publish);
@@ -324,16 +358,16 @@ test("client-release workflow triggers only on client-v tags or dispatch and kee
   assert.match(publish.run ?? "", /astronexus-client-/);
 
   // 只有 release job 可以创建 GitHub Release；build-only dispatch 不会走到它。
-  for (const name of jobNames) {
+  for (const name of Object.keys(releaseWorkflow.jobs)) {
     if (name === "release") continue;
-    for (const step of workflow.jobs[name]?.steps ?? []) {
+    for (const step of releaseWorkflow.jobs[name]?.steps ?? []) {
       assert.equal(/gh release create/.test(step.run ?? ""), false, `job ${name} must not create a GitHub Release`);
       assert.equal(/\b(?:npm|pnpm)\s+publish\b/.test(step.run ?? ""), false, "client release must not publish to npm");
     }
   }
   assert.equal(releaseSteps.some((step) => /\b(?:npm|pnpm)\s+publish\b/.test(step.run ?? "")), false);
 
-  for (const job of Object.values(workflow.jobs)) {
+  for (const job of Object.values(releaseWorkflow.jobs)) {
     for (const step of job.steps ?? []) {
       if (step.uses !== undefined) {
         assert.match(step.uses, /^(actions|pnpm|docker)\//, `${step.name ?? "step"} uses an unexpected action`);
@@ -534,6 +568,46 @@ test("client install bootstrap downloads, verifies, and invokes dsh plugin add o
     assert.equal(downloadOnly.status, 0, downloadOnly.stderr);
     assert.ok(existsSync(join(downloadDir, `astronexus-client-${META.version}.tgz`)));
     assert.match(downloadOnly.stdout, /仅下载：/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("pack output can be consumed by the release build through --prebuilt-tarball", { skip: !canRunPackTests }, () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-client-prebuilt-"));
+  try {
+    const packDir = join(tmp, "pack");
+    const pack = runNode(["pack", "--mode", "release", "--out", packDir]);
+    assert.equal(pack.status, 0, pack.stderr);
+    const tarballName = `astronexus-client-${META.version}.tgz`;
+    assert.deepEqual(readdirSync(packDir), [tarballName]);
+    const packedTarball = join(packDir, tarballName);
+
+    const list = spawnSync("tar", ["-tzf", packedTarball], { encoding: "utf8" });
+    assert.equal(list.status, 0, list.stderr);
+    assert.deepEqual(list.stdout.split("\n").filter(Boolean).sort(), [...REQUIRED_TARBALL_ENTRIES].sort());
+
+    const outDir = join(tmp, "release-assets");
+    const args = buildArgs(outDir, "release", { runId: "67890" });
+    args.push("--prebuilt-tarball", packedTarball);
+    const build = runNode(args);
+    assert.equal(build.status, 0, build.stderr);
+
+    const manifestName = `astronexus-client-${META.version}.manifest.json`;
+    const manifest = JSON.parse(readFileSync(join(outDir, manifestName), "utf8")) as ClientManifest;
+    assert.equal(manifest.distribution, "github-release");
+    assert.equal(manifest.package.tarball, tarballName);
+    assert.equal(manifest.package.sha256, sha256(join(outDir, tarballName)));
+    assert.equal(manifest.source.workflowRun, "67890");
+    assert.equal(
+      readFileSync(join(outDir, tarballName)).equals(readFileSync(packedTarball)),
+      true,
+      "the release build uses the prebuilt tarball bytes rather than repacking",
+    );
+    assert.deepEqual(
+      readdirSync(outDir).sort(),
+      [tarballName, manifestName, "INSTALL.md", "RELEASE_NOTES.md", `client-install-${META.version}.sh`, "SHA256SUMS"].sort(),
+    );
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

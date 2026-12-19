@@ -1,0 +1,205 @@
+name: release cloud
+
+# Cloud release stage: package the deployment kit and publish the GitHub prerelease.
+# It runs after the separate build cloud workflow completes successfully for a tag push.
+# No hosts are deployed by this workflow.
+on:
+  workflow_run:
+    workflows: ["build cloud"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-cloud-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: build cloud deployment package
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      product_version: ${{ steps.meta.outputs.product_version }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      dsh_version: ${{ steps.meta.outputs.dsh_version }}
+      repository: ${{ steps.meta.outputs.repository }}
+      channel: ${{ steps.meta.outputs.channel }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      image_digest: ${{ steps.meta.outputs.image_digest }}
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download cloud build metadata
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: cloud-build
+          path: ${{ runner.temp }}/cloud-build
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.22.3
+
+      - name: Read cloud build metadata
+        id: meta
+        env:
+          META_FILE: ${{ runner.temp }}/cloud-build/cloud-build.json
+          WORKFLOW_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          node --input-type=module - <<'NODE'
+          import { appendFileSync, readFileSync } from "node:fs";
+          const metadata = JSON.parse(readFileSync(process.env.META_FILE, "utf8"));
+          const fields = {
+            product_version: metadata.productVersion,
+            release_tag: metadata.releaseTag,
+            dsh_version: metadata.dshVersion,
+            node_version: metadata.nodeVersion,
+            image_repository: metadata.imageRepository,
+            image_platform: metadata.imagePlatform,
+            repository: metadata.repository,
+            channel: metadata.channel,
+            prerelease: metadata.prerelease,
+            image_digest: metadata.imageDigest,
+            source_sha: metadata.commit,
+            source_ref: metadata.sourceRef,
+          };
+          for (const [key, value] of Object.entries(fields)) {
+            if (typeof value !== "string" || value.length === 0) throw new Error(`missing cloud build metadata field: ${key}`);
+            if (/[\r\n]/.test(value)) throw new Error(`cloud build metadata field contains a newline: ${key}`);
+          }
+          if (fields.source_sha !== process.env.WORKFLOW_SHA) {
+            throw new Error("cloud build metadata commit does not match workflow_run head_sha");
+          }
+          if (fields.source_ref !== `refs/tags/${fields.release_tag}`) {
+            throw new Error("cloud build metadata source ref is not the release tag");
+          }
+          if (!fields.release_tag.startsWith("cloud-v")) {
+            throw new Error("unexpected cloud release tag");
+          }
+          appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `${Object.entries(fields).map(([key, value]) => `${key}=${value}`).join("\n")}\n`,
+          );
+          NODE
+
+      - name: Validate cloud build metadata against release metadata
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          node release/scripts/cloud-release.mjs meta --mode release --check-tag "$RELEASE_TAG" --get RELEASE_TAG >/dev/null
+
+      - name: Build deployment package assets
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          IMAGE_DIGEST: ${{ steps.meta.outputs.image_digest }}
+          SOURCE_SHA: ${{ steps.meta.outputs.source_sha }}
+          SOURCE_REF: ${{ steps.meta.outputs.source_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cloud-release-assets"
+          node release/scripts/cloud-release.mjs build --mode release \
+            --out "$RUNNER_TEMP/cloud-release-assets" \
+            --commit "$SOURCE_SHA" \
+            --source-ref "$SOURCE_REF" \
+            --run-id "$GITHUB_RUN_ID" \
+            --image-digest "$IMAGE_DIGEST"
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: cloud-release-assets
+          path: ${{ runner.temp }}/cloud-release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: publish cloud GitHub prerelease
+    needs: package
+    if: needs.package.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    # No protection rules exist by default, so this publishes directly; add required reviewers
+    # in GitHub Settings when an approval gate is wanted.
+    environment: cloud-release
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: cloud-release-assets
+          path: ${{ runner.temp }}/cloud-release-assets
+
+      - name: Verify tag, manifest and checksums; publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.package.outputs.release_tag }}
+          PRODUCT_VERSION: ${{ needs.package.outputs.product_version }}
+          DSH_VERSION: ${{ needs.package.outputs.dsh_version }}
+          PRERELEASE: ${{ needs.package.outputs.prerelease }}
+          IMAGE_DIGEST: ${{ needs.package.outputs.image_digest }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/cloud-release-assets"
+
+          # The tag must still point to the build commit before a Release is created.
+          remote_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
+          if [ "$remote_sha" != "$SOURCE_SHA" ]; then
+            echo "::error::tag $RELEASE_TAG now points to $remote_sha, expected build commit $SOURCE_SHA; refusing release"
+            exit 1
+          fi
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::GitHub Release $RELEASE_TAG already exists; refusing to overwrite"
+            exit 1
+          fi
+
+          bundle="astronexus-cloud-${PRODUCT_VERSION}.tar.gz"
+          manifest="astronexus-cloud-${PRODUCT_VERSION}.manifest.json"
+          deploy="cloud-deploy-${PRODUCT_VERSION}.sh"
+          upgrade="cloud-upgrade-${PRODUCT_VERSION}.sh"
+          for file in "$bundle" "$manifest" "$deploy" "$upgrade" RELEASE_NOTES.md SHA256SUMS; do
+            [ -f "$assets/$file" ] || { echo "::error::release asset is missing: $file"; exit 1; }
+          done
+
+          for needle in \
+            "\"version\": \"${PRODUCT_VERSION}\"" \
+            "\"tag\": \"${RELEASE_TAG}\"" \
+            "\"version\": \"${DSH_VERSION}\"" \
+            "\"digest\": \"${IMAGE_DIGEST}\"" \
+            "\"published\": true"; do
+            grep -Fq "$needle" "$assets/$manifest" \
+              || { echo "::error::release manifest is missing: $needle"; exit 1; }
+          done
+
+          ( cd "$assets" && sha256sum -c SHA256SUMS )
+
+          release_args=(--title "AstroNexus Cloud ${PRODUCT_VERSION}" \
+            --notes-file "$assets/RELEASE_NOTES.md" --verify-tag)
+          if [ "$PRERELEASE" = "true" ]; then
+            release_args+=(--prerelease --latest=false)
+          else
+            release_args+=(--latest)
+          fi
+          ( cd "$assets" && gh release create "$RELEASE_TAG" \
+              "$bundle" "$manifest" "$deploy" "$upgrade" RELEASE_NOTES.md SHA256SUMS \
+              "${release_args[@]}" )

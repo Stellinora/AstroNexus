@@ -1,19 +1,26 @@
-# 产品发行线（cloud / client）
+# 产品发行线与工作流
 
-本目录管理两条**独立**的产品发行线：
+本目录管理独立发行的 cloud 与 Client Agent 产品线，流程按 **3×3** 矩阵拆分
+（工作流文件都在仓库 `.github/workflows/`）：
 
-- **cloud**：AstroNexus Cloud 镜像、部署包与 GitHub Release（元数据 `release/cloud.json`，标签
-  `cloud-v*`，工作流 `.github/workflows/cloud-image.yml`）。
-- **client**：AstroNexus Client Agent for DSH NEXT 插件 tarball 与 GitHub Release（元数据
-  `release/client.json`，标签 `client-v*`，工作流 `.github/workflows/client-release.yml`）。
+- **cloud**：`check-cloud` → `build-cloud` → `release-cloud`；元数据 `release/cloud.json`，标签
+  `cloud-v*`。
+- **client-agent**：`check-client-agent` → `build-client-agent` → `release-client-agent`；元数据
+  `release/client.json`，标签 `client-v*`（兼容已发布的 0.1.0-beta.1）。
+- **client-ui**：后续目标；`check-client-ui` / `build-client-ui` / `release-client-ui` 当前仅为
+  占位 workflow，未来使用独立 `client-ui-v*` 标签线。
 
-两条线各自有产品版本、标签、DSH 基座/兼容范围和发布资产，互不绑定。当前两线产品版本均为
-`0.1.0-beta.1`（beta 预发布）。**是否实际打 tag、发布或部署由负责人在维护窗口执行；本目录的
-提交不代表已经发布。**
+build workflow 只构建并上传本次构建物；对应 release workflow 在该 build 成功结束后由
+`workflow_run` 触发，消费构建物、打包发布资产并创建 GitHub Release。`client-ui` 三条占位仅支持
+`workflow_dispatch`，手工触发会明确报错，提醒该目标尚未实现。旧 `core-tests` / `cloud-image` /
+`client-release` 工作流已移除。
 
-当前目标版本的 GitHub Release 标签页：
+当前 cloud 与 client-agent 的 `0.1.0-beta.1` 预发布均已发布（由当时旧 cloud/client 标签工作流
+产出）：
 [`cloud-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.1.0-beta.1)、
 [`client-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.0-beta.1)。
+两个 tag 对应的产品版本均为 `0.1.0-beta.1`（beta 预发布），不发布 `latest`，不发布 npm，不部署
+主机。两条线各自有产品版本、标签、DSH 基座/兼容范围和发布资产，互不绑定。
 
 ## 版本口径（不要混在一起）
 
@@ -55,41 +62,52 @@
 
 ### cloud
 
-- 只有推送 `cloud-v*` 标签（例如 `cloud-v0.1.0-beta.1`）才进入云端发布路径。旧的泛化
-  `v*` 标签不再触发云端发布。
-- `workflow_dispatch` 是 **build-only 验证**：只构建镜像并生成验证用部署包，不登录 GHCR、
-  不推送镜像、不创建 GitHub Release。验证产物带 `-verification` 后缀，artifact 名为
-  `cloud-deploy-verification-<产品版本>`；包内 `release.json` 标记
-  `distribution: workflow-artifact-verification`、`image.published: false`，且没有 deploy/upgrade
-  bootstrap 资产；`deploy.sh`/`upgrade.sh` 会拒绝它。
-- 标签推送时工作流校验：标签必须等于 `release/cloud.json` 的 `tag`；标签提交必须是
-  `origin/main` 的历史祖先；GHCR 上同名镜像 tag 已存在时拒绝覆盖；Release 前再用 GitHub API
-  复核远端标签仍指向本次构建提交。
-- GitHub Release 使用 `gh release create`（官方 CLI），当前元数据为 prerelease，因此创建
-  prerelease 并显式不设为 latest；不引入第三方 release action。
+- 推送 `cloud-v*` 标签（例如 `cloud-v0.1.0-beta.1`）触发 `build-cloud`：校验标签等于
+  `release/cloud.json` 的 `tag` 且标签提交是 `origin/main` 的历史祖先，构建并推送不可变 GHCR
+  镜像（`cloud-v<产品版本>`，不生成 `latest`），并上传 `cloud-build` 元数据 artifact。
+- `build-cloud` 成功后，`release-cloud` 由 `workflow_run` 触发：下载 `cloud-build` 元数据与构建
+  提交，验证标签/版本，打包部署包，上传 `cloud-release-assets`，再用 `gh release create` 创建
+  prerelease。发布前再次用 GitHub API 复核远端标签仍指向本次构建提交；同名 Release 已存在时
+  拒绝覆盖。dispatch 触发的 build 会被 release workflow 的 job 条件跳过。
+- `build-cloud` 的 `workflow_dispatch` 是 **build-only 验证**：只构建镜像（不登录 GHCR、不推送、
+  不生成部署验证包）；打包逻辑仍由 `release/cloud-release.mjs` 的本地测试覆盖。旧
+  `workflow_dispatch` 的部署验证包已随 build/release 拆分移除。
+- 当前元数据为 prerelease，因此显式 `--prerelease --latest=false`；不引入第三方 release action。
 
-### client
+### client-agent
 
-- 只有推送 `client-v*` 标签（例如 `client-v0.1.0-beta.1`）才进入客户端发布路径；普通
-  `main` push / `pull_request` 不发布。
-- `workflow_dispatch` 是 **验证构建**：用同样的 `pnpm pack` 与内容检查生成
-  `astronexus-client-<版本>-verification.tgz` / `.manifest.json`，只上传 Actions artifact
-  `client-package-verification-<产品版本>`，不创建 GitHub Release，不发布 npm registry。验证包
-  没有安装脚本/发行说明资产，manifest 标记 `distribution: workflow-artifact-verification`。
-- 标签推送时工作流校验：标签必须等于 `release/client.json` 的 `tag`；标签提交必须是
-  `origin/main` 的历史祖先；Release 前再用 GitHub API 复核远端标签仍指向本次构建提交。
-  重复创建同名 Release 会被拒绝，不会覆盖既有资产。
-- GitHub Release 使用 `gh release create`；当前元数据为 prerelease，创建 prerelease 并显式
-  不设为 latest。**不发布 npm**：包在 npm 侧仍是 `private: true`，资产是 GitHub Release 上的
-  npm 风格 tarball，供目标 DSH profile 的 pnpm 安装。
+- 推送 `client-v*` 标签（例如 `client-v0.1.0-beta.1`）触发 `build-client-agent`：校验标签等于
+  `release/client.json` 的 `tag` 且标签提交是 `origin/main` 的历史祖先，用 `pnpm pack` 产出并校验
+  tarball，上传 `client-agent-build`（tarball + 构建元数据）。当前 tag 线沿用 `client-v*`，以兼容
+  已发布的 client-agent 0.1.0-beta.1；工作流与目标名称为 client-agent。
+- `build-client-agent` 成功后，`release-client-agent` 由 `workflow_run` 触发：下载构建产物，通过
+  `--prebuilt-tarball` 生成 manifest、安装说明、安装脚本、发布说明与 `SHA256SUMS`，上传
+  `client-release-assets`，再用 `gh release create` 创建 prerelease。不会重新 `pnpm pack`。发布前
+  用 GitHub API 复核远端标签仍指向构建提交；dispatch 触发的 build 会被 release workflow 的 job
+  条件跳过。
+- `build-client-agent` 的 `workflow_dispatch` 只生成验证用 tarball 与 `client-agent-build` artifact；
+  不创建 GitHub Release，不发布 npm registry。
+- `client-v*` 标签线只服务 client-agent（当前为 DSH 适配器）；未来 client-ui 使用独立
+  `client-ui-v*` 标签线和独立 release workflow，不复用 `client-v*` 标签或资产。
+- 包在 npm 侧仍是 `private: true`，资产是 GitHub Release 上的 npm 风格 tarball，供目标 DSH profile
+  的 pnpm 安装；**不发布 npm**。
+
+### client-ui
+
+- 当前没有实现；`check-client-ui` / `build-client-ui` / `release-client-ui` 只是占位 workflow。
+  未来目标开始后替换占位、定义真实检查/构建/打包逻辑，并使用 `client-ui-v*` 标签线。
+- 三条占位目前只支持手工 `workflow_dispatch`，手工触发会明确失败；不自动运行，也不发布资产。
 
 ### 共同
 
-- 普通 `main` push 不发布；`pull_request` 不发布。
-- 建议在 GitHub 仓库设置中为 `cloud-release` / `client-release` 两个 Environment 分别配置
+- 普通 `main` push / `pull_request` 只触发 check workflows；不会自动构建或发布。只有对应
+  `cloud-v*` / `client-v*` 标签会触发 build，build 成功后才由 release workflow 消费产物并发布。
+- 建议在 GitHub 仓库设置中为 `cloud-release` 与 `client-agent-release` 两个 Environment 分别配置
   required reviewers，并对 `cloud-v*` / `client-v*` 标签配置 ruleset/protection、对 `main` 配置
-  分支保护。工作流里的 `environment: ...` 只是引用；**未配置保护规则时不会产生人工审批**，
-  本仓库不能代替 GitHub 侧设置。
+  分支保护；client-ui 开工时另建 `client-ui-release`。工作流里的 `environment: ...` 只是引用；
+  **未配置保护规则时不会产生人工审批**，本仓库不能代替 GitHub 侧设置。2026-12-19 的 0.1.0-beta.1
+  发布是在未配置这些 required reviewers 的状态下由 Actions token 直接完成的；后续接入个人 GitHub
+  插件/PAT 时再切换发布身份。
 - GitHub Actions 的 action 版本沿用在用工作流的官方 action 版本标签（`actions/*`、`docker/*`、
   `pnpm/*`）；没有引入来源不明的第三方 release action。若之后需要固定到完整 commit SHA，可在
   单独变更中统一加固。
@@ -161,34 +179,36 @@ npm registry 时的安装边界。
    Dockerfile/`plugin-cloud/bundle` 一致；跑仓库检查（包含 `infra/tests/cloud-release.test.ts`）。
 2. 把需要的改动提交并推送到 `main`；确认 GitHub 侧 `cloud-release` Environment 与标签/分支
    保护（至少考虑 required reviewers 与禁止移动/覆盖 `cloud-v*` 标签）。
-3. 可选：在 `main` 上手动 `workflow_dispatch`，确认 build-only 成功并检查 artifact
-   `cloud-deploy-verification-<版本>`（不登录 GHCR、不推送、不创建 Release）。
+3. 可选：在 `main` 上手动 `workflow_dispatch` `build-cloud`，确认 build-only 成功（不登录 GHCR、
+   不推送镜像，也不上传部署验证包；打包资产由仓库检查与本地脚本测试覆盖）。
 4. 在 `main` 的目标提交上创建并推送 `cloud-v<版本>` 标签（不要移动已发布标签）。
-5. 工作流构建并推送 GHCR 镜像（`cloud-v<版本>`，无 `latest`），打包资产，创建 prerelease
-   GitHub Release。若镜像 tag 已存在或 Release 已存在，工作流会失败而不是覆盖；需要提升产品
-   版本后重新走流程，或由有权限的人在确认后清理残留 tag/Release。
+5. `build-cloud` 构建并推送 GHCR 镜像（`cloud-v<版本>`，无 `latest`）并上传 `cloud-build` 元数据；
+   成功后 `release-cloud` 消费元数据、打包资产并创建 prerelease GitHub Release。若镜像 tag 已存在
+   或 Release 已存在，工作流会失败而不是覆盖；需要提升产品版本后重新走流程，或由有权限的人在
+   确认后清理残留 tag/Release。
 6. 发布后用 GitHub Release 资产在隔离环境执行 `cloud-deploy-<版本>.sh`，按包内说明验收；
    真实生产部署/升级仍按仓库 `docs/35` 的残余清单在维护窗口执行。
 
-### client
+### client-agent
 
 1. 同时更新 `release/client.json` 与 `plugin-client/client-agent/package.json` 的版本、`tag`、
    `channel`/`prerelease`、`dsh.compatibility`、`engines` 与 Node 要求；跑仓库检查（包含
    `infra/tests/client-release.test.ts` 与客户端包测试）。
-2. 把需要的改动提交并推送到 `main`；确认 GitHub 侧 `client-release` Environment 与 `client-v*`
+2. 把需要的改动提交并推送到 `main`；确认 GitHub 侧 `client-agent-release` Environment 与 `client-v*`
    标签/分支保护（至少考虑 required reviewers 与禁止移动/覆盖已发布标签）。
 3. 可选：在 `main` 上手动 `workflow_dispatch`，确认验证 artifact
-   `client-package-verification-<版本>` 只构建、不创建 Release。
+   `client-agent-build` 只构建、不创建 Release。
 4. 在 `main` 的目标提交上创建并推送 `client-v<版本>` 标签（不要移动已发布标签）。
-5. 工作流打包并校验插件 tarball、生成安装说明/清单/校验和，创建 prerelease GitHub Release。
-   不执行 npm publish。若 Release 已存在，工作流会失败而不是覆盖。
+5. `build-client-agent` 打包并校验插件 tarball、上传 `client-agent-build`；成功后
+   `release-client-agent` 消费该 tarball，生成安装说明/清单/校验和并创建 prerelease GitHub
+   Release。不执行 npm publish。若 Release 已存在，工作流会失败而不是覆盖。
 6. 发布后用 `client-install-<版本>.sh` 或手动 `dsh plugin --profile <profile> add <tarball>` 在
    隔离的 DSH 0.3 profile 中安装并验收；不要直接安装到长期使用的 live profile。真实浏览器
    Configure 页与真实云端/模型链路仍需按验证计划确认。
 
 如果 tag 已存在但 Release 未创建（例如推送后 Release 步骤失败），已推送的资产不可被同名
-静默重建；应先了解失败原因，再由负责人决定是补建 Release（资产与校验和必须匹配）还是提升
-产品版本重发。不要在未确认的情况下删除或覆盖已发布的 tag/Release。
+静默重建；应先了解失败原因，再由负责人决定是否重跑失败的工作流、补建 Release（资产与校验和
+必须匹配）还是提升产品版本重发。不要在未确认的情况下删除或覆盖已发布的 tag/Release。
 
 ## 脚本说明
 
@@ -208,8 +228,9 @@ client：
 
 - `release/client.json`：客户端发行线的产品元数据（产品版本、标签、包名/包路径、DSH 兼容与
   已验证版本、Node 要求）。
-- `release/scripts/client-release.mjs`：校验元数据与客户端包；用 `pnpm pack` 产出 tarball，
-  `build` 子命令生成 manifest、安装说明、安装脚本、发布说明与外部 `SHA256SUMS`。
+- `release/scripts/client-release.mjs`：校验元数据与客户端包；`pack` 用 `pnpm pack` 产出并校验
+  tarball，`build` 子命令可用 `--prebuilt-tarball` 消费 pack 产物，生成 manifest、安装说明、
+  安装脚本、发布说明与外部 `SHA256SUMS`。
 - `release/client/install.sh.in`：GitHub Release 下载/校验/调用 `dsh plugin ... add` 的安装
   脚本模板。
 - `release/client/INSTALL.md.in`、`release-notes.md.in`：安装说明与发布说明模板。
@@ -217,12 +238,11 @@ client：
   Schemastery 依赖说明、verification 区分的静态/行为测试，以及假 `dsh`/假下载源的安装脚本
   行为测试（不安装到真实 profile，不运行真实 DSH）。
 
-## 本地验证记录（2026-12-19；尚未在 GitHub Actions 运行）
+## 本地验证记录（2026-12-19；新拆分 workflow 尚未在 Actions 触发）
 
-- 仓库根 `pnpm run check` 最近一次通过：**434 tests / 432 pass / 0 fail / 2 skipped**（本次
-  client 发行线新增 `infra/tests/client-release.test.ts` 6 tests；cloud 发行线
-  `infra/tests/cloud-release.test.ts` 9 tests 保留并继续通过；`typecheck`、依赖守卫与 workspace
-  脚本测试通过）。第一次运行曾出现 `plugin-client/client-agent/tests/runtime.test.js` 中
+- 仓库根 `pnpm run check` 最近一次通过：**436 tests / 434 pass / 0 fail / 2 skipped**（本次
+  发行线测试与 3×3 workflow 拆分测试均通过；`typecheck`、依赖守卫与 workspace 脚本测试通过）。
+  第一次运行曾出现 `plugin-client/client-agent/tests/runtime.test.js` 中
   “reuses a stored device credential for the same endpoint without enrolling” 的瞬时失败
   （`connecting` vs `connected`）；该文件单独运行与随后全量重跑均通过，本变更未改该实现，需
   单独观察是否为测试竞态。
@@ -237,8 +257,12 @@ client：
   改为默认把下载文件保留在稳定目录、不再删除下载的 tarball；用生成的安装脚本在另一隔离
   profile 中实跑 `dsh plugin --profile web add` 也成功。**没有**安装到长期使用的 profile；
   未做真实浏览器 Configure 页验收。
-- 未执行：Docker 构建、任何 GitHub Actions workflow、打 tag/推送/创建 Release、npm publish。
-  云端镜像由 lead 另行验证；客户端真实浏览器视觉、真实云端/模型链路与 Windows 宿主安装未验。
+- 2026-12-19 晚：0.1.0-beta.1 的 cloud（`cloud-v0.1.0-beta.1`）与 client（`client-v0.1.0-beta.1`）
+  已由旧发布工作流在 GitHub Actions 发布；cloud 镜像已推 GHCR，两个 Release 均为 prerelease。
+  这些发布发生在 3×3 build/release 拆分之前；新拆分后的 check/build/release workflow 尚未由新
+  tag 触发。没有部署主机，也没有 npm publish。
+- 拆分后本地未复跑 Docker 构建或真实宿主；客户端真实浏览器视觉、真实云端/模型链路与 Windows
+  宿主安装仍未验证。
 - 已知发布前残余：`plugin-client/client-agent/README.md` 仍按 workspace/private/临时状态描述，
   未在本次发布工程中改动（Release 的 `INSTALL.md` 是安装依据）；历史状态文档中的旧 `v*`
   口径与全仓库脱敏不在本目录的自动变更范围。

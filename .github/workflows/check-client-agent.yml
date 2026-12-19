@@ -1,0 +1,40 @@
+name: check client agent
+
+# Client Agent check stage: package-level tests for the DSH adapter. No build or publication.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-client-agent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: client-agent / package tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.15.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.22.3
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run client-agent package tests
+        run: pnpm --filter @astronexus/dsh-client-agent test

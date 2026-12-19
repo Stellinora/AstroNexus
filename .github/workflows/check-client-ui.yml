@@ -1,0 +1,19 @@
+name: check client ui (placeholder)
+
+# Placeholder for the third target in the 3x3 check/build/release matrix.
+# client-ui has no implementation yet; replace this workflow when that target starts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  placeholder:
+    name: client-ui not implemented
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report placeholder status
+        run: |
+          echo "::error::client-ui target is not implemented yet; this placeholder workflow must be replaced before client-ui work begins."
+          exit 1

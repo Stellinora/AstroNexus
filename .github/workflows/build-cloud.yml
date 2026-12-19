@@ -1,0 +1,173 @@
+name: build cloud
+
+# Cloud build stage: image only, no deployment packaging or GitHub Release.
+# - push cloud-v* tag: build and push the immutable GHCR image and upload build metadata
+#   for the separate release-cloud workflow.
+# - workflow_dispatch: build-only verification; never pushes the image and uploads no
+#   release metadata.
+on:
+  push:
+    tags:
+      - 'cloud-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-cloud-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: build cloud image (publish only on cloud-v tag push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          # Full history lets origin/main prove tag ancestry without leaving credentials in .git/config.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.22.3
+
+      # A release tag must point into main history. workflow_dispatch is verification-only.
+      - name: Verify tag commit is on main (tag push only)
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::release push is not a tag ref"
+            exit 1
+          fi
+          if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected GITHUB_SHA: $GITHUB_SHA"
+            exit 1
+          fi
+          git show-ref --verify --quiet refs/remotes/origin/main \
+            || { echo "::error::origin/main is missing from the checkout; refusing tag build"; exit 1; }
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::tag commit $GITHUB_SHA is not an ancestor of origin/main; refusing official release build"
+            exit 1
+          fi
+          echo "tag commit $GITHUB_SHA is on origin/main history"
+
+      - name: Resolve cloud release metadata
+        id: meta
+        env:
+          CLOUD_RELEASE_MODE: ${{ github.event_name == 'push' && 'release' || 'verification' }}
+        run: |
+          set -euo pipefail
+          args=(--mode "$CLOUD_RELEASE_MODE" --github-output)
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            args+=(--check-tag "$GITHUB_REF_NAME")
+          fi
+          node release/scripts/cloud-release.mjs meta "${args[@]}"
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Login to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Existing cloud image tags are immutable; bump the product version instead of overwriting.
+      - name: Refuse to overwrite an existing cloud image tag (tag push only)
+        if: github.event_name == 'push'
+        env:
+          IMAGE_REF: ${{ format('{0}:{1}', steps.meta.outputs.IMAGE_REPOSITORY, steps.meta.outputs.RELEASE_TAG) }}
+        run: |
+          set -euo pipefail
+          if docker buildx imagetools inspect "$IMAGE_REF" >/dev/null 2>&1; then
+            echo "::error::$IMAGE_REF already exists; cloud image tags are immutable. Bump the cloud product version and cut a new tag."
+            exit 1
+          fi
+
+      # Build context is the repository root and matches compose; the Dockerfile pins base images.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: infra/docker/Dockerfile
+          platforms: ${{ steps.meta.outputs.IMAGE_PLATFORM }}
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ format('{0}:{1}', steps.meta.outputs.IMAGE_REPOSITORY, steps.meta.outputs.RELEASE_TAG) }}
+          labels: |
+            org.opencontainers.image.title=AstroNexus Cloud
+            org.opencontainers.image.description=AstroNexus cloud DSH runtime image (web and worker profiles)
+            org.opencontainers.image.vendor=AstroNexus
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.PRODUCT_VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.astronexus.release.line=cloud
+            org.astronexus.release.tag=${{ steps.meta.outputs.RELEASE_TAG }}
+            org.astronexus.product.version=${{ steps.meta.outputs.PRODUCT_VERSION }}
+            org.astronexus.base.dsh.version=${{ steps.meta.outputs.DSH_VERSION }}
+          provenance: ${{ github.event_name == 'push' }}
+          sbom: ${{ github.event_name == 'push' }}
+
+      - name: Write cloud build metadata (tag push only)
+        if: github.event_name == 'push'
+        env:
+          PRODUCT_VERSION: ${{ steps.meta.outputs.PRODUCT_VERSION }}
+          RELEASE_TAG: ${{ steps.meta.outputs.RELEASE_TAG }}
+          DSH_VERSION: ${{ steps.meta.outputs.DSH_VERSION }}
+          NODE_VERSION: ${{ steps.meta.outputs.NODE_VERSION }}
+          IMAGE_REPOSITORY: ${{ steps.meta.outputs.IMAGE_REPOSITORY }}
+          IMAGE_PLATFORM: ${{ steps.meta.outputs.IMAGE_PLATFORM }}
+          REPOSITORY: ${{ steps.meta.outputs.REPOSITORY }}
+          CHANNEL: ${{ steps.meta.outputs.CHANNEL }}
+          PRERELEASE: ${{ steps.meta.outputs.PRERELEASE }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          COMMIT: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::unexpected cloud image digest: ${IMAGE_DIGEST}"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/cloud-build"
+          node --input-type=module - <<'NODE'
+          import { writeFileSync } from "node:fs";
+          const metadata = {
+            productVersion: process.env.PRODUCT_VERSION,
+            releaseTag: process.env.RELEASE_TAG,
+            dshVersion: process.env.DSH_VERSION,
+            nodeVersion: process.env.NODE_VERSION,
+            imageRepository: process.env.IMAGE_REPOSITORY,
+            imagePlatform: process.env.IMAGE_PLATFORM,
+            repository: process.env.REPOSITORY,
+            channel: process.env.CHANNEL,
+            prerelease: process.env.PRERELEASE,
+            imageDigest: process.env.IMAGE_DIGEST,
+            commit: process.env.COMMIT,
+            sourceRef: process.env.SOURCE_REF,
+          };
+          writeFileSync(
+            `${process.env.RUNNER_TEMP}/cloud-build/cloud-build.json`,
+            `${JSON.stringify(metadata, null, 2)}\n`,
+          );
+          NODE
+
+      - name: Upload cloud build metadata (tag push only)
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: cloud-build
+          path: ${{ runner.temp }}/cloud-build/cloud-build.json
+          if-no-files-found: error
+          retention-days: 7

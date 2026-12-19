@@ -85,6 +85,7 @@ type WorkflowFile = {
     workflow_dispatch?: unknown;
     pull_request?: unknown;
     schedule?: unknown;
+    workflow_run?: { workflows?: string[]; types?: string[] };
   };
   permissions?: Record<string, string>;
   jobs: Record<string, WorkflowJob>;
@@ -224,22 +225,19 @@ test("meta writes the expected GitHub Actions outputs", () => {
   }
 });
 
-test("cloud-image workflow triggers only on cloud-v tags or dispatch and keeps dispatch build-only", () => {
-  const workflow = parseYaml(readRoot(".github/workflows/cloud-image.yml")) as WorkflowFile;
-  const on = workflow.on;
+test("cloud build and release workflows are separate and keep dispatch build-only", () => {
+  const buildWorkflow = parseYaml(readRoot(".github/workflows/build-cloud.yml")) as WorkflowFile;
+  const on = buildWorkflow.on;
   assert.deepEqual(on?.push?.tags, ["cloud-v*"], "only cloud-v* tags may trigger the cloud release line");
   assert.equal(on?.push?.branches, undefined);
   assert.ok(on?.workflow_dispatch !== undefined, "workflow_dispatch must stay available");
   assert.equal(Object.hasOwn(on ?? {}, "pull_request"), false, "pull requests must not publish");
   assert.equal(Object.hasOwn(on ?? {}, "schedule"), false);
 
-  assert.deepEqual(workflow.permissions, { contents: "read" });
-  const image = getJob(workflow, "image");
-  const pkg = getJob(workflow, "package");
-  const release = getJob(workflow, "release");
+  assert.deepEqual(buildWorkflow.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(buildWorkflow.jobs), ["image"], "the build workflow must not package or release");
+  const image = getJob(buildWorkflow, "image");
   assert.deepEqual(image.permissions, { contents: "read", packages: "write" });
-  assert.deepEqual(pkg.permissions, { contents: "read" });
-  assert.deepEqual(release.permissions, { contents: "write" });
 
   // build-only: login, immutable-tag guard and image push happen only on tag push.
   const login = getStep(image, "Login to GHCR");
@@ -255,10 +253,48 @@ test("cloud-image workflow triggers only on cloud-v tags or dispatch and keeps d
   assert.equal(tagCheck.if, "github.event_name == 'push'");
   assert.match(tagCheck.run ?? "", /git merge-base --is-ancestor/);
 
-  // Release must only run on cloud-v tag push, and only after both build jobs succeed.
-  assert.match(release.if ?? "", /github\.event_name == 'push'/);
-  assert.match(release.if ?? "", /startsWith\(github\.ref, 'refs\/tags\/cloud-v'\)/);
-  assert.match(release.if ?? "", /needs\.image\.result == 'success'/);
+  const writeMetadata = getStep(image, "Write cloud build metadata (tag push only)");
+  assert.match(writeMetadata.run ?? "", /imageDigest/);
+  const uploadMetadata = getStep(image, "Upload cloud build metadata (tag push only)");
+  assert.equal(uploadMetadata.if, "github.event_name == 'push'");
+  assert.equal(String(uploadMetadata.with?.name ?? ""), "cloud-build");
+
+  // Official actions (actions/* and docker/*) plus gh CLI only; no third-party release action.
+  for (const job of Object.values(buildWorkflow.jobs)) {
+    for (const step of job.steps ?? []) {
+      if (step.uses !== undefined) {
+        assert.match(step.uses, /^(actions|docker)\//, `${step.name ?? "step"} uses an unexpected action`);
+      }
+    }
+  }
+
+  const releaseWorkflow = parseYaml(readRoot(".github/workflows/release-cloud.yml")) as WorkflowFile;
+  assert.equal(Object.hasOwn(releaseWorkflow.on ?? {}, "push"), false, "release is driven by the completed build run, not by a second tag trigger");
+  assert.deepEqual(releaseWorkflow.on?.workflow_run?.workflows, ["build cloud"]);
+  assert.deepEqual(releaseWorkflow.on?.workflow_run?.types, ["completed"]);
+  assert.deepEqual(releaseWorkflow.permissions, { contents: "read", actions: "read" });
+  assert.deepEqual(Object.keys(releaseWorkflow.jobs).sort(), ["package", "release"]);
+
+  const pkg = getJob(releaseWorkflow, "package");
+  const release = getJob(releaseWorkflow, "release");
+  assert.deepEqual(pkg.permissions, { actions: "read", contents: "read" });
+  assert.deepEqual(release.permissions, { actions: "read", contents: "write" });
+  assert.match(pkg.if ?? "", /workflow_run\.event == 'push'/);
+  assert.match(pkg.if ?? "", /workflow_run\.conclusion == 'success'/);
+  for (const output of ["product_version", "release_tag", "dsh_version", "image_digest", "prerelease"]) {
+    assert.ok(output in (pkg.outputs ?? {}), `package job must expose ${output}`);
+  }
+  const checkout = getStep(pkg, "Checkout release commit");
+  assert.equal(String(checkout.with?.ref ?? ""), "${{ github.event.workflow_run.head_sha }}");
+  const downloadBuild = getStep(pkg, "Download cloud build metadata");
+  assert.equal(String(downloadBuild.with?.name ?? ""), "cloud-build");
+  assert.equal(String(downloadBuild.with?.["run-id"] ?? ""), "${{ github.event.workflow_run.id }}");
+  assert.ok(getStep(pkg, "Read cloud build metadata"));
+  assert.ok(getStep(pkg, "Validate cloud build metadata against release metadata"));
+  assert.ok(getStep(pkg, "Build deployment package assets"));
+  const uploadAssets = getStep(pkg, "Upload release assets");
+  assert.equal(String(uploadAssets.with?.name ?? ""), "cloud-release-assets");
+
   assert.match(release.if ?? "", /needs\.package\.result == 'success'/);
   assert.equal(release.environment, "cloud-release");
   const publish = getStep(release, "Verify tag, manifest and checksums; publish GitHub prerelease");
@@ -270,28 +306,60 @@ test("cloud-image workflow triggers only on cloud-v tags or dispatch and keeps d
   assert.match(publish.run ?? "", /--prerelease/);
   assert.match(publish.run ?? "", /--latest=false/);
   assert.match(publish.run ?? "", /\$\{DSH_VERSION\}/);
+  assert.match(publish.env?.SOURCE_SHA ?? "", /workflow_run\.head_sha/);
 
-  // Dispatch artifacts are explicitly separate from the release assets, and no job publishes a
-  // GitHub Release from a non-tag event or from the image/package jobs.
-  const uploadRelease = `Upload release assets (tag push only)`;
-  const uploadVerification = `Upload verification package (workflow_dispatch only)`;
-  assert.equal(getStep(pkg, uploadRelease).if, "github.event_name == 'push'");
-  assert.equal(getStep(pkg, uploadVerification).if, "github.event_name == 'workflow_dispatch'");
-  const verificationUpload = getStep(pkg, uploadVerification);
-  assert.match(String(verificationUpload.with?.name ?? ""), /^cloud-deploy-verification-/);
-  for (const job of [image, pkg]) {
+  for (const job of Object.values(releaseWorkflow.jobs)) {
+    if (job === release) continue;
     for (const step of job.steps ?? []) {
       assert.equal(/gh release create/.test(step.run ?? ""), false, "only the release job may create a Release");
     }
   }
-
-  // Official actions (actions/* and docker/*) plus gh CLI only; no third-party release action.
-  for (const job of Object.values(workflow.jobs)) {
+  for (const job of Object.values(releaseWorkflow.jobs)) {
     for (const step of job.steps ?? []) {
       if (step.uses !== undefined) {
         assert.match(step.uses, /^(actions|docker)\//, `${step.name ?? "step"} uses an unexpected action`);
       }
     }
+  }
+  for (const job of [image, pkg]) {
+    for (const step of job.steps ?? []) {
+      assert.equal(/gh release create/.test(step.run ?? ""), false, "only the release job may create a Release");
+    }
+  }
+});
+
+test("workflow matrix is exactly the 3x3 check/build/release x target layout", () => {
+  const directory = join(ROOT, ".github/workflows");
+  const files = readdirSync(directory).filter((name) => name.endsWith(".yml")).sort();
+  assert.deepEqual(files, [
+    "build-client-agent.yml",
+    "build-client-ui.yml",
+    "build-cloud.yml",
+    "check-client-agent.yml",
+    "check-client-ui.yml",
+    "check-cloud.yml",
+    "release-client-agent.yml",
+    "release-client-ui.yml",
+    "release-cloud.yml",
+  ]);
+  for (const removed of ["core-tests.yml", "cloud-image.yml", "client-release.yml"]) {
+    assert.equal(existsSync(join(directory, removed)), false, `${removed} must stay removed`);
+  }
+
+  const expectedTriggers: Record<string, string[]> = {
+    "check-cloud.yml": ["pull_request", "push", "workflow_dispatch"],
+    "check-client-agent.yml": ["pull_request", "push", "workflow_dispatch"],
+    "check-client-ui.yml": ["workflow_dispatch"],
+    "build-cloud.yml": ["push", "workflow_dispatch"],
+    "build-client-agent.yml": ["push", "workflow_dispatch"],
+    "build-client-ui.yml": ["workflow_dispatch"],
+    "release-cloud.yml": ["workflow_run"],
+    "release-client-agent.yml": ["workflow_run"],
+    "release-client-ui.yml": ["workflow_dispatch"],
+  };
+  for (const [file, expected] of Object.entries(expectedTriggers)) {
+    const workflow = parseYaml(readRoot(`.github/workflows/${file}`)) as WorkflowFile;
+    assert.deepEqual(Object.keys(workflow.on ?? {}).sort(), [...expected].sort(), `${file} triggers`);
   }
 });
 

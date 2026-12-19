@@ -1,0 +1,42 @@
+name: check cloud
+
+# Cloud check stage: the repository-wide typecheck, guard and test suite. No build or publication.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-cloud-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: cloud / pnpm run check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      # Pin pnpm directly instead of using corepack so the Node/corepack default cannot drift.
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.15.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.22.3
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # This is still the authoritative full check for the shared/cloud code and release scripts.
+      - name: Run full check
+        run: pnpm run check
