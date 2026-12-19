@@ -114,21 +114,25 @@ jobs:
           $build = Join-Path $env:GITHUB_WORKSPACE 'core\services\dsh\device\windows\portable\build-portable.ps1'
           $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
           if (-not (Test-Path -LiteralPath $build -PathType Leaf)) { throw "build script is missing: $build" }
-          $release = ($env:RELEASE -eq 'true')
           $buildId = ("{0}-{1}" -f $env:GITHUB_RUN_ID, $env:GITHUB_RUN_ATTEMPT)
-          & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $build `
-            -Channel official `
-            -PackageVersion $env:VERSION `
-            -NodeVersion '24.22.3' `
-            -NodeZipSha256 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f' `
-            -DshVersion '0.3.0-rc.2' `
-            -DshTarballSha256 'ea7632ce50de572d55abd24ca347287a04d11c8b3025140a3e65281ed2bcf439' `
-            -PnpmVersion '12.15.0' `
-            -WorkDir $workDir `
-            -OutDir $outDir `
-            -BuildId $buildId `
-            -SourceRevision $env:GITHUB_SHA `
-            -Release:$release
+          # Switch parameters must be forwarded as bare flags across the
+          # powershell.exe -File boundary; '-Release:$bool' is seen as a string.
+          $buildArgs = @(
+            '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $build,
+            '-Channel', 'official',
+            '-PackageVersion', $env:VERSION,
+            '-NodeVersion', '24.22.3',
+            '-NodeZipSha256', 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f',
+            '-DshVersion', '0.3.0-rc.2',
+            '-DshTarballSha256', 'ea7632ce50de572d55abd24ca347287a04d11c8b3025140a3e65281ed2bcf439',
+            '-PnpmVersion', '12.15.0',
+            '-WorkDir', $workDir,
+            '-OutDir', $outDir,
+            '-BuildId', $buildId,
+            '-SourceRevision', $env:GITHUB_SHA
+          )
+          if ($env:RELEASE -eq 'true') { $buildArgs += '-Release' }
+          & $ps @buildArgs
           if ($LASTEXITCODE -ne 0) { throw "portable build failed (exit $LASTEXITCODE)" }
 
       - name: Verify portable artifact (headless)
@@ -139,11 +143,13 @@ jobs:
           if (-not (Test-Path -LiteralPath $verify -PathType Leaf)) { throw "verify script is missing: $verify" }
           $zips = @(Get-ChildItem -LiteralPath $outDir -Filter 'AstroNexusDevicePortable-*.zip' -File)
           if ($zips.Count -ne 1) { throw ("expected exactly one portable ZIP, found " + $zips.Count) }
-          $release = ($env:RELEASE -eq 'true')
-          & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $verify `
-            -ZipPath $zips[0].FullName `
-            -ExpectedChannel official `
-            -ExpectedRelease:$release
+          $verifyArgs = @(
+            '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $verify,
+            '-ZipPath', $zips[0].FullName,
+            '-ExpectedChannel', 'official'
+          )
+          if ($env:RELEASE -eq 'true') { $verifyArgs += '-ExpectedRelease' }
+          & $ps @verifyArgs
           if ($LASTEXITCODE -ne 0) { throw "portable verification failed (exit $LASTEXITCODE)" }
 
       - name: Upload portable artifact
