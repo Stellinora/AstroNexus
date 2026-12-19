@@ -37,7 +37,7 @@ AstroNexusDevicePortable/
 
 ## 构建
 
-在 Windows PowerShell 5.1 下运行，默认渠道是 `beta`；本地构建不允许 `official`（官方构建保留给 GitHub Actions）：
+在 Windows PowerShell 5.1 下运行，默认渠道是 `beta`；本地构建不允许 `official`（原官方 GitHub Actions 路径已随 workflow 撤销，当前无 active 官方 CI/Release，见下）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File `
@@ -49,7 +49,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File `
 
 需要：PowerShell 5.1、7-Zip（`7z.exe`）、.NET Framework 4.x 的 `csc.exe`，首次干净构建还需要访问 nodejs.org 和 registry.npmjs.org。默认工作缓存为 `%TEMP%\astronexus-winbuild`，存在同版本缓存时复用；`-ForceRuntime` 才重装 DSH/pnpm。构建缓存和未提交的本地源码不进入包内。
 
-固定输入（同时写在脚本默认值和 `windows-portable.yml`）：
+固定输入（脚本默认值；历史 `windows-portable.yml` 曾同步这些值，该 workflow 已于 2026-12-19 移除）：
 
 - Node.js `24.22.3`，zip SHA256 `e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f`
 - DSH `0.3.0-rc.2`，vendor tarball SHA256 `ea7632ce50de572d55abd24ca347287a04d11c8b3025140a3e65281ed2bcf439`
@@ -58,9 +58,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File `
 产物命名：
 
 - 本地 beta：`AstroNexusDevicePortable-<version>-beta-win-x64-unsigned.zip` + `...manifest.json` + `README.md` + `SHA256SUMS`
-- 官方 CI（仅 Actions）：`AstroNexusDevicePortable-<version>-win-x64-unsigned.zip`，无 `-beta` 渠道后缀
+- 原官方 CI（历史，仅 Actions；该 workflow 已于 2026-12-19 移除）：`AstroNexusDevicePortable-<version>-win-x64-unsigned.zip`，无 `-beta` 渠道后缀
 
-构建脚本在本地拒绝 `-Channel official`（要求 `GITHUB_ACTIONS=true`）。本地 beta 的 manifest 含 `channel=beta, official=false, test=true, release=false, signed=false`；官方 CI 为 `channel=official, official=true, test=false`，tag 触发的 `release=true`。两者都不签名。
+构建脚本在本地拒绝 `-Channel official`（要求 `GITHUB_ACTIONS=true`）。本地 beta 的 manifest 含 `channel=beta, official=false, test=true, release=false, signed=false`；原官方 CI 路径（历史，现无 active workflow）为 `channel=official, official=true, test=false`，原计划的 tag 触发 `release=true` 也仅作历史。两者都不签名。当前可用的手动 headless 构建仍走 `beta` 渠道与现有本地脚本。
 
 ## 无头验证
 
@@ -73,17 +73,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File `
 
 `verify-portable.ps1` 会校验外部 `SHA256SUMS`、用 7z 解压到临时目录、检查 manifest/关键文件、运行随包 node 与 dsh `--version`、运行 worker `--dump-config` 组合检查，并用测试配置调用 `bin/start-portable.ps1 -Check`。它不会启动 GUI 入口、不会进入正常 supervisor、不会连接云端；临时目录结束后删除。
 
-## 官方 GitHub Actions
+## 已撤销的官方 GitHub Actions（历史，2026-12-19 移除）
 
-`.github/workflows/windows-portable.yml`：
+`.github/workflows/windows-portable.yml` 曾提供过以下官方 CI/Release 路径（均为历史，现已撤销，不再是当前流水线）：
 
-- `push` `v*` tag：官方构建、校验、上传 artifact，并创建 GitHub Release；
+- 原设计 `push` `v*` tag：官方构建、校验、上传 artifact，并创建 GitHub Release；未声称或产生过 Windows Release；
 - `workflow_dispatch`：输入 version 后只构建/校验/上传 artifact，不发布 Release；
-- 运行在 `windows-latest`，全部步骤 headless，固定 Node/DSH/pnpm/校验和；
+- 历史运行在 `windows-latest`，全部步骤 headless，固定 Node/DSH/pnpm/校验和；
 - 无签名证书，产物名和 manifest 标 `unsigned`；
-- 只负责 Windows 便携包，不重复通用 core tests 或 cloud image 工作流。
+- 只负责 Windows 便携包，不重复通用 core tests 或 cloud image workflow。
 
-本工作流由本目录的 `build-portable.ps1` 与 `verify-portable.ps1` 共同使用。当前本地交付的 beta 由本地脚本构建；Actions 尚未推送/运行，不能把本地 beta 当作 Actions 结果。
+**撤销与历史结果**：用户于 2026-12-19 决定撤销 Windows workflow；该 workflow 与本次文档同步一起 commit/push，当前保留的 active workflows 仅 **core tests** 与 **cloud image**，`v*` tag 之后只触发 cloud image，不再有 Windows workflow/Release 触发；Windows 正式 workflow/Release 当前暂停。历史事实：workflow 曾随 `84017e7` 添加；首次 dispatch run `50429347618` 失败（`-Release:$bool` 被当作字符串传给外部 powershell.exe），`8b4e522` 修复后 run `50429772045` 成功并上传开发/测试 artifact `windows-portable-0.1.0-dev`（约 443,968,170 bytes），unsigned，没有创建 GitHub Release。原 `v*` 双触发与 Windows release 的 GitHub 保护/审批计划随 workflow 撤销成为历史，不再执行。当前没有 active Windows 官方 Actions/Release 路径；手动 headless 构建仍可使用 `beta` 渠道与本目录现有本地脚本（`build-portable.ps1` / `verify-portable.ps1`）。该 workflow 曾与本目录的 `build-portable.ps1`、`verify-portable.ps1` 共同使用。
 
 ## 未做/未验证
 

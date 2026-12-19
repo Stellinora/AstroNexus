@@ -1,6 +1,6 @@
 # core/docker · 云端部署与运维基线（B6/B7；含 B3 会话运维入口与 C1 设备管理 UI）
 
-> 更新：2026-12-19 05:45。适用仓库基线 DSH `0.3.0-rc.2` / Node 24.22.3。生产目标主机是
+> 更新：2026-12-19 10:45。适用仓库基线 DSH `0.3.0-rc.2` / Node 24.22.3。生产目标主机是
 > 内网主机（Tailscale 地址与主机路径等工作机信息只放在私有环境，本文全部用占位符）。
 > **目前没有生产 cutover**；旧生产线上仍是 DSH `0.2.1-rc.2`；**内网 beta 预部署已运行**
 > （新容器、独立网络、新卷、仅 Tailnet 端口 3080；旧生产 `astronexus-cloud` 与旧卷/旧配置/
@@ -8,7 +8,8 @@
 > D1 栈、生产容器、卷、`core/ops/` 私有脚本和本机 `~/.config/astronexus/` 都不由这份
 > 材料管理，验证时不要碰它们。
 >
-> 当前测试与残余：Node 24.22.3 下 `cd core && pnpm run check` = **373 tests: 371 pass / 0 fail / 2 skipped**（相对 370 新增 3：M1/M2 deployment-baseline；370 时相对 369 新增 1：gateway capabilities race 回归；369 时相对 359 新增 10：D3/D4 5、D5/D6 5 见 docs/00 01:05 节）；B6/B7 仓库侧与隔离本地验证已完成（M1/M2 后 `deployment-baseline.test.ts` 9 tests，`bash -n` 通过）；H2 B3 真实 owner HTTP list/export 已验证（list 标题正确、export 200 `astronexus-session-export-v1` 21 events；未重建镜像、未做真实 archive/unarchive/delete 冒烟，delete 仍 409 fail-closed）；D3–D6 工程侧验证完成（未提交；残余见 docs/35 §5）；C6/C7 隔离本地真实演练通过（限定环境；真实 DSH 0.3 astronexus-web 主进程由 owner HTTP RPC 驱动 + C1 runner/真实 worker；假 SSE 模型、无真实 provider key/真实 LLM；同机隔离；C7 stock 停止通道与记忆简报噪声待决策）；C1 设备管理 UI 已实现，隔离本地 headless Chrome 真实 Web 验收已通过（非 owner 浏览器/真机/生产入口未验）；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复）；正式 GHCR 镜像、examplePc、真实 owner QR 登录/回滚仍未验收。B3/C1 UI 入口见下文；残余见 [docs/35](../../docs/35-完整实施计划.md) B3/B6/B7。
+> 当前测试与残余：Node 24.22.3 下 `cd core && pnpm run check` = **373 tests: 371 pass / 0 fail / 2 skipped**（相对 370 新增 3：M1/M2 deployment-baseline；370 时相对 369 新增 1：gateway capabilities race 回归；369 时相对 359 新增 10：D3/D4 5、D5/D6 5 见 docs/00 01:05 节）；B6/B7 仓库侧与隔离本地验证已完成（M1/M2 后 `deployment-baseline.test.ts` 9 tests，`bash -n` 通过）；H2 B3 真实 owner HTTP list/export 已验证（list 标题正确、export 200 `astronexus-session-export-v1` 21 events；未重建镜像、未做真实 archive/unarchive/delete 冒烟，delete 仍 409 fail-closed）；D3–D6 工程侧验证完成（已随 `84017e7` 提交/推送；残余见 docs/35 §5）；C6/C7 隔离本地真实演练通过（限定环境；真实 DSH 0.3 astronexus-web 主进程由 owner HTTP RPC 驱动 + C1 runner/真实 worker；假 SSE 模型、无真实 provider key/真实 LLM；同机隔离；C7 stock 停止通道与记忆简报噪声待决策）；C1 设备管理 UI 已实现，隔离本地 headless Chrome 真实 Web 验收已通过（非 owner 浏览器/真机/生产入口未验）；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复）；正式 GHCR 镜像、examplePc、真实 owner QR 登录/回滚仍未验收。B3/C1 UI 入口见下文；残余见 [docs/35](../../docs/35-完整实施计划.md) B3/B6/B7。
+> **2026-12-19 10:45 post-push（Windows workflow 移除前，保留历史）**：已推送 `84017e7`→`8b4e522`（当时 HEAD=origin/main=`8b4e522`；推送时工作树干净；docs 同步随后与 workflow 删除一同提交）；当前默认 **373 tests / 371 pass / 0 fail / 2 skipped**。Actions 结果见 docs/00、docs/35：core tests 成功，cloud image dispatch 成功但 build-only、未推 GHCR，Windows portable 首次 dispatch 失败后由 `8b4e522` 修复重跑成功（产物仅 unsigned Actions artifact，无 GitHub Release）。仍无 `v*` tag、正式 GHCR 镜像与 Windows 正式 Release；GitHub 侧 `windows-release`/tag/main 保护与 cloud-image 策略未确认配置。当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），无 cutover。 **2026-12-19 10:55**：Windows portable workflow 已按用户决定撤销；当前 active workflows 仅 core tests 与 cloud image；Windows/client 暂停；本次 docs 与 workflow 删除一同提交推送。
 
 ## 一、镜像来源（先看清再部署）
 
@@ -173,7 +174,7 @@ ASTRO_IMAGE=ghcr.io/stellinora/astronexus-dsh:<已发布的不可变 tag>
    `offlineWaitMs` 默认 300000，C7 走 DSH 原生 subagent 完成任务、worker 会话保持在设备
    分支。设备凭据与 provider key 的放置见 docs/23 与 `services/dsh/device/*/README.md`。
 
-**（C1 UI）设备管理 Web 入口（已实现，未提交）**：owner 登录后，Web **Settings →「设备管理」** 复用现有
+**（C1 UI）设备管理 Web 入口（已实现；已随 `84017e7` 提交并推送）**：owner 登录后，Web **Settings →「设备管理」** 复用现有
 `/_astronexus/devices`（auth required + handler owner 校验）读取/操作设备：安全摘要、一次性配对码
 （默认省略 `kind`、store 默认 `dsh`）、重命名、吊销/轮换二次确认；无新增 HTTP 端点或模型工具，
 不展示 token 明文/hash/provider key。已知限制：导航项对能进入该 Web 会话的人静态可见，数据与写
