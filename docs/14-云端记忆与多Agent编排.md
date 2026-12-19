@@ -5,6 +5,13 @@
 > 核心目标：构建一个**绑定冻结版 DSH 的云端记忆与编排系统**。记忆与编排以 DSH 插件形式同进程运行，通过 ACP 把任务委派给本地 Agent，手机 App / 无头 QQ / Web 只做入口。
 >
 > 2026-11 修订：放弃跨 harness 薄插件路线（ADR 0005），改为冻结 DSH 版本 + 插件深度连动；「薄插件」「跨框架归一化」相关段落已同步修订。
+>
+> 交接注（2026-12-16 晚）：本文「通过 ACP 把任务委派给本地 Agent」、本地 Agent 作为委派目标等是当时设计；当前主线是云端唯一交互入口、设备侧 agent 只做能力端，跨机工作由云端整件事委派（[docs/34](34-云主交互架构与待办.md)、[docs/35](35-完整实施计划.md)）。人的登录先用 DSH owner 登录（OIDC 后置）。
+>
+> 2026-12-18 现状：旧 `agent_delegate/status/cancel/list` 已按 D2 从云端工具移除，`orchestrate` 只留空兼容壳；跨机委派只经 `device_delegate`/device-provider，云端本地使用 DSH 原生 subagent/subagent_fork/workflow/goal/jobs，设备目录/花名册在 gateway。本文关于 `orchestrate` 四工具、`agent_id` 编排与 ACP 委派的描述均为历史设计，当前状态见 [docs/00](00-交接-HANDOFF.md) 与 [docs/35](35-完整实施计划.md)。
+> **2026-12-19 02:45 较早现状（保留历史；当时 370）**：C6 waiter 与 C7 整件事委派通过隔离本地真实演练（真实 DSH 0.3 `astronexus-web` 主进程由 owner HTTP RPC `session/create`+`session/prompt` 驱动，非 CLI headless、无浏览器；设备为当前 C1 runner 真实进程/真实 worker headless；主/worker 模型为宿主假 Anthropic SSE，无真实 provider key/真实 LLM；同机隔离 runner、单等待者、未做真实断网；临时资源已清理）。C6 离线 task=0、模型只调用一次 `device_delegate`，上线只提交一次并完成；abort/timeout/route disable/能力变化/revoke 无入队/迟到 task。C7 原生 subagent 事件链、外部 catalog/childId=taskId、worker 会话只在设备侧、云端主会话不引用 worker session id、记忆简报在 objective 后 `---` 有界注入且凭据 `[redacted]`、其他项目排除；gateway `hello()` capabilities race 已修（`setLimits → setDeclared → setAllow → markSeen`，新增回归，gateway+waiter 定向 21 pass）。**残余/待决策**：C7 stock 云端无运行中 device 任务的原生停止通道；记忆简报噪声未修；真实独立物理机/真实断网/多等待者/真实 LLM 未验；当时全量 370 tests: 368 pass / 0 fail / 2 skipped（未提交）。证据为隔离本地证据（不提交）。详情见 docs/35 C6/C7/F2。
+> **2026-12-19 05:45 现状（发布前安全审查）**：当前全量 373 tests: 371 pass / 0 fail / 2 skipped、真实 DSH seam 373/372 pass / 1 skip（相对 370 新增 3：M1/M2 deployment-baseline）；发布前安全审查的 H1/H2/M1/M2/M3 修复/加固与 M4/L1–L7 残余见 docs/35 与 docs/37；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），无 cutover；正式 GHCR 无产物；代码/测试/workflow 未提交。
+
 
 ---
 

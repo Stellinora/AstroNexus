@@ -1,0 +1,13 @@
+{
+  "name": "@astronexus/dsh-plugin-session-ops",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Owner-only cloud session data operations: inventory, lossless export, native archive, and fail-closed deletion.",
+  "exports": {
+    ".": "./index.js"
+  },
+  "dependencies": {
+    "@astronexus/dsh-domain": "workspace:*"
+  }
+}

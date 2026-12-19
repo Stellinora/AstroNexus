@@ -36,6 +36,12 @@ import type { DeviceRouteOverride, DeviceRouteOverrideInput } from "./device-rou
 const DEFAULT_LEASE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_PAIRING_CODE_TTL_MS = 10 * 60 * 1000;
 const RAW_SECRET_BYTES = 32;
+/**
+ * The only shipped executor is the DSH worker runner, which announces `kind: "dsh"` in its
+ * enroll and hello frames. A pairing code created without an explicit kind must therefore expect
+ * that kind; `device` remains available when an operator asks for it explicitly.
+ */
+const DEFAULT_PAIRING_KIND: AgentKind = "dsh";
 
 /** A device's lifecycle. Revocation keeps the row; it is never deleted. */
 export type DeviceStatus = "active" | "revoked";
@@ -145,6 +151,7 @@ export interface CreatePairingCodeInput {
 export interface IssuedPairingCode {
   readonly code: string;
   readonly agentId: AgentId | null;
+  readonly kind: AgentKind;
   readonly expiresAt: number;
 }
 
@@ -537,7 +544,6 @@ export class SqliteDeviceStore {
       input.label === undefined
         ? (boundAgentId ?? "Paired device")
         : requireLabel(input.label);
-    const kind = inputKind(input.kind, "kind");
     const allow = normalizeCapabilities(input.allow, "allow");
     const ttlMs = positiveNumber(
       "expiresInMs",
@@ -547,6 +553,17 @@ export class SqliteDeviceStore {
     const expiresAt = now + ttlMs;
 
     return this.#transaction(() => {
+      // An omitted kind means "the kind this deployment actually runs" for a new device. When
+      // the code is bound to an existing device, keep that record's kind: re-pairing must not
+      // invalidate an operator's earlier (possibly legacy `device`) identity choice. An explicit
+      // kind is never corrected here; a contradiction still fails at redemption.
+      const existing = boundAgentId === null ? undefined : this.#deviceRow(boundAgentId);
+      const kind =
+        input.kind === undefined || input.kind === null
+          ? existing === undefined
+            ? DEFAULT_PAIRING_KIND
+            : parseKind(existing.kind, "kind")
+          : parseKind(input.kind, "kind");
       this.#db
         .prepare(
           `INSERT INTO device_pairing_code
@@ -554,7 +571,7 @@ export class SqliteDeviceStore {
            VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
         )
         .run(credentialHash(raw, "pairing code"), boundAgentId, label, kind, JSON.stringify(allow), now, expiresAt);
-      return { code: raw, agentId: boundAgentId, expiresAt };
+      return { code: raw, agentId: boundAgentId, kind, expiresAt };
     });
   }
 

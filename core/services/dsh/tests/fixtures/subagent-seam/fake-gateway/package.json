@@ -1,0 +1,8 @@
+{
+  "name": "@astro-test/fake-gateway",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Fake compact gateway service for the D2 real-subagent-seam integration test",
+  "type": "module",
+  "main": "index.js"
+}

@@ -2,6 +2,8 @@
 
 **状态：不做。** 见 [ADR 0005](../../docs/adr/0005-freeze-dsh-and-couple.md) 与 [15-DSH依赖策略](../../docs/15-DSH依赖策略.md) §2。
 
+> 2026-12-18 现状：本目录仍 out of scope；旧 ACP 委派路线已停止部署并在 A3/C4 清理，当前跨机委派只经 `device_delegate`/device-provider。下文「本地 Agent 作为 ACP 委派目标」是冻结时的历史表述。
+
 ## 为什么
 
 原计划是给 OpenCode / Claude Code / Codex / 手机端各写一个薄适配器，只上报会话、调用检索、接收委派。

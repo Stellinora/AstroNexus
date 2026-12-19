@@ -7,4 +7,7 @@ dist/
 *.log
 .DS_Store
 docker/workspace/
+docker/dsh.env
+docker/cordis.patch.yml
+docker/backups/
 .pnpm-store/

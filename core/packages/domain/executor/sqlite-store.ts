@@ -196,6 +196,7 @@ export class SqliteTaskStore implements TaskStore {
     }
     const now = this.#now();
     const dedupeKey = input.dedupeKey ?? null;
+    const origin = normalizeOrigin(input.origin);
 
     return this.#transaction(() => {
       if (dedupeKey !== null) {
@@ -220,7 +221,7 @@ export class SqliteTaskStore implements TaskStore {
         attempts: 0,
         max_attempts: input.maxAttempts ?? 3,
         dedupe_key: dedupeKey,
-        origin: input.origin ?? "agent",
+        origin,
         deadline_at: input.deadlineAt ?? null,
         created_at: now,
         updated_at: now,
@@ -613,6 +614,17 @@ function outcomeState(outcome: TaskOutcome): TaskState {
 
 function isTerminal(state: string): boolean {
   return state === "done" || state === "failed" || state === "cancelled";
+}
+
+/**
+ * Only real task origins are accepted. The retired self-built `schedule` origin is rejected
+ * rather than silently relabelled, so a new scheduler cannot start writing into this queue
+ * without a deliberate contract change (D6: DSH native `tool-schedule` owns recurring work).
+ */
+function normalizeOrigin(value: unknown): TaskOrigin {
+  if (value === undefined || value === "agent") return "agent";
+  if (value === "human") return "human";
+  throw new Error(`unknown task origin: ${String(value)}`);
 }
 
 function parseList(json: string): readonly AgentCapability[] {

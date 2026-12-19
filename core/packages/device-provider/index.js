@@ -21,21 +21,34 @@
  *
  * @module @astronexus/dsh-plugin-device-provider
  */
-import { DEVICE_PROVIDER } from "@astronexus/dsh-domain/executor/services.ts";
+import {
+  DEVICE_PROVIDER,
+  GATEWAY_SERVICE,
+  readGatewayService,
+  readMemoryService,
+} from "@astronexus/dsh-domain/executor/services.ts";
 import {
   deviceRouteCandidates,
   formatOnlineDeviceTools,
   resolveDeviceRoutes,
 } from "@astronexus/dsh-domain/executor/device-routes.ts";
+import { buildDelegationBrief } from "@astronexus/dsh-domain/executor/delegation-brief.ts";
 
 /** Stable Loader identity. */
 const name = "astronexus-device-provider";
 
 /** Services this plugin needs: the delegation seam and the queue it delegates through. */
-const inject = ["subagents", "astronexusGateway"];
+const inject = ["subagents", GATEWAY_SERVICE];
 
 /** How long one activation may take before the provider gives up on the device. */
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000;
+
+/**
+ * How long one activation may wait for an offline target to become routable before it fails.
+ * Bounded so a device that never returns cannot hold a tool call open forever. A deployment that
+ * needs the old C8 immediate refusal sets `offlineWaitMs: 0`.
+ */
+const DEFAULT_OFFLINE_WAIT_MS = 5 * 60 * 1000;
 
 /**
  * ACP stop reasons mapped to the harness vocabulary, mirroring the shipped ACP provider so the
@@ -54,7 +67,7 @@ const STOP_REASON = {
  * @param config - row configuration: `agentId`, optional `providerName`, `requires`, timeouts.
  */
 function apply(ctx, config = {}) {
-  const gateway = ctx.astronexusGateway;
+  const gateway = readGatewayService(ctx);
   if (!gateway || typeof gateway.tasks?.submit !== "function") {
     throw new Error("device-provider requires the gateway service (astronexusGateway)");
   }
@@ -66,6 +79,17 @@ function apply(ctx, config = {}) {
   const requires = Array.isArray(config.requires) ? config.requires.map(String) : [];
   const timeoutMs = Number(config.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const pollMs = Number(config.pollMs ?? 200);
+  // The cloud's memory service is optional: a profile with no memory still mounts this provider,
+  // and then the objective is exactly the model's prompt. `injectMemory: false` is the explicit
+  // deployment switch for keeping briefs off while memory is composed.
+  const memory = readMemoryService(ctx);
+  const injectMemory = config.injectMemory !== false;
+  const projectId = config.projectId ?? null;
+  const offlineWaitMs =
+    config.offlineWaitMs === undefined ? DEFAULT_OFFLINE_WAIT_MS : Number(config.offlineWaitMs);
+  if (!Number.isFinite(offlineWaitMs) || offlineWaitMs < 0) {
+    throw new Error("device-provider config.offlineWaitMs must be a non-negative finite number");
+  }
   const startedLabel = String(config.label ?? agentId);
   // D1f extension point only: absent by default, so delegation is unchanged unless a deployment
   // explicitly wires an approval. When present it must answer `true`; false/undefined/throw deny.
@@ -76,7 +100,6 @@ function apply(ctx, config = {}) {
 
   /** One activation: queue a task, wait for its outcome, translate the result. */
   async function start(request) {
-    const objective = textOf(request.prompt);
     // The spawning cloud session, per DSH 0.3 `ResolvedSubagentStartRequest.parent.id`. The
     // device cannot report this itself: permissions are scoped to the cloud session that owns
     // the delegation. DSH always supplies a parent, so a request without one is refused rather
@@ -87,14 +110,31 @@ function apply(ctx, config = {}) {
         "device-provider requires request.parent.id: the spawning cloud session owns the delegation",
       );
     }
-    // Preflight before approval and before queueing. If the target is revoked/offline/lacks a
+    // Preflight before approval and before queueing. If the target is revoked/disabled/lacks a
     // required capability, the model gets a diagnostic plus the tools it can actually call now;
-    // no task is enqueued. A task that fails or times out after this point is reported as that
-    // task's diagnostic and is never replayed on another device.
-    await precheckDevice(gateway, agentId, requires);
+    // no task is enqueued. An offline target is not a dead end: the provider waits on the
+    // gateway's directory event subscription (not model polling) until it becomes routable,
+    // the wait timeout passes, the caller aborts or the target changes state. Only once the
+    // target is routable does the D1f hook run and the one task get submitted. A task that fails
+    // or times out after this point is reported as that task's diagnostic and is never replayed
+    // on another device.
+    const waited = await ensureTargetRoutable(gateway, agentId, requires, {
+      signal: request?.signal,
+      offlineWaitMs,
+    });
+    const abortedBeforeQueue = () =>
+      new Error(
+        `device delegation to ${agentId} was aborted before the task was queued; no task was queued`,
+      );
+    if (request?.signal?.aborted === true) throw abortedBeforeQueue();
     if (authorizeDelegation !== undefined && (await authorizeDelegation(request)) !== true) {
       throw new Error("device delegation was not authorized");
     }
+    if (request?.signal?.aborted === true) throw abortedBeforeQueue();
+    const prompt = textOf(request.prompt);
+    // Bounded memory floor shared with the other delegation path. The helper is optional-service
+    // safe: without memory (or with `injectMemory: false`) the objective is the prompt as-is.
+    const objective = injectMemory ? buildDelegationBrief(memory, prompt, projectId) : prompt;
     const deadlineAt = Date.now() + timeoutMs;
     const task = await gateway.tasks.submit({
       agentId,
@@ -107,59 +147,97 @@ function apply(ctx, config = {}) {
       deadlineAt,
     });
 
+    // Cancellation is one idempotent task cancel: caller abort and dispose both route through it,
+    // so a lease is released exactly once and a late device report cannot resurrect the task.
+    let cancelPromise = null;
+    const cancelTask = (reason) => {
+      if (cancelPromise === null) {
+        cancelPromise = Promise.resolve()
+          .then(() => gateway.tasks.cancel(task.taskId, reason, Date.now()))
+          .catch(() => undefined);
+      }
+      return cancelPromise;
+    };
+    const disposal = new AbortController();
     // Fulfil as soon as the task is queued: the seam wants a published run with a *pending*
     // result, and awaiting the answer here would make `start()` block for the whole execution.
-    const result = waitFor(task.taskId, request.signal, deadlineAt);
+    // Completion notification is owned by DSH's native subagent manager: it observes `result`
+    // and reports the settled child to the spawning session. This provider only resolves the
+    // result; it never writes a worker transcript into the cloud session and creates no local
+    // continuable child (`continuable` is deliberately absent).
+    const result = waitFor(task.taskId, {
+      signal: request.signal,
+      disposalSignal: disposal.signal,
+      deadlineAt,
+      cancel: () => cancelTask("delegation was aborted before the task finished"),
+    });
     return {
       id: task.taskId,
       result,
       dispose: async () => {
         // There is no down-channel for "stop now" yet: cancelling the task releases the lease,
         // so a late report is refused instead of resurrecting a finished run.
-        await gateway.tasks.cancel(task.taskId, "subagent disposed", Date.now()).catch(() => {});
+        const cancellation = cancelTask("subagent disposed");
+        disposal.abort();
+        await cancellation;
       },
     };
   }
 
-  /** Poll the queue until the task is terminal, the caller aborts, or the deadline passes. */
-  async function waitFor(taskId, signal, deadlineAt) {
-    for (;;) {
-      if (signal?.aborted === true) {
-        return { output: [], stopReason: "aborted" };
+  /**
+   * Poll the queue until the task is terminal, the caller aborts/disposes, or the deadline passes.
+   * Abort and dispose first cancel the task and wait for the cancel to commit; only then does the
+   * result settle as aborted, so a caller can never observe a result after it asked to stop.
+   */
+  async function waitFor(taskId, { signal, disposalSignal, deadlineAt, cancel }) {
+    const combined = combineAbortSignals([signal, disposalSignal]);
+    const stop = combined.signal;
+    try {
+      for (;;) {
+        if (stop.aborted) {
+          await cancel().catch(() => {});
+          return { output: [], stopReason: "aborted" };
+        }
+        const task = await gateway.tasks.get(taskId);
+        if (stop.aborted) {
+          await cancel().catch(() => {});
+          return { output: [], stopReason: "aborted" };
+        }
+        if (task === undefined) {
+          return { output: [], stopReason: "error", diagnostic: "task vanished from the queue" };
+        }
+        if (task.state === "cancelled") return { output: [], stopReason: "aborted" };
+        if (task.state === "done") {
+          const outcome = task.outcome;
+          const text = outcome !== null && outcome.kind === "done" ? outcome.summary : "";
+          return {
+            output: text === "" ? [] : [{ type: "text", text }],
+            ...(outcome !== null && outcome.kind === "done" && outcome.value !== undefined
+              ? { structured: outcome.value }
+              : {}),
+            stopReason: "completed",
+          };
+        }
+        if (task.state === "failed") {
+          const diagnostic = task.outcome !== null && task.outcome.kind === "failed" ? task.outcome.error : "";
+          return { output: [], stopReason: "error", diagnostic: diagnostic.slice(0, 4096) };
+        }
+        // The gateway owns the task deadline too, but a queue that never reaps must not leave this
+        // activation polling forever. Give up locally with a diagnostic; never queue the same work
+        // on another device behind the caller's back.
+        if (deadlineAt !== undefined && Date.now() >= deadlineAt) {
+          return {
+            output: [],
+            stopReason: "error",
+            diagnostic:
+              "device delegation timed out while the queued task was still active; " +
+              "it was not replayed on another device",
+          };
+        }
+        await sleep(pollMs, stop);
       }
-      const task = await gateway.tasks.get(taskId);
-      if (task === undefined) {
-        return { output: [], stopReason: "error", diagnostic: "task vanished from the queue" };
-      }
-      if (task.state === "cancelled") return { output: [], stopReason: "aborted" };
-      if (task.state === "done") {
-        const outcome = task.outcome;
-        const text = outcome !== null && outcome.kind === "done" ? outcome.summary : "";
-        return {
-          output: text === "" ? [] : [{ type: "text", text }],
-          ...(outcome !== null && outcome.kind === "done" && outcome.value !== undefined
-            ? { structured: outcome.value }
-            : {}),
-          stopReason: "completed",
-        };
-      }
-      if (task.state === "failed") {
-        const diagnostic = task.outcome !== null && task.outcome.kind === "failed" ? task.outcome.error : "";
-        return { output: [], stopReason: "error", diagnostic: diagnostic.slice(0, 4096) };
-      }
-      // The gateway owns the task deadline too, but a queue that never reaps must not leave this
-      // activation polling forever. Give up locally with a diagnostic; never queue the same work
-      // on another device behind the caller's back.
-      if (deadlineAt !== undefined && Date.now() >= deadlineAt) {
-        return {
-          output: [],
-          stopReason: "error",
-          diagnostic:
-            "device delegation timed out while the queued task was still active; " +
-            "it was not replayed on another device",
-        };
-      }
-      await sleep(pollMs);
+    } finally {
+      combined.dispose();
     }
   }
 
@@ -203,47 +281,210 @@ async function readDeviceRoutes(gateway) {
   return undefined;
 }
 
-async function precheckDevice(gateway, agentId, requires) {
-  let routes;
-  try {
-    routes = await readDeviceRoutes(gateway);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`device route preflight failed: ${message}`);
-  }
-  if (routes === undefined) return;
+/**
+ * Preflight one target against the resolved route directory. No I/O happens here: callers read
+ * the directory and re-run this after every change event, so the same rules decide the initial
+ * attempt and the resumed one.
+ *
+ * Order matters: identity and route problems are permanent; a missing capability is not fixed by
+ * waiting, so it is reported before the transient offline state instead of making the model wait
+ * until the timeout for an answer that was already known. Only "the device is offline" becomes a
+ * wait.
+ */
+function evaluateTarget(routes, agentId, requires) {
   const target = routes.find((route) => route.agentId === agentId);
-  const available = () => formatOnlineDeviceTools(routes, requires);
-  if (target === undefined) {
-    throw new Error(
-      `device ${agentId} is not in the device directory; currently selectable online device tools: ${available()}`,
-    );
-  }
-  if (target.status !== "active") {
-    throw new Error(
-      `device ${agentId} is revoked and cannot receive delegations; currently selectable online device tools: ${available()}`,
-    );
-  }
+  if (target === undefined) return { kind: "failure", code: "unknown" };
+  if (target.status !== "active") return { kind: "failure", code: "revoked" };
   if (!target.enabled) {
-    const detail =
-      target.enablement === "disabled"
-        ? "has its delegation route disabled"
-        : "is not configured for delegation (route not enabled)";
-    throw new Error(
-      `device ${agentId} ${detail}; currently selectable online device tools: ${available()}`,
-    );
-  }
-  if (!target.online) {
-    throw new Error(
-      `device ${agentId} is offline; currently selectable online device tools: ${available()}`,
-    );
+    return {
+      kind: "failure",
+      code: target.enablement === "disabled" ? "disabled" : "unconfigured",
+    };
   }
   const missing = requires.filter((capability) => !target.effective.includes(capability));
-  if (missing.length > 0) {
-    throw new Error(
-      `device ${agentId} lacks required capabilities: ${missing.join(", ")}; currently selectable online device tools: ${available()}`,
-    );
+  if (missing.length > 0) return { kind: "failure", code: "capability", missing };
+  if (!target.online) return { kind: "offline", code: "offline" };
+  return { kind: "ok" };
+}
+
+/** The C8 diagnostic for one preflight failure, plus the tools the model can call right now. */
+function describeFailure(agentId, decision, routes, requires) {
+  let base;
+  switch (decision.code) {
+    case "unknown":
+      base = `device ${agentId} is not in the device directory`;
+      break;
+    case "revoked":
+      base = `device ${agentId} is revoked and cannot receive delegations`;
+      break;
+    case "disabled":
+      base = `device ${agentId} has its delegation route disabled`;
+      break;
+    case "unconfigured":
+      base = `device ${agentId} is not configured for delegation (route not enabled)`;
+      break;
+    case "capability":
+      base = `device ${agentId} lacks required capabilities: ${decision.missing.join(", ")}`;
+      break;
+    case "offline":
+      base = `device ${agentId} is offline`;
+      break;
+    default:
+      base = `device ${agentId} cannot receive delegations`;
+      break;
   }
+  return `${base}; currently selectable online device tools: ${formatOnlineDeviceTools(routes, requires)}`;
+}
+
+async function readRoutesOrThrow(gateway) {
+  try {
+    return await readDeviceRoutes(gateway);
+  } catch (error) {
+    throw new Error(`device route preflight failed: ${messageOf(error)}`);
+  }
+}
+
+/**
+ * Preflight, and when the only blocker is an offline target, wait on the gateway directory's
+ * change subscription until it becomes routable. Returns true only when this activation waited,
+ * so the caller can do a final abort check immediately before queueing.
+ */
+async function ensureTargetRoutable(gateway, agentId, requires, { signal, offlineWaitMs }) {
+  const routes = await readRoutesOrThrow(gateway);
+  if (routes === undefined) return false;
+  const decision = evaluateTarget(routes, agentId, requires);
+  if (decision.kind === "ok") return false;
+  if (decision.kind !== "offline") {
+    throw new Error(describeFailure(agentId, decision, routes, requires));
+  }
+  const immediate = describeFailure(agentId, decision, routes, requires);
+  const directory = gateway?.devices;
+  const canWatch = directory !== null && typeof directory === "object" &&
+    typeof directory.watch === "function";
+  // Minimal hosts without a directory watcher keep the C8 immediate refusal; `offlineWaitMs: 0`
+  // is the explicit deployment switch back to it.
+  if (offlineWaitMs <= 0 || !canWatch) throw new Error(immediate);
+  await waitForTargetRoutable(gateway, agentId, requires, { signal, offlineWaitMs });
+  return true;
+}
+
+/**
+ * Wait for one offline target without polling. The gateway's directory subscription fires when
+ * the target's online/capability/route state changes; each event re-runs the same preflight. The
+ * promise settles exactly once and every exit path (became online, hard preflight failure,
+ * timeout, abort, gateway shutdown) disposes the subscription first. A late event cannot run
+ * after `settled`, and no task is submitted from this function.
+ */
+function waitForTargetRoutable(gateway, agentId, requires, { signal, offlineWaitMs }) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer = null;
+    let dispose = null;
+    const cleanup = () => {
+      if (typeof dispose === "function") {
+        try {
+          dispose();
+        } catch {
+          // A watcher that cannot remove itself must not mask the real outcome.
+        }
+        dispose = null;
+      }
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (signal && typeof signal.removeEventListener === "function") {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
+    const finish = (settle, value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      settle(value);
+    };
+    const fail = (message) => finish(reject, new Error(message));
+    const abortMessage = () =>
+      `device delegation to ${agentId} was aborted while waiting for it to come online; no task was queued`;
+    const onAbort = () => fail(abortMessage());
+    const check = async () => {
+      if (settled) return;
+      let routes;
+      try {
+        routes = await readDeviceRoutes(gateway);
+      } catch (error) {
+        fail(
+          `device route preflight failed while waiting for device ${agentId} to come online: ` +
+            `${messageOf(error)}; no task was queued`,
+        );
+        return;
+      }
+      if (settled) return;
+      if (routes === undefined) {
+        fail(
+          `device directory became unavailable while waiting for device ${agentId} to come online; ` +
+            "no task was queued",
+        );
+        return;
+      }
+      const decision = evaluateTarget(routes, agentId, requires);
+      if (decision.kind === "ok") {
+        if (signal?.aborted === true) {
+          fail(abortMessage());
+          return;
+        }
+        finish(resolve, undefined);
+        return;
+      }
+      if (decision.kind === "offline") return;
+      fail(
+        `device delegation to ${agentId} cannot continue while waiting for it to come online: ` +
+          `${describeFailure(agentId, decision, routes, requires)}; no task was queued`,
+      );
+    };
+    const onChange = (change) => {
+      if (settled) return;
+      if (change?.reason === "shutdown") {
+        fail(
+          `gateway shut down while device delegation to ${agentId} was waiting for it to come online; ` +
+            "no task was queued",
+        );
+        return;
+      }
+      void check();
+    };
+    if (signal?.aborted === true) {
+      fail(abortMessage());
+      return;
+    }
+    try {
+      const unsubscribe = gateway.devices.watch(agentId, onChange);
+      dispose = typeof unsubscribe === "function" ? unsubscribe : null;
+    } catch (error) {
+      fail(
+        `device delegation to ${agentId} could not subscribe to device online events: ` +
+          `${messageOf(error)}; no task was queued`,
+      );
+      return;
+    }
+    // Close the gap between the initial preflight and subscribing: the device may have come
+    // online (or been disabled) before this listener existed.
+    void check();
+    timer = setTimeout(() => {
+      fail(
+        `device ${agentId} did not come online within ${offlineWaitMs}ms while waiting to delegate; ` +
+          "no task was queued",
+      );
+    }, offlineWaitMs);
+    if (signal && typeof signal.addEventListener === "function") {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    if (signal?.aborted === true) onAbort();
+  });
+}
+
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** The prompt is a content-block list; the task objective is one string. */
@@ -262,8 +503,48 @@ function sessionIdOf(parent) {
   return typeof id === "string" && id.trim() !== "" ? id : null;
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Combine cancellation sources into one signal and remove every listener when the run settles.
+ * A disposed/aborted no longer needs a poll timer to fire before the loop notices.
+ */
+function combineAbortSignals(signals) {
+  const controller = new AbortController();
+  const cleanups = [];
+  for (const signal of signals) {
+    if (!signal || typeof signal.addEventListener !== "function") continue;
+    if (signal.aborted) {
+      controller.abort();
+      break;
+    }
+    const onAbort = () => controller.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    cleanups.push(() => signal.removeEventListener("abort", onAbort));
+  }
+  return {
+    signal: controller.signal,
+    dispose() {
+      for (const cleanup of cleanups) cleanup();
+    },
+  };
+}
+
+/** Wait one poll interval, or wake immediately when the run is aborted/disposed. */
+function sleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export { apply, inject, name };

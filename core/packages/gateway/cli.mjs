@@ -48,6 +48,7 @@ const USAGE = `Usage: node cli.mjs [--db PATH] [--json] <command> [args]
 Commands:
   list
   pair   [--label L] [--kind device|dsh] [--allow a,b] [--agent ID] [--ttl-ms N]
+         (kind defaults to dsh, matching the current worker runner)
   rename <agentId> <label> | --agent ID --label L
   revoke <agentId> [reason] | --agent ID [--reason R]
   rotate <agentId> | --agent ID
@@ -428,7 +429,7 @@ function main(argv) {
                 expiresAt: issued.expiresAt,
                 agentId: issued.agentId,
                 label: options.label ?? issued.agentId ?? "Paired device",
-                kind: options.kind ?? "device",
+                kind: issued.kind,
                 allow: csv(options.allow) ?? [],
               },
               null,

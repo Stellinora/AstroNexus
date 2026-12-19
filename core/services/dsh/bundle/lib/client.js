@@ -434,6 +434,381 @@ body[data-ds-dark-theme] {
 }
 `;
 
+		const devicesCss = `
+.astronexus-device-root {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+
+.astronexus-device-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.astronexus-device-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.astronexus-device-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 500;
+}
+
+.astronexus-device-subtitle {
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+
+.astronexus-device-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.astronexus-device-panel-title {
+  margin: 0;
+  font-size: 13px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.astronexus-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.astronexus-device-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.astronexus-device-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.astronexus-device-name {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-device-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.astronexus-device-chip--active,
+.astronexus-device-chip--online {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.astronexus-device-chip--revoked {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.astronexus-device-chip--offline {
+  color: var(--dsw-alias-label-caption);
+}
+
+.astronexus-device-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-width: 0;
+  margin: 0;
+}
+
+.astronexus-device-meta-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.astronexus-device-meta-key {
+  flex: none;
+  color: var(--dsw-alias-label-caption);
+  font-size: 12px;
+}
+
+.astronexus-device-meta-value {
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-device-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.astronexus-device-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.astronexus-device-btn:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.astronexus-device-btn:active:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.astronexus-device-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.astronexus-device-btn--primary {
+  border-color: transparent;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+.astronexus-device-btn--primary:hover:not(:disabled) {
+  background: var(--dsw-alias-button-primary-hover);
+}
+
+.astronexus-device-btn--danger {
+  border-color: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.astronexus-device-btn:focus-visible,
+.astronexus-device-input:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+
+.astronexus-device-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  outline: none;
+}
+
+.astronexus-device-input:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.astronexus-device-input::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.astronexus-device-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.astronexus-device-label {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.astronexus-device-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.astronexus-device-row > .astronexus-device-input {
+  flex: 1 1 180px;
+  width: auto;
+}
+
+.astronexus-device-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.astronexus-device-check input {
+  flex: none;
+  margin: 2px 0 0;
+}
+
+.astronexus-device-advanced {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.astronexus-device-advanced summary {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.astronexus-device-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.astronexus-device-hint {
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+
+.astronexus-device-error {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-device-code-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.astronexus-device-code {
+  display: block;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.astronexus-device-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px;
+  border: 0.5px dashed var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.astronexus-device-empty p {
+  margin: 0;
+}
+
+.astronexus-device-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.astronexus-device-confirm-title {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+}
+`;
+
 		function BrandMark({ size = 24 } = {}) {
 			return jsx("svg", {
 				width: size,
@@ -507,6 +882,12 @@ body[data-ds-dark-theme] {
 		const PERMISSION_MAX_SERIALIZED_LENGTH = 4000;
 		const PERMISSION_MAX_SERIALIZED_ITEMS = 200;
 		const PERMISSION_MAX_SERIALIZED_DEPTH = 8;
+		const DEVICE_API = "/_astronexus/devices";
+		const DEVICE_LABEL_MAX = 120;
+		const DEVICE_KIND_LABELS = { dsh: "DSH（当前 runner）", device: "旧 device 身份（兼容）" };
+		const DEVICE_STATUS_LABELS = { active: "生效", revoked: "已吊销" };
+		const DEVICE_SOURCE_LABELS = { paired: "配对", static: "静态导入" };
+		const DEVICE_HEALTH_LABELS = { idle: "空闲", busy: "忙碌" };
 
 		function permissionTruncate(text) {
 			if (text.length <= PERMISSION_MAX_SERIALIZED_LENGTH) return text;
@@ -819,9 +1200,138 @@ body[data-ds-dark-theme] {
 				if (message === "") {
 					message = response.ok ? "服务器响应格式异常" : "请求失败（HTTP " + String(response.status) + "）";
 				}
-				throw new Error(message);
+				const error = new Error(message);
+				error.status = response.status;
+				throw error;
 			}
 			return payload;
+		}
+
+		function deviceListState(input) {
+			const value = permissionObject(input);
+			const devices = permissionObjects(value.devices);
+			const loaded = value.loaded === true;
+			const loading = value.loading === true;
+			const forbidden = value.forbidden === true;
+			const error = permissionText(value.error);
+			if (forbidden) return { mode: "forbidden", devices: [] };
+			if (!loaded && (loading || error === "")) return { mode: "loading", devices: [] };
+			if (!loaded && error !== "") return { mode: "error", devices: [] };
+			if (devices.length === 0) return { mode: "empty", devices: [] };
+			return { mode: "list", devices };
+		}
+
+		function deviceCapabilitiesText(value) {
+			const items = Array.isArray(value) ? value : [];
+			const parts = [];
+			for (const item of items) {
+				const text = permissionText(item).trim();
+				if (text !== "") parts.push(text);
+			}
+			return parts.length > 0 ? parts.join("、") : "—";
+		}
+
+		// 设备摘要只挑选可展示的元数据字段；不读取、不拼接任何 raw token / hash / 凭据字段。
+		function deviceView(device) {
+			const value = permissionObject(device);
+			const agentId = permissionText(value.agentId).trim();
+			const label = permissionText(value.label).trim() || agentId || "未命名设备";
+			const kind = permissionText(value.kind).trim() || "unknown";
+			const status = permissionText(value.status).trim().toLowerCase() || "unknown";
+			const source = permissionText(value.source).trim();
+			const online = value.online === true;
+			const health = status === "active" ? permissionObject(value.health) : {};
+			const healthStatus = permissionText(health.status).trim();
+			const healthTask = permissionText(health.taskId).trim();
+			const tokens = permissionObjects(value.tokens);
+			const tokenCounts = { active: 0, pending: 0, revoked: 0 };
+			for (const token of tokens) {
+				const state = permissionText(token.state).trim();
+				if (Object.prototype.hasOwnProperty.call(tokenCounts, state)) tokenCounts[state] += 1;
+			}
+			const rotationRequested = value.rotationRequestedAt !== null && value.rotationRequestedAt !== undefined;
+			return {
+				agentId,
+				label,
+				kind,
+				kindLabel: permissionLabel(kind, DEVICE_KIND_LABELS),
+				kindLegacy: kind === "device",
+				status,
+				statusLabel: permissionLabel(status, DEVICE_STATUS_LABELS),
+				statusClass: status === "revoked" ? "astronexus-device-chip--revoked" : "astronexus-device-chip--active",
+				online,
+				onlineLabel: online ? "在线" : "离线",
+				onlineClass: online ? "astronexus-device-chip--online" : "astronexus-device-chip--offline",
+				source,
+				sourceLabel: source === "" ? "—" : permissionLabel(source, DEVICE_SOURCE_LABELS),
+				healthStatus,
+				healthLabel: healthStatus === "" ? "无健康上报" : permissionLabel(healthStatus, DEVICE_HEALTH_LABELS),
+				healthDetail: healthStatus === "busy" && healthTask !== "" ? "任务 " + healthTask : "—",
+				version: permissionText(value.version).trim() || "—",
+				capabilities: deviceCapabilitiesText(value.allow),
+				declared: deviceCapabilitiesText(value.declared),
+				tokenSummary: "生效 " + String(tokenCounts.active)
+					+ " / 待轮换 " + String(tokenCounts.pending)
+					+ " / 已吊销 " + String(tokenCounts.revoked),
+				rotationPending: value.rotationPending === true,
+				rotationRequested,
+				rotationState: value.rotationPending === true
+					? "轮换进行中"
+					: rotationRequested ? "已请求轮换" : "未请求",
+				rotationRequestedAt: rotationRequested ? formatPermissionTime(value.rotationRequestedAt) : "—",
+				lastSeenAt: formatPermissionTime(value.lastSeenAt),
+				createdAt: formatPermissionTime(value.createdAt),
+				revokedAt: formatPermissionTime(value.revokedAt),
+				revokeReason: permissionText(value.revokeReason).trim() || "—",
+				canRotate: status === "active" && value.rotationPending !== true && !rotationRequested,
+				canRevoke: status === "active",
+			};
+		}
+
+		function deviceTrimmedLabel(value) {
+			const label = permissionText(value).trim();
+			if (label === "") throw new Error("设备名称不能为空。");
+			if (label.length > DEVICE_LABEL_MAX) throw new Error("设备名称不能超过 " + String(DEVICE_LABEL_MAX) + " 个字符。");
+			return label;
+		}
+
+		function deviceAgentId(value) {
+			const agentId = permissionText(value).trim();
+			if (agentId === "") throw new Error("缺少设备 ID。");
+			return agentId;
+		}
+
+		// 默认省略 kind，让 store 按当前部署的默认值（dsh）落库；旧身份只在显式选择时发送。
+		function devicePairRequest(input) {
+			const value = permissionObject(input);
+			const body = { label: deviceTrimmedLabel(value.label) };
+			if (value.legacyKind === true) body.kind = "device";
+			return body;
+		}
+
+		function deviceRenameRequest(agentId, label) {
+			return { agentId: deviceAgentId(agentId), label: deviceTrimmedLabel(label) };
+		}
+
+		function deviceRevokeRequest(agentId) {
+			return { agentId: deviceAgentId(agentId) };
+		}
+
+		function deviceRotateRequest(agentId) {
+			return { agentId: deviceAgentId(agentId) };
+		}
+
+		function devicePairingView(pairing) {
+			const value = permissionObject(pairing);
+			const kind = permissionText(value.kind).trim() || "dsh";
+			return {
+				code: permissionText(value.code),
+				expiresAt: formatPermissionTime(value.expiresAt),
+				label: permissionText(value.label).trim() || "未命名设备",
+				kind,
+				kindLabel: permissionLabel(kind, DEVICE_KIND_LABELS),
+				agentId: permissionText(value.agentId).trim(),
+			};
 		}
 
 		function PermissionMeta({ label, value }) {
@@ -1423,10 +1933,505 @@ body[data-ds-dark-theme] {
 			return jsx(PermissionsPanel, { key: sessionId, sessionId });
 		}
 
+		function DeviceMeta({ label, value }) {
+			return jsx("div", {
+				className: "astronexus-device-meta-item",
+				children: [
+					jsx("span", { className: "astronexus-device-meta-key", children: label }),
+					jsx("span", { className: "astronexus-device-meta-value", children: value }),
+				],
+			});
+		}
+
+		function DeviceCard({ device, onAction }) {
+			const [editing, setEditing] = useState(false);
+			const [draft, setDraft] = useState(device.label);
+			const [confirm, setConfirm] = useState("");
+			const [busy, setBusy] = useState(false);
+			const [error, setError] = useState("");
+
+			useEffect(() => {
+				if (!editing) setDraft(device.label);
+			}, [device.label, editing]);
+
+			const run = async (action, payload) => {
+				if (busy) return;
+				setBusy(true);
+				setError("");
+				try {
+					await onAction(action, payload);
+					setConfirm("");
+					setEditing(false);
+				} catch (failure) {
+					setError(permissionErrorMessage(failure, "操作失败，请稍后重试。"));
+				} finally {
+					setBusy(false);
+				}
+			};
+
+			const healthText = device.healthLabel === "无健康上报" || device.healthDetail === "—"
+				? device.healthLabel
+				: device.healthLabel + " · " + device.healthDetail;
+
+			return jsx("li", {
+				className: "astronexus-device-card",
+				"data-device-status": device.status,
+				children: [
+					jsx("div", {
+						className: "astronexus-device-card-head",
+						children: [
+							jsx("span", { className: "astronexus-device-name", children: device.label }),
+							jsx("span", { className: "astronexus-device-chip " + device.statusClass, children: device.statusLabel }),
+							jsx("span", { className: "astronexus-device-chip " + device.onlineClass, children: device.onlineLabel }),
+							jsx("span", { className: "astronexus-device-chip", children: device.kindLabel }),
+						],
+					}),
+					jsx("div", {
+						className: "astronexus-device-meta",
+						children: [
+							jsx(DeviceMeta, { key: "id", label: "设备 ID", value: device.agentId || "—" }),
+							jsx(DeviceMeta, { key: "source", label: "来源", value: device.sourceLabel }),
+							jsx(DeviceMeta, { key: "lastSeen", label: "最近在线", value: device.lastSeenAt }),
+							jsx(DeviceMeta, { key: "version", label: "版本", value: device.version }),
+							jsx(DeviceMeta, { key: "health", label: "健康", value: healthText }),
+							jsx(DeviceMeta, { key: "capabilities", label: "已授权能力", value: device.capabilities }),
+							jsx(DeviceMeta, { key: "declared", label: "声明能力", value: device.declared }),
+							jsx(DeviceMeta, { key: "tokens", label: "凭据", value: device.tokenSummary }),
+							jsx(DeviceMeta, {
+								key: "rotation",
+								label: "轮换",
+								value: device.rotationRequested
+									? device.rotationState + "（" + device.rotationRequestedAt + "）"
+									: device.rotationState,
+							}),
+							jsx(DeviceMeta, { key: "created", label: "创建", value: device.createdAt }),
+							device.status === "revoked"
+								? jsx(DeviceMeta, { key: "revokedAt", label: "吊销时间", value: device.revokedAt })
+								: null,
+							device.status === "revoked"
+								? jsx(DeviceMeta, { key: "revokeReason", label: "吊销原因", value: device.revokeReason })
+								: null,
+						],
+					}),
+					editing
+						? jsx("div", {
+							className: "astronexus-device-row",
+							children: [
+								jsx("input", {
+									type: "text",
+									className: "astronexus-device-input",
+									value: draft,
+									maxLength: DEVICE_LABEL_MAX,
+									placeholder: "设备名称",
+									"aria-label": "新设备名称",
+									disabled: busy,
+									onChange: (event) => setDraft(event.target.value),
+								}),
+								jsx("button", {
+									type: "button",
+									className: "astronexus-device-btn astronexus-device-btn--primary",
+									disabled: busy,
+									onClick: () => { void run("rename", { agentId: device.agentId, label: draft }); },
+									children: busy ? "保存中…" : "保存名称",
+								}),
+								jsx("button", {
+									type: "button",
+									className: "astronexus-device-btn",
+									disabled: busy,
+									onClick: () => {
+										setEditing(false);
+										setError("");
+										setDraft(device.label);
+									},
+									children: "取消",
+								}),
+							],
+						})
+						: jsx("div", {
+							className: "astronexus-device-actions",
+							children: [
+								jsx("button", {
+									type: "button",
+									className: "astronexus-device-btn",
+									disabled: busy,
+									onClick: () => {
+										setDraft(device.label);
+										setConfirm("");
+										setError("");
+										setEditing(true);
+									},
+									children: "重命名",
+								}),
+								device.canRotate
+									? jsx("button", {
+										type: "button",
+										className: "astronexus-device-btn",
+										disabled: busy,
+										onClick: () => {
+											setConfirm("rotate");
+											setError("");
+										},
+										children: "轮换凭据",
+									})
+									: null,
+								device.canRevoke
+									? jsx("button", {
+										type: "button",
+										className: "astronexus-device-btn astronexus-device-btn--danger",
+										disabled: busy,
+										onClick: () => {
+											setConfirm("revoke");
+											setError("");
+										},
+										children: "吊销",
+									})
+									: null,
+							],
+						}),
+					confirm !== ""
+						? jsx("div", {
+							className: "astronexus-device-confirm",
+							role: "group",
+							"aria-label": confirm === "revoke" ? "确认吊销设备" : "确认轮换凭据",
+							children: [
+								jsx("p", {
+									className: "astronexus-device-confirm-title",
+									children: confirm === "revoke" ? "确认吊销该设备？" : "确认请求轮换凭据？",
+								}),
+								jsx("p", {
+									className: "astronexus-device-hint",
+									children: confirm === "revoke"
+										? "吊销后，该设备的现有凭据会被拒绝，该设备待处理的权限审批也会受到影响。此操作不可撤销，只能重新配对或重新导入。"
+										: "请求后，设备将在下次认证时领取新 token；新 token 生效后旧 token 失效。该请求本身不会立即吊销旧凭据。",
+								}),
+								jsx("div", {
+									className: "astronexus-device-actions",
+									children: [
+										jsx("button", {
+											type: "button",
+											className: "astronexus-device-btn " + (confirm === "revoke"
+												? "astronexus-device-btn--danger"
+												: "astronexus-device-btn--primary"),
+											disabled: busy,
+											onClick: () => { void run(confirm, { agentId: device.agentId }); },
+											children: busy ? "提交中…" : confirm === "revoke" ? "确认吊销" : "确认轮换",
+										}),
+										jsx("button", {
+											type: "button",
+											className: "astronexus-device-btn",
+											disabled: busy,
+											onClick: () => {
+												setConfirm("");
+												setError("");
+											},
+											children: "取消",
+										}),
+									],
+								}),
+							],
+						})
+						: null,
+					error !== ""
+						? jsx("p", { className: "astronexus-device-error", role: "alert", children: error })
+						: null,
+				],
+			});
+		}
+
+		function DevicePairingCard() {
+			const [label, setLabel] = useState("");
+			const [legacyKind, setLegacyKind] = useState(false);
+			const [busy, setBusy] = useState(false);
+			const [error, setError] = useState("");
+			const [pairing, setPairing] = useState(null);
+			const view = pairing === null ? null : devicePairingView(pairing);
+
+			const generate = async () => {
+				if (busy) return;
+				setError("");
+				let body;
+				try {
+					body = devicePairRequest({ label, legacyKind });
+				} catch (failure) {
+					setError(permissionErrorMessage(failure, "请检查设备名称。"));
+					return;
+				}
+				setBusy(true);
+				try {
+					const payload = await permissionRequestJson(DEVICE_API + "/pair", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify(body),
+					});
+					setPairing(permissionObject(payload.pairing));
+					setLabel("");
+					setLegacyKind(false);
+				} catch (failure) {
+					setError("生成配对码失败：" + permissionErrorMessage(failure, "请稍后重试。"));
+				} finally {
+					setBusy(false);
+				}
+			};
+
+			return jsx("div", {
+				className: "astronexus-device-panel",
+				children: [
+					jsx("h3", { className: "astronexus-device-panel-title", children: "配对设备" }),
+					jsx("p", {
+						className: "astronexus-device-hint",
+						children: "生成一次性配对码，在设备端 runner 完成配对。配对码只显示一次，请勿转发或写入日志。",
+					}),
+					jsx("div", {
+						className: "astronexus-device-field",
+						children: [
+							jsx("label", { className: "astronexus-device-label", children: "设备名称" }),
+							jsx("input", {
+								type: "text",
+								className: "astronexus-device-input",
+								value: label,
+								maxLength: DEVICE_LABEL_MAX,
+								placeholder: "例如：书房的 Mini",
+								"aria-label": "新设备名称",
+								disabled: busy,
+								onChange: (event) => setLabel(event.target.value),
+							}),
+						],
+					}),
+					jsx("details", {
+						className: "astronexus-device-advanced",
+						children: [
+							jsx("summary", { children: "高级选项（旧身份兼容）" }),
+							jsx("div", {
+								className: "astronexus-device-advanced-body",
+								children: jsx("label", {
+									className: "astronexus-device-check",
+									children: [
+										jsx("input", {
+											type: "checkbox",
+											checked: legacyKind,
+											disabled: busy,
+											onChange: (event) => setLegacyKind(event.target.checked),
+										}),
+										jsx("span", {
+											children: "使用旧 device 身份（非默认；当前 DSH runner 只公告 kind=dsh，选择后当前 runner 将无法完成配对）",
+										}),
+									],
+								}),
+							}),
+						],
+					}),
+					jsx("div", {
+						className: "astronexus-device-actions",
+						children: jsx("button", {
+							type: "button",
+							className: "astronexus-device-btn astronexus-device-btn--primary",
+							disabled: busy,
+							onClick: () => { void generate(); },
+							children: busy ? "生成中…" : "生成配对码",
+						}),
+					}),
+					error !== ""
+						? jsx("p", { className: "astronexus-device-error", role: "alert", children: error })
+						: null,
+					view !== null
+						? jsx("div", {
+							className: "astronexus-device-code-box",
+							"aria-live": "polite",
+							children: [
+								jsx("div", {
+									className: "astronexus-device-actions",
+									children: [
+										jsx("span", { className: "astronexus-device-chip", children: view.kindLabel }),
+										jsx("span", { className: "astronexus-device-chip", children: "一次性配对码" }),
+									],
+								}),
+								jsx("code", { className: "astronexus-device-code", children: view.code }),
+								jsx("div", {
+									className: "astronexus-device-meta",
+									children: [
+										jsx(DeviceMeta, { key: "label", label: "设备名称", value: view.label }),
+										jsx(DeviceMeta, { key: "expires", label: "过期时间", value: view.expiresAt }),
+									],
+								}),
+								jsx("p", {
+									className: "astronexus-device-hint",
+									children: "该配对码仅显示这一次；配对成功或过期后即失效，刷新或关闭页面后也无法再次查看。配对完成后请点击“移除显示的配对码”清除它。",
+								}),
+								jsx("div", {
+									className: "astronexus-device-actions",
+									children: jsx("button", {
+										type: "button",
+										className: "astronexus-device-btn",
+										onClick: () => setPairing(null),
+										children: "移除显示的配对码",
+									}),
+								}),
+							],
+						})
+						: null,
+				],
+			});
+		}
+
+		function DeviceManagementSection() {
+			const [devices, setDevices] = useState([]);
+			const [loaded, setLoaded] = useState(false);
+			const [loading, setLoading] = useState(true);
+			const [error, setError] = useState("");
+			const [forbidden, setForbidden] = useState(false);
+			const [reloadToken, setReloadToken] = useState(0);
+
+			useEffect(() => {
+				let alive = true;
+				const controller = new AbortController();
+				setLoading(true);
+				(async () => {
+					try {
+						const payload = await permissionRequestJson(DEVICE_API + "/list", { signal: controller.signal });
+						if (!alive) return;
+						setDevices(permissionObjects(payload.devices));
+						setLoaded(true);
+						setError("");
+						setForbidden(false);
+					} catch (failure) {
+						if (!alive || (failure && failure.name === "AbortError")) return;
+						const status = failure && typeof failure.status === "number" ? failure.status : 0;
+						if (status === 403) {
+							setForbidden(true);
+							setError("");
+						} else if (status === 401) {
+							setError("登录已失效，请重新登录后再试。");
+						} else {
+							setError("暂时无法读取设备列表，请稍后重试。");
+						}
+					} finally {
+						if (alive) setLoading(false);
+					}
+				})();
+				return () => {
+					alive = false;
+					controller.abort();
+				};
+			}, [reloadToken]);
+
+			const refresh = useCallback(() => setReloadToken((value) => value + 1), []);
+			const mutate = useCallback(async (action, payload) => {
+				const input = permissionObject(payload);
+				let route;
+				let body;
+				if (action === "rename") {
+					route = "rename";
+					body = deviceRenameRequest(input.agentId, input.label);
+				} else if (action === "revoke") {
+					route = "revoke";
+					body = deviceRevokeRequest(input.agentId);
+				} else if (action === "rotate") {
+					route = "rotate";
+					body = deviceRotateRequest(input.agentId);
+				} else {
+					throw new Error("未知设备操作。");
+				}
+				await permissionRequestJson(DEVICE_API + "/" + route, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(body),
+				});
+				setReloadToken((value) => value + 1);
+			}, []);
+
+			const state = deviceListState({
+				devices,
+				loaded,
+				loading: loading && !loaded,
+				error,
+				forbidden,
+			});
+			const views = state.mode === "list" ? state.devices.map((device) => deviceView(device)) : [];
+			const canPair = state.mode === "empty" || state.mode === "list";
+
+			return jsx("section", {
+				className: "astronexus-device-root",
+				"aria-label": "设备管理",
+				children: [
+					jsx("div", {
+						className: "astronexus-device-header",
+						children: [
+							jsx("div", {
+								className: "astronexus-device-heading",
+								children: [
+									jsx("h2", { className: "astronexus-device-title", children: "设备管理" }),
+									jsx("p", {
+										className: "astronexus-device-subtitle",
+										children: "C1 设备身份、配对码与凭据。仅 owner 可操作。",
+									}),
+								],
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-device-btn",
+								disabled: loading,
+								onClick: refresh,
+								children: loading ? "刷新中…" : "刷新",
+							}),
+						],
+					}),
+					error !== "" && state.mode === "list"
+						? jsx("p", { className: "astronexus-device-error", role: "status", children: error })
+						: null,
+					loading && loaded
+						? jsx("p", { className: "astronexus-device-hint", role: "status", children: "正在刷新设备列表…" })
+						: null,
+					state.mode === "forbidden"
+						? jsx("p", {
+							className: "astronexus-device-error",
+							role: "alert",
+							children: "当前账号无权访问设备管理（仅 owner 可用）。",
+						})
+						: state.mode === "loading"
+							? jsx("p", { className: "astronexus-device-hint", role: "status", children: "正在加载设备列表…" })
+							: state.mode === "error"
+								? jsx("div", {
+									className: "astronexus-device-empty",
+									children: [
+										jsx("p", { children: error || "暂时无法读取设备列表，请稍后重试。" }),
+										jsx("div", {
+											className: "astronexus-device-actions",
+											children: jsx("button", {
+												type: "button",
+												className: "astronexus-device-btn",
+												onClick: refresh,
+												children: "重试",
+											}),
+										}),
+									],
+								})
+								: state.mode === "empty"
+									? jsx("div", {
+										className: "astronexus-device-empty",
+										children: [
+											jsx("p", { children: "还没有设备。" }),
+											jsx("p", {
+												children: "生成一次性配对码，在设备端 runner 完成配对后会出现在这里。",
+											}),
+										],
+									})
+									: jsx("ul", {
+										className: "astronexus-device-list",
+										children: views.map((view, index) => jsx(DeviceCard, {
+											key: view.agentId || "device-" + String(index),
+											device: view,
+											onAction: mutate,
+										})),
+									}),
+					canPair ? jsx(DevicePairingCard, {}) : null,
+				],
+			});
+		}
+
 		function apply(ctx) {
 			const tag = document.createElement("style");
 			tag.dataset.plugin = "@astronexus/dsh-bundle";
-			tag.textContent = css + permissionsCss;
+			tag.textContent = css + permissionsCss + devicesCss;
 			document.head.appendChild(tag);
 			if (ctx && typeof ctx.effect === "function") {
 				ctx.effect(() => () => tag.remove());
@@ -1443,6 +2448,13 @@ body[data-ds-dark-theme] {
 						order: 50,
 						label: "设备权限",
 					}, DevicePermissionsDock));
+				ctx.slots.inject("settings.section", () =>
+					ctx.slots.register({
+						name: "settings.section",
+						id: "astronexus-devices",
+						order: 30,
+						label: "设备管理",
+					}, DeviceManagementSection));
 			}
 			if (typeof MutationObserver === "function") {
 				const observer = new MutationObserver(() => {
@@ -1473,6 +2485,16 @@ body[data-ds-dark-theme] {
 			permissionPanelState,
 			permissionHistoryView,
 			permissionHistoryRow,
+		});
+		exports.__devicesTest = Object.freeze({
+			DEVICE_LABEL_MAX,
+			deviceListState,
+			deviceView,
+			devicePairRequest,
+			deviceRenameRequest,
+			deviceRevokeRequest,
+			deviceRotateRequest,
+			devicePairingView,
 		});
 		exports.apply = apply;
 		exports.inject = ["slots"];

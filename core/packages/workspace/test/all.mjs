@@ -81,6 +81,21 @@ check("服务对不存在的别名报 no-root 而不是抛错",
 const listed = await svc.list();
 check("服务能列出工作区", listed.length === 1 && listed[0].name === "acme" && listed[0].rootCount === 2, JSON.stringify(listed));
 
+// D4: the cloud manifest only records where a device says it can work. It never probes the device
+// filesystem, so a path that does not exist here is accepted and the device's ASTRO_ROOTS/realpath
+// check remains the security boundary.
+const ghost = await tools.workspace_root_add.execute(
+  { workspace: "acme", device: "ghost", path: "/does/not/exist/on/this/host", name: "ghost" },
+  exec,
+);
+check("清单不校验设备目录存在性（安全边界在设备侧）", ghost.changed && ghost.rootCount === 3);
+const ghostResolved = await svc.resolve("acme", { name: "ghost" });
+check(
+  "清单只声明设备路径，不做 realpath/存在性确认",
+  ghostResolved.ok === true && ghostResolved.root.device === "ghost",
+  JSON.stringify(ghostResolved),
+);
+
 await rm(store, { recursive: true, force: true });
 console.log(failures === 0 ? "\n全部通过" : `\n${failures} 项失败`);
 process.exit(failures === 0 ? 0 : 1);

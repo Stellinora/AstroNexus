@@ -70,6 +70,19 @@ export interface DeviceDirectoryEntry extends Device {
 }
 
 /**
+ * Why a directory watcher fired. `shutdown` asks an in-flight waiter to stop instead of
+ * hanging on a gateway that is going away; all other notifications mean "re-read the
+ * directory", never "the device is online".
+ */
+export type DeviceDirectoryChangeReason = "changed" | "shutdown";
+
+/** The only thing a watcher may assume: the named device's directory state may have moved. */
+export interface DeviceDirectoryChange {
+  readonly agentId: string;
+  readonly reason: DeviceDirectoryChangeReason;
+}
+
+/**
  * Read-only device directory. The gateway's owner API and CLI/UI read this; writes go through the
  * owner API or the management CLI, never through a sibling plugin.
  */
@@ -85,6 +98,14 @@ export interface DeviceDirectory {
    * `active && explicitly enabled` entries. Throws DeviceRouteError when the mapping is ambiguous.
    */
   routes(): readonly DeviceToolRoute[];
+  /**
+   * Subscribe to changes that may affect one device's directory/route state (online/offline,
+   * capabilities, revocation, enrollment, route enablement). The listener receives no state: it
+   * re-reads `get`/`routes` and decides. This is what an offline waiter uses instead of polling.
+   * The returned disposer removes exactly this listener; call it on timeout, abort and success.
+   * A gateway that cannot emit changes may omit this method, in which case waiters fail closed.
+   */
+  watch?(agentId: string, listener: (change: DeviceDirectoryChange) => void): () => void;
 }
 
 /** What a revocation listener receives. Deliberately no credentials or hashes. */

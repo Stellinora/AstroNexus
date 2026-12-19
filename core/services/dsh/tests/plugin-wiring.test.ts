@@ -54,6 +54,19 @@ const CLOUD_PATCH_FILES = [
 const DIRECT_DEVICE_TOOLS = ["device_exec", "device_list", "device_probe", "device_read"];
 
 /**
+ * The old orchestration tools are retired (D2). Cloud-local work uses DSH's native
+ * subagent/subagent_fork/workflow/goal/schedule/jobs tools, and cross-machine work uses
+ * `device_delegate`/device-provider only. If any of these reappears in a mounted cloud plugin,
+ * the model sees two delegation entry points again and can pick the stale one (the D1 bug).
+ */
+const LEGACY_ORCHESTRATION_TOOLS = [
+  "agent_cancel",
+  "agent_delegate",
+  "agent_list",
+  "agent_status",
+];
+
+/**
  * Permission requests come from a device and are answered by the logged-in owner. The cloud
  * model has no way to record either side, so no active cloud plugin may mount these old tools
  * again: `permission_answer` in particular was a self-approval surface.
@@ -281,7 +294,7 @@ test("every composed row names a module that actually exists", () => {
   assert.deepEqual(unresolved, [], `组合里的行解析不到模块（拼写错了就永远不激活）：\n${unresolved.join("\n")}`);
 });
 
-test("the cloud composition mounts no plugin that exposes direct device or permission tools", () => {
+test("the cloud composition mounts no plugin that exposes direct device, permission or legacy agent tools", () => {
   const packages = readPackages();
   const active: Row[] = [];
   for (const file of CLOUD_PATCH_FILES) {
@@ -321,6 +334,24 @@ test("the cloud composition mounts no plugin that exposes direct device or permi
         `${row.file}: ${row.id}（${row.name}）仍在云端注册 ${tool}；权限申请只由设备发起、由 owner 经 Web 审批`,
       );
     }
+    for (const tool of LEGACY_ORCHESTRATION_TOOLS) {
+      assert.equal(
+        new RegExp(`name:\\s*["']${tool}["']`).test(source),
+        false,
+        `${row.file}: ${row.id}（${row.name}）仍在云端注册旧编排工具 ${tool}；本地委派走 DSH 原生 subagent`,
+      );
+    }
+    // Catch a new legacy-style entry or a new cloud-side direct device tool under any name.
+    assert.equal(
+      /name:\s*["']agent_/.test(source),
+      false,
+      `${row.file}: ${row.id}（${row.name}）又注册了 agent_* 模型工具；D2 已退役整套旧编排入口`,
+    );
+    assert.equal(
+      /name:\s*["']device_/.test(source),
+      false,
+      `${row.file}: ${row.id}（${row.name}）注册了云端直调 device_* 工具；跨机只有 device_delegate/device-provider`,
+    );
   }
 
   const ids = new Set(active.map((row) => row.id));
@@ -332,6 +363,91 @@ test("the cloud composition mounts no plugin that exposes direct device or permi
     bundlePatch,
     /- id: tool-subagent-device\n[\s\S]*?provider:\s*device\n[\s\S]*?toolName:\s*device_delegate\n/,
     "跨机器委派仍应保留 device_delegate（provider: device）",
+  );
+});
+
+test("profile-web keeps native local subagents and scheduling tools in the default preset", () => {
+  // The Web profile disables the base delegation rows at top level because presets own tool
+  // visibility; the standard preset must still enable the native spawn/fork tools. This is the
+  // local half of D2: a local delegation entry remains, while the legacy agent_* row is gone.
+  const web = readFileSync(join(ROOT, "services/dsh/profile-web/cordis.patch.yml"), "utf8");
+  const standard = web.slice(
+    web.indexOf("- id: preset-standard"),
+    web.indexOf("- id: preset-chat"),
+  );
+  assert.ok(standard.length > 0, "preset-standard block was not found");
+  assert.match(
+    standard,
+    /- id: tool-subagent\n\s+name: '@deepseek-ai\/dsh-tool-subagent'\n\s+config:\n\s+provider: spawn\n\s+toolName: subagent\n/,
+    "the standard preset must enable the native subagent tool with the spawn provider",
+  );
+  assert.match(
+    standard,
+    /- id: tool-subagent-fork\n\s+name: '@deepseek-ai\/dsh-tool-subagent'\n\s+config:\n\s+provider: fork\n\s+toolName: subagent_fork\n/,
+    "the standard preset must enable subagent_fork with the fork provider",
+  );
+  for (const row of ["tool-jobs", "tool-schedule", "tool-goal", "command-goal"]) {
+    assert.match(standard, new RegExp(`- id: ${row}\\n`), `standard preset must keep ${row}`);
+  }
+  const delegation = standard.slice(
+    standard.indexOf("- id: delegation"),
+    standard.indexOf("- id: tool-ask-user"),
+  );
+  assert.equal(delegation.length > 0, true, "the standard preset delegation group was not found");
+  for (const row of [
+    "tool-subagent-control",
+    "tool-subagent",
+    "tool-subagent-fork",
+    "workflow-ptc",
+    "tool-workflow",
+  ]) {
+    assert.match(delegation, new RegExp(`- id: ${row}\\n`), `delegation group must keep ${row}`);
+  }
+  assert.equal(
+    /disabled: true/.test(delegation),
+    false,
+    "the standard preset must not disable its native delegation group",
+  );
+});
+
+test("scheduling stays on DSH native tools and the retired queue schedule origin stays gone", () => {
+  // D6: recurring/long-running work is owned by DSH's native schedule/jobs/goal tools in the
+  // Web presets. The cloud's own task queue (device delegation) has no self-built scheduler; its
+  // `schedule` origin was never produced by a caller and is retired in the domain contract.
+  const web = readFileSync(join(ROOT, "services/dsh/profile-web/cordis.patch.yml"), "utf8");
+  const blocks = [
+    ["preset-standard", "preset-chat"],
+    ["preset-ptc", "preset-minimal"],
+    ["preset-cordis", undefined],
+  ] as const;
+  for (const [preset, next] of blocks) {
+    const start = web.indexOf(`- id: ${preset}`);
+    const end = next === undefined ? web.length : web.indexOf(`- id: ${next}`);
+    assert.ok(start >= 0 && end > start, `${preset} block was not found`);
+    const block = web.slice(start, end);
+    for (const [row, name] of [
+      ["tool-jobs", "@deepseek-ai/dsh-tool-jobs"],
+      ["tool-schedule", "@deepseek-ai/dsh-tool-schedule"],
+      ["command-goal", "@deepseek-ai/dsh-command-goal"],
+      ["tool-goal", "@deepseek-ai/dsh-tool-goal"],
+    ] as const) {
+      assert.match(
+        block,
+        new RegExp(`- id: ${row}\\n\\s+name: '${name.replace("/", "\\/")}'`),
+        `${preset} must keep the native ${row} tool`,
+      );
+      assert.equal(
+        new RegExp(`- id: ${row}\\n(?:\\s+name:.*\\n)?\\s+disabled: true`).test(block),
+        false,
+        `${preset} must not disable its native ${row} row`,
+      );
+    }
+  }
+  const contracts = readFileSync(join(ROOT, "packages/domain/executor/contracts.ts"), "utf8");
+  assert.equal(
+    /export type TaskOrigin\s*=[^;]*"schedule"/.test(contracts),
+    false,
+    "the self-built task schedule origin must stay retired; native tool-schedule owns it",
   );
 });
 
@@ -352,8 +468,9 @@ test("provide/consume share one name definition", () => {
   assert.equal(constants.get("MEMORY_SERVICE"), "astronexusMemory");
   const gateway = readFileSync(join(ROOT, "packages/gateway/index.js"), "utf8");
   assert.match(gateway, /ctx\.provide\(GATEWAY_SERVICE, service\)/);
-  const orchestrate = readFileSync(join(ROOT, "packages/orchestrate/index.js"), "utf8");
-  assert.match(orchestrate, /readGatewayService\(ctx\)/);
+  const provider = readFileSync(join(ROOT, "packages/device-provider/index.js"), "utf8");
+  assert.match(provider, /readGatewayService\(ctx\)/);
+  assert.match(provider, /const inject = \["subagents", GATEWAY_SERVICE\]/);
   const memory = readFileSync(join(ROOT, "packages/memory/index.js"), "utf8");
   assert.match(memory, /ctx\.provide\(MEMORY_SERVICE, memoryService\)/);
 });

@@ -1,5 +1,7 @@
 name: astronexus
 
+# 本地构建/测试 compose（beta）。正式镜像来自 GHCR 的 v* tag，生产模板见
+# compose.prod.yml 与 README.md；不要把本文件里的本地 tag 当成正式版本。
 services:
   dsh:
     build:
@@ -14,7 +16,7 @@ services:
       DSH_HOME: /home/dsh/.dsh
       DSH_PROFILE: astronexus-web
       DSH_PERMISSION_MODE: ${DSH_PERMISSION_MODE:-workspace-write}
-      # 默认 provider 是 opencode-go；DEEPSEEK_API_KEY 只属于已禁用的旧 DeepSeek 路由。
+      # 默认 provider 是 opencode-go；模型 key 只在云端配置，不下发给设备。
       OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
       DSH_TELEMETRY_MODE: DISABLED
       DSH_TELEMETRY_DISABLED: "1"
@@ -22,7 +24,8 @@ services:
       DSH_PUBLIC_URL: ${DSH_PUBLIC_URL:-}
       DSH_TRUSTED_HOST: ${DSH_TRUSTED_HOST:-}
     ports:
-      - "${DSH_PORT:-3080}:3080"
+      # 默认只绑回环；需要从其它机器访问时显式设 DSH_BIND_ADDR（例如 tailnet 地址）。
+      - "${DSH_BIND_ADDR:-127.0.0.1}:${DSH_PORT:-3080}:3080"
     volumes:
       - dsh-home:/home/dsh/.dsh
       - ${WORKSPACE_DIR:-./workspace}:/workspace
@@ -30,6 +33,11 @@ services:
     stdin_open: true
     tty: true
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "${DSH_LOG_MAX_SIZE:-10m}"
+        max-file: "${DSH_LOG_MAX_FILE:-3}"
 
   caddy:
     image: caddy:2
@@ -37,8 +45,8 @@ services:
     depends_on:
       - dsh
     ports:
-      - "80:80"
-      - "443:443"
+      - "${CADDY_HTTP_BIND_ADDR:-127.0.0.1}:80:80"
+      - "${CADDY_HTTPS_BIND_ADDR:-127.0.0.1}:443:443"
     environment:
       ASTRO_DOMAIN: ${ASTRO_DOMAIN:-localhost}
     volumes:

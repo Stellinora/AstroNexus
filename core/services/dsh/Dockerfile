@@ -55,6 +55,8 @@ COPY packages/orchestrate ./orchestrate
 COPY packages/device-provider ./device-provider
 # 权限：授予存储 + 设备侧申请通道 + owner Web API（云端不注册权限模型工具）
 COPY packages/permission ./permission
+# B3 会话数据运维：owner-only 会话清单/导出/归档审计（只读 DSH 原生会话服务，无模型工具）
+COPY packages/session-ops ./session-ops
 # 设备侧权限：显式申请/结束工具、段落义务注入、0.3 审批接缝（经 runner 的每任务 loopback 桥）
 COPY packages/device-permission ./device-permission
 # 工作区信任根：独立包，和 bundle 分开装，避免又挤成一个包
@@ -76,6 +78,7 @@ RUN set -eux; \
     ln -sfn ../../orchestrate /opt/astronexus/node_modules/@astronexus/dsh-plugin-orchestrate; \
     ln -sfn ../../device-provider /opt/astronexus/node_modules/@astronexus/dsh-plugin-device-provider; \
     ln -sfn ../../permission /opt/astronexus/node_modules/@astronexus/dsh-plugin-permission; \
+    ln -sfn ../../session-ops /opt/astronexus/node_modules/@astronexus/dsh-plugin-session-ops; \
     ln -sfn ../../device-permission /opt/astronexus/node_modules/@astronexus/dsh-plugin-device-permission; \
     node -e "const fs=require('fs');const p='/opt/astronexus/bundle/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));delete d.dependencies;fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"; \
     node -e "import('/opt/astronexus/node_modules/@astronexus/dsh-domain/executor/protocol.ts').then(()=>console.log('domain 可解析'))" --experimental-strip-types
@@ -118,6 +121,8 @@ RUN set -eux; \
     dsh plugin --profile astronexus-web add /opt/astronexus/device-provider; \
     dsh plugin --profile astronexus add /opt/astronexus/permission; \
     dsh plugin --profile astronexus-web add /opt/astronexus/permission; \
+    dsh plugin --profile astronexus add /opt/astronexus/session-ops; \
+    dsh plugin --profile astronexus-web add /opt/astronexus/session-ops; \
     dsh plugin --profile worker add /opt/astronexus/device-permission; \
     dsh --profile astronexus --dump-config > /opt/astronexus/composed-headless.yml; \
     dsh --profile astronexus-web --dump-config > /opt/astronexus/composed-web.yml; \
@@ -127,6 +132,7 @@ RUN set -eux; \
     grep -q 'astronexus-device-permission' /opt/astronexus/composed-worker.yml; \
     grep -q 'webserver' /opt/astronexus/composed-web.yml; \
     grep -q 'astronexus-workspace' /opt/astronexus/composed-web.yml; \
+    grep -q 'astronexus-session-ops' /opt/astronexus/composed-web.yml; \
     awk '/id: session-log-deepseek/{f=1} f&&/disabled: true/{found=1;exit} END{exit !found}' /opt/astronexus/composed-web.yml
 
 # 现有 client-entrypoint 直接把 /opt/astronexus/profile-worker 拷进各自容器的 DSH_HOME，

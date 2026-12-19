@@ -7,5 +7,5 @@
   "exports": {
     "./*": "./*"
   },
-  "files": ["*.ts", "memory", "experience", "episode", "executor", "search"]
+  "files": ["*.ts", "memory", "experience", "episode", "executor", "search", "session-ops"]
 }

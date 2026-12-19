@@ -54,7 +54,7 @@ export function apply(ctx, config = {}) {
   const experience = new SqliteExperienceStore(dbPath);
   const episodes = new SqliteEpisodeStore(dbPath);
 
-  // Read-mostly handle for sibling plugins (orchestrate builds delegation briefs from it).
+  // Read-mostly handle for sibling plugins (device-provider builds delegation briefs from it).
   // One store instance, so the single-writer rule still holds.
   const memoryService = {
     store,
@@ -328,16 +328,17 @@ function memoryRememberTool(store, refresh, defaults = {}, resolveProject = iden
       ),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) => {
+    execute: async (args, exec) => {
       const text = String(args.text ?? "").trim();
       if (text === "") throw new Error("memory_remember requires non-empty text");
       const projectId = resolveProject(args.projectId, defaults.projectId ?? null);
       const visibility = args.visibility ?? defaults.visibility ?? "private";
+      const sourceRef = explicitOrToolSourceRef(args.sourceRef, exec);
       const result = await store.ingest({
         kind: args.kind ?? "fact",
         payload: { text },
         searchText: text,
-        ...(args.sourceRef ? { sourceRef: String(args.sourceRef) } : {}),
+        ...(sourceRef === undefined ? {} : { sourceRef }),
         projectId,
         visibility,
       });
@@ -594,9 +595,12 @@ function experienceRememberTool(store, defaults = {}, resolveProject = identityP
       ),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) => {
+    execute: async (args, exec) => {
       const projectId = resolveProject(args.projectId, defaults.projectId ?? null);
       const visibility = args.visibility ?? defaults.visibility ?? "private";
+      // No explicit sourceRef parameter on this tool: attribute the write to the calling cloud
+      // conversation and tool call (see toolWriteSourceRef), never to the device worker.
+      const sourceRef = toolWriteSourceRef(exec);
       const result = await store.remember({
         situation: String(args.situation ?? ""),
         lesson: String(args.lesson ?? ""),
@@ -608,6 +612,7 @@ function experienceRememberTool(store, defaults = {}, resolveProject = identityP
         ...(typeof args.baseConfidence === "number" ? { baseConfidence: args.baseConfidence } : {}),
         projectId,
         visibility,
+        ...(sourceRef === undefined ? {} : { sourceRefs: [sourceRef] }),
       });
       return {
         experienceId: result.experience.experienceId,
@@ -645,12 +650,14 @@ function experienceFeedbackTool(store) {
       ),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) =>
-      store.feedback({
+    execute: async (args, exec) => {
+      const sourceRef = explicitOrToolSourceRef(args.sourceRef, exec);
+      return store.feedback({
         experienceId: String(args.experienceId),
         success: args.success === true,
-        ...(args.sourceRef ? { sourceRef: String(args.sourceRef) } : {}),
-      }),
+        ...(sourceRef === undefined ? {} : { sourceRef }),
+      });
+    },
   };
 }
 
@@ -766,6 +773,32 @@ function experienceView(event, score) {
 
 function renderText(value) {
   return [{ type: TEXT_BLOCK, text: JSON.stringify(value, null, 2) }];
+}
+
+/**
+ * Provenance for an explicit memory/experience write made through a model tool.
+ *
+ * Automatic ingest already records `<sessionId>:<eventSeq>` in `sourceRef`. Explicit tool writes
+ * used to leave attribution to the caller (optional and often absent), so a remembered fact could
+ * not be traced back to the cloud conversation that asked for it. DSH's tool execution context
+ * carries the calling agent (its id is the cloud session id) and the tool call id; use those as
+ * the fallback, keeping the `<sessionId>:` prefix so existing session-prefix retrieval works.
+ * An explicit source is preserved. Worker profiles do not mount this plugin, so these refs never
+ * name a device execution session.
+ */
+function toolWriteSourceRef(exec) {
+  const sessionId = typeof exec?.agent?.id === "string" ? exec.agent.id.trim() : "";
+  if (sessionId === "") return undefined;
+  const callId = typeof exec?.callId === "string" ? exec.callId.trim() : "";
+  return callId === "" ? `${sessionId}:tool` : `${sessionId}:tool:${callId}`;
+}
+
+function explicitOrToolSourceRef(explicit, exec) {
+  const supplied =
+    explicit === undefined || explicit === null || String(explicit).trim() === ""
+      ? undefined
+      : String(explicit);
+  return supplied ?? toolWriteSourceRef(exec);
 }
 
 function extractText(message) {

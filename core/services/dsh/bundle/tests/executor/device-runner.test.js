@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -198,6 +199,115 @@ test("the reference device runner completes a delegated worker task", async () =
     assert.equal((await helloWith(rotated.token)).status, 200);
   } finally {
     child.kill("SIGTERM");
+    for (const disposer of disposers.reverse()) disposer();
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a default owner pairing code enrolls the shipped DSH runner", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-runner-pair-"));
+  const fake = fakeDsh(dir, `printf 'ok\\n'\n`);
+  const store = new SqliteTaskStore(":memory:", { leaseTtlMs: 60_000 });
+  const registry = new AgentRegistry([], { leaseTtlMs: 60_000 });
+  const disposers = [];
+  const routes = [];
+  let gateway;
+  const ctx = {
+    astronexus: { tasks: store, agents: registry, leaseTtlMs: 60_000 },
+    webServer: {
+      register(registration) {
+        routes.push(registration);
+        return () => {};
+      },
+    },
+    effect(fn) {
+      const disposer = fn();
+      if (typeof disposer === "function") disposers.push(disposer);
+    },
+    provide(name, service) {
+      if (name === "astronexusGateway") gateway = service;
+      return () => {};
+    },
+  };
+  apply(ctx, {
+    dbPath: ":memory:",
+    path: "/_pair",
+    pullTimeoutMs: 400,
+    pollMs: 30,
+  });
+
+  const server = createServer((req, res) => {
+    const pathname = (req.url ?? "").split("?")[0];
+    const route = matchRoute(routes, pathname);
+    if (route) {
+      const peer = pathname.startsWith("/_astronexus/devices")
+        ? { principal: { kind: "owner" } }
+        : undefined;
+      void route.handler(req, res, peer);
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const statePath = join(dir, "device-state.json");
+  let child;
+  let stderr = "";
+
+  try {
+    // No `kind` in this request: this is the default pair path an operator reaches in the Web UI
+    // or through the CLI. It must match the current worker runner's hello/enroll kind (`dsh`).
+    const pairResponse = await fetch(`${base}/_astronexus/devices/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label: "Paired by default", allow: ["shell"] }),
+    });
+    assert.equal(pairResponse.status, 200);
+    const paired = await pairResponse.json();
+    assert.equal(paired.ok, true);
+    assert.equal(paired.pairing.kind, "dsh");
+
+    child = spawn(process.execPath, [RUNNER], {
+      env: {
+        ...process.env,
+        ASTRO_EXECUTOR_URL: `${base}/_pair`,
+        ASTRO_TOKEN: "",
+        ASTRO_AGENT_ID: "",
+        ASTRO_STATE_FILE: statePath,
+        ASTRO_PAIR_CODE: paired.pairing.code,
+        ASTRO_CAPS: "shell",
+        ASTRO_MODE: "dsh",
+        ASTRO_DSH_COMMAND: fake,
+        ASTRO_CWD: dir,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+
+    const device = await waitFor(() => {
+      const found = gateway.devices.list().find((item) => item.label === "Paired by default");
+      return found && found.lastSeenAt !== null && /registered as /.test(stderr)
+        ? found
+        : undefined;
+    }, 8000);
+    assert.ok(device, `runner never enrolled/helloed; stderr:\n${stderr}`);
+    assert.equal(device.kind, "dsh");
+    assert.equal(device.status, "active");
+    assert.equal(device.source, "paired");
+    assert.deepEqual(device.allow, ["shell"]);
+    assert.equal(registry.get(device.agentId)?.kind, "dsh");
+    assert.equal(registry.get(device.agentId)?.online, true);
+    assert.match(stderr, /registered as .*\(mode=dsh\); granted=\[shell\]/);
+    assert.equal(stderr.includes(paired.pairing.code), false);
+    assert.equal(JSON.parse(readFileSync(statePath, "utf8")).agentId, device.agentId);
+  } finally {
+    await stopChild(child);
     for (const disposer of disposers.reverse()) disposer();
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
@@ -1242,6 +1352,35 @@ test("a cloud-supplied cwd outside the device roots is denied, not run", async (
     child.kill("SIGTERM");
     await cloud.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a cloud-supplied cwd that is a symlink out of the device roots is denied", async () => {
+  const root = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
+  const outside = mkdtempSync(join(tmpdir(), "astronexus-runner-outside-"));
+  const link = join(root, "escape");
+  symlinkSync(outside, link, "dir");
+  const cloud = await fakeCloud({
+    queue: [
+      envelope({ taskId: "t-symlink", objective: "从软链逃出根目录", requires: ["shell"], cwd: link }),
+    ],
+  });
+  const { child, stderr } = cloud.spawnRunner({ ASTRO_ROOTS: root });
+
+  try {
+    const reported = await waitFor(async () =>
+      cloud.reports.find((entry) => entry.taskId === "t-symlink"),
+    );
+    assert.ok(reported, `no report; runner stderr:\n${stderr()}`);
+    assert.equal(reported.outcome.kind, "failed");
+    assert.match(reported.outcome.error, /^denied: cwd /);
+    assert.match(reported.outcome.error, /outside this device's roots/);
+    assert.equal(reported.outcome.retryable, false);
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });
 

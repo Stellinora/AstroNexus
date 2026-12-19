@@ -187,6 +187,9 @@ importers:
       '@astronexus/dsh-plugin-reflect':
         specifier: workspace:*
         version: link:packages/reflect
+      '@astronexus/dsh-plugin-session-ops':
+        specifier: workspace:*
+        version: link:packages/session-ops
     devDependencies:
       '@types/node':
         specifier: ^24.19.2
@@ -233,6 +236,12 @@ importers:
         version: link:../domain
 
   packages/reflect:
+    dependencies:
+      '@astronexus/dsh-domain':
+        specifier: workspace:*
+        version: link:../domain
+
+  packages/session-ops:
     dependencies:
       '@astronexus/dsh-domain':
         specifier: workspace:*

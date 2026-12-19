@@ -38,6 +38,12 @@ export interface AgentRegistryOptions {
   readonly onlineByDefault?: boolean;
 }
 
+/** What a registry subscription is told: which executor and what kind of change happened. */
+export interface AgentRegistryChange {
+  readonly agentId: AgentId;
+  readonly reason: "added" | "removed" | "updated" | "renamed" | "online" | "offline";
+}
+
 /** Build one descriptor from config, applying the documented defaults. */
 export function descriptorFromConfig(
   input: AgentConfig,
@@ -80,6 +86,7 @@ export class AgentRegistry {
   readonly #entries = new Map<AgentId, Entry>();
   readonly #now: () => number;
   readonly #options: AgentRegistryOptions;
+  readonly #listeners = new Set<(change: AgentRegistryChange) => void>();
 
   constructor(configs: readonly AgentConfig[], options: AgentRegistryOptions = {}) {
     this.#now = options.now ?? (() => Date.now());
@@ -92,6 +99,32 @@ export class AgentRegistry {
         lastSeenAt: descriptor.lastSeenAt,
         version: descriptor.version,
       });
+    }
+  }
+
+  /**
+   * Be told after this registry changes reachability or identity for an executor. This is the
+   * low-level event an offline waiter subscribes to through the gateway's device directory, so
+   * it does not have to poll the roster. Listener errors are contained: they cannot block a
+   * `hello`, a lease expiry or an owner mutation.
+   * @param listener - called synchronously after the change with the executor and reason.
+   * @returns disposer that removes exactly this listener.
+   */
+  onChange(listener: (change: AgentRegistryChange) => void): () => void {
+    if (typeof listener !== "function") throw new TypeError("registry listener must be a function");
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  #emit(agentId: AgentId, reason: AgentRegistryChange["reason"]): void {
+    for (const listener of [...this.#listeners]) {
+      try {
+        listener({ agentId, reason });
+      } catch {
+        // One observer must never turn a reachability update into a failed handshake.
+      }
     }
   }
 
@@ -124,7 +157,9 @@ export class AgentRegistry {
     const version = config.version ?? existing?.version;
     const entry: Entry = { descriptor, online, lastSeenAt, version };
     this.#entries.set(config.agentId, entry);
-    return this.#project(entry);
+    const projected = this.#project(entry);
+    this.#emit(config.agentId, existing === undefined ? "added" : "updated");
+    return projected;
   }
 
   /**
@@ -137,7 +172,9 @@ export class AgentRegistry {
     const entry = this.#entries.get(agentId);
     if (!entry) return undefined;
     this.#entries.delete(agentId);
-    return this.#project(entry);
+    const projected = this.#project(entry);
+    this.#emit(agentId, "removed");
+    return projected;
   }
 
   /**
@@ -150,7 +187,9 @@ export class AgentRegistry {
     const entry = this.#entries.get(agentId);
     if (!entry) return undefined;
     entry.descriptor = { ...entry.descriptor, label };
-    return this.#project(entry);
+    const projected = this.#project(entry);
+    this.#emit(agentId, "renamed");
+    return projected;
   }
 
   /**
@@ -164,7 +203,9 @@ export class AgentRegistry {
     const entry = this.#entries.get(agentId);
     if (!entry) return undefined;
     entry.descriptor = { ...entry.descriptor, declared: [...declared] };
-    return this.#project(entry);
+    const projected = this.#project(entry);
+    this.#emit(agentId, "updated");
+    return projected;
   }
 
   /**
@@ -178,7 +219,9 @@ export class AgentRegistry {
     const entry = this.#entries.get(agentId);
     if (!entry) return undefined;
     entry.descriptor = { ...entry.descriptor, allow: [...allow] };
-    return this.#project(entry);
+    const projected = this.#project(entry);
+    this.#emit(agentId, "updated");
+    return projected;
   }
 
   /**
@@ -200,7 +243,9 @@ export class AgentRegistry {
         : { maxConcurrency: Math.max(1, Math.floor(limits.maxConcurrency)) }),
       ...(limits.leaseTtlMs === undefined ? {} : { leaseTtlMs: limits.leaseTtlMs }),
     };
-    return this.#project(entry);
+    const projected = this.#project(entry);
+    this.#emit(agentId, "updated");
+    return projected;
   }
 
   /** Capabilities the deployment actually granted this executor (declared ∩ allow). */
@@ -235,7 +280,9 @@ export class AgentRegistry {
     entry.online = true;
     entry.lastSeenAt = at;
     if (version !== undefined) entry.version = version;
-    return this.#project(entry);
+    const projected = this.#project(entry);
+    this.#emit(agentId, "online");
+    return projected;
   }
 
   /**
@@ -254,6 +301,7 @@ export class AgentRegistry {
       if (now - entry.lastSeenAt <= windowMs) continue;
       entry.online = false;
       flipped.push(this.#project(entry));
+      this.#emit(entry.descriptor.agentId, "offline");
     }
     return flipped;
   }
@@ -262,8 +310,11 @@ export class AgentRegistry {
   markOffline(agentId: AgentId): AgentDescriptor | undefined {
     const entry = this.#entries.get(agentId);
     if (!entry) return undefined;
+    const wasOnline = entry.online;
     entry.online = false;
-    return this.#project(entry);
+    const projected = this.#project(entry);
+    if (wasOnline) this.#emit(agentId, "offline");
+    return projected;
   }
 
   #project(entry: Entry): AgentDescriptor {

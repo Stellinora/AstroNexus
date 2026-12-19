@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.ts";
 import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-store.ts";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
+import { apply as applyMemory } from "@astronexus/dsh-plugin-memory";
 import { parseReflectionOutput, reflectOnce } from "@astronexus/dsh-plugin-reflect";
 
 const OUTPUT = JSON.stringify({
@@ -88,6 +92,43 @@ test("reflectOnce distills knowledge and experience from episodes", async () => 
     await stores.memory.close();
     await stores.experience.close();
     await stores.episodes.close();
+  }
+});
+
+test("reflectOnce attributes knowledge and experience to source episodes and project scope", async () => {
+  const stores = await createStores();
+  try {
+    const episode = await stores.episodes.record({
+      sessionId: "session-scope",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      transcript: [
+        { role: "user", text: "部署后端口冲突了", seq: 1 },
+        { role: "assistant", text: "先查占用端口的进程", seq: 2 },
+      ],
+    });
+
+    const result = await reflectOnce(fakeContext(chunked(OUTPUT)), stores, { projectId: "p1" });
+    assert.equal(result.knowledge, 1);
+    assert.equal(result.experience, 1);
+
+    const knowledge = await stores.memory.retrieve({ text: "3080", projectId: "p1" });
+    assert.equal(knowledge.length, 1);
+    assert.equal(knowledge[0]?.event.sourceRef, `episode:${episode.episodeId}`);
+    assert.equal(knowledge[0]?.event.projectId, "p1");
+    assert.equal(knowledge[0]?.event.visibility, "project");
+    // A different project (or an unscoped caller) must not see project-scoped reflection output.
+    assert.equal((await stores.memory.retrieve({ text: "3080" })).length, 0);
+
+    const experience = await stores.experience.search({ situation: "端口冲突", projectId: "p1" });
+    assert.equal(experience.length, 1);
+    assert.deepEqual(experience[0]?.experience.sourceRefs, [`episode:${episode.episodeId}`]);
+    assert.equal(experience[0]?.experience.projectId, "p1");
+    assert.equal(experience[0]?.experience.visibility, "project");
+    assert.equal((await stores.experience.search({ situation: "端口冲突" })).length, 0);
+  } finally {
+    await Promise.all([stores.memory.close(), stores.experience.close(), stores.episodes.close()]);
   }
 });
 
@@ -349,3 +390,300 @@ test("the reflection call carries a session id for providers that route by sessi
     await Promise.all([stores.memory.close(), stores.experience.close(), stores.episodes.close()]);
   }
 });
+
+/**
+ * B3: after the 0.3 migration, memory still consumes the host's `session/event` feed
+ * (`turn/start` → user/assistant messages → `turn/end`), writes the episode, and reflect distills
+ * that episode into knowledge and experience. This is the event → episode → reflection chain
+ * across the two plugins, with no DSH-host-specific shortcut.
+ */
+test("memory session/event feeds episodes and reflectOnce distills them", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-event-chain-"));
+  const dbPath = join(dir, "memory.db");
+  const listeners = new Map();
+  const disposers = [];
+  const ctx = {
+    systemPrompt: {
+      context() {
+        return () => {};
+      },
+    },
+    tools: {
+      register() {
+        return () => {};
+      },
+    },
+    provide() {
+      return () => {};
+    },
+    get() {
+      return undefined;
+    },
+    effect(fn) {
+      const disposer = fn();
+      if (typeof disposer === "function") disposers.push(disposer);
+    },
+    on(event, listener) {
+      listeners.set(event, listener);
+      return () => listeners.delete(event);
+    },
+  };
+  let stores;
+  try {
+    applyMemory(ctx, { dbPath, bootTokenBudget: 200 });
+    const listener = listeners.get("session/event");
+    assert.equal(typeof listener, "function");
+    const session = { id: "session-0.3-chain" };
+    listener(session, { type: "turn/start", seq: 1, time: 10, data: { turn: 1 } });
+    listener(session, {
+      type: "user/message",
+      seq: 2,
+      time: 11,
+      data: { role: "user", content: [{ type: "text", text: "部署后端口冲突，记住先查占用" }] },
+    });
+    listener(session, {
+      type: "assistant/message",
+      seq: 3,
+      time: 12,
+      data: { message: { content: [{ type: "text", text: "先查占用端口的进程再重试" }] } },
+    });
+    listener(session, { type: "turn/end", seq: 4, time: 13, data: { turn: 1 } });
+
+    // memory records the episode fire-and-forget; wait for the row before reading it.
+    const pending = await (async () => {
+      const deadline = Date.now() + 2_000;
+      while (Date.now() < deadline) {
+        const probe = new SqliteEpisodeStore(dbPath);
+        const rows = await probe.recentUnreflected();
+        await probe.close();
+        if (rows.length > 0) return rows;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return [];
+    })();
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].sessionId, "session-0.3-chain");
+    assert.equal(pending[0].turn, 1);
+    assert.deepEqual(
+      pending[0].transcript.map((message) => message.role),
+      ["user", "assistant"],
+    );
+
+    stores = {
+      memory: new SqliteMemoryStore(dbPath),
+      experience: new SqliteExperienceStore(dbPath),
+      episodes: new SqliteEpisodeStore(dbPath),
+    };
+    const result = await reflectOnce(fakeContext(chunked(OUTPUT)), stores);
+    assert.equal(result.episodes, 1);
+    assert.equal(result.knowledge, 1);
+    assert.equal(result.experience, 1);
+    assert.equal((await stores.memory.retrieve({ text: "3080" })).length, 1);
+    assert.equal((await stores.experience.search({ situation: "端口冲突" })).length, 1);
+    assert.equal((await stores.episodes.recentUnreflected()).length, 0);
+  } finally {
+    await Promise.all([
+      stores?.memory.close?.(),
+      stores?.experience.close?.(),
+      stores?.episodes.close?.(),
+    ]);
+    for (const disposer of disposers.reverse()) disposer();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * D3 edge paths: real 0.3 session events carry tool calls/results and close turns with an
+ * aborted/error reason. Tool events must stay out of the episode transcript, and a cancelled or
+ * errored turn that already has user/assistant text must still be recorded (the transcript is the
+ * only copy reflection can consume; dropping it loses the turn for good).
+ */
+test("memory session/event chain records aborted and errored turns and ignores tool events", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-event-edge-"));
+  const dbPath = join(dir, "memory.db");
+  const harness = sessionEventHarness();
+  try {
+    applyMemory(harness.ctx, { dbPath, bootTokenBudget: 200 });
+    const listener = harness.listeners.get("session/event");
+    assert.equal(typeof listener, "function");
+    const session = { id: "session-0.3-edge" };
+
+    listener(session, { type: "turn/start", seq: 1, time: 10, data: { turn: 1 } });
+    listener(session, {
+      type: "user/message",
+      seq: 2,
+      time: 11,
+      data: {
+        role: "user",
+        content: [{ type: "text", text: "部署后端口冲突了，先查占用" }],
+        source: { kind: "user" },
+      },
+    });
+    listener(session, {
+      type: "tool/call",
+      seq: 3,
+      time: 12,
+      data: { turn: 1, step: 1, callId: "call-1", name: "bash", arguments: "{}" },
+    });
+    listener(session, {
+      type: "assistant/message",
+      seq: 4,
+      time: 13,
+      data: {
+        turn: 1,
+        step: 1,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "先查占用端口的进程" }],
+        },
+        stream: [],
+      },
+    });
+    listener(session, {
+      type: "tool/result",
+      seq: 5,
+      time: 14,
+      data: {
+        turn: 1,
+        step: 1,
+        message: {
+          role: "tool",
+          content: [{ type: "text", text: "工具输出：没有监听进程" }],
+          source: { kind: "tool", toolName: "bash", toolCallId: "call-1" },
+          toolCallId: "call-1",
+        },
+      },
+    });
+    listener(session, {
+      type: "turn/end",
+      seq: 6,
+      time: 15,
+      data: { turn: 1, reason: { kind: "aborted", reason: { kind: "user" } } },
+    });
+
+    listener(session, { type: "turn/start", seq: 7, time: 16, data: { turn: 2 } });
+    listener(session, {
+      type: "user/message",
+      seq: 8,
+      time: 17,
+      data: {
+        role: "user",
+        content: [{ type: "text", text: "再试一次端口冲突排查" }],
+        source: { kind: "user" },
+      },
+    });
+    listener(session, {
+      type: "turn/end",
+      seq: 9,
+      time: 18,
+      data: {
+        turn: 2,
+        reason: { kind: "error", error: { message: "provider down", code: "UNKNOWN" } },
+      },
+    });
+
+    const pending = await waitForEpisodes(dbPath, 2);
+    assert.equal(pending.length, 2);
+    assert.deepEqual(
+      pending.map((episode) => episode.turn),
+      [1, 2],
+    );
+    assert.deepEqual(
+      pending[0]?.transcript.map((message) => message.role),
+      ["user", "assistant"],
+    );
+    assert.deepEqual(
+      pending[0]?.transcript.map((message) => message.text),
+      ["部署后端口冲突了，先查占用", "先查占用端口的进程"],
+    );
+    assert.equal(
+      pending[0]?.transcript.some((message) => message.text.includes("工具输出")),
+      false,
+    );
+    assert.deepEqual(
+      pending[1]?.transcript.map((message) => message.role),
+      ["user"],
+    );
+
+    harness.dispose();
+    const stores = {
+      memory: new SqliteMemoryStore(dbPath),
+      experience: new SqliteExperienceStore(dbPath),
+      episodes: new SqliteEpisodeStore(dbPath),
+    };
+    try {
+      const result = await reflectOnce(fakeContext(chunked(OUTPUT)), stores);
+      assert.equal(result.episodes, 2);
+      assert.equal(result.knowledge, 1);
+      assert.equal(result.experience, 1);
+      assert.equal((await stores.memory.retrieve({ text: "3080" })).length, 1);
+      assert.equal((await stores.experience.search({ situation: "端口冲突" })).length, 1);
+      assert.equal((await stores.episodes.recentUnreflected()).length, 0);
+    } finally {
+      await Promise.all([
+        stores.memory.close(),
+        stores.experience.close(),
+        stores.episodes.close(),
+      ]);
+    }
+  } finally {
+    harness.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** A minimal in-memory host for the memory plugin's session/event listener. */
+function sessionEventHarness() {
+  const listeners = new Map();
+  const disposers = [];
+  const ctx = {
+    systemPrompt: {
+      context() {
+        return () => {};
+      },
+    },
+    tools: {
+      register() {
+        return () => {};
+      },
+    },
+    provide() {
+      return () => {};
+    },
+    get() {
+      return undefined;
+    },
+    effect(fn) {
+      const disposer = fn();
+      if (typeof disposer === "function") disposers.push(disposer);
+    },
+    on(event, listener) {
+      listeners.set(event, listener);
+      return () => listeners.delete(event);
+    },
+  };
+  return {
+    ctx,
+    listeners,
+    dispose() {
+      for (const disposer of disposers.reverse()) disposer();
+    },
+  };
+}
+
+/** Poll the shared SQLite file until memory's fire-and-forget episode rows have landed. */
+async function waitForEpisodes(dbPath, expected, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  let rows = [];
+  while (Date.now() < deadline) {
+    const probe = new SqliteEpisodeStore(dbPath);
+    try {
+      rows = await probe.recentUnreflected();
+    } finally {
+      await probe.close();
+    }
+    if (rows.length >= expected) return rows;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return rows;
+}

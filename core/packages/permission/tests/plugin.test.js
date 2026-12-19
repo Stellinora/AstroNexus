@@ -814,6 +814,81 @@ test("permanent path: pending -> owner answer -> wait -> automatic allow; revoke
   }
 });
 
+test("audit chain: task, origin session, request and grant stay linked through answer and completion", async () => {
+  const h = await harness();
+  try {
+    const originSessionId = "session-cloud-link";
+    const { task, lease } = await h.startTask({ originSessionId });
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "examplePc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        capability: "cap.audit-link",
+        clientRequestId: "audit-link",
+        callId: "call-audit-link",
+      }),
+    );
+    assert.equal(pending.status, "pending");
+    const service = h.services.get("astronexusPermissions");
+    const request = service.getRequest(pending.requestId);
+    assert.equal(request.sessionId, originSessionId);
+    assert.equal(request.sessionId, (await h.tasks.get(task.taskId))?.originSessionId);
+    assert.equal(request.deviceId, "examplePc");
+    assert.equal(request.taskId, task.taskId);
+    assert.equal(request.leaseId, lease.leaseId);
+    assert.equal(request.clientRequestId, "audit-link");
+    assert.equal(request.callId, "call-audit-link");
+    assert.equal(request.status, "pending");
+    assert.equal(typeof request.createdAt, "number");
+    assert.equal((await h.tasks.get(task.taskId))?.agentId, "examplePc");
+
+    const answered = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
+    });
+    assert.equal(answered.status, 200);
+    const decision = await h.callDevice("permission.wait", "examplePc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+    });
+    assert.equal(decision.status, "granted");
+    const grant = service.getGrant(decision.grantId);
+    assert.equal(grant.requestId, pending.requestId);
+    assert.equal(grant.sessionId, originSessionId);
+    assert.equal(grant.deviceId, "examplePc");
+    assert.equal(grant.grantedBy, "owner");
+    assert.equal(grant.approvalId, service.getRequest(pending.requestId).approvalId);
+    assert.notEqual(grant.approvalId, null);
+    assert.equal(typeof grant.createdAt, "number");
+
+    // Completing the delegated task must not erase the record that ties the human decision to
+    // the cloud conversation and device task it was made for.
+    const reported = await h.tasks.report(
+      lease.leaseId,
+      { kind: "done", summary: "link-ok" },
+      h.now(),
+    );
+    assert.equal(reported.state, "done");
+    assert.equal(reported.originSessionId, originSessionId);
+    assert.equal(service.getRequest(pending.requestId).status, "delivered");
+    assert.equal(service.getGrant(decision.grantId).requestId, pending.requestId);
+
+    const history = await h.owner("GET", `/requests?sessionId=${originSessionId}`);
+    assert.equal(history.status, 200);
+    const row = history.body.requests.find((item) => item.requestId === pending.requestId);
+    assert.ok(row);
+    assert.equal(row.sessionId, originSessionId);
+    assert.equal(row.deviceId, "examplePc");
+    assert.equal(row.taskId, task.taskId);
+    assert.equal(row.leaseId, lease.leaseId);
+    assert.equal(row.answeredBy, "owner");
+    assert.equal(row.decision, "grant");
+    assert.equal(row.status, "delivered");
+  } finally {
+    await h.close();
+  }
+});
+
 test("single path: wait consumes once, a retry sees consumed, and the next authorize needs a new decision", async () => {
   const h = await harness();
   try {

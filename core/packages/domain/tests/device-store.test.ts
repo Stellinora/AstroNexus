@@ -207,6 +207,44 @@ test("pairing codes are single-use, expire, and only their hashes are stored", (
   }
 });
 
+test("a pairing code defaults to dsh, honors an explicit kind, and still rejects a kind mismatch", () => {
+  const { store } = memoryStore();
+  try {
+    const defaulted = store.createPairingCode({ label: "Default kind" }, T0);
+    assert.equal(defaulted.kind, "dsh");
+    const redeemedDefault = store.redeemPairingCode(
+      defaulted.code,
+      { declared: ["shell"] },
+      T0 + 1,
+    );
+    assert.equal(redeemedDefault.device.kind, "dsh");
+
+    const explicitDevice = store.createPairingCode(
+      { label: "Legacy phone", kind: "device" },
+      T0,
+    );
+    assert.equal(explicitDevice.kind, "device");
+    const redeemedDevice = store.redeemPairingCode(
+      explicitDevice.code,
+      { kind: "device", declared: ["notify"] },
+      T0 + 2,
+    );
+    assert.equal(redeemedDevice.device.kind, "device");
+
+    // A code created without a kind is not a wildcard: a contradicting report is refused, and the
+    // refused attempt does not consume the code.
+    const strict = store.createPairingCode({ label: "Strict kind" }, T0 + 3);
+    assertStoreError(
+      () => store.redeemPairingCode(strict.code, { kind: "device" }, T0 + 4),
+      "pairing-kind-mismatch",
+    );
+    const redeemedStrict = store.redeemPairingCode(strict.code, { kind: "dsh" }, T0 + 5);
+    assert.equal(redeemedStrict.device.kind, "dsh");
+  } finally {
+    store.close();
+  }
+});
+
 test("static import is idempotent and never resurrects or overwrites existing devices", () => {
   const { store } = memoryStore();
   const alphaToken = "static-token-alpha";

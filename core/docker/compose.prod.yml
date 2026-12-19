@@ -1,0 +1,62 @@
+name: ${COMPOSE_PROJECT_NAME:-astronexus-prod}
+
+# 生产/运维基线模板（B7）。它不是本地开发用的 docker/compose.yml。
+#
+# 镜像来源只有两个：
+#   - 正式：GitHub Actions 在 v* tag 上构建并推送到 GHCR 的不可变 tag
+#     （.github/workflows/cloud-image.yml）；2026-12-18 还没有首个 v* tag 产物。
+#   - 演练：显式把 ASTRO_IMAGE 指向本地 beta/测试镜像；这类镜像不是正式部署。
+# 本模板不 build，也不会自动把 :latest 当成正式版本。
+services:
+  dsh:
+    image: ${ASTRO_IMAGE:?set ASTRO_IMAGE to a published immutable image tag; see .env.example}
+    environment:
+      DSH_HOME: /home/dsh/.dsh
+      DSH_PROFILE: astronexus-web
+      DSH_PERMISSION_MODE: ${DSH_PERMISSION_MODE:-workspace-write}
+      DSH_TELEMETRY_MODE: DISABLED
+      DSH_TELEMETRY_DISABLED: "1"
+      # 反代/HTTPS 入口存在时才设置；当前方案不启用反代/TLS。
+      DSH_PUBLIC_URL: ${DSH_PUBLIC_URL:-}
+      DSH_TRUSTED_HOST: ${DSH_TRUSTED_HOST:-}
+    # 模型 provider key 只从这里进入云端容器（见 dsh.env.example）。
+    # 它不会进入设备 runner、worker 环境、任务载荷或备份。
+    env_file:
+      - path: ${DSH_ENV_FILE:-./dsh.env}
+        required: false
+    ports:
+      # 默认只绑回环。生产主机在私有 .env 里显式设成 tailnet 地址，不要写 0.0.0.0。
+      - "${DSH_BIND_ADDR:-127.0.0.1}:${DSH_PORT:-3080}:3080"
+    volumes:
+      - dsh-home:/home/dsh/.dsh
+      - ${WORKSPACE_DIR:-./workspace}:/workspace
+      # 部署覆盖只读挂载：里面只放设备路由等非凭据配置，不要放静态设备 token。
+      - type: bind
+        source: ${DSH_CONFIG_FILE:-./cordis.patch.yml}
+        target: /home/dsh/.dsh/cordis.patch.yml
+        read_only: true
+        bind:
+          create_host_path: false
+    working_dir: /workspace
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    # 日志可能包含启动时的 owner 登录引导信息，按敏感数据对待；限制磁盘占用并轮转。
+    logging:
+      driver: json-file
+      options:
+        max-size: "${DSH_LOG_MAX_SIZE:-10m}"
+        max-file: "${DSH_LOG_MAX_FILE:-3}"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          node -e "fetch('http://' + require('node:os').hostname() + ':3080/').then((r) => process.exit(r.status < 500 ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  dsh-home:
+    name: ${DSH_HOME_VOLUME:-astronexus-prod_dsh-home}

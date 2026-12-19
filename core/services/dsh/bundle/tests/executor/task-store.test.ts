@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { SqliteTaskStore } from "@astronexus/dsh-domain/executor/sqlite-store.ts";
@@ -323,5 +326,145 @@ test("getLease reads a live lease and stops returning it once released", async (
     assert.equal(await s.getLease(envelope!.lease.leaseId), undefined);
   } finally {
     await s.close();
+  }
+});
+
+test("task origin accepts human/agent and rejects the retired self-built schedule origin", async () => {
+  const s = store();
+  try {
+    const byAgent = await s.submit({ agentId: AGENT, objective: "由模型委派" });
+    assert.equal(byAgent.origin, "agent");
+
+    const byHuman = await s.submit({ agentId: AGENT, objective: "由人提交", origin: "human" });
+    assert.equal(byHuman.origin, "human");
+
+    // A JavaScript caller (or an old deployment) must not resurrect the retired schedule path.
+    await assert.rejects(
+      () =>
+        s.submit({
+          agentId: AGENT,
+          objective: "旧调度路径",
+          origin: "schedule" as never,
+        }),
+      /unknown task origin: schedule/,
+    );
+    assert.equal((await s.get(byAgent.taskId))?.origin, "agent");
+  } finally {
+    await s.close();
+  }
+});
+
+test("tasks, leases and terminal outcomes survive a reopen and interrupted work recovers by lease expiry", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-task-store-"));
+  const path = join(dir, "memory.db");
+  let s: SqliteTaskStore | undefined;
+  try {
+    s = new SqliteTaskStore(path, { now: () => T0, leaseTtlMs: TTL });
+
+    const running = await s.submit({
+      agentId: "pc-run",
+      objective: "重启时仍在执行",
+      originSessionId: "session-cloud-run",
+    });
+    const [runEnvelope] = await s.claim({
+      agentId: "pc-run",
+      capacity: 1,
+      now: T0 + 1,
+      leaseTtlMs: TTL,
+    });
+    assert.ok(runEnvelope);
+    const runLeaseId = runEnvelope.lease.leaseId;
+
+    const pending = await s.submit({
+      agentId: "pc-pending",
+      objective: "重启后仍待领取",
+      originSessionId: "session-cloud-pending",
+    });
+
+    const done = await s.submit({ agentId: "pc-done", objective: "已完成", origin: "human" });
+    const [doneEnvelope] = await s.claim({
+      agentId: "pc-done",
+      capacity: 1,
+      now: T0 + 1,
+      leaseTtlMs: TTL,
+    });
+    assert.ok(doneEnvelope);
+    await s.report(doneEnvelope.lease.leaseId, { kind: "done", summary: "好的" }, T0 + 2);
+
+    const failed = await s.submit({ agentId: "pc-failed", objective: "已失败" });
+    const [failedEnvelope] = await s.claim({
+      agentId: "pc-failed",
+      capacity: 1,
+      now: T0 + 1,
+      leaseTtlMs: TTL,
+    });
+    assert.ok(failedEnvelope);
+    await s.report(
+      failedEnvelope.lease.leaseId,
+      { kind: "failed", error: "network", retryable: true },
+      T0 + 2,
+    );
+
+    const cancelled = await s.submit({ agentId: "pc-cancelled", objective: "被取消" });
+    await s.cancel(cancelled.taskId, "用户改主意了", T0 + 2);
+
+    await s.close();
+    s = undefined;
+
+    // A restart is a fresh store over the same SQLite file: no in-memory state survives.
+    s = new SqliteTaskStore(path, { now: () => T0, leaseTtlMs: TTL });
+    const storedRunning = await s.get(running.taskId);
+    assert.equal(storedRunning?.state, "running");
+    assert.equal(storedRunning?.attempts, 1);
+    assert.equal(storedRunning?.originSessionId, "session-cloud-run");
+    assert.equal((await s.getLease(runLeaseId))?.expiresAt, T0 + 1 + TTL);
+
+    const storedPending = await s.get(pending.taskId);
+    assert.equal(storedPending?.state, "pending");
+    assert.equal(storedPending?.originSessionId, "session-cloud-pending");
+
+    const storedDone = await s.get(done.taskId);
+    assert.equal(storedDone?.state, "done");
+    assert.deepEqual(storedDone?.outcome, { kind: "done", summary: "好的" });
+    assert.equal(storedDone?.origin, "human");
+
+    const storedFailed = await s.get(failed.taskId);
+    assert.equal(storedFailed?.state, "failed");
+    assert.deepEqual(storedFailed?.outcome, {
+      kind: "failed",
+      error: "network",
+      retryable: true,
+    });
+
+    const storedCancelled = await s.get(cancelled.taskId);
+    assert.equal(storedCancelled?.state, "cancelled");
+    assert.deepEqual(storedCancelled?.outcome, { kind: "cancelled", reason: "用户改主意了" });
+
+    // The interrupted lease expires after the restart; recovery is a normal retry, not a loss
+    // of attribution. Terminal rows are untouched.
+    const reaped = await s.reapExpired(T0 + 1 + TTL + 1);
+    assert.deepEqual(
+      reaped.map((task) => [task.taskId, task.state]),
+      [[running.taskId, "pending"]],
+    );
+    const [retry] = await s.claim({
+      agentId: "pc-run",
+      capacity: 1,
+      now: T0 + 1 + TTL + 2,
+      leaseTtlMs: TTL,
+    });
+    assert.equal(retry?.taskId, running.taskId);
+    assert.equal(retry?.attempt, 2);
+    const recovered = await s.report(
+      retry!.lease.leaseId,
+      { kind: "done", summary: "恢复后完成" },
+      T0 + 1 + TTL + 3,
+    );
+    assert.equal(recovered.state, "done");
+    assert.equal(recovered.originSessionId, "session-cloud-run");
+    assert.equal((await s.get(pending.taskId))?.state, "pending");
+  } finally {
+    if (s !== undefined) await s.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

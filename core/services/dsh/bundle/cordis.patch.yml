@@ -26,10 +26,14 @@
       name: '@astronexus/dsh-plugin-memory'
     - id: astronexus-reflect
       name: '@astronexus/dsh-plugin-reflect'
-    # 连接层：队列、设备注册表、租约回收、入站协议。放在 orchestrate 之前，
-    # 因为它提供的 astronexusGateway 是后者的注入依赖。
+    # 连接层：队列、设备注册表、租约回收、入站协议。
     - id: astronexus-gateway
       name: '@astronexus/dsh-plugin-gateway'
+    # D2 已退役旧 agent_* 编排工具与花名册：云端本地委派走 DSH 原生
+    # subagent/subagent_fork/workflow/goal/schedule/jobs，跨机只走
+    # device_delegate（tool-subagent-device + device-provider）。保留这一行只是因为
+    # 既有部署补丁可能仍引用 astronexus-orchestrate；该包现在是空占位，不注册任何
+    # 工具、服务或提示词，新能力不要再接到这里。
     - id: astronexus-orchestrate
       name: '@astronexus/dsh-plugin-orchestrate'
     # 云端不挂载设备直调工具：communicator 包与旧的云端请求等待层已按 C4 删除，
@@ -42,6 +46,11 @@
     # 云端不注册 permission_request/answer/list 模型工具，模型不能自批。
     - id: astronexus-permission
       name: '@astronexus/dsh-plugin-permission'
+    # B3 会话数据运维：owner-only 的会话清单/导出/归档/审计入口。只读 DSH 0.3 原生
+    # sessionQuery/sessionPersistence 与 workspaceRegistry，不注册任何模型工具，不直接写会话文件；
+    # DSH 0.3 没有原生会话删除 API，删除入口按 fail-closed 拒绝并留审计。worker profile 不挂本包。
+    - id: astronexus-session-ops
+      name: '@astronexus/dsh-plugin-session-ops'
     - id: tool-subagent-device
       name: '@deepseek-ai/dsh-tool-subagent'
       config:

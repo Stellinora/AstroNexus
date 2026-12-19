@@ -365,6 +365,67 @@ test("the inbound route is registered when the web server shows up later", async
   }
 });
 
+test("device directory watchers fire on reachability changes and on gateway shutdown", async () => {
+  const h = await harness();
+  const events = [];
+  const dispose = h.gateway.devices.watch("phone", (change) => events.push(change));
+  assert.equal(typeof dispose, "function");
+  try {
+    assert.deepEqual(events, []);
+    const hello = await h.call("hello", { agentId: "phone", declared: ["notify", "clipboard"] });
+    assert.equal(hello.body.result.accepted, true);
+    assert.equal(events.length > 0, true);
+    assert.equal(events.every((event) => event.agentId === "phone"), true);
+    assert.equal(events.every((event) => event.reason === "changed"), true);
+
+    // The disposer removes exactly this listener; a later offline transition must not call it.
+    const before = events.length;
+    dispose();
+    h.gateway.agents.markOffline("phone");
+    assert.equal(events.length, before);
+
+    // An in-flight waiter is woken with `shutdown` instead of hanging on a closed gateway.
+    const shutdown = [];
+    h.gateway.devices.watch("phone", (change) => shutdown.push(change));
+    await h.close();
+    assert.equal(shutdown.some((event) => event.reason === "shutdown"), true);
+  } catch (error) {
+    await h.close().catch(() => {});
+    throw error;
+  }
+});
+
+test("a hello that changes capabilities becomes online only after the new set is visible", async () => {
+  const h = await harness();
+  try {
+    // phone starts offline with effective=[notify]; this hello takes notify away and comes online.
+    h.registry.markOffline("phone");
+    const snapshots = [];
+    const dispose = h.gateway.devices.watch("phone", () => {
+      const route = h.gateway.devices.routes().find((candidate) => candidate.agentId === "phone");
+      snapshots.push({ online: route?.online === true, effective: [...(route?.effective ?? [])] });
+    });
+    const hello = await h.call("hello", { agentId: "phone", declared: ["clipboard"] });
+    assert.equal(hello.body.result.accepted, true);
+    assert.deepEqual(hello.body.result.granted, []);
+    assert.equal(h.registry.effective("phone").includes("notify"), false);
+    // A waiter woken by the online transition must never see the pre-hello capability set.
+    assert.equal(
+      snapshots.some((snapshot) => snapshot.online && snapshot.effective.includes("notify")),
+      false,
+      "no online notification may expose the stale capability set",
+    );
+    assert.equal(
+      snapshots.some((snapshot) => snapshot.online && snapshot.effective.length === 0),
+      true,
+      "the online notification must expose the final capability set",
+    );
+    dispose();
+  } finally {
+    await h.close();
+  }
+});
+
 /** 按最长前缀从已注册路由里挑一条。 */
 function matchRoute(routes, url) {
   const path = String(url ?? "").split("?")[0];

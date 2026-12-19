@@ -68,8 +68,14 @@ export type TaskState = "pending" | "running" | "done" | "failed" | "cancelled";
 /** Terminal states never move again. */
 export type TerminalTaskState = "done" | "failed" | "cancelled";
 
-/** Why a task exists; used for quota and quiet-hours policy later. */
-export type TaskOrigin = "human" | "agent" | "schedule";
+/**
+ * Why a task exists; used for quota and quiet-hours policy later.
+ *
+ * Recurring and long-running work belongs to DSH's native `tool-schedule` / `tool-jobs` (mounted
+ * in the Web profile), not to a self-built timer writing `schedule` rows into this queue. That
+ * origin value was never produced by any caller and is retired (D6); the store rejects it.
+ */
+export type TaskOrigin = "human" | "agent";
 
 /** One delegation request, as the orchestrator submits it. The task id is server-assigned. */
 export interface TaskSubmit {

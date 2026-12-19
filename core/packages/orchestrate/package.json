@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Task orchestration: the four legacy agent_* tools and their approval gate. Delegates, never executes; the queue and the device roster belong to the gateway.",
+  "description": "Retired legacy orchestration package, kept as an inert compatibility row (D2). It registers no tools or services; cloud delegation uses native subagents and device_delegate/device-provider.",
   "exports": { ".": "./index.js" },
   "dependencies": { "@astronexus/dsh-domain": "workspace:*" }
 }

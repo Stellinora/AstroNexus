@@ -96,6 +96,37 @@ test("markSeen records reachability and a timestamp", () => {
   assert.equal(registry.markSeen("unknown", 1), undefined);
 });
 
+test("registry change subscriptions report reachability and identity updates until disposed", () => {
+  const registry = new AgentRegistry([{ agentId: "phone", kind: "device", declared: ["notify"] }]);
+  const changes: { agentId: string; reason: string }[] = [];
+  const dispose = registry.onChange((change) => changes.push(change));
+
+  registry.markSeen("phone", 1000);
+  assert.deepEqual(changes, [{ agentId: "phone", reason: "online" }]);
+  changes.length = 0;
+  registry.markOffline("phone");
+  assert.deepEqual(changes, [{ agentId: "phone", reason: "offline" }]);
+  changes.length = 0;
+  registry.setDeclared("phone", ["notify", "shell"]);
+  assert.deepEqual(changes, [{ agentId: "phone", reason: "updated" }]);
+  changes.length = 0;
+  dispose();
+  changes.length = 0;
+
+  // A throwing observer must not break the mutation or silence the others.
+  const disposeBad = registry.onChange(() => {
+    throw new Error("observer failed");
+  });
+  const disposeGood = registry.onChange((change) => changes.push(change));
+  registry.markSeen("phone", 2000);
+  assert.equal(changes.length, 1);
+  disposeBad();
+  disposeGood();
+  changes.length = 0;
+  registry.markOffline("phone");
+  assert.deepEqual(changes, []);
+});
+
 test("a version reported at hello is kept without erasing the configured one", () => {
   const registry = new AgentRegistry([
     { agentId: "laptop", kind: "device", declared: ["notify"], online: false },

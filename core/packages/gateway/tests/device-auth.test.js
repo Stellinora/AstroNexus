@@ -314,6 +314,116 @@ test("enroll consumes a code once; reuse, expiry, unknown, and concurrent races 
   }
 });
 
+test("owner pair defaults to dsh so the current runner can enroll and hello without an explicit kind", async () => {
+  const h = await harness();
+  try {
+    h.setPeer(OWNER);
+    const paired = await h.owner("POST", "pair", {
+      body: { label: "Default DSH", allow: ["shell"] },
+    });
+    assert.equal(paired.status, 200);
+    assert.equal(paired.body.pairing.kind, "dsh");
+    const code = paired.body.pairing.code;
+
+    // The shipped runner announces kind= dsh. A contradicting explicit kind is still refused,
+    // and the refused attempt leaves the one-time code unused for the correct kind.
+    const wrongKind = await h.enroll({ code, kind: "device", declared: ["shell"] });
+    assert.equal(wrongKind.status, 401);
+    const enrolled = await h.enroll({
+      code,
+      kind: "dsh",
+      declared: ["shell"],
+      maxConcurrency: 1,
+      version: "runner-test",
+    });
+    assert.equal(enrolled.status, 200);
+    assert.equal(enrolled.body.result.kind, "dsh");
+
+    const hello = await h.device(
+      "hello",
+      {
+        agentId: enrolled.body.result.agentId,
+        kind: "dsh",
+        declared: ["shell"],
+        maxConcurrency: 1,
+        version: "runner-test",
+      },
+      enrolled.body.result.token,
+    );
+    assert.equal(hello.status, 200);
+    assert.equal(hello.body.result.accepted, true);
+    assert.deepEqual(hello.body.result.granted, ["shell"]);
+    assert.equal(h.gateway.devices.get(enrolled.body.result.agentId)?.kind, "dsh");
+
+    const replay = await h.enroll({ code, kind: "dsh", declared: ["shell"] });
+    assert.equal(replay.status, 401);
+
+    // An explicit legacy kind keeps working end to end.
+    const legacy = await h.owner("POST", "pair", {
+      body: { label: "Legacy device", kind: "device", allow: ["notify"] },
+    });
+    assert.equal(legacy.status, 200);
+    assert.equal(legacy.body.pairing.kind, "device");
+    const legacyEnrolled = await h.enroll({
+      code: legacy.body.pairing.code,
+      kind: "device",
+      declared: ["notify"],
+    });
+    assert.equal(legacyEnrolled.status, 200);
+    assert.equal(legacyEnrolled.body.result.kind, "device");
+    const legacyHello = await h.device(
+      "hello",
+      { kind: "device", declared: ["notify"] },
+      legacyEnrolled.body.result.token,
+    );
+    assert.equal(legacyHello.status, 200);
+    assert.equal(legacyHello.body.result.accepted, true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a CLI pairing code created without --kind also enrolls the current DSH runner kind", async () => {
+  const h = await harness();
+  try {
+    h.setPeer(OWNER);
+    const pair = spawnSync(
+      process.execPath,
+      [CLI, "--db", h.dbPath, "--json", "pair", "--label", "CLI DSH", "--allow", "shell"],
+      { encoding: "utf8", env: { ...process.env, DSH_HOME: join(h.dir, "unused-home") } },
+    );
+    assert.equal(pair.status, 0, pair.stderr);
+    const paired = JSON.parse(pair.stdout);
+    assert.equal(paired.kind, "dsh");
+
+    const enrolled = await h.enroll({
+      code: paired.code,
+      kind: "dsh",
+      declared: ["shell"],
+      maxConcurrency: 1,
+      version: "runner-test",
+    });
+    assert.equal(enrolled.status, 200);
+    assert.equal(enrolled.body.result.kind, "dsh");
+    const hello = await h.device(
+      "hello",
+      {
+        agentId: enrolled.body.result.agentId,
+        kind: "dsh",
+        declared: ["shell"],
+        maxConcurrency: 1,
+        version: "runner-test",
+      },
+      enrolled.body.result.token,
+    );
+    assert.equal(hello.status, 200);
+    assert.equal(hello.body.result.accepted, true);
+    assert.deepEqual(hello.body.result.granted, ["shell"]);
+  } finally {
+    await h.close();
+  }
+});
+
 test("hello adopts the token identity, intersects declared with trusted allow, and persists version/limits", async () => {
   const h = await harness({
     tokens: { "phone-token": "phone" },
@@ -432,6 +542,57 @@ test("owner device API is owner-only, never admits device credentials, and never
     const huge = await h.owner("POST", "rename", { rawBody: JSON.stringify({ agentId: "x", label: "x".repeat(20 * 1024) }) });
     assert.equal(huge.status, 413);
     assert.equal((await h.owner("POST", "pair", { body: { label: "No", tokens: ["x"] } })).status, 400);
+  } finally {
+    await h.close();
+  }
+});
+
+test("owner list exposes the safe device summary the Web UI reads without credentials", async () => {
+  const h = await harness();
+  try {
+    h.setPeer(OWNER);
+    const paired = await h.owner("POST", "pair", {
+      body: { label: "UI summary device", allow: ["shell"] },
+    });
+    assert.equal(paired.status, 200);
+    const code = paired.body.pairing.code;
+    const enrolled = await h.enroll({ code, kind: "dsh", declared: ["shell"] });
+    assert.equal(enrolled.status, 200);
+    const agentId = enrolled.body.result.agentId;
+    const token = enrolled.body.result.token;
+    assert.equal((await h.device("hello", { agentId, kind: "dsh", declared: ["shell"] }, token)).status, 200);
+    assert.equal(
+      (await h.device("health", { status: "busy", taskId: "task-ui", version: "runner-ui" }, token)).status,
+      200,
+    );
+
+    const list = await h.owner("GET", "list");
+    assert.equal(list.status, 200);
+    const device = list.body.devices.find((candidate) => candidate.agentId === agentId);
+    assert.ok(device, "the paired device must appear in the owner list");
+    assert.equal(device.label, "UI summary device");
+    assert.equal(device.kind, "dsh");
+    assert.equal(device.status, "active");
+    assert.equal(device.online, true);
+    assert.equal(device.source, "paired");
+    assert.equal(device.version, "runner-ui");
+    assert.equal(device.health.status, "busy");
+    assert.equal(device.health.taskId, "task-ui");
+    assert.equal(typeof device.lastSeenAt, "number");
+    assert.ok(Array.isArray(device.tokens) && device.tokens.length >= 1);
+    for (const tokenInfo of device.tokens) {
+      assert.deepEqual(Object.keys(tokenInfo).sort(), [
+        "createdAt",
+        "expired",
+        "expiresAt",
+        "lastUsedAt",
+        "state",
+      ]);
+    }
+    for (const secret of [token, code, sha256(token), sha256(code)]) {
+      assert.equal(list.text.includes(secret), false);
+    }
+    assert.equal(list.text.includes("token_hash"), false);
   } finally {
     await h.close();
   }
@@ -1069,6 +1230,9 @@ test("local CLI lists, pairs, renames, rotates, and revokes without printing exi
     const code = /pairing code: (\S+)/.exec(pair.stdout)?.[1];
     assert.ok(typeof code === "string" && code.length >= 32);
     assert.equal(pair.stdout.split(code).length - 1, 1, "the raw pairing code is printed exactly once");
+    const defaultPair = run(["--db", dbPath, "--json", "pair", "--label", "CLI default"]);
+    assert.equal(defaultPair.status, 0, defaultPair.stderr);
+    assert.equal(JSON.parse(defaultPair.stdout).kind, "dsh");
     const listAfterPair = run(["--db", dbPath, "list"]);
     assert.equal(listAfterPair.stdout.includes(code), false);
     assert.equal(listAfterPair.stdout.includes(sha256(code)), false);
@@ -1108,6 +1272,46 @@ test("local CLI lists, pairs, renames, rotates, and revokes without printing exi
     assert.equal(existsSync(join(home, "memory", "memory.db")), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("device directory watchers observe owner route changes and revocation", async () => {
+  const h = await harness({
+    tokens: { "client1-token": "client1" },
+    agents: [staticDevice("client1")],
+  });
+  try {
+    h.setPeer(OWNER);
+    const changes = [];
+    const dispose = h.gateway.devices.watch("client1", (change) => changes.push(change));
+
+    const enabled = await h.owner("POST", "route", {
+      body: { agentId: "client1", enabled: true },
+    });
+    assert.equal(enabled.status, 200);
+    await waitFor(() => changes.length > 0);
+
+    const beforeDisable = changes.length;
+    const disabled = await h.owner("POST", "route", {
+      body: { agentId: "client1", enabled: false },
+    });
+    assert.equal(disabled.status, 200);
+    await waitFor(() => changes.length > beforeDisable);
+
+    const beforeRevoke = changes.length;
+    const revoked = await h.owner("POST", "revoke", {
+      body: { agentId: "client1", reason: "lost" },
+    });
+    assert.equal(revoked.status, 200);
+    await waitFor(() => changes.length > beforeRevoke);
+
+    const afterDispose = changes.length;
+    dispose();
+    await h.owner("POST", "route", { body: { agentId: "client1", enabled: true } });
+    await sleep(20);
+    assert.equal(changes.length, afterDispose);
+  } finally {
+    await h.close();
   }
 });
 

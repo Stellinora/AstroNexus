@@ -12,11 +12,12 @@ const TOKEN = "loop-token";
 const PATH = "/_astronexus/loop";
 
 /**
- * The whole non-Android chain in one process: the orchestrator's own tool creates a task, a
- * stand-in phone speaks the device protocol over real HTTP, and the orchestrator reads the
- * result back through its own status tool.
+ * The gateway's queue/lease/registry loop still works end to end after D2 retired the old
+ * orchestration tools. The retired plugin is mounted too, to prove the model-facing surface is
+ * empty: there is no agent_delegate/agent_status/agent_cancel/agent_list any more, and the queue
+ * is driven by the native device provider (covered by device-provider tests) rather than by tools.
  */
-test("delegate → device pull → report → status, over real HTTP", async () => {
+test("gateway queue loop works with the retired agent_* tools absent", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-loop-"));
   const disposers = [];
   const services = new Map();
@@ -71,8 +72,6 @@ test("delegate → device pull → report → status, over real HTTP", async () 
   });
 
   try {
-    // gateway 先装：orchestrate 注入 astronexusGateway，真实宿主里由 inject 保证顺序，
-    // 测试里没有那套调度，所以要按依赖顺序手动装。
     applyGateway(ctx, {
       dbPath: join(dir, "memory.db"),
       agents: [
@@ -84,7 +83,10 @@ test("delegate → device pull → report → status, over real HTTP", async () 
       pullTimeoutMs: 300,
       pollMs: 20,
     });
-    applyOrchestrate(ctx, { reapIntervalMs: 60_000 });
+    applyOrchestrate(ctx, { debug: true });
+
+    // D2: neither the gateway nor the retired orchestration package registers a model tool.
+    assert.deepEqual([...ctx.defs.keys()], []);
 
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const origin = `http://127.0.0.1:${server.address().port}${PATH}`;
@@ -97,19 +99,24 @@ test("delegate → device pull → report → status, over real HTTP", async () 
       return response.json();
     };
 
-    // Before the hello the device is not a routing candidate at all.
-    await assert.rejects(
-      () => ctx.defs.get("agent_delegate").execute({ objective: "发通知" }, {}),
-      /no online executor/,
-    );
+    const gateway = ctx.get("astronexusGateway");
+    assert.ok(gateway?.tasks);
+    assert.ok(gateway?.agents);
+
+    // Before hello the device is not a routing candidate at all.
+    assert.deepEqual(gateway.agents.candidates(["notify"]), []);
 
     const hello = await call("hello", { agentId: "phone", declared: ["notify"] });
     assert.deepEqual(hello.result.granted, ["notify"]);
 
-    const delegated = await ctx.defs.get("agent_delegate").execute(
-      { agentId: "phone", objective: "给我发个通知", requires: ["notify"] },
-      {},
-    );
+    // Queueing is now the provider's job; this test drives the same store entry directly to keep
+    // the protocol/lease loop covered without re-creating the retired model tools.
+    const delegated = await gateway.tasks.submit({
+      agentId: "phone",
+      objective: "给我发个通知",
+      requires: ["notify"],
+      origin: "agent",
+    });
     assert.equal(delegated.state, "pending");
 
     const pulled = await call("pull", { capacity: 1 });
@@ -132,16 +139,20 @@ test("delegate → device pull → report → status, over real HTTP", async () 
     });
     assert.equal(reported.result.state, "done");
 
-    const status = await ctx.defs.get("agent_status").execute({ taskId: delegated.taskId }, {});
+    const status = await gateway.tasks.get(delegated.taskId);
     assert.equal(status.state, "done");
     assert.equal(status.attempts, 1);
-    assert.match(status.outcome, /通知已发出/);
+    assert.equal(status.outcome.kind, "done");
+    assert.match(status.outcome.summary, /通知已发出/);
     // The progress event became a rolling-log line without the device sending a log frame.
-    assert.deepEqual(status.log, ["progress: 已经调用通知接口"]);
+    const log = await gateway.tasks.readLog(delegated.taskId, 5);
+    assert.deepEqual(log.map((entry) => `${entry.kind}: ${entry.text}`), [
+      "progress: 已经调用通知接口",
+    ]);
 
-    const listed = await ctx.defs.get("agent_list").execute({}, {});
-    assert.equal(listed.agents[0].online, true);
-    assert.equal(listed.agents[0].lastSeenAt > 0, true);
+    const listed = gateway.agents.list();
+    assert.equal(listed[0].online, true);
+    assert.equal(listed[0].lastSeenAt > 0, true);
   } finally {
     for (const disposer of disposers.reverse()) disposer();
     server.closeAllConnections?.();
@@ -150,7 +161,7 @@ test("delegate → device pull → report → status, over real HTTP", async () 
   }
 });
 
-/** 网关现在注册两条路由（任务 + 会话同步），按最长前缀挑一条。 */
+/** The gateway registers its inbound and owner routes; match the longest prefix. */
 function matchRoute(routes, url) {
   const path = String(url ?? "").split("?")[0];
   let best;

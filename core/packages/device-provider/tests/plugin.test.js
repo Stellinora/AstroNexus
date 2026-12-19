@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { apply } from "@astronexus/dsh-plugin-device-provider";
+import { apply, inject } from "@astronexus/dsh-plugin-device-provider";
+import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 
 /**
  * A gateway stand-in: the provider only needs `tasks.submit/get/cancel`. A tiny in-memory queue
@@ -51,6 +52,68 @@ function directory(routes) {
   };
 }
 
+/** A mutable directory that supports the gateway's `watch` subscription and counts reads. */
+function watchDirectory(routes) {
+  let current = routes;
+  const listeners = new Map();
+  const state = { registered: 0, active: 0, disposals: 0, routeReads: 0 };
+  const watch = (agentId, listener) => {
+    let set = listeners.get(agentId);
+    if (set === undefined) {
+      set = new Set();
+      listeners.set(agentId, set);
+    }
+    set.add(listener);
+    state.registered += 1;
+    state.active += 1;
+    let disposed = false;
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      set.delete(listener);
+      state.active -= 1;
+      state.disposals += 1;
+    };
+  };
+  const emit = (agentId = undefined, reason = "changed") => {
+    for (const [id, set] of listeners) {
+      if (agentId !== undefined && id !== agentId) continue;
+      for (const listener of [...set]) listener({ agentId: id, reason });
+    }
+  };
+  const update = (next) => {
+    current = typeof next === "function" ? next(current) : next;
+    emit();
+  };
+  return {
+    state,
+    directory: {
+      list: () => current,
+      get: (agentId) => current.find((route) => route.agentId === agentId),
+      routes: () => {
+        state.routeReads += 1;
+        return current;
+      },
+      watch,
+    },
+    emit,
+    update,
+  };
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitFor(predicate, timeoutMs = 1_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await sleep(5);
+  }
+  assert.equal(predicate(), true, "condition was not met before the test deadline");
+}
+
 function route(agentId, overrides = {}) {
   return {
     agentId,
@@ -72,11 +135,19 @@ function route(agentId, overrides = {}) {
   };
 }
 
-function boot({ config = {}, gw = gateway() } = {}) {
+function boot({ config = {}, gw = gateway(), memory } = {}) {
   const registered = [];
   const disposers = [];
+  const tools = [];
   const ctx = {
     astronexusGateway: gw,
+    ...(memory === undefined ? {} : { astronexusMemory: memory }),
+    tools: {
+      register(definition) {
+        tools.push(definition);
+        return () => {};
+      },
+    },
     subagents: {
       registerProvider(provider) {
         registered.push(provider);
@@ -89,7 +160,7 @@ function boot({ config = {}, gw = gateway() } = {}) {
     },
   };
   apply(ctx, { agentId: "wsl", ...config });
-  return { registered, gw, ctx, disposers };
+  return { registered, gw, ctx, disposers, tools };
 }
 
 const PROMPT = [{ type: "text", text: "把 README 里的端口改成 3080" }];
@@ -475,4 +546,527 @@ test("a locally timed-out activation returns a diagnostic and never replays else
   assert.match(result.diagnostic, /timed out/);
   assert.equal(submitted.length, 1);
   assert.equal(submitted[0].agentId, "client2");
+});
+
+test("an offline target waits on the directory subscription and queues one task when it comes online", async () => {
+  const watched = watchDirectory([
+    route("client1", { providerName: "device", toolName: "device_delegate", primary: true }),
+    route("client2", { online: false }),
+  ]);
+  const gw = gateway();
+  gw.devices = watched.directory;
+  let startCalls = 0;
+  const { registered } = boot({
+    gw,
+    config: { agentId: "client2", offlineWaitMs: 1_000, pollMs: 5 },
+  });
+  const startProvider = (request) => {
+    startCalls += 1;
+    return registered[0].start(request);
+  };
+  const start = startProvider({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await waitFor(() => watched.state.registered === 1 && watched.state.routeReads >= 2);
+  const readsWhileOffline = watched.state.routeReads;
+  await sleep(60);
+  // The wait re-reads the directory only on events (initial preflight + post-subscribe check),
+  // not on a timer, and it never writes to the queue while the device is offline.
+  assert.equal(watched.state.routeReads, readsWhileOffline);
+  assert.equal(gw.submitted.length, 0);
+
+  watched.update((routes) =>
+    routes.map((item) => (item.agentId === "client2" ? { ...item, online: true } : item)),
+  );
+  const run = await start;
+  const result = await run.result;
+  assert.equal(result.stopReason, "completed");
+  // One model-visible call, one queued task, and the subscription is gone when the wait ends.
+  assert.equal(startCalls, 1);
+  assert.equal(gw.submitted.length, 1);
+  assert.equal(gw.submitted[0].agentId, "client2");
+  assert.equal(watched.state.active, 0);
+  assert.equal(watched.state.disposals, 1);
+});
+
+test("an offline wait times out with a clear diagnostic and unsubscribes without queueing", async () => {
+  const watched = watchDirectory([
+    route("client1", { providerName: "device", toolName: "device_delegate", primary: true }),
+    route("client2", { online: false }),
+  ]);
+  const gw = gateway();
+  gw.devices = watched.directory;
+  const { registered } = boot({
+    gw,
+    config: { agentId: "client2", offlineWaitMs: 25, pollMs: 5 },
+  });
+  await assert.rejects(
+    () =>
+      registered[0].start({
+        prompt: PROMPT,
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    /did not come online within 25ms while waiting to delegate; no task was queued/,
+  );
+  assert.equal(gw.submitted.length, 0);
+  assert.equal(watched.state.active, 0);
+  assert.equal(watched.state.disposals, 1);
+});
+
+test("aborting an offline wait unsubscribes and never queues a task", async () => {
+  const watched = watchDirectory([
+    route("client1", { providerName: "device", toolName: "device_delegate", primary: true }),
+    route("client2", { online: false }),
+  ]);
+  const gw = gateway();
+  gw.devices = watched.directory;
+  const { registered } = boot({
+    gw,
+    config: { agentId: "client2", offlineWaitMs: 1_000, pollMs: 5 },
+  });
+  const controller = new AbortController();
+  const start = registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: controller.signal,
+  });
+  const expectation = assert.rejects(
+    start,
+    /was aborted while waiting for it to come online; no task was queued/,
+  );
+  await waitFor(() => watched.state.registered === 1);
+  controller.abort();
+  await expectation;
+  assert.equal(gw.submitted.length, 0);
+  assert.equal(watched.state.active, 0);
+  assert.equal(watched.state.disposals, 1);
+});
+
+test("disabling or revoking the target during an offline wait fails promptly and unsubscribes", async () => {
+  for (const scenario of [
+    {
+      patch: { enabled: false, enablement: "disabled", advertised: false },
+      pattern: /has its delegation route disabled.*no task was queued/,
+    },
+    {
+      patch: { status: "revoked", enabled: false, advertised: false },
+      pattern: /is revoked and cannot receive delegations.*no task was queued/,
+    },
+  ]) {
+    const watched = watchDirectory([
+      route("client1", { providerName: "device", toolName: "device_delegate", primary: true }),
+      route("client2", { online: false }),
+    ]);
+    const gw = gateway();
+    gw.devices = watched.directory;
+    const { registered } = boot({
+      gw,
+      config: { agentId: "client2", offlineWaitMs: 1_000, pollMs: 5 },
+    });
+    const start = registered[0].start({
+      prompt: PROMPT,
+      parent: PARENT,
+      signal: new AbortController().signal,
+    });
+    const expectation = assert.rejects(start, scenario.pattern);
+    await waitFor(() => watched.state.registered === 1);
+    watched.update((routes) =>
+      routes.map((item) => (item.agentId === "client2" ? { ...item, ...scenario.patch } : item)),
+    );
+    await expectation;
+    assert.equal(gw.submitted.length, 0);
+    assert.equal(watched.state.active, 0);
+  }
+});
+
+test("a target re-paired during the wait with a lost capability fails instead of proceeding", async () => {
+  const watched = watchDirectory([
+    route("client1", { providerName: "device", toolName: "device_delegate", primary: true }),
+    route("client2", { online: false, effective: ["shell"] }),
+  ]);
+  const gw = gateway();
+  gw.devices = watched.directory;
+  const { registered } = boot({
+    gw,
+    config: { agentId: "client2", requires: ["shell"], offlineWaitMs: 1_000, pollMs: 5 },
+  });
+  const start = registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  const expectation = assert.rejects(
+    start,
+    /lacks required capabilities: shell.*no task was queued/,
+  );
+  await waitFor(() => watched.state.registered === 1);
+  // Re-pairing can replace allow/declared while the device is offline; the waiter re-runs the
+  // same preflight and stops when the new row can no longer run the requested work.
+  watched.update((routes) =>
+    routes.map((item) =>
+      item.agentId === "client2" ? { ...item, effective: ["notify"] } : item,
+    ),
+  );
+  await expectation;
+  assert.equal(gw.submitted.length, 0);
+  assert.equal(watched.state.active, 0);
+});
+
+test("offlineWaitMs: 0 keeps the C8 immediate offline refusal and never subscribes", async () => {
+  const watched = watchDirectory([
+    route("client1", { providerName: "device", toolName: "device_delegate", primary: true }),
+    route("client2", { online: false }),
+  ]);
+  const gw = gateway();
+  gw.devices = watched.directory;
+  const { registered } = boot({
+    gw,
+    config: { agentId: "client2", offlineWaitMs: 0, pollMs: 5 },
+  });
+  await assert.rejects(
+    () =>
+      registered[0].start({
+        prompt: PROMPT,
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    /device client2 is offline; currently selectable online device tools: device_delegate → client1/,
+  );
+  assert.equal(watched.state.registered, 0);
+  assert.equal(gw.submitted.length, 0);
+});
+
+test("unknown, disabled, revoked and capability-missing targets fail immediately without subscribing", async () => {
+  const scenarios = [
+    {
+      target: undefined,
+      requires: [],
+      pattern: /device client2 is not in the device directory; currently selectable online device tools/,
+    },
+    {
+      target: { enabled: false, enablement: "disabled", advertised: false },
+      requires: [],
+      pattern: /device client2 has its delegation route disabled; currently selectable online device tools/,
+    },
+    {
+      target: { status: "revoked", enabled: false, advertised: false },
+      requires: [],
+      pattern: /device client2 is revoked and cannot receive delegations; currently selectable online device tools/,
+    },
+    {
+      target: { effective: ["notify"] },
+      requires: ["shell"],
+      pattern: /device client2 lacks required capabilities: shell; currently selectable online device tools/,
+    },
+  ];
+  for (const scenario of scenarios) {
+    const routes = [
+      route("client1", { providerName: "device", toolName: "device_delegate", primary: true }),
+    ];
+    if (scenario.target !== undefined) routes.push(route("client2", scenario.target));
+    const watched = watchDirectory(routes);
+    const gw = gateway();
+    gw.devices = watched.directory;
+    const { registered } = boot({
+      gw,
+      config: {
+        agentId: "client2",
+        requires: scenario.requires,
+        offlineWaitMs: 1_000,
+        pollMs: 5,
+      },
+    });
+    await assert.rejects(
+      () =>
+        registered[0].start({
+          prompt: PROMPT,
+          parent: PARENT,
+          signal: new AbortController().signal,
+        }),
+      scenario.pattern,
+    );
+    assert.equal(watched.state.registered, 0);
+    assert.equal(gw.submitted.length, 0);
+  }
+});
+
+test("the D1f hook runs only after an offline wait succeeds and never when the wait fails", async () => {
+  const order = [];
+  const watched = watchDirectory([
+    route("client1", { providerName: "device", toolName: "device_delegate", primary: true }),
+    route("client2", { online: false }),
+  ]);
+  const gw = gateway();
+  gw.devices = watched.directory;
+  const submit = gw.tasks.submit;
+  gw.tasks.submit = async (input) => {
+    order.push("submit");
+    return submit(input);
+  };
+  let authorized = 0;
+  const { registered } = boot({
+    gw,
+    config: {
+      agentId: "client2",
+      offlineWaitMs: 1_000,
+      pollMs: 5,
+      authorizeDelegation: async () => {
+        authorized += 1;
+        order.push("authorize");
+        return true;
+      },
+    },
+  });
+  const start = registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await waitFor(() => watched.state.registered === 1);
+  assert.equal(authorized, 0);
+  watched.update((routes) =>
+    routes.map((item) => (item.agentId === "client2" ? { ...item, online: true } : item)),
+  );
+  const run = await start;
+  await run.result;
+  assert.equal(authorized, 1);
+  assert.deepEqual(order, ["authorize", "submit"]);
+
+  const failing = watchDirectory([
+    route("client1", { providerName: "device", toolName: "device_delegate", primary: true }),
+    route("client2", { online: false }),
+  ]);
+  const failedGateway = gateway();
+  failedGateway.devices = failing.directory;
+  let failedAuthorized = 0;
+  const failed = boot({
+    gw: failedGateway,
+    config: {
+      agentId: "client2",
+      offlineWaitMs: 20,
+      pollMs: 5,
+      authorizeDelegation: async () => {
+        failedAuthorized += 1;
+        return true;
+      },
+    },
+  });
+  await assert.rejects(
+    () =>
+      failed.registered[0].start({
+        prompt: PROMPT,
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    /did not come online within 20ms/,
+  );
+  assert.equal(failedAuthorized, 0);
+  assert.equal(failedGateway.submitted.length, 0);
+});
+
+
+test("the provider is a subagent-provider seam, not a second model-facing polling tool", () => {
+  const { tools, registered } = boot();
+  assert.deepEqual(inject, ["subagents", "astronexusGateway"]);
+  // The cloud model keeps calling the native subagent tool once; this plugin contributes the
+  // provider behind it and registers no status/list/poll tool of its own.
+  assert.deepEqual(tools, []);
+  assert.equal(typeof registered[0].start, "function");
+});
+
+test("a cloud memory service prefixes the delegated objective with the shared bounded brief", async () => {
+  const calls = [];
+  const memory = {
+    projectId: "p1",
+    boot(request) {
+      calls.push(["boot", request]);
+      return {
+        items: [],
+        text:
+          "Known long-term memory:\n- [fact] 部署端口是 3080\n" +
+          "- [fact] API_KEY=sk-device-provider-brief-secret-1234567890",
+        tokenEstimate: 10,
+      };
+    },
+    searchSync(query) {
+      calls.push(["search", query]);
+      return [
+        {
+          experience: {
+            experienceId: "e1",
+            lifecycle: "active",
+            confidence: 0.8,
+            situation: "部署后端口冲突",
+            lesson: "先确认旧实例已停止",
+            action: "查端口占用",
+          },
+          score: 1,
+        },
+        {
+          experience: {
+            experienceId: "e2",
+            lifecycle: "active",
+            confidence: 0.7,
+            situation: "部署后端口冲突",
+            lesson: "再检查监听端口",
+            action: "查端口占用",
+          },
+          score: 1,
+        },
+        {
+          experience: {
+            experienceId: "e3",
+            lifecycle: "active",
+            confidence: 0.9,
+            situation: "部署后端口冲突",
+            lesson: "第三条经验不应进入简报",
+            action: "查端口占用",
+          },
+          score: 1,
+        },
+      ];
+    },
+  };
+  const { registered, gw } = boot({ memory, config: { projectId: "p1" } });
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  const result = await run.result;
+  assert.equal(result.stopReason, "completed");
+  const [input] = gw.submitted;
+  assert.match(input.objective, /把 README 里的端口改成 3080/);
+  assert.match(input.objective, /部署端口是 3080/);
+  assert.match(input.objective, /先确认旧实例已停止/);
+  assert.match(input.objective, /再检查监听端口/);
+  assert.equal(input.objective.includes("第三条经验不应进入简报"), false);
+  assert.equal(input.objective.includes("sk-device-provider-brief-secret-1234567890"), false);
+  assert.match(input.objective, /API_KEY=\[redacted\]/);
+  assert.match(input.objective, /执行器无权访问/);
+  assert.equal(calls[0][0], "boot");
+  assert.equal(calls[0][1].tokenBudget, 300);
+  assert.equal(calls[0][1].projectId, "p1");
+  assert.equal(calls[1][0], "search");
+  assert.equal(calls[1][1].situation, "把 README 里的端口改成 3080");
+  assert.equal(calls[1][1].limit, 10);
+  assert.equal(calls[1][1].projectId, "p1");
+});
+
+test("without memory, or with injectMemory disabled, the delegated objective is untouched", async () => {
+  for (const extra of [{}, { memory: { boot() { throw new Error("must not be read"); }, searchSync() { throw new Error("must not be read"); } }, config: { injectMemory: false } }]) {
+    const { registered, gw } = boot(extra);
+    const run = await registered[0].start({
+      prompt: PROMPT,
+      parent: PARENT,
+      signal: new AbortController().signal,
+    });
+    await run.result;
+    assert.equal(gw.submitted[0].objective, "把 README 里的端口改成 3080");
+  }
+});
+
+test("a failing memory service never fails the delegation", async () => {
+  const memory = {
+    projectId: "p1",
+    boot() {
+      throw new Error("memory database unavailable");
+    },
+    searchSync() {
+      throw new Error("experience index unavailable");
+    },
+  };
+  const { registered, gw } = boot({ memory, config: { projectId: "p1" } });
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  const result = await run.result;
+  assert.equal(result.stopReason, "completed");
+  assert.equal(gw.submitted[0].objective, "把 README 里的端口改成 3080");
+});
+
+test("memory visibility filters the brief and delegation payloads carry no config or parent secrets", async () => {
+  const store = new SqliteMemoryStore(":memory:");
+  try {
+    await store.ingest({
+      kind: "fact",
+      payload: { text: "全局可见的部署端口是 3080" },
+      searchText: "全局可见的部署端口是 3080",
+      visibility: "global",
+      projectId: null,
+    });
+    await store.ingest({
+      kind: "fact",
+      payload: { text: "项目一的部署约定" },
+      searchText: "项目一的部署约定",
+      visibility: "project",
+      projectId: "p1",
+    });
+    await store.ingest({
+      kind: "fact",
+      payload: { text: "OTHER-PROJECT-TOKEN 不应泄露" },
+      searchText: "OTHER-PROJECT-TOKEN 不应泄露",
+      visibility: "project",
+      projectId: "p2",
+    });
+    const memory = {
+      projectId: "p1",
+      boot: (request) => store.boot(request),
+      searchSync: () => [],
+    };
+    const gw = gateway();
+    gw.deviceToken = "DEVICE-TOKEN-SENTINEL";
+    const { registered } = boot({ gw, memory });
+    const parent = { id: "session-cloud-1", token: "PARENT-SECRET-SENTINEL" };
+    const run = await registered[0].start({
+      prompt: PROMPT,
+      parent,
+      signal: new AbortController().signal,
+    });
+    await run.result;
+    const [input] = gw.submitted;
+    assert.match(input.objective, /全局可见的部署端口是 3080/);
+    assert.match(input.objective, /项目一的部署约定/);
+    assert.equal(input.objective.includes("OTHER-PROJECT-TOKEN"), false);
+    assert.equal(input.objective.includes("不应泄露"), false);
+    // Only the documented task fields travel; credentials from the gateway or parent object do not.
+    assert.deepEqual(
+      Object.keys(input).sort(),
+      ["agentId", "deadlineAt", "objective", "origin", "originSessionId", "requires"],
+    );
+    const serialized = JSON.stringify(input);
+    assert.equal(serialized.includes("DEVICE-TOKEN-SENTINEL"), false);
+    assert.equal(serialized.includes("PARENT-SECRET-SENTINEL"), false);
+  } finally {
+    await store.close();
+  }
+});
+
+test("completion is a native subagent-seam result, not a worker transcript merged into the cloud session", async () => {
+  const { registered, gw } = boot();
+  const provider = registered[0];
+  // External execution, not a local continuable child: DSH creates no local child session for
+  // this provider and its native manager owns the completion notice to the spawning session.
+  assert.equal(provider.continuable, undefined);
+  assert.equal(provider.inheritsParentContext, false);
+  const run = await provider.start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  const result = await run.result;
+  assert.deepEqual(result, {
+    output: [{ type: "text", text: "改好了" }],
+    structured: { changed: 1 },
+    stopReason: "completed",
+  });
+  // Only the settled summary/structured value crosses back; the worker's conversation stays on
+  // the device branch and the task is attributable to the spawning cloud session.
+  assert.equal(JSON.stringify(result).includes("README"), false);
+  assert.equal(gw.submitted[0].originSessionId, PARENT.id);
 });

@@ -350,6 +350,102 @@ function apply(ctx, config = {}) {
       }),
     );
 
+  // Offline waiter seam: the device-provider waits on one device's directory/route state instead
+  // of polling. Reachability and capabilities come from the registry's change events; route
+  // enablement can also change in another process (CLI), so the resolved-route fingerprint is
+  // compared on owner mutations and on each existing reconcile tick. A watcher is only told
+  // "re-read", never "online": the directory stays the single source of truth for preflight.
+  const deviceWatchers = new Map();
+  const addDeviceWatcher = (agentId, listener) => {
+    if (typeof agentId !== "string" || agentId === "") {
+      throw new Error("device directory watcher needs an agentId");
+    }
+    if (typeof listener !== "function") {
+      throw new Error("device directory watcher listener must be a function");
+    }
+    let listeners = deviceWatchers.get(agentId);
+    if (listeners === undefined) {
+      listeners = new Set();
+      deviceWatchers.set(agentId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = deviceWatchers.get(agentId);
+      if (current === undefined) return;
+      current.delete(listener);
+      if (current.size === 0) deviceWatchers.delete(agentId);
+    };
+  };
+  const notifyDeviceWatchers = (agentId, reason = "changed") => {
+    if (disposed) return;
+    const listeners = deviceWatchers.get(agentId);
+    if (listeners === undefined) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener({ agentId, reason });
+      } catch {
+        log("device directory watcher failed");
+      }
+    }
+  };
+  const notifyAllDeviceWatchers = (reason = "changed") => {
+    for (const agentId of [...deviceWatchers.keys()]) notifyDeviceWatchers(agentId, reason);
+  };
+  const routeFingerprints = new Map();
+  let routeFingerprintsSeeded = false;
+  const routeFingerprint = (route) =>
+    JSON.stringify([
+      route.status,
+      route.enabled,
+      route.enablement,
+      route.advertised,
+      route.online,
+      route.effective,
+      route.requires,
+      route.providerName,
+      route.toolName,
+      route.label,
+    ]);
+  const publishRouteChanges = () => {
+    let routes;
+    try {
+      routes = resolveRoutes();
+    } catch (error) {
+      // If the mapping is broken nobody can preflight it either; wake waiters so they re-read and
+      // report the mapping error instead of silently sitting until their timeout.
+      log(
+        "device route watch unavailable:",
+        error instanceof DeviceRouteError ? error.code : "mapping error",
+      );
+      notifyAllDeviceWatchers("changed");
+      return;
+    }
+    const seen = new Set();
+    for (const route of routes) {
+      seen.add(route.agentId);
+      const fingerprint = routeFingerprint(route);
+      const previous = routeFingerprints.get(route.agentId);
+      routeFingerprints.set(route.agentId, fingerprint);
+      if (routeFingerprintsSeeded && previous !== fingerprint) {
+        notifyDeviceWatchers(route.agentId, "changed");
+      }
+    }
+    for (const agentId of [...routeFingerprints.keys()]) {
+      if (seen.has(agentId)) continue;
+      routeFingerprints.delete(agentId);
+      if (routeFingerprintsSeeded) notifyDeviceWatchers(agentId, "changed");
+    }
+    routeFingerprintsSeeded = true;
+  };
+  // Seed without notifying: no watcher may be registered before the service exists anyway.
+  publishRouteChanges();
+  if (typeof agents.onChange === "function") {
+    const disposeRegistryChanges = agents.onChange(() => publishRouteChanges());
+    if (typeof disposeRegistryChanges === "function") {
+      ctx.effect(() => disposeRegistryChanges);
+    }
+  }
+
   /**
    * The one handle every device-facing plugin reads: the task queue, the device registry, and the
    * read-only device directory. Plugins delegate whole tasks through `tasks`; there is no
@@ -368,6 +464,15 @@ function apply(ctx, config = {}) {
       },
       routes() {
         return resolveRoutes();
+      },
+      /**
+       * Subscribe to changes that may affect this device's directory/route state. The listener
+       * re-reads `get`/`routes`; it is fired for online/offline, capability and enrollment
+       * changes, revocation, route enablement and gateway shutdown. Dispose on timeout, abort or
+       * success; a late event after disposal is impossible.
+       */
+      watch(agentId, listener) {
+        return addDeviceWatcher(agentId, listener);
       },
     },
     leaseTtlMs,
@@ -488,6 +593,9 @@ function apply(ctx, config = {}) {
     // Stale devices stop being routing candidates in the same pass that reclaims their leases.
     const dropped = agents.expireStale(now, staleAfterMs);
     if (dropped.length > 0) log("offline:", dropped.map((agent) => agent.agentId).join(","));
+    // Route overrides can be changed by the CLI in another process; the fingerprint comparison
+    // notices them here (and on owner mutations immediately) without polling from the waiter.
+    publishRouteChanges();
     tasks.reapExpired(now).then(
       (reaped) => {
         if (reaped.length > 0) log("reaped", reaped.length);
@@ -499,7 +607,9 @@ function apply(ctx, config = {}) {
   ctx.effect(() => () => clearInterval(timer));
   ctx.effect(() => () => {
     // Shutdown must not deliver a revocation after listeners and stores have been torn down.
+    notifyAllDeviceWatchers("shutdown");
     disposed = true;
+    deviceWatchers.clear();
     revocationListeners.clear();
   });
 
@@ -533,7 +643,11 @@ function apply(ctx, config = {}) {
           rotationGraceMs,
           trustedAllow,
           deviceHealth,
-          onDeviceEnrolled: (device) => syncDeviceToRegistry(device, false),
+          onDeviceActivity: publishRouteChanges,
+          onDeviceEnrolled: (device) => {
+            syncDeviceToRegistry(device, false);
+            publishRouteChanges();
+          },
         }),
       }),
     );
@@ -550,6 +664,7 @@ function apply(ctx, config = {}) {
           deviceStore,
           clock,
           notifyRevocation,
+          onDirectoryChange: publishRouteChanges,
         }),
       }),
     );
@@ -580,6 +695,7 @@ function inbound(options) {
     rotationGraceMs,
     trustedAllow,
     deviceHealth,
+    onDeviceActivity,
     onDeviceEnrolled,
   } = options;
   const basePath = String(config.path || "/_astronexus/executor").replace(/\/+$/, "");
@@ -723,6 +839,14 @@ function inbound(options) {
             send(res, 404, { ok: false, error: { message: "unknown method" } });
             return;
         }
+      }
+      // Reachability changes on hello/pull/health/heartbeat must wake directory waiters even on
+      // hosts whose embedded registry has no change subscription.
+      if (
+        typeof onDeviceActivity === "function" &&
+        (method === "hello" || method === "pull" || method === "health" || method === "heartbeat")
+      ) {
+        onDeviceActivity();
       }
       sendSuccess(res, agentId, result);
     } catch (error) {
@@ -905,14 +1029,17 @@ function inbound(options) {
       },
       now,
     );
-    // Keep the runtime roster in step with the durable record.
-    agents.markSeen(agentId, now, device.version ?? undefined);
-    agents.setDeclared(agentId, device.declared);
-    agents.setAllow(agentId, device.allow);
+    // Keep the runtime roster in step with the durable record. Reachability is applied last:
+    // a watcher woken by the online transition must see this hello's final capabilities, not the
+    // pre-hello set while it is still being replaced. Otherwise an offline waiter can pass its
+    // preflight against stale capabilities and enqueue work the device no longer declares.
     agents.setLimits(agentId, {
       maxConcurrency: device.maxConcurrency,
       leaseTtlMs: device.leaseTtlMs,
     });
+    agents.setDeclared(agentId, device.declared);
+    agents.setAllow(agentId, device.allow);
+    agents.markSeen(agentId, now, device.version ?? undefined);
     return { accepted: true, granted: [...agents.effective(agentId)], leaseTtlMs: device.leaseTtlMs };
   }
 
@@ -990,7 +1117,18 @@ function inbound(options) {
  * plugin's owner route does. Device bearer tokens and non-owner principals never reach the body
  * of these handlers.
  */
-function ownerDevices({ config, service, log, deviceStore, clock, notifyRevocation }) {
+function ownerDevices({
+  config,
+  service,
+  log,
+  deviceStore,
+  clock,
+  notifyRevocation,
+  onDirectoryChange,
+}) {
+  const directoryChanged = () => {
+    if (typeof onDirectoryChange === "function") onDirectoryChange();
+  };
   return async (req, res, peer) => {
     try {
       if (peer?.principal?.kind !== "owner") {
@@ -1048,6 +1186,7 @@ function ownerDevices({ config, service, log, deviceStore, clock, notifyRevocati
             }
             if (input.clear === true) {
               deviceStore.clearRouteOverride(agentId);
+              directoryChanged();
               send(res, 200, { ok: true, cleared: true, device: safeDevice(service, agentId, clock) });
               return;
             }
@@ -1063,6 +1202,7 @@ function ownerDevices({ config, service, log, deviceStore, clock, notifyRevocati
             },
             clock(),
           );
+          directoryChanged();
           const route = service.devices.routes().find((candidate) => candidate.agentId === agentId);
           send(res, 200, { ok: true, route: route ?? null, override: record });
           return;
@@ -1073,7 +1213,9 @@ function ownerDevices({ config, service, log, deviceStore, clock, notifyRevocati
           rejectUnknownFields(input, ["label", "kind", "allow", "agentId", "expiresInMs"]);
           const issued = deviceStore.createPairingCode(input, clock());
           const label = input.label ?? (issued.agentId ?? "Paired device");
-          const kind = input.kind ?? "device";
+          // Report the authoritative kind the store recorded; the default lives there so the
+          // owner API, the CLI, and enroll can never disagree about what an omitted kind means.
+          const kind = issued.kind;
           const allow = input.allow ?? [];
           // The raw code is returned here exactly once and never stored in plaintext.
           send(res, 200, {
@@ -1097,6 +1239,7 @@ function ownerDevices({ config, service, log, deviceStore, clock, notifyRevocati
           const label = requiredTextField(input, "label");
           const device = deviceStore.rename(agentId, label);
           service.agents.rename(agentId, label);
+          directoryChanged();
           send(res, 200, { ok: true, device: safeDevice(service, device.agentId, clock) });
           return;
         }
@@ -1110,6 +1253,7 @@ function ownerDevices({ config, service, log, deviceStore, clock, notifyRevocati
           if (before === undefined) throw new OwnerHttpError(404, "device not found");
           const revoked = deviceStore.revoke(agentId, reason, clock());
           service.agents.remove(agentId);
+          directoryChanged();
           if (before.status === "active") {
             await notifyRevocation(revoked, reason);
           }
