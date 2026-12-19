@@ -32,7 +32,7 @@ function harness({ fetchImpl, dir, config = {} } = {}) {
     },
   };
   const handle = apply(ctx, {
-    device: "examplePc",
+    device: "example-pc",
     workspaceAlias: "api",
     statePath: join(dir, "outbox.json"),
     cursorPath: join(dir, "cursors.json"),
@@ -86,8 +86,8 @@ test("turns are uploaded with a device-scoped turnId", async () => {
     h.emit({ type: "assistant/message", seq: 4, time: 222, data: { message: { role: "assistant", content: [] } }, surfaceOp: "append" });
     await h.handle.flush();
     const turns = fetchImpl.bodies.flatMap((entry) => entry.body.turns ?? []);
-    assert.deepEqual(turns.map((t) => [t.turnId, t.role]), [["examplePc:3", "user"], ["examplePc:4", "assistant"]]);
-    assert.equal(turns[0].context.device, "examplePc");
+    assert.deepEqual(turns.map((t) => [t.turnId, t.role]), [["example-pc:3", "user"], ["example-pc:4", "assistant"]]);
+    assert.equal(turns[0].context.device, "example-pc");
     assert.equal(turns[0].context.workspaceAlias, "api");
   } finally {
     h.close();
@@ -115,7 +115,7 @@ test("another machine's turns are imported, and our own are skipped", async () =
       { turnId: "wsl:1", cursor: 1, seq: 1, at: 1, role: "user", content: { role: "user", content: [{ type: "text", text: "在 WSL 上问的" }] } },
       { turnId: "wsl:2", cursor: 2, seq: 2, at: 2, role: "assistant", content: { message: { role: "assistant", content: [] } } },
       // 自己发出去又拉回来的：必须跳过
-      { turnId: "examplePc:9", cursor: 3, seq: 9, at: 3, role: "user", content: { role: "user", content: [] } },
+      { turnId: "example-pc:9", cursor: 3, seq: 9, at: 3, role: "user", content: { role: "user", content: [] } },
     ],
   });
   const dir = await tempDir();
@@ -235,7 +235,7 @@ test("sync_sessions lists what the cloud has and where it exists locally", async
     effect(fn) { return fn(); },
   };
   apply(ctx, {
-    device: "examplePc",
+    device: "example-pc",
     statePath: join(dir, "outbox.json"),
     cursorPath: join(dir, "cursors.json"),
     syncIntervalMs: 60_000,
@@ -284,7 +284,7 @@ test("scope=new ignores sessions that existed when the plugin started", async ()
     effect(fn) { return fn(); },
   };
   const handle = apply(ctx, {
-    device: "examplePc",
+    device: "example-pc",
     scope: { mode: "new" },
     statePath: join(dir, "o.json"),
     cursorPath: join(dir, "c.json"),
@@ -325,7 +325,7 @@ test('surfaceOp is the string "append"; an object means a replacement and is ski
     h.emit({ type: "user/message", seq: 2, at: 2, data: { role: "user", content: [] }, surfaceOp: { op: "replace", startSeq: 1, endSeq: 1 } });
     await h.handle.flush();
     const uploaded = fetchImpl.bodies.flatMap((entry) => entry.body.turns ?? []);
-    assert.deepEqual(uploaded.map((t) => t.turnId), ["examplePc:1"]);
+    assert.deepEqual(uploaded.map((t) => t.turnId), ["example-pc:1"]);
   } finally {
     h.close();
   }

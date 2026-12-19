@@ -20,17 +20,17 @@ check("建工作区", w.created && w.roots.length === 0, JSON.stringify(w.trustR
 const w2 = await tools.workspace_create.execute({ name: "acme" }, exec);
 check("重名复用", w2.created === false && w2.workspaceId === w.workspaceId);
 
-const a = await tools.workspace_root_add.execute({ workspace: "acme", device: "examplePc", path: "/srv/acme-api", name: "api" }, exec);
-const b = await tools.workspace_root_add.execute({ workspace: "acme", device: "examplePc", path: "/srv/acme-web", name: "web" }, exec);
+const a = await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/acme-api", name: "api" }, exec);
+const b = await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/acme-web", name: "web" }, exec);
 check("同设备两个仓库目录都是 primary", a.changed && b.changed && b.rootCount === 2);
 check("Windows 路径可挂", (await tools.workspace_root_add.execute({ workspace: "acme", device: "pc", path: "D:\\code\\w", name: "w-pc", role: "mirror", mode: "ro" }, exec)).changed);
-check("同路径重复挂幂等", (await tools.workspace_root_add.execute({ workspace: "acme", device: "examplePc", path: "/srv/acme-api" }, exec)).changed === false);
+check("同路径重复挂幂等", (await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/acme-api" }, exec)).changed === false);
 
 let denied = "";
 try { await tools.workspace_root_add.execute({ workspace: "acme", device: "cloud", path: "/workspaces/acme" }, exec); } catch (e) { denied = e.message; }
 check("云端不能当可访问目录", denied.includes("trust root"));
 let conflict = "";
-try { await tools.workspace_root_add.execute({ workspace: "acme", device: "examplePc", path: "/srv/other", name: "api" }, exec); } catch (e) { conflict = e.message; }
+try { await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/other", name: "api" }, exec); } catch (e) { conflict = e.message; }
 check("别名冲突被拒", conflict.includes("already used"));
 let relative = "";
 try { await tools.workspace_root_add.execute({ workspace: "acme", device: "pc", path: "rel/x" }, exec); } catch (e) { relative = e.message; }
@@ -39,7 +39,7 @@ check("相对路径被拒", relative.includes("not an absolute path"));
 const r = await tools.workspace_roots.execute({ workspace: "acme" }, exec);
 check("全量选目录", r.roots.length === 3 && r.arbitrary === true, `read=${r.readTarget}`);
 const rApi = await tools.workspace_roots.execute({ workspace: "acme", name: "api" }, exec);
-check("按别名选中且不任意", rApi.readTarget === "examplePc:/srv/acme-api" && rApi.arbitrary === false);
+check("按别名选中且不任意", rApi.readTarget === "example-pc:/srv/acme-api" && rApi.arbitrary === false);
 const rPc = await tools.workspace_roots.execute({ workspace: "acme", device: "pc" }, exec);
 check("ro 设备无写目标", rPc.writeTarget === undefined);
 
@@ -73,7 +73,7 @@ const svc = provided.astronexusWorkspaces;
 check("提供 astronexusWorkspaces 服务", svc !== undefined && typeof svc.resolve === "function");
 const picked = await svc.resolve("acme", { name: "api" });
 check("服务能按别名选中设备目录",
-  picked.ok === true && picked.root.device === "examplePc" && picked.root.path === "/srv/acme-api",
+  picked.ok === true && picked.root.device === "example-pc" && picked.root.path === "/srv/acme-api",
   JSON.stringify(picked));
 const missing = await svc.resolve("acme", { name: "nope" });
 check("服务对不存在的别名报 no-root 而不是抛错",

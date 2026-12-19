@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# AstroNexus Cloud @PRODUCT_VERSION@ @ACTION@ bootstrap (generated; do not edit).
+#
+# 从 GitHub Release @RELEASE_TAG@ 下载版本化部署包 @BUNDLE_ASSET@，校验其 SHA-256，
+# 再运行包内的 @ACTION@.sh。不会从 main、可变 tag 或 latest 取内容。
+# 本脚本不包含任何密钥，也不会把私有配置写入仓库。
+set -euo pipefail
+
+ACTION="@ACTION@"
+VERSION="@PRODUCT_VERSION@"
+TAG="@RELEASE_TAG@"
+REPOSITORY="@RELEASE_REPOSITORY@"
+ASSET="@BUNDLE_ASSET@"
+ASSET_SHA256="@BUNDLE_SHA256@"
+PACKAGE_NAME="@PACKAGE_NAME@"
+DEFAULT_DIR="astronexus-cloud"
+
+die() { printf '[cloud-%s] %s\n' "$ACTION" "$*" >&2; exit 1; }
+say() { printf '[cloud-%s] %s\n' "$ACTION" "$*"; }
+
+usage() {
+  if [ "$ACTION" = "deploy" ]; then
+    cat <<EOF
+Usage: bash cloud-deploy-${VERSION}.sh [--dir <install-dir>] [-- <deploy.sh args>]
+
+Downloads ${ASSET} from GitHub Release ${TAG}, verifies its baked-in SHA-256, extracts
+it into <install-dir> (default: \$ASTRO_CLOUD_DIR or \$PWD/${DEFAULT_DIR}), then runs the
+bundle's deploy.sh. A non-empty target must already be this release. Remaining arguments
+are forwarded to deploy.sh (for example --prepare).
+EOF
+  else
+    cat <<EOF
+Usage: bash cloud-upgrade-${VERSION}.sh --dir <existing-install-dir> [-- <upgrade.sh args>]
+
+Downloads ${ASSET} from GitHub Release ${TAG}, verifies its baked-in SHA-256, then runs
+the new bundle's upgrade.sh against an existing deployment directory managed by a
+previous release bundle. Remaining arguments are forwarded to upgrade.sh (for example
+--backup-dir <dir> or --no-start). The upgrade backs up before replacing files.
+EOF
+  fi
+  cat <<'EOF'
+
+Asset download order: $ASTRO_RELEASE_BASE_URL (HTTPS) if set, else authenticated `gh`
+when available, else unauthenticated HTTPS via curl. The SHA-256 is embedded in this
+script; also verify this script against the release's SHA256SUMS asset before running it.
+EOF
+}
+
+TARGET=""
+FORWARD=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dir)
+      [ "$#" -ge 2 ] || die "--dir 需要一个目录"
+      TARGET="$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; FORWARD+=("$@"); break ;;
+    *) FORWARD+=("$1"); shift ;;
+  esac
+done
+
+if [ -z "$TARGET" ]; then
+  TARGET="${ASTRO_CLOUD_DIR:-$PWD/$DEFAULT_DIR}"
+fi
+
+[ "$ACTION" = "deploy" ] || [ "$ACTION" = "upgrade" ] || die "unknown action: $ACTION"
+command -v sha256sum >/dev/null 2>&1 || die "需要 sha256sum"
+command -v tar >/dev/null 2>&1 || die "需要 tar"
+
+WORK="$(mktemp -d)"
+cleanup() { rm -rf "$WORK"; }
+trap cleanup EXIT
+
+download_asset() {
+  local dest="$1" url
+  if [ -n "${ASTRO_RELEASE_BASE_URL:-}" ]; then
+    command -v curl >/dev/null 2>&1 || die "设置 ASTRO_RELEASE_BASE_URL 时需要 curl"
+    url="${ASTRO_RELEASE_BASE_URL%/}/${ASSET}"
+  else
+    url="https://github.com/${REPOSITORY}/releases/download/${TAG}/${ASSET}"
+  fi
+
+  if [ -z "${ASTRO_RELEASE_BASE_URL:-}" ] && command -v gh >/dev/null 2>&1 \
+    && gh auth status >/dev/null 2>&1; then
+    gh release download "$TAG" --repo "$REPOSITORY" --pattern "$ASSET" --dir "$WORK" --clobber
+    [ -f "$dest" ] || die "gh 未下载到 $ASSET"
+    return 0
+  fi
+
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$dest" "$url"
+    return 0
+  fi
+  if command -v gh >/dev/null 2>&1; then
+    gh release download "$TAG" --repo "$REPOSITORY" --pattern "$ASSET" --dir "$WORK" --clobber
+    [ -f "$dest" ] || die "gh 未下载到 $ASSET"
+    return 0
+  fi
+  die "需要 curl 或 gh 来下载 GitHub Release 资产"
+}
+
+say "下载 GitHub Release ${TAG} 的 ${ASSET}"
+download_asset "$WORK/$ASSET"
+[ -f "$WORK/$ASSET" ] || die "下载后未找到 $ASSET"
+printf '%s  %s\n' "$ASSET_SHA256" "$WORK/$ASSET" | sha256sum -c - >/dev/null \
+  || die "$ASSET 的 SHA-256 不匹配，拒绝继续"
+say "已校验 $ASSET ($ASSET_SHA256)"
+
+tar -xzf "$WORK/$ASSET" -C "$WORK" --no-same-owner
+PKG="$WORK/$PACKAGE_NAME"
+[ -d "$PKG" ] || die "部署包缺少目录 $PACKAGE_NAME"
+for expected in "PRODUCT_VERSION=$VERSION" "RELEASE_TAG=$TAG" "RELEASE_MODE=release"; do
+  grep -qx "$expected" "$PKG/release.env" || die "部署包版本信息不匹配：期望 $expected"
+done
+
+if [ "$ACTION" = "deploy" ]; then
+  if [ -e "$TARGET" ] && [ ! -d "$TARGET" ]; then
+    die "目标 $TARGET 不是目录"
+  fi
+  if [ -d "$TARGET" ] && [ -n "$(ls -A "$TARGET" 2>/dev/null || true)" ]; then
+    if [ -f "$TARGET/release.env" ] \
+      && grep -qx "PRODUCT_VERSION=$VERSION" "$TARGET/release.env" \
+      && grep -qx "RELEASE_TAG=$TAG" "$TARGET/release.env" \
+      && grep -qx "RELEASE_MODE=release" "$TARGET/release.env"; then
+      say "目标 $TARGET 已是云端 $VERSION 的部署目录；复用现有配置并运行 deploy.sh"
+    else
+      die "目标 $TARGET 非空且不是云端 $VERSION 的部署目录；请用 cloud-upgrade-${VERSION}.sh --dir <目标> 升级，或换一个空目录"
+    fi
+  else
+    mkdir -p "$TARGET"
+    cp -a "$PKG/." "$TARGET/"
+    say "已将云端 $VERSION 部署包释放到 $TARGET"
+  fi
+  TARGET="$(cd "$TARGET" && pwd)"
+  cd "$TARGET"
+  bash ./deploy.sh "${FORWARD[@]+"${FORWARD[@]}"}"
+else
+  [ -d "$TARGET" ] || die "目标部署目录不存在：$TARGET（用 --dir 指定）"
+  TARGET="$(cd "$TARGET" && pwd)"
+  bash "$PKG/upgrade.sh" --target "$TARGET" "${FORWARD[@]+"${FORWARD[@]}"}"
+fi

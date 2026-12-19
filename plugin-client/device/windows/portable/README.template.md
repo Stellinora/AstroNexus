@@ -136,7 +136,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\diagnose.ps1
 
 ## 8. 未在本地验证的事项（请在目标机检验）
 
-- 本包尚未在目标 Windows/examplePc 真机上验证首次启动、无窗口后台常驻、登录启动快捷方式和真实云端任务。
+- 本包尚未在目标 Windows 真机上验证首次启动、无窗口后台常驻、登录启动快捷方式和真实云端任务。
 - 本轮只做了 headless 构建、布局/配置检查、Node/DSH CLI 检查和静态脚本检查；没有在活动桌面执行启动器或任何 UI 自动化。启动器的无窗口实际表现由用户在目标机验证。
 - 真实云端 + 真实模型 provider 的完整 DSH worker 任务 E2E 尚未在本轮打包中验证。
 - 未做代码签名。Windows SmartScreen 可能对 exe 给出警告。设备 token 存在 `data\state\device.json` 中，请保护整个目录，不要分享给他人。

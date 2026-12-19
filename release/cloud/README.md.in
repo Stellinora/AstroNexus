@@ -1,0 +1,174 @@
+# AstroNexus Cloud @PRODUCT_VERSION@ 部署包
+
+> 发行渠道：@DISTRIBUTION_LABEL@
+> 产品版本：`@PRODUCT_VERSION@`　GitHub Release 标签：`@RELEASE_TAG@`
+> DSH 基座版本：`@DSH_VERSION@`（与产品版本分开记录，不随产品版本改名）
+> 镜像：`@IMAGE_REF@`（平台 `@IMAGE_PLATFORM@`，不可变 tag@digest）
+> 源码提交：`@COMMIT@`　构建时间：`@GENERATED_AT@`
+
+本包是**云端（cloud）发行线**的版本化部署物，只包含云端的 compose、环境样例、备份/恢复、
+部署与升级脚本和说明。它不包含任何密钥、真实主机地址或机器私有配置，也不包含 Windows /
+client 发行线的资产。**如果上面的发行渠道不是 GitHub Release，而是 workflow_dispatch
+verification artifact，则它不是发布物，部署脚本会拒绝它；不要用于真实部署。**
+
+## 一、包内文件
+
+| 文件 | 用途 |
+|---|---|
+| `compose.prod.yml` | 云端生产/运维 compose 模板；只接受显式 `ASTRO_IMAGE`，不含 `build:` |
+| `.env.example` | 非敏感运行配置样例；release 包中 `ASTRO_IMAGE` 已固定到本版不可变引用 |
+| `dsh.env.example` | 云端模型 provider key 样例（复制为 `dsh.env`，`chmod 600`，不要提交） |
+| `cordis.patch.example.yml` | 部署级非凭据覆盖样例（复制为 `cordis.patch.yml`） |
+| `backup.sh` / `restore.sh` | 停服一致性备份与空卷恢复（排除配置与凭据） |
+| `deploy.sh` | 本包内首次部署入口：只使用本包固定镜像，创建缺失配置骨架，预检后启动 |
+| `upgrade.sh` | 从新版本包升级已有部署目录：停服 → 备份 → 替换受管文件 → 重置镜像固定 → 启动 |
+| `release.json` | 机器可读版本清单：产品/DSH/镜像/来源/发行渠道 |
+| `release.env` | 脚本读取的同一份版本身份（由构建生成，不要手改） |
+| `README.md` | 本部署说明 |
+| `SHA256SUMS` | 包内文件校验和（`sha256sum -c SHA256SUMS`） |
+
+## 二、部署主机要求
+
+- Linux `@IMAGE_PLATFORM@` 主机，Docker Engine 与 Docker Compose v2（`docker compose`）。
+- 能出站访问 `ghcr.io` 与 `github.com`（或经私有镜像/发布镜像源访问）。
+- 由操作者通过私有渠道准备**云端自己的**模型 provider key；本包不包含 key，也不会从
+  设备侧或仓库生成它。
+- 默认只绑回环地址；生产主机请在私有 `.env` 里填受控的 tailnet/内网地址，不要写 `0.0.0.0`。
+
+## 三、从 GitHub Release 部署（推荐）
+
+在部署主机上，从本版本的 GitHub Release `@RELEASE_TAG@` 下载 `@DEPLOY_ASSET@` 与
+`SHA256SUMS`，先校验脚本本身，再运行。脚本会下载 `@BUNDLE_ASSET@`、核对本脚本内嵌的
+SHA-256，然后解包并执行包内的 `deploy.sh`：
+
+```bash
+# 以实际下载位置为准
+grep ' @DEPLOY_ASSET@$' SHA256SUMS | sha256sum -c -
+bash @DEPLOY_ASSET@ --dir /opt/astronexus-cloud
+```
+
+如果主机有已登录且有权限的 `gh`，也可以：
+`gh release download @RELEASE_TAG@ --repo @RELEASE_REPOSITORY@ --pattern '@DEPLOY_ASSET@'`。
+
+**首次运行**通常会创建 `.env`、`dsh.env`、`cordis.patch.yml` 的骨架，然后因为私有值仍是
+占位符而停下（这是预期行为，不是发布包损坏）。请：
+
+1. 在部署目录编辑 `.env`（绑定地址、卷名、工作区路径等；`ASTRO_IMAGE` 保持本包固定值）。
+2. 编辑 `dsh.env`，填入云端自己的 provider key，保持 `chmod 600`；不要提交、不要发到聊天。
+3. 按需编辑 `cordis.patch.yml`（只放非凭据部署覆盖）。
+4. 再运行一次同样的命令（目标已有同一版本目录时会复用现有配置），或在部署目录运行
+   `bash deploy.sh`。
+
+`deploy.sh` 会做 `docker compose config --quiet` 与 web/worker `--dump-config` 预检，然后
+`docker compose up -d --wait`；它不会输出可能含 owner 引导 token 的启动日志。
+
+如果不想在当前目录解包，也可以手动：
+
+```bash
+tar -xzf @BUNDLE_ASSET@
+cd @PACKAGE_NAME@
+bash deploy.sh --prepare    # 只创建骨架并校验固定镜像，不启动服务
+# 填写 .env / dsh.env / cordis.patch.yml 后：
+bash deploy.sh
+```
+
+脚本运行时也可用 `ASTRO_CLOUD_DIR` 指定默认部署目录；`cloud-deploy` 脚本支持 `--dir`。
+`--` 之后的参数会原样传给包内脚本。
+
+## 四、配置与凭据边界（摘要）
+
+- `.env`：非敏感运行配置。`ASTRO_IMAGE` 必须保持为本包 `release.env` 中的不可变引用；
+  不要改成 `latest`、本地 tag 或其它版本。
+- `dsh.env`：只放云端自己的模型 provider key；`chmod 600`、仅运行 compose 的账号可读。
+  不要在云端或设备脚本中混用旧的 `DEEPSEEK_API_KEY` 名称。
+- `cordis.patch.yml`：只读挂载进容器的部署级非凭据覆盖；新部署不要写静态设备 token。
+  设备身份走配对/轮换/吊销，配对码默认 `kind=dsh`。
+- 模型 key 不下发：设备侧 agent 使用设备本地自己的 provider key。
+- 备份不含凭据：`backup.sh` 排除任意层级 `cordis.patch.yml`、卷根 `.env/.env.*`、
+  `.credentials*`、`*.key`、`*.pem`；恢复前请从独立渠道放回部署配置与 key。
+- Docker 日志可能包含 DSH 0.3 的 owner 引导 URL（带 process credential），按敏感数据对待；
+  beta 仅面向单租户受控环境，日志只能由 owner 访问，禁止外发、集中采集或粘贴到工单/聊天/
+  公开 issue。本版本不实现日志脱敏/过滤；更完整的凭据矩阵与运维细节见仓库
+  `infra/docker/README.md`。
+
+## 五、首次 owner 登录与验证
+
+1. 启动完成后确认容器健康；根路径应返回 `401`（owner 登录门）。
+2. 按 DSH 0.3 的 owner 登录链接 / QR 配对完成首次引导；启动令牌只用于这次受控引导/调试，
+   不要当作日常 URL 或写进代理配置。
+3. 确认 `docker compose -f compose.prod.yml ps` 为 healthy，并用设备 CLI 查看设备列表。
+4. 日志只截取与问题有关的行；不要打印 `dsh.env`、设备凭据、配对码或 owner 登录 URL。
+
+## 六、升级
+
+升级必须使用**新版本**的 GitHub Release 资产 `@UPGRADE_ASSET@`，不要从可变 main 部署：
+
+```bash
+# 在新版本的 release assets 目录中
+grep ' @UPGRADE_ASSET@$' SHA256SUMS | sha256sum -c -
+bash @UPGRADE_ASSET@ --dir /opt/astronexus-cloud --backup-dir /secure/backups/astronexus
+```
+
+`upgrade.sh` 会：停掉云端服务 → 用旧发布的 `backup.sh` 做一致性备份（备份失败则中止并尝试
+重启旧服务）→ 替换本包管理的文件（保留 `.env`、`dsh.env`、`cordis.patch.yml`、工作区和数据卷）
+→ 把 `.env` 的 `ASTRO_IMAGE` 重新固定到新版本的不可变引用 → 预检 → 启动。
+`--no-start` 可只更新文件/配置并完成预检，由操作者确认后再启动。
+
+注意：
+
+- 升级会替换发布包管理的文件，**本地对 `compose.prod.yml` / `deploy.sh` / `upgrade.sh` /
+  `backup.sh` / `restore.sh` / `README.md` 的修改会被新版本覆盖**；请把个性化配置放在
+  `.env`、`dsh.env`、`cordis.patch.yml` 或独立的 compose override 中并自行维护。
+- 升级不会自动回滚。失败时脚本会打印旧镜像、旧版本与备份目录；可重新运行升级，或把
+  `.env` 的 `ASTRO_IMAGE` 改回上一枚已记录的不可变引用后重新 `up -d`。回滚跨 DSH 大版本时
+  不能只改镜像 tag；先确认 profile/数据库兼容与备份恢复演练。
+- 备份默认写到 `<target>/backups`，含全部会话/记忆，按敏感数据保管；异地保存前请加密。
+
+## 七、备份与恢复
+
+备份只针对 `DSH_HOME` 命名卷，要求该卷当前没有运行中的容器使用（脚本会检测并拒绝，不会
+替你停/重启容器）。手动流程与 `upgrade.sh` 内一致：
+
+```bash
+cd /opt/astronexus-cloud
+docker compose -f compose.prod.yml stop dsh
+ASTRO_IMAGE="<当前记录的不可变镜像 @sha256:...>" DSH_HOME_VOLUME="<DSH_HOME 卷名>" \
+  bash backup.sh <私有备份目录>
+docker compose -f compose.prod.yml start dsh
+
+# 恢复到空卷：目标卷非空会拒绝；脚本不会删卷
+ASTRO_IMAGE="<当前记录的不可变镜像 @sha256:...>" DSH_HOME_VOLUME="<新的空卷名>" \
+  bash restore.sh <私有备份目录>/dsh-home-<时间戳>.tar.gz
+```
+
+恢复前请停掉目标容器；先恢复到空卷、验收后再显式切换 `DSH_HOME_VOLUME`，旧卷先保留。
+`.credentials.yaml`、`DSH_HOME` 的 `.env*` 与 `cordis.patch.yml` 不在备份里，恢复后需从
+独立渠道放回并重新登录一次 owner。存档含敏感数据，请按与生产同级的访问控制保管。
+
+## 八、版本与校验信息
+
+- 产品版本 `@PRODUCT_VERSION@` 只来自本仓库的 `release/cloud.json`；DSH 基座版本
+  `@DSH_VERSION@` 由镜像 `DSH_VERSION` 独立记录。客户端发行线使用独立的 `client-v*` 标签和
+  自己的产品版本，不与本包版本绑定。
+- 镜像固定引用：`@IMAGE_REF@`；镜像 digest：`@IMAGE_DIGEST@`；不使用 `latest`。
+- Release 资产校验：
+  ```bash
+  sha256sum -c SHA256SUMS
+  # 包内文件校验（解包后）：
+  cd @PACKAGE_NAME@ && sha256sum -c SHA256SUMS
+  ```
+- 本包机器清单见 `release.json`；版本与来源字段应与 GitHub Release 标题/标签一致。
+
+## 九、已知边界（beta）
+
+- 本版本是 **beta 预发布**（`@RELEASE_TAG@`），不是生产 cutover 的声明。
+- 只提供 `@IMAGE_PLATFORM@` 镜像；模板默认单租户，当前仓库方案暂不启用反代/TLS（人的
+  登录/认证按仓库决策暂缓到多租户阶段）。
+- DSH 基座 `@DSH_VERSION@` 本身仍是预发布版本；升级/回滚脚本已做静态与本地行为验证，
+  但**没有在真实生产主机上执行过**。真实升级/回滚、owner 登录与设备真机验收仍需按仓库
+  `docs/35` / `docs/00` 的残余清单在维护窗口完成。
+- **B6 日志边界**：DSH 0.3 启动日志可能包含带 process credential 的 owner 引导 URL；
+  0.1.0-beta 仅面向单租户受控环境，日志只能由 owner 访问，禁止外发/集中采集/贴到工单。
+  本版本不实现日志脱敏/过滤（用户决定留到多租户阶段），也不对日志是否含凭据作任何承诺。
+- 使用问题、残余项与决策以仓库 `docs/35-完整实施计划.md`、`docs/00-交接-HANDOFF.md` 为准；
+  本包不承诺未经真实环境验证的结论。

@@ -1,50 +1,95 @@
-name: cloud image
+name: cloud image and release
 
-# 官方云端 Docker 镜像的唯一发布入口。
-# - push v* tag：构建 linux/amd64 并推送 GHCR（正式版）
-# - workflow_dispatch：只构建、不登录、不推送（验证用）
-# 本工作流只产出镜像，不部署，不会触碰 example-cloud-host 或任何运行环境。
+# 云端产品发行线（cloud）的唯一发布入口。
+# - push cloud-v* tag（例如 cloud-v0.1.0-beta.1）：
+#     构建并推送 GHCR 不可变镜像（cloud-v<产品版本>，不生成 latest），
+#     生成版本化部署包资产，创建 GitHub Release（当前元数据为 prerelease）。
+# - workflow_dispatch：只构建镜像并生成验证用部署包 artifact；不登录 GHCR、不推送镜像、
+#     不创建 GitHub Release。验证包带 -verification 后缀，部署脚本会拒绝它。
+# - 普通 main push / pull_request 不触发本工作流。
+# - 产品版本与 DSH 基座版本分离：产品版本/标签在 release/cloud.json，DSH 基座版本在
+#     infra/docker/Dockerfile 的 DSH_VERSION；脚本只校验二者一致，不会互相改名。
+# 本工作流只产出镜像、部署包与 GitHub Release，不部署到任何主机。
 on:
   push:
     tags:
-      - 'v*'
+      - 'cloud-v*'
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
-  group: cloud-image-${{ github.ref }}
+  group: cloud-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   image:
-    name: build and publish cloud image
+    name: build cloud image (publish only on cloud-v tag push)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      PRODUCT_VERSION: ${{ steps.meta.outputs.PRODUCT_VERSION }}
+      RELEASE_TAG: ${{ steps.meta.outputs.RELEASE_TAG }}
+      DSH_VERSION: ${{ steps.meta.outputs.DSH_VERSION }}
+      NODE_VERSION: ${{ steps.meta.outputs.NODE_VERSION }}
+      IMAGE_REPOSITORY: ${{ steps.meta.outputs.IMAGE_REPOSITORY }}
+      IMAGE_PLATFORM: ${{ steps.meta.outputs.IMAGE_PLATFORM }}
+      REPOSITORY: ${{ steps.meta.outputs.REPOSITORY }}
+      CHANNEL: ${{ steps.meta.outputs.CHANNEL }}
+      PRERELEASE: ${{ steps.meta.outputs.PRERELEASE }}
+      IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+        with:
+          # 取全部历史，让 origin/main 可用于 tag/main 归属校验；同时不把写 token 留在 .git/config。
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.22.3
+
+      # tag push 时，release 只能来自 main 历史中的提交；workflow_dispatch 不做该检查，也不会发布。
+      - name: Verify tag commit is on main (tag push only)
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::release push is not a tag ref"
+            exit 1
+          fi
+          if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected GITHUB_SHA: $GITHUB_SHA"
+            exit 1
+          fi
+          git show-ref --verify --quiet refs/remotes/origin/main \
+            || { echo "::error::origin/main is missing from the checkout; refusing tag build"; exit 1; }
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::tag commit $GITHUB_SHA is not an ancestor of origin/main; refusing official release build"
+            exit 1
+          fi
+          echo "tag commit $GITHUB_SHA is on origin/main history"
+
+      - name: Resolve cloud release metadata
+        id: meta
+        env:
+          CLOUD_RELEASE_MODE: ${{ github.event_name == 'push' && 'release' || 'verification' }}
+        run: |
+          set -euo pipefail
+          args=(--mode "$CLOUD_RELEASE_MODE" --github-output)
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            args+=(--check-tag "$GITHUB_REF_NAME")
+          fi
+          node release/scripts/cloud-release.mjs meta "${args[@]}"
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
-
-      - name: Extract image metadata
-        id: meta
-        uses: docker/metadata-action@v6.2.0
-        with:
-          images: ghcr.io/stellinora/astronexus-dsh
-          # 不生成可变的 latest；正式产出只对应不可变的 tag / semver / sha。
-          flavor: latest=false
-          tags: |
-            type=ref,event=tag
-            type=semver,pattern={{version}}
-            type=sha,prefix=sha-,format=short
-          labels: |
-            org.opencontainers.image.title=AstroNexus Cloud
-            org.opencontainers.image.description=AstroNexus cloud DSH runtime image (web and worker profiles)
-            org.opencontainers.image.vendor=AstroNexus
 
       - name: Login to GHCR
         if: github.event_name == 'push'
@@ -54,18 +99,172 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # 不可变 tag 的工程保证：已存在的 GHCR tag 不允许被同名重建。失败后由负责人决定补建
+      # Release 或提升产品版本重发，不要静默覆盖已发布镜像。
+      - name: Refuse to overwrite an existing cloud image tag (tag push only)
+        if: github.event_name == 'push'
+        env:
+          IMAGE_REF: ${{ format('{0}:{1}', steps.meta.outputs.IMAGE_REPOSITORY, steps.meta.outputs.RELEASE_TAG) }}
+        run: |
+          set -euo pipefail
+          if docker buildx imagetools inspect "$IMAGE_REF" >/dev/null 2>&1; then
+            echo "::error::$IMAGE_REF already exists; cloud image tags are immutable. Bump the cloud product version and cut a new tag."
+            exit 1
+          fi
+
       # 构建上下文与 compose 一致：仓库根（.）；Dockerfile 位于 infra/docker。
       # Dockerfile 中的 NODE_IMAGE（官方 digest）与 DSH_VERSION 默认值即正式构建参数，
-      # 这里不重复指定。
-      # push 只在 v* tag 推送时发生；workflow_dispatch 只构建不推送。
+      # 这里不重复指定；产品版本/DSH 版本通过 OCI label 记录。
       - name: Build and push
+        id: build
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: infra/docker/Dockerfile
-          platforms: linux/amd64
+          platforms: ${{ steps.meta.outputs.IMAGE_PLATFORM }}
           push: ${{ github.event_name == 'push' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ format('{0}:{1}', steps.meta.outputs.IMAGE_REPOSITORY, steps.meta.outputs.RELEASE_TAG) }}
+          labels: |
+            org.opencontainers.image.title=AstroNexus Cloud
+            org.opencontainers.image.description=AstroNexus cloud DSH runtime image (web and worker profiles)
+            org.opencontainers.image.vendor=AstroNexus
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.PRODUCT_VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.astronexus.release.line=cloud
+            org.astronexus.release.tag=${{ steps.meta.outputs.RELEASE_TAG }}
+            org.astronexus.product.version=${{ steps.meta.outputs.PRODUCT_VERSION }}
+            org.astronexus.base.dsh.version=${{ steps.meta.outputs.DSH_VERSION }}
           provenance: ${{ github.event_name == 'push' }}
           sbom: ${{ github.event_name == 'push' }}
+
+  package:
+    name: build cloud deployment package
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      PRODUCT_VERSION: ${{ needs.image.outputs.PRODUCT_VERSION }}
+      RELEASE_TAG: ${{ needs.image.outputs.RELEASE_TAG }}
+      DSH_VERSION: ${{ needs.image.outputs.DSH_VERSION }}
+      REPOSITORY: ${{ needs.image.outputs.REPOSITORY }}
+      CHANNEL: ${{ needs.image.outputs.CHANNEL }}
+      PRERELEASE: ${{ needs.image.outputs.PRERELEASE }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.22.3
+
+      # release 模式的部署包必须带 GHCR 镜像 digest；verification 模式没有已发布镜像。
+      - name: Build deployment package assets
+        env:
+          CLOUD_RELEASE_MODE: ${{ github.event_name == 'push' && 'release' || 'verification' }}
+          IMAGE_DIGEST: ${{ needs.image.outputs.IMAGE_DIGEST }}
+        run: |
+          set -euo pipefail
+          args=(--mode "$CLOUD_RELEASE_MODE" --out "$RUNNER_TEMP/cloud-release-assets" \
+            --commit "$GITHUB_SHA" --source-ref "$GITHUB_REF" --run-id "$GITHUB_RUN_ID")
+          if [ "$CLOUD_RELEASE_MODE" = "release" ]; then
+            args+=(--image-digest "$IMAGE_DIGEST")
+          fi
+          node release/scripts/cloud-release.mjs build "${args[@]}"
+
+      - name: Upload release assets (tag push only)
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: cloud-release-assets-${{ needs.image.outputs.PRODUCT_VERSION }}
+          path: ${{ runner.temp }}/cloud-release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload verification package (workflow_dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: cloud-deploy-verification-${{ needs.image.outputs.PRODUCT_VERSION }}
+          path: ${{ runner.temp }}/cloud-release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: publish cloud GitHub prerelease (tag push only)
+    needs: [image, package]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cloud-v') && needs.image.result == 'success' && needs.package.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    # 建议在 Settings → Environments 创建 cloud-release 并配置 required reviewers。
+    # 仅写 environment 不会产生审批；未配置 protection rules 时 release job 会自动继续。
+    environment: cloud-release
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: cloud-release-assets-${{ needs.package.outputs.PRODUCT_VERSION }}
+          path: ${{ runner.temp }}/cloud-release-assets
+
+      - name: Verify tag, manifest and checksums; publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.package.outputs.RELEASE_TAG }}
+          PRODUCT_VERSION: ${{ needs.package.outputs.PRODUCT_VERSION }}
+          DSH_VERSION: ${{ needs.package.outputs.DSH_VERSION }}
+          PRERELEASE: ${{ needs.package.outputs.PRERELEASE }}
+          IMAGE_DIGEST: ${{ needs.image.outputs.IMAGE_DIGEST }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/cloud-release-assets"
+
+          # 远端 tag 仍须指向本次构建提交；tag 被移动时拒绝发布。
+          remote_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
+          if [ "$remote_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::tag $RELEASE_TAG now points to $remote_sha, expected build commit $GITHUB_SHA; refusing release"
+            exit 1
+          fi
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::GitHub Release $RELEASE_TAG already exists; refusing to overwrite"
+            exit 1
+          fi
+
+          bundle="astronexus-cloud-${PRODUCT_VERSION}.tar.gz"
+          manifest="astronexus-cloud-${PRODUCT_VERSION}.manifest.json"
+          deploy="cloud-deploy-${PRODUCT_VERSION}.sh"
+          upgrade="cloud-upgrade-${PRODUCT_VERSION}.sh"
+          for file in "$bundle" "$manifest" "$deploy" "$upgrade" RELEASE_NOTES.md SHA256SUMS; do
+            [ -f "$assets/$file" ] || { echo "::error::release asset is missing: $file"; exit 1; }
+          done
+
+          for needle in \
+            "\"version\": \"${PRODUCT_VERSION}\"" \
+            "\"tag\": \"${RELEASE_TAG}\"" \
+            "\"version\": \"${DSH_VERSION}\"" \
+            "\"digest\": \"${IMAGE_DIGEST}\"" \
+            "\"published\": true"; do
+            grep -Fq "$needle" "$assets/$manifest" \
+              || { echo "::error::release manifest is missing: $needle"; exit 1; }
+          done
+
+          ( cd "$assets" && sha256sum -c SHA256SUMS )
+
+          release_args=(--title "AstroNexus Cloud ${PRODUCT_VERSION}" \
+            --notes-file "$assets/RELEASE_NOTES.md" --verify-tag)
+          if [ "$PRERELEASE" = "true" ]; then
+            release_args+=(--prerelease --latest=false)
+          else
+            release_args+=(--latest)
+          fi
+          ( cd "$assets" && gh release create "$RELEASE_TAG" \
+              "$bundle" "$manifest" "$deploy" "$upgrade" RELEASE_NOTES.md SHA256SUMS \
+              "${release_args[@]}" )

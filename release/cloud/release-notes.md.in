@@ -1,0 +1,74 @@
+# AstroNexus Cloud @PRODUCT_VERSION@
+
+> 产品版本 `@PRODUCT_VERSION@`　·　GitHub Release 标签 `@RELEASE_TAG@`　·　DSH 基座 `@DSH_VERSION@`（独立记录）
+> 发行渠道：@DISTRIBUTION_LABEL@　·　GitHub Release 为**预发布（prerelease）**，不是生产 cutover 声明。
+
+云端（cloud）发行线的版本化预发布。产品版本与 DSH 基座版本分开记录：`@PRODUCT_VERSION@`
+是产品版本，`@DSH_VERSION@` 是镜像内的 DSH 基座，二者不会互相改名。本 Release 只含云端
+镜像与云端部署资产，不含 Windows / client 发行线资产。
+
+## 版本信息
+
+| 字段 | 值 |
+|---|---|
+| 产品版本 | `@PRODUCT_VERSION@` |
+| Release 标签 | `@RELEASE_TAG@` |
+| DSH 基座版本 | `@DSH_VERSION@` |
+| Node 运行时 | `@NODE_VERSION@` |
+| GHCR 镜像（不可变引用） | `@IMAGE_REF@` |
+| 镜像 digest | `@IMAGE_DIGEST@` |
+| 镜像平台 | `@IMAGE_PLATFORM@` |
+| 源码提交 | `@COMMIT@`（`@SOURCE_REF@`） |
+| 构建时间（UTC） | `@GENERATED_AT@` |
+| 发行渠道 | `@DISTRIBUTION@` |
+
+镜像只使用不可变的产品标签 `cloud-v<产品版本>` 并固定到 digest；不生成也不使用 `latest`。
+同一版本镜像 tag 若已存在，发布工作流会拒绝覆盖，需要提升产品版本后重新走 tag 流程。
+
+## Release 资产
+
+| 资产 | 说明 |
+|---|---|
+| `@BUNDLE_ASSET@` | 云端版本化部署包（compose / env 示例 / backup-restore / 部署说明 / 版本清单 / 校验和） |
+| `@MANIFEST_ASSET@` | 机器可读版本清单（产品版本、DSH 基座、镜像 tag/digest、来源提交） |
+| `@DEPLOY_ASSET@` | 从本 Release 下载部署包并执行的首次部署脚本 |
+| `@UPGRADE_ASSET@` | 从本 Release 下载升级包并升级已有部署的脚本 |
+| `@RELEASE_NOTES_ASSET@` | 本说明 |
+| `SHA256SUMS` | 上述资产的 SHA-256 校验和 |
+
+```bash
+# 先校验下载的资产（在 Release 资产目录执行）
+sha256sum -c SHA256SUMS
+
+# 首次部署（脚本会核对部署包内嵌的 SHA-256）
+grep ' @DEPLOY_ASSET@$' SHA256SUMS | sha256sum -c -
+bash @DEPLOY_ASSET@ --dir /opt/astronexus-cloud
+
+# 升级已有部署（使用新版本 Release 的 upgrade 脚本）
+bash @UPGRADE_ASSET@ --dir /opt/astronexus-cloud --backup-dir /secure/backups/astronexus
+```
+
+部署包 `@BUNDLE_ASSET@` 的 SHA-256 为 `@BUNDLE_SHA256@`。部署包内另有 `SHA256SUMS` 可校验
+包内文件；`release.json` 是版本清单。脚本只固定到本 Release 的版本与镜像，不读取可变 main，
+也不会从设备或仓库生成密钥。首次部署会创建空配置骨架，需在主机上填写云端 provider key 后
+重新运行；详见包内 `README.md`。
+
+## 本版范围与已知限制（beta）
+
+- **预发布边界**：本版本为 beta 预发布，用于验证云端发行与部署流程；不代表生产 cutover。
+  当前两套 DSH 基座分别为镜像内 `@DSH_VERSION@` 与旧生产线上的 `0.2.1-rc.2`，本 Release
+  只发布前者对应的云端镜像。
+- **平台/租户**：仅 `@IMAGE_PLATFORM@` 镜像；模板默认单租户。反代/TLS 与人的登录/认证方案
+  当前按仓库决策暂缓（B4/B5），模板默认只绑回环或受控内网地址。
+- **B6 日志边界（0.1.0-beta 不修，多租户阶段再处理）**：DSH 0.3 启动日志可能包含带
+  process credential 的 owner 引导 URL。beta 仅面向单租户受控环境：这些日志只能由 owner
+  访问，禁止外发、集中采集或粘贴到工单/聊天/issue。本版本不实现日志脱敏/过滤，也不对
+  日志是否含凭据作任何承诺。
+- **真实环境验收仍在继续**：本发布不替代真实部署验收。当前仓库中已知未关闭的残余包括
+  B3 会话归档/删除的真实卷/真实 HTTP 冒烟、C1/C8 真实部署与 owner 登录、C6/C7 真实独立
+  设备/真实模型/真实断网、C7 stock 取消通道、D3–D6 产品残余等；具体以仓库
+  `docs/35-完整实施计划.md` 与 `docs/37-D1安全审计记录.md` 为准。
+- **升级/回滚**：`upgrade.sh` 与回滚流程已做脚本级校验，但尚未在真实生产主机上演练；
+  beta 期间请先在隔离/预部署环境验证备份与恢复后再用于重要数据。
+- **凭据边界**：发布包不含任何密钥或机器私有配置。owner/启动日志、`dsh.env`、设备凭据与
+  配对码均按敏感数据处理；不要粘贴到聊天、工单或公开 issue。

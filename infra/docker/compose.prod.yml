@@ -3,8 +3,9 @@ name: ${COMPOSE_PROJECT_NAME:-astronexus-prod}
 # 生产/运维基线模板（B7）。它不是本地开发用的 infra/docker/compose.yml。
 #
 # 镜像来源只有两个：
-#   - 正式：GitHub Actions 在 v* tag 上构建并推送到 GHCR 的不可变 tag
-#     （.github/workflows/cloud-image.yml）；2026-12-18 还没有首个 v* tag 产物。
+#   - 正式：GitHub Actions 在 cloud-v* tag 上构建并推送到 GHCR 的不可变 tag
+#     （.github/workflows/cloud-image.yml；产品版本与 DSH 基座见 release/cloud.json）。
+#     部署时优先用 GitHub Release 的版本化部署包；包内 .env 会固定到 tag@digest。
 #   - 演练：显式把 ASTRO_IMAGE 指向本地 beta/测试镜像；这类镜像不是正式部署。
 # 本模板不 build，也不会自动把 :latest 当成正式版本。
 services:

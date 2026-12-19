@@ -18,8 +18,8 @@ workspace_create { "name": "acme" }
 一个工作区可以横跨多个仓库，所以**多个 `primary` 是合法的**：
 
 ```
-workspace_root_add { "workspace": "acme", "device": "examplePc", "path": "/srv/acme-api", "name": "api" }
-workspace_root_add { "workspace": "acme", "device": "examplePc", "path": "/srv/acme-web", "name": "web" }
+workspace_root_add { "workspace": "acme", "device": "example-pc", "path": "/srv/acme-api", "name": "api" }
+workspace_root_add { "workspace": "acme", "device": "example-pc", "path": "/srv/acme-web", "name": "web" }
 workspace_root_add { "workspace": "acme", "device": "example-pc", "path": "D:\\code\\acme-web", "name": "web-pc", "role": "mirror", "mode": "ro" }
 ```
 
@@ -57,7 +57,7 @@ workspace_roots { "workspace": "acme", "name": "api" }
 
 ```
 /ws-root acme
-/ws-root acme add examplePc:/srv/acme-api rw primary api
+/ws-root acme add example-pc:/srv/acme-api rw primary api
 ```
 
 ## 边界

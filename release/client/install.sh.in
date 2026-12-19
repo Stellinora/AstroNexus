@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# AstroNexus Client Agent @PRODUCT_VERSION@ GitHub Release installer bootstrap (generated; do not edit).
+#
+# 从 GitHub Release @RELEASE_TAG@ 下载版本化插件 tarball @TARBALL_ASSET@，校验内嵌 SHA-256，
+# 然后执行 DSH 官方的 `dsh plugin --profile <profile> add <tarball>`。不会自动发布 npm 包，
+# 不会在未显式给出 --profile 时修改任何 DSH profile；这是 beta 插件，只应连接到单租户受控云端。
+# 下载的 tarball 会保留在稳定目录（默认 $DSH_HOME/astronexus-client-agent/releases/<version>），
+# 因为目标 profile 的 package.json 会把 tarball 记为 file: 依赖；不要在安装后删除或移动它。
+set -euo pipefail
+
+VERSION="@PRODUCT_VERSION@"
+TAG="@RELEASE_TAG@"
+REPOSITORY="@RELEASE_REPOSITORY@"
+PACKAGE_NAME="@PACKAGE_NAME@"
+ASSET="@TARBALL_ASSET@"
+ASSET_SHA256="@TARBALL_SHA256@"
+DSH_COMPATIBILITY="@DSH_COMPATIBILITY@"
+DSH_VALIDATED="@DSH_VALIDATED@"
+
+die() { printf '[client-install] %s\n' "$*" >&2; exit 1; }
+say() { printf '[client-install] %s\n' "$*"; }
+
+usage() {
+  cat <<EOF
+Usage: bash client-install-${VERSION}.sh --profile <profile> [--download-dir <dir>]
+       bash client-install-${VERSION}.sh --download-only [--download-dir <dir>]
+
+Downloads ${ASSET} from GitHub Release ${TAG}, verifies its baked-in SHA-256, then runs
+the official dsh plugin --profile <profile> add <tarball> command. The target profile is
+never guessed: --profile is required unless --download-only is used.
+
+  --profile <profile>   Target DSH profile to install into. Required for installation.
+  --download-dir <dir>  Keep the downloaded tarball in this directory.
+  --download-only       Only download and verify; print the tarball path and exit.
+  --help                Show this help.
+
+Default download directory when --download-dir is omitted:
+  <DSH_HOME>/astronexus-client-agent/releases/<version> (or ~/.dsh/... when DSH_HOME is unset).
+The tarball is kept because DSH records it as a file: dependency in the target profile; do not
+delete or move it after installation.
+
+Requires DSH CLI 0.3 (compatible with ${DSH_COMPATIBILITY}, validated on ${DSH_VALIDATED})
+and pnpm on PATH. The target profile's package manager must resolve @deepseek-ai/schemastery
+(~3.20.0) from an npm registry or configured cache. The plugin tarball is not published to npm.
+EOF
+}
+
+PROFILE=""
+DOWNLOAD_DIR=""
+DOWNLOAD_ONLY=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --profile)
+      [ "$#" -ge 2 ] || die "--profile 需要一个 profile 名"
+      PROFILE="$2"; shift 2 ;;
+    --download-dir)
+      [ "$#" -ge 2 ] || die "--download-dir 需要一个目录"
+      DOWNLOAD_DIR="$2"; shift 2 ;;
+    --download-only) DOWNLOAD_ONLY=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; [ "$#" -eq 0 ] || die "unexpected arguments after --"; break ;;
+    *) usage >&2; die "unknown argument: $1" ;;
+  esac
+done
+
+if [ "$DOWNLOAD_ONLY" -eq 0 ] && [ -z "$PROFILE" ]; then
+  usage >&2
+  die "必须显式指定 --profile <profile>（除非使用 --download-only）"
+fi
+
+command -v sha256sum >/dev/null 2>&1 || die "需要 sha256sum"
+
+# 不在安装后删除 tarball：DSH 的 profile package.json 会把它记录为 file: 依赖。
+# 默认放在稳定的 DSH 数据目录；也可用 --download-dir 指定持久位置。
+if [ -z "$DOWNLOAD_DIR" ]; then
+  DOWNLOAD_DIR="${DSH_HOME:-$HOME/.dsh}/astronexus-client-agent/releases/${VERSION}"
+fi
+mkdir -p "$DOWNLOAD_DIR"
+WORK="$(cd "$DOWNLOAD_DIR" && pwd)"
+
+download_asset() {
+  local dest="$1" url
+  if [ -n "${ASTRO_RELEASE_BASE_URL:-}" ]; then
+    command -v curl >/dev/null 2>&1 || die "设置 ASTRO_RELEASE_BASE_URL 时需要 curl"
+    url="${ASTRO_RELEASE_BASE_URL%/}/${ASSET}"
+  else
+    url="https://github.com/${REPOSITORY}/releases/download/${TAG}/${ASSET}"
+  fi
+
+  if [ -z "${ASTRO_RELEASE_BASE_URL:-}" ] && command -v gh >/dev/null 2>&1 \
+    && gh auth status >/dev/null 2>&1; then
+    gh release download "$TAG" --repo "$REPOSITORY" --pattern "$ASSET" --dir "$WORK" --clobber
+    [ -f "$dest" ] || die "gh 未下载到 $ASSET"
+    return 0
+  fi
+
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$dest" "$url"
+    return 0
+  fi
+  if command -v gh >/dev/null 2>&1; then
+    gh release download "$TAG" --repo "$REPOSITORY" --pattern "$ASSET" --dir "$WORK" --clobber
+    [ -f "$dest" ] || die "gh 未下载到 $ASSET"
+    return 0
+  fi
+  die "需要 curl 或 gh 来下载 GitHub Release 资产"
+}
+
+say "下载 GitHub Release ${TAG} 的 ${ASSET}"
+download_asset "$WORK/$ASSET"
+[ -f "$WORK/$ASSET" ] || die "下载后未找到 $ASSET"
+printf '%s  %s\n' "$ASSET_SHA256" "$WORK/$ASSET" | sha256sum -c - >/dev/null \
+  || die "$ASSET 的 SHA-256 不匹配，拒绝继续"
+say "已校验 $ASSET ($ASSET_SHA256)"
+
+if [ "$DOWNLOAD_ONLY" -eq 1 ]; then
+  say "仅下载：$WORK/$ASSET"
+  exit 0
+fi
+
+DSH_BIN="${DSH_BIN:-dsh}"
+command -v "$DSH_BIN" >/dev/null 2>&1 \
+  || die "未找到 DSH CLI：$DSH_BIN（需要兼容 $DSH_COMPATIBILITY 的 DSH 0.3）"
+command -v pnpm >/dev/null 2>&1 \
+  || die "未找到 pnpm；dsh plugin add 需要 pnpm 管理目标 profile 的依赖"
+
+say "在目标 profile '$PROFILE' 上安装 ${PACKAGE_NAME}（DSH 兼容 $DSH_COMPATIBILITY，已验证 $DSH_VALIDATED）"
+"$DSH_BIN" plugin --profile "$PROFILE" add "$WORK/$ASSET"
+
+say "Tarball 保留在 $WORK/$ASSET"
+say "目标 profile 的 package.json 会把该 tarball 记为 file: 依赖；安装后不要删除或移动它，否则后续 pnpm install / 插件管理可能无法重新解析。"
+say "安装命令已完成。请按 DSH 流程重启/启动 profile '$PROFILE'，然后在 Plugins → AstroNexus Client Agent → Configure 填写 cloudBaseUrl 与一次性 pairingCode。"
+say "本脚本不会修改其它 profile；不要把配对码、device token 或云端 owner 引导日志贴到聊天、工单或 issue。"

@@ -89,6 +89,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File `
 
 - 单文件自解压便携 exe：可选附加项，本轮未包含，也不阻塞 ZIP + 启动 exe 交付。
 - 代码签名：没有证书，未签名。
-- 目标 Windows/examplePc 真机、真实云端配对/health/rotation/revoke 与真实模型 provider 的完整 DSH E2E：由 beta 使用者在目标机验证。
+- 目标 Windows 真机、真实云端配对/health/rotation/revoke 与真实模型 provider 的完整 DSH E2E：由 beta 使用者在目标机验证。
 - 启动器的无窗口实际表现、登录启动快捷方式、双击体验：本轮只做 headless 构建/检查，未做活动桌面 UI 自测。
 - 启动器依赖 Windows 10/11 自带的 PowerShell 5.1 与 .NET Framework 4.x；Node/DSH 本身随包提供，不依赖宿主 Node/DSH。

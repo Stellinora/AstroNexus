@@ -7,4 +7,5 @@ storeDir: .pnpm-store
 packages:
   - 'core/packages/*'
   - 'plugin-cloud/*'
+  - 'plugin-client/client-agent'
   - 'plugin-client/device-permission'

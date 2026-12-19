@@ -15,7 +15,7 @@ function setup() {
   const runner = createTurnRunner({
     store,
     buildInput: buildAgentInput,
-    device: "examplePc",
+    device: "example-pc",
     agent: { command: process.execPath, args: ["-e", ANSWER] },
   });
   const router = createChatRouter({ store, runner, sessionId: "c1" });

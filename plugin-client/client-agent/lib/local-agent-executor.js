@@ -1,0 +1,442 @@
+/**
+ * 在本地 DSH 宿主内执行一个云端任务。
+ *
+ * 每个任务创建一个新的 Agent 与 Session，提交 objective，等待 Agent 空闲，取最后一条
+ * assistant 文本作为结果，然后 dispose 这个 Agent 的 handle。这里不 spawn 外部 runner
+ * 进程，也不读取或写入设备 token。
+ *
+ * 执行器只依赖 Host 服务：agents、agentDefaultModel、可选的 sessions、agentPresets、
+ * subagents、approval。路径校验使用本机 Node fs（宿主是本地 DSH NEXT）。
+ */
+import { randomUUID } from "node:crypto";
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, resolve, sep } from "node:path";
+
+import { normalizeApprovalPolicy, toStringArray } from "./config-values.js";
+import { ClientAgentError, isRetryableError, messageOf } from "./errors.js";
+
+const MAX_ERROR_LENGTH = 900;
+const MAX_SUMMARY_LENGTH = 2000;
+
+function noop() {}
+
+function subscribe(target, event, listener) {
+  if (target === null || target === undefined || typeof target.on !== "function") return noop;
+  const disposer = target.on(event, listener);
+  return typeof disposer === "function" ? disposer : noop;
+}
+
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function realpathIfPresent(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+function insideOneOf(path, roots) {
+  const caseInsensitive = process.platform === "win32";
+  const candidate = caseInsensitive ? path.toLowerCase() : path;
+  for (const root of roots) {
+    const normalizedRoot = caseInsensitive ? root.toLowerCase() : root;
+    if (candidate === normalizedRoot || candidate.startsWith(`${normalizedRoot}${sep}`)) return true;
+  }
+  return false;
+}
+
+/**
+ * 把云端给出的 cwd 限制在本机允许的目录内，并返回已解析的绝对路径。
+ * 错误信息不包含本机根目录，避免把宿主目录结构交给云端。
+ * @param requestedCwd - 任务 envelope 里的 cwd，null/空表示使用默认目录。
+ * @param settings - allowedRoots 与 workingDirectory。
+ * @returns {{cwd: string}|{error: string}}
+ */
+export function resolveExecutionCwd(requestedCwd, settings) {
+  const configuredRoots = toStringArray(settings?.allowedRoots);
+  const workingDirectory = typeof settings?.workingDirectory === "string" ? settings.workingDirectory.trim() : "";
+
+  if (workingDirectory !== "" && !isAbsolute(workingDirectory)) {
+    return { error: "workingDirectory must be an absolute path" };
+  }
+  if (workingDirectory !== "" && configuredRoots.length === 0) configuredRoots.push(workingDirectory);
+  if (configuredRoots.length === 0) {
+    return { error: "no allowedRoots or workingDirectory is configured" };
+  }
+
+  const roots = [];
+  for (const raw of configuredRoots) {
+    if (typeof raw !== "string" || raw.trim() === "") continue;
+    if (!isAbsolute(raw)) return { error: "an allowed root is not an absolute path" };
+    const resolved = realpathIfPresent(raw) ?? resolve(raw);
+    roots.push(resolved);
+  }
+  if (roots.length === 0) return { error: "no allowedRoots or workingDirectory is configured" };
+
+  const requested = typeof requestedCwd === "string" ? requestedCwd.trim() : "";
+  if (requested === "") {
+    let defaultDirectory;
+    if (workingDirectory !== "") {
+      defaultDirectory = realpathIfPresent(workingDirectory);
+      if (defaultDirectory === undefined || !isDirectory(defaultDirectory)) {
+        return { error: "workingDirectory does not exist or is not a directory" };
+      }
+    } else {
+      defaultDirectory = roots[0];
+      if (!isDirectory(defaultDirectory)) {
+        return { error: "the default allowed root does not exist or is not a directory" };
+      }
+    }
+    if (!insideOneOf(defaultDirectory, roots)) {
+      return { error: "workingDirectory is outside the configured allowedRoots" };
+    }
+    return { cwd: defaultDirectory };
+  }
+  if (!isAbsolute(requested)) return { error: "task cwd must be an absolute path" };
+  const real = realpathIfPresent(requested);
+  if (real === undefined) return { error: "task cwd does not exist" };
+  if (!isDirectory(real)) return { error: "task cwd is not a directory" };
+  if (!insideOneOf(real, roots)) return { error: "task cwd is outside this host's allowedRoots" };
+  return { cwd: real };
+}
+
+function deepFreeze(value) {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const child of Object.values(value)) deepFreeze(child);
+  return value;
+}
+
+function createUserMessage(objective) {
+  return deepFreeze({
+    id: randomUUID(),
+    role: "user",
+    content: [{ type: "text", text: objective }],
+    source: { kind: "user" },
+  });
+}
+
+function extractText(content) {
+  if (!Array.isArray(content)) return "";
+  let text = "";
+  for (const block of content) {
+    if (block !== null && typeof block === "object" && block.type === "text" && typeof block.text === "string") {
+      text += block.text;
+    }
+  }
+  return text;
+}
+
+function cancelled(reason) {
+  return { kind: "cancelled", reason };
+}
+
+function failed(message, retryable) {
+  return {
+    kind: "failed",
+    error: String(message).slice(0, MAX_ERROR_LENGTH),
+    retryable: retryable === true,
+  };
+}
+
+function reasonOfCancel(cause) {
+  if (cause === null || typeof cause !== "object") return "task aborted";
+  switch (cause.kind) {
+    case "user":
+      return "cancelled by the local user";
+    case "parent":
+      return "cancelled by the parent agent";
+    case "hook":
+      return typeof cause.reason === "string" && cause.reason !== "" ? cause.reason : "cancelled by a hook";
+    case "disposed":
+      return "the local agent was disposed";
+    default:
+      return "task aborted";
+  }
+}
+
+/**
+ * 把一个 turn/end 原因映射为云端 TaskOutcome。D1 审批桥落地前，blocked 等需要人工介入的
+ * 原因按失败返回，而不是无限等待。
+ */
+function outcomeFromReason(reason, text) {
+  if (reason === null || typeof reason !== "object") {
+    return failed("the local agent ended without a turn result", false);
+  }
+  switch (reason.kind) {
+    case "completed":
+      return { kind: "done", summary: (text || "").trim().slice(0, MAX_SUMMARY_LENGTH) || "(no output)" };
+    case "aborted":
+      return cancelled(reasonOfCancel(reason.reason));
+    case "error": {
+      const failure = reason.error;
+      const code = typeof failure?.code === "string" && failure.code !== "" ? `${failure.code}: ` : "";
+      const message = typeof failure?.message === "string" && failure.message !== "" ? failure.message : "model request failed";
+      return failed(`${code}${message}`, isRetryableError(failure));
+    }
+    case "blocked":
+      return failed("the local agent turn was blocked", false);
+    case "max-tokens":
+      return failed("the local agent reached its maximum token limit", false);
+    case "interrupted":
+      return failed("the local agent run was interrupted", true);
+    case "forked":
+      return failed("the local agent was forked during the task", false);
+    default:
+      return failed(`the local agent ended with an unsupported reason: ${String(reason.kind)}`, false);
+  }
+}
+
+/**
+ * @param ctx - Host 插件上下文。
+ * @param options - { hooks: { prepareAgent? }, logger? }。
+ * @returns {{execute: (task: object, context?: object) => Promise<object>}}
+ */
+export function createLocalAgentExecutor(ctx, options = {}) {
+  const hooks = options.hooks ?? {};
+  const log = {
+    info: typeof options.logger?.info === "function" ? options.logger.info.bind(options.logger) : noop,
+    warn: typeof options.logger?.warn === "function" ? options.logger.warn.bind(options.logger) : noop,
+    error: typeof options.logger?.error === "function" ? options.logger.error.bind(options.logger) : noop,
+    debug: typeof options.logger?.debug === "function" ? options.logger.debug.bind(options.logger) : noop,
+  };
+
+  /**
+   * @param task - 云端 TaskEnvelope。
+   * @param context - { signal?, lease?, settings? }。
+   * @returns TaskOutcome。
+   */
+  async function execute(task, context = {}) {
+    const signal = context.signal;
+    const settings = context.settings ?? {};
+    const objective = typeof task?.objective === "string" ? task.objective : "";
+    if (objective.trim() === "") return failed("task objective is empty", false);
+    if (signal?.aborted) return cancelled("task aborted");
+
+    const cwdResult = resolveExecutionCwd(task?.cwd, settings);
+    if (cwdResult.error !== undefined) return failed(cwdResult.error, false);
+
+    const agents = ctx.get("agents");
+    const agentDefaultModel = ctx.get("agentDefaultModel");
+    if (agents === undefined || typeof agents.create !== "function") {
+      return failed("the local agents service is unavailable", false);
+    }
+    if (agentDefaultModel === undefined || typeof agentDefaultModel.currentSelection !== "function") {
+      return failed("the local agentDefaultModel service is unavailable", false);
+    }
+    const sessions = ctx.get("sessions");
+    const agentPresets = ctx.get("agentPresets");
+    const subagents = ctx.get("subagents");
+    const approval = ctx.get("approval");
+
+    const agentPreset = typeof settings.agentPreset === "string" ? settings.agentPreset.trim() : "";
+    let presetId;
+    let presetMount = noop;
+    if (agentPreset !== "") {
+      if (agentPresets === undefined) {
+        return failed("agentPreset is configured but the agentPresets service is unavailable", false);
+      }
+      try {
+        const resolved = await agentPresets.resolve(agentPreset);
+        if (resolved === null || typeof resolved !== "object" || typeof resolved.id !== "string" || resolved.id === "") {
+          return failed("agentPresets.resolve returned no preset id", false);
+        }
+        presetId = resolved.id;
+        if (typeof agentPresets.mount !== "function") {
+          return failed("the agentPresets service cannot mount presets", false);
+        }
+        presetMount = async (agentCtx) => {
+          await agentPresets.mount(agentCtx, presetId);
+        };
+      } catch (error) {
+        return failed(`could not resolve agent preset: ${messageOf(error)}`, false);
+      }
+    } else if (agentPresets !== undefined) {
+      // 有 preset 花名册时，和 DSH Web 会话一样加入部署默认 preset；没有默认时失败，
+      // 而不是悄悄跑一个没有工具/persona 的裸 Agent。
+      try {
+        const resolved = await agentPresets.resolve(undefined);
+        if (resolved === null || typeof resolved !== "object" || typeof resolved.id !== "string" || resolved.id === "") {
+          return failed("agentPresets.resolve returned no default preset id", false);
+        }
+        presetId = resolved.id;
+        if (typeof agentPresets.mount !== "function") {
+          return failed("the agentPresets service cannot mount presets", false);
+        }
+        presetMount = async (agentCtx) => {
+          await agentPresets.mount(agentCtx, presetId);
+        };
+      } catch (error) {
+        return failed(`could not resolve the default agent preset: ${messageOf(error)}`, false);
+      }
+    }
+
+    let selected;
+    try {
+      selected = agentDefaultModel.currentSelection();
+    } catch (error) {
+      return failed(`could not read the default model selection: ${messageOf(error)}`, false);
+    }
+    if (
+      selected === null
+      || typeof selected !== "object"
+      || typeof selected.provider !== "string"
+      || typeof selected.model !== "string"
+    ) {
+      return failed("no default model selection is available", false);
+    }
+    // 和 dsh-api-session-controller 一样用 live accessor，未记录选择的会话继续跟随默认模型。
+    const agentOptions = {
+      get provider() {
+        return agentDefaultModel.currentSelection().provider;
+      },
+      get model() {
+        return agentDefaultModel.currentSelection().model;
+      },
+      get reasoningEffort() {
+        return agentDefaultModel.currentSelection().reasoningEffort;
+      },
+    };
+
+    let handle;
+    let stopAgentErrors = noop;
+    let stopSessionEvents = noop;
+    let removeAbortListener = noop;
+    let outcome = { started: false, text: "", reason: undefined };
+    let agentFailure;
+    let foldFailure;
+
+    try {
+      const setup = async (agentCtx, agent) => {
+        await presetMount(agentCtx);
+        if (typeof hooks.prepareAgent === "function") {
+          await hooks.prepareAgent({ agentCtx, agent, task, context });
+        }
+      };
+      handle = await agents.create({
+        sessionId: `session-${randomUUID()}`,
+        meta: { cwd: cwdResult.cwd, ...(presetId === undefined ? {} : { agentPreset: presetId }) },
+        agentOptions,
+        ...(signal === undefined ? {} : { signal }),
+        setup,
+      });
+      const agent = handle?.agent;
+      if (agent === undefined || typeof agent !== "object" || agent.session === undefined || typeof agent.followup !== "function") {
+        throw new ClientAgentError("agents.create returned an invalid agent handle", {
+          retryable: false,
+          code: "agent-create",
+        });
+      }
+      if (typeof agent.ctx?.on !== "function") {
+        throw new ClientAgentError("the local agent has no scoped event context", {
+          retryable: false,
+          code: "agent-events",
+        });
+      }
+
+      // 每个任务的 Agent 都显式设置审批策略；默认 never 使没有 D1 审批桥时的行为确定且失败关闭。
+      if (approval !== undefined) {
+        if (typeof approval.setPolicy !== "function") {
+          throw new ClientAgentError("the approval service cannot set a policy", {
+            retryable: false,
+            code: "approval-policy",
+          });
+        }
+        approval.setPolicy(agent, normalizeApprovalPolicy(settings.approvalPolicy));
+      }
+
+      const onAbort = () => {
+        try {
+          agent.cancel({ kind: "hook", reason: "cloud task aborted" });
+        } catch {
+          // Agent 可能已被宿主 dispose；取消失败不影响 dispose。
+        }
+      };
+      if (signal !== undefined) {
+        if (signal.aborted) onAbort();
+        else {
+          signal.addEventListener("abort", onAbort, { once: true });
+          removeAbortListener = () => signal.removeEventListener("abort", onAbort);
+        }
+      }
+
+      stopAgentErrors = subscribe(agent.ctx, "agent/error", (payload) => {
+        if (payload?.agent !== agent) return;
+        agentFailure = { error: payload.error, atOffset: agent.session.seq };
+      });
+      stopSessionEvents = subscribe(agent.ctx, "session/event", (session, event) => {
+        if (session !== agent.session || foldFailure !== undefined) return;
+        try {
+          if (event?.type === "turn/end" && agentFailure !== undefined && event.seq >= agentFailure.atOffset) {
+            agentFailure = undefined;
+          }
+          if (event?.type === "turn/start") {
+            outcome.started = true;
+            outcome.reason = undefined;
+            return;
+          }
+          if (!outcome.started) return;
+          if (event?.type === "assistant/message") {
+            const text = extractText(event.data?.message?.content);
+            if (text !== "") outcome.text = text;
+          }
+          if (event?.type === "turn/end") outcome.reason = event.data?.reason;
+        } catch (error) {
+          foldFailure = { error };
+        }
+      });
+
+      await agent.whenIdle();
+      if (signal?.aborted) return cancelled("task aborted");
+
+      agent.followup(createUserMessage(objective));
+
+      // 和 dsh-headless 一样等待子代理树里由本次任务引出的工作；whenIdle 只代表当前
+      // Agent 暂时没有活动驱动，不保证所有子任务都结束。
+      while (true) {
+        await agent.whenIdle();
+        if (signal?.aborted) break;
+        const idleSeq = agent.session.seq;
+        const childWork =
+          typeof subagents?.waitForTreeWork === "function" ? await subagents.waitForTreeWork(agent) : false;
+        if (!childWork && agent.status === "idle" && agent.session.seq === idleSeq) break;
+      }
+
+      if (signal?.aborted) return cancelled("task aborted");
+      if (typeof sessions?.flush === "function") {
+        try {
+          await sessions.flush(agent.session);
+        } catch (error) {
+          log.warn(`could not flush the local task session: ${messageOf(error)}`);
+        }
+      }
+      if (agentFailure !== undefined) throw agentFailure.error;
+      if (foldFailure !== undefined) throw foldFailure.error;
+      return outcomeFromReason(outcome.reason, outcome.text);
+    } catch (error) {
+      if (signal?.aborted) return cancelled("task aborted");
+      return failed(messageOf(error), isRetryableError(error));
+    } finally {
+      stopAgentErrors();
+      stopSessionEvents();
+      removeAbortListener();
+      const disposer = handle?.dispose;
+      if (typeof disposer === "function") {
+        try {
+          await disposer.call(handle);
+        } catch (error) {
+          log.warn(`could not dispose the local task agent: ${messageOf(error)}`);
+        }
+      }
+    }
+  }
+
+  return { execute };
+}

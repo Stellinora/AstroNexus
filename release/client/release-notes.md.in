@@ -1,0 +1,82 @@
+# @PRODUCT@ @PRODUCT_VERSION@
+
+> 产品版本 `@PRODUCT_VERSION@`　·　GitHub Release 标签 `@RELEASE_TAG@`　·　包 `@PACKAGE_NAME@` `@PACKAGE_VERSION@`
+> DSH 兼容 `@DSH_COMPATIBILITY@`（本版在 `@DSH_VALIDATED@` 上验证）　·　Node `@NODE_ENGINE@`
+> 发行渠道：@DISTRIBUTION_LABEL@　·　GitHub Release 为**预发布（prerelease）**。
+
+这是 AstroNexus **client 发行线**的版本化 DSH NEXT Client Agent 插件预发布。它不是云端
+服务镜像，也不是 npm registry 发布物；通过 GitHub Release 上的 npm 风格 tarball 分发，
+包内的 `private` 标记保持原样。它与 `cloud-v*` / `release/cloud.json` 是两条独立产品线，
+产品版本互不绑定。
+
+## 版本信息
+
+| 字段 | 值 |
+|---|---|
+| 产品版本 | `@PRODUCT_VERSION@` |
+| Release 标签 | `@RELEASE_TAG@` |
+| 包名 / 包版本 | `@PACKAGE_NAME@` / `@PACKAGE_VERSION@` |
+| DSH 兼容范围 | `@DSH_COMPATIBILITY@`（在 `@DSH_VALIDATED@` 上验证） |
+| Node 要求 | `@NODE_ENGINE@` |
+| Tarball | `@TARBALL_ASSET@` |
+| Tarball SHA-256 | `@TARBALL_SHA256@` |
+| 源码提交 | `@COMMIT@`（`@SOURCE_REF@`） |
+| 构建时间（UTC） | `@GENERATED_AT@` |
+| 发行渠道 | `@DISTRIBUTION@` |
+
+## Release 资产
+
+| 资产 | 说明 |
+|---|---|
+| `@TARBALL_ASSET@` | 版本化 DSH NEXT 插件 tarball（由 `pnpm pack` 生成，含 Host 入口、Client 配置页、lib、locale、icon、README） |
+| `@INSTALL_SCRIPT_ASSET@` | 从本 Release 下载 tarball、校验内嵌 SHA-256 后执行官方 `dsh plugin --profile <profile> add` 的安装脚本 |
+| `@INSTALL_ASSET@` | 安装说明、前提、依赖与已知边界 |
+| `@MANIFEST_ASSET@` | 机器可读清单（产品/包版本、DSH 兼容、tarball SHA-256、依赖、来源提交） |
+| `@NOTES_ASSET@` | 本说明 |
+| `SHA256SUMS` | 上述资产的 SHA-256 校验和 |
+
+```bash
+# 在 Release 资产目录校验全部下载文件
+sha256sum -c SHA256SUMS
+
+# 首次安装（显式指定目标 DSH profile；不会猜 profile）
+grep ' @INSTALL_SCRIPT_ASSET@$' SHA256SUMS | sha256sum -c -
+bash @INSTALL_SCRIPT_ASSET@ --profile <profile>
+
+# 或手动安装 tarball（先放到持久目录；不要用临时目录）
+grep ' @TARBALL_ASSET@$' SHA256SUMS | sha256sum -c -
+dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
+```
+
+## 安装前提
+
+- 目标主机已安装满足 `@DSH_COMPATIBILITY@` 的 DSH CLI 0.3，并满足 Node `@NODE_ENGINE@`。
+- `dsh plugin --profile ...` 由目标 profile 的 pnpm 管理依赖，因此目标主机 `pnpm` 需在 PATH 上。
+- tarball 声明依赖 `@deepseek-ai/schemastery`（范围 `~3.20.0`）；该依赖必须由目标 profile 的包
+  管理器从 npm registry 或已配置缓存解析。它不是 tarball 内的 vendored 文件，不能用解压复制
+  文件代替 profile 安装。离线环境需要提供可解析的源/缓存，否则安装会在依赖阶段失败。
+- DSH profile 的 `package.json` 会把本地 tarball 记录为 `file:` 依赖。安装脚本默认把下载文件
+  保留在 `${DSH_HOME:-$HOME/.dsh}/astronexus-client-agent/releases/@PRODUCT_VERSION@/`
+  （可用 `--download-dir <dir>` 指定其它持久目录）；安装后不要删除或移动该 tarball，手动安装
+  也应使用持久目录，否则后续 `pnpm install` / 插件管理可能无法重新解析。
+- 安装后按 DSH 流程重启或启动目标 profile，然后在 **Plugins** → AstroNexus Client Agent →
+  **Configure** 填写 `cloudBaseUrl` 与一次性 `pairingCode`。其余 Config 字段当前通过 profile
+  的 Cordis 配置或 settings/configEditor 通用 API 修改。
+- 不要安装到运行中的长期 profile 而不按 DSH 流程处理；本发布不自动停止、重启或修改任何宿主
+  进程。不要将配对码、device token 或云端 owner 引导日志写到仓库、聊天或工单。
+
+## 验证状态与已知边界（beta）
+
+- 本版本的 tarball 内容与 `SHA256SUMS` 可由 Release 资产复核。发布工程在隔离的 DSH
+  `@DSH_VALIDATED@` 临时 profile 中用官方 `dsh plugin --profile <profile> add <tarball>` 试装过
+  该 tarball，并从 npm 解析了 `@deepseek-ai/schemastery` 3.20.1；`--dump-config` 包含
+  `astronexus-client-agent` 行。**没有**安装到长期使用的 profile。
+- **尚未验证**：真实浏览器中的 Configure 页面渲染、点击、主题与布局；真实云端与真实模型下的
+  完整设备链路；Windows 下的宿主安装。不要把这项写成已验收。Host 行为的现有验证记录见仓库
+  `plugin-client/client-agent/README.md`，本发布没有重做真实浏览器验收。
+- 包仍是 `private: true` 且不发布到 npm registry；本 Release 的 tarball 是唯一分发物。DSH 预发布
+  的内部/半公开接口在升级时可能需要复核；D1 审批桥尚未实现，默认 `approvalPolicy: "never"`
+  （失败关闭）；Client 配置页目前只覆盖 `cloudBaseUrl` 与 `pairingCode` 两个字段。
+- Beta 只应连接单租户受控云端。B6 决策：0.1.0-beta 阶段不修云端启动日志的 owner 引导 URL
+  （可能带 process credential）；云端日志只能由 owner 访问，禁止外发、集中采集或粘贴到工单；
+  本发布不实现日志脱敏/过滤。

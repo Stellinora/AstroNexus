@@ -1,7 +1,8 @@
 name: core tests
 
 # 云端 core 的唯一常规校验入口（只读，不发布）。
-# 正式镜像由 cloud-image.yml 从 v* tag 发布；本地/临时构建不属于正式产出。
+# 正式镜像由 cloud-image.yml 从 cloud-v* tag 发布（workflow_dispatch 只构建/验证）；
+# 本地/临时构建不属于正式产出。
 on:
   pull_request:
   push:

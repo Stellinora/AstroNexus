@@ -177,9 +177,9 @@ node 进程和 start-runner 包装进程，避免当前 runner 的 `child.kill("
   DSH/Node/版本当时只是本地可查，runner 不会发给云端。当前 runner 已支持 C2 健康端点/定时上报，
   登录时的计划任务不是 Windows Service。
 - 未验证：经真实云端把任务委派给本机 Windows 设备并完成模型调用/权限桥端到端（本轮环境
-  无法连接目标设备，也没有真实 provider key）；真实 examplePc 真机安装、企业策略/杀软/
+  无法连接目标设备，也没有真实 provider key）；真实 Windows 真机安装、企业策略/杀软/
   SmartScreen 行为、非 `C:` 系统盘、无网络环境下的安装器运行。**不能把本机打包验证当作
-  examplePc 真机验收**。
+  真实 Windows 真机验收**。
 - 未签名：环境无 signtool/证书；安装器是可复现原型，不具备升级通道、回滚事务和签名校验。
   `7zSD.sfx` 的 stub 无论 `install.ps1` 成功失败都返回 0，请以 `logs\install.log` 为准。
 - 升级：重复运行安装器会覆盖种子与 `device/profile-worker`、`device/device-permission`，
@@ -190,5 +190,5 @@ node 进程和 start-runner 包装进程，避免当前 runner 的 `child.kill("
 ## 本轮未做的事
 
 - 未改 `runner.mjs`、gateway、domain、permission、客户端或现有文档；未挂云端 bundle /
-  Web UI；未触碰生产、容器、卷；未连接 examplePc 或 example-cloud-host。
+  Web UI；未触碰生产、容器、卷；未连接任何真实设备或云端主机。
 - （原型当时）未生成签名、未实现自动更新、未实现 C1 配对界面、未实现 C2 健康心跳/正式 Windows Service。当前 beta 交付说明见 `portable/README.md`。

@@ -23,7 +23,7 @@ test("one turn writes the user message, calls the agent, writes the answer", asy
     const runner = createTurnRunner({
       store: db,
       buildInput: buildAgentInput,
-      device: "examplePc",
+      device: "example-pc",
       agent: fakeAgent(ECHO),
     });
     const result = await runner.runTurn({ sessionId: "c1", message: "帮我看看端口" });
@@ -31,8 +31,8 @@ test("one turn writes the user message, calls the agent, writes the answer", asy
 
     const turns = db.pull("c1").turns;
     assert.deepEqual(turns.map((t) => t.role), ["user", "assistant"]);
-    assert.equal(turns[0].turnId, "examplePc:1");
-    assert.equal(turns[1].turnId, "examplePc:2");
+    assert.equal(turns[0].turnId, "example-pc:1");
+    assert.equal(turns[1].turnId, "example-pc:2");
     // 答案里带着产出它的命令，事后能解释"这句话是谁说的"
     assert.equal(turns[1].content.agent.command, process.execPath);
   } finally {
@@ -43,7 +43,7 @@ test("one turn writes the user message, calls the agent, writes the answer", asy
 test("the agent receives the whole conversation, not just the new message", async () => {
   const db = store();
   try {
-    const runner = createTurnRunner({ store: db, buildInput: buildAgentInput, device: "examplePc", agent: fakeAgent(ECHO) });
+    const runner = createTurnRunner({ store: db, buildInput: buildAgentInput, device: "example-pc", agent: fakeAgent(ECHO) });
     await runner.runTurn({ sessionId: "c1", message: "第一句" });
     const second = await runner.runTurn({ sessionId: "c1", message: "第二句" });
     // 第二轮喂进去的文本里，上一轮的问答都在
@@ -57,7 +57,7 @@ test("the agent receives the whole conversation, not just the new message", asyn
 test("a failing agent leaves the user message recorded and reports why", async () => {
   const db = store();
   try {
-    const runner = createTurnRunner({ store: db, buildInput: buildAgentInput, device: "examplePc", agent: fakeAgent(FAIL) });
+    const runner = createTurnRunner({ store: db, buildInput: buildAgentInput, device: "example-pc", agent: fakeAgent(FAIL) });
     await assert.rejects(() => runner.runTurn({ sessionId: "c1", message: "会失败" }), /exited with 3: boom/);
     // 用户那句话不能丢：重试的时候只需要重跑 agent
     const turns = db.pull("c1").turns;
@@ -73,7 +73,7 @@ test("an agent that never finishes is killed by the timeout", async () => {
     const runner = createTurnRunner({
       store: db,
       buildInput: buildAgentInput,
-      device: "examplePc",
+      device: "example-pc",
       // 真的不退出：stdin 结束也不退，靠定时器活着
         agent: { command: process.execPath, args: ["-e", "setInterval(()=>{},1000)"], timeoutMs: 150 },
     });

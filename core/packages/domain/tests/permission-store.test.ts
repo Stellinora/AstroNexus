@@ -23,13 +23,13 @@ const REQUEST_TTL_MS = 60_000;
 const SINGLE_TTL_MS = 120_000;
 const HUMAN = { actor: "owner@example", approvalId: "approval-human-1" } as const;
 const INTENT: GrantIntent = {
-  what: "在 examplePc 上跑 shell",
+  what: "在 example-pc 上跑 shell",
   why: "跑数据库迁移并读回结果",
   how: ["npm run migrate"],
   risk: "会改 schema 文件，可用 git 回滚",
   fallback: "只列出将执行的命令",
 };
-const DEFAULT_SCOPE = { cwd: "/srv/acme-api", host: "examplePc" };
+const DEFAULT_SCOPE = { cwd: "/srv/acme-api", host: "example-pc" };
 
 function memoryStore() {
   let now = T0;
@@ -70,7 +70,7 @@ function subject(overrides: AuthorizeOverrides = {}): AuthorizeInput {
     clientRequestId: overrides.clientRequestId ?? "client-1",
     callId: overrides.callId ?? "call-1",
     sessionId: overrides.sessionId ?? "session-1",
-    deviceId: overrides.deviceId ?? "examplePc",
+    deviceId: overrides.deviceId ?? "example-pc",
     capability: overrides.capability ?? "dsh.tool.bash",
     ...(overrides.scope === null ? {} : { scope: overrides.scope ?? DEFAULT_SCOPE }),
     intent: overrides.intent ?? INTENT,
@@ -195,7 +195,7 @@ test("authorize records a task-scoped pending request and is idempotent per leas
     const request = store.getRequest(first.requestId!)!;
     assert.equal(request.status, "pending");
     assert.equal(request.sessionId, "session-1");
-    assert.equal(request.deviceId, "examplePc");
+    assert.equal(request.deviceId, "example-pc");
     assert.equal(request.capability, "dsh.tool.bash");
     assert.deepEqual(request.scope, DEFAULT_SCOPE);
     assert.equal(request.intent.what, INTENT.what);
@@ -262,7 +262,7 @@ test("permanent grants are isolated by origin session, device, capability and ca
     // Same key, same scope (including a differently ordered copy of the JSON) -> granted.
     const reordered = authorize(store, {
       clientRequestId: "client-2",
-      scope: { host: "examplePc", cwd: "/srv/acme-api" },
+      scope: { host: "example-pc", cwd: "/srv/acme-api" },
     });
     assert.equal(reordered.status, "granted");
     assert.equal(reordered.grantId, grant.grantId);
@@ -273,7 +273,7 @@ test("permanent grants are isolated by origin session, device, capability and ca
       { sessionId: "session-2" },
       { deviceId: "desktop" },
       { capability: "net.fetch" },
-      { scope: { cwd: "/srv/other", host: "examplePc" } },
+      { scope: { cwd: "/srv/other", host: "example-pc" } },
       { scope: { cwd: "/srv/acme-api" } },
     ].entries()) {
       const result = authorize(store, { ...override, clientRequestId: `isolated-${index}` });
@@ -822,7 +822,7 @@ test("paragraph obligations appear in context, end is device-scoped, and end rem
     });
     answer(store, permanentRequest.requestId!, { kind: "permanent" });
 
-    const context = store.context({ sessionId: "session-1", deviceId: "examplePc" });
+    const context = store.context({ sessionId: "session-1", deviceId: "example-pc" });
     assert.equal(context.length, 1);
     assert.equal(context[0]!.grantId, grant.grantId);
     assert.equal(context[0]!.capability, "dsh.tool.bash");
@@ -831,7 +831,7 @@ test("paragraph obligations appear in context, end is device-scoped, and end rem
     assert.equal(context[0]!.intent.what, INTENT.what);
     assert.equal(context[0]!.intent.why, INTENT.why);
     assert.equal(store.context({ sessionId: "session-1", deviceId: "desktop" }).length, 0);
-    assert.equal(store.context({ sessionId: "session-2", deviceId: "examplePc" }).length, 0);
+    assert.equal(store.context({ sessionId: "session-2", deviceId: "example-pc" }).length, 0);
 
     // The device may only end a paragraph of its own session/device.
     assert.throws(
@@ -839,25 +839,25 @@ test("paragraph obligations appear in context, end is device-scoped, and end rem
       /session\/device/,
     );
     assert.throws(
-      () => store.end({ grantId: grant.grantId, sessionId: "session-2", deviceId: "examplePc" }),
+      () => store.end({ grantId: grant.grantId, sessionId: "session-2", deviceId: "example-pc" }),
       /session\/device/,
     );
     const permanent = store.grants("session-1").find((item) => item.kind === "permanent")!;
     assert.throws(
-      () => store.end({ grantId: permanent.grantId, sessionId: "session-1", deviceId: "examplePc" }),
+      () => store.end({ grantId: permanent.grantId, sessionId: "session-1", deviceId: "example-pc" }),
       /paragraph/,
     );
 
     const ended = store.end({
       grantId: grant.grantId,
       sessionId: "session-1",
-      deviceId: "examplePc",
+      deviceId: "example-pc",
       reason: "迁移完成",
     });
     assert.equal(ended.revokedAt, T0);
     assert.equal(ended.revokedBy, "device");
     assert.equal(ended.revokeReason, "device: 迁移完成");
-    assert.equal(store.context({ sessionId: "session-1", deviceId: "examplePc" }).length, 0);
+    assert.equal(store.context({ sessionId: "session-1", deviceId: "example-pc" }).length, 0);
     assert.equal(authorize(store, { clientRequestId: "para-after-end" }).status, "pending");
 
     // A human revocation also removes the obligation and records the actor.
@@ -874,7 +874,7 @@ test("paragraph obligations appear in context, end is device-scoped, and end rem
     assert.equal(revoked.revokedAt, T0);
     assert.equal(revoked.revokedBy, "owner");
     assert.equal(revoked.revokeReason, "人工撤销");
-    assert.equal(store.context({ sessionId: "session-1", deviceId: "examplePc" }).length, 0);
+    assert.equal(store.context({ sessionId: "session-1", deviceId: "example-pc" }).length, 0);
   } finally {
     store.close();
   }
@@ -1028,7 +1028,7 @@ test("closeSession revokes standing grants and cancels undelivered requests", ()
       assert.equal(store.getGrant(grant.grantId)!.revokedBy, "session");
     }
     assert.equal(store.grants("session-1").length, 0);
-    assert.equal(store.context({ sessionId: "session-1", deviceId: "examplePc" }).length, 0);
+    assert.equal(store.context({ sessionId: "session-1", deviceId: "example-pc" }).length, 0);
     assert.equal(store.pending("session-1").length, 0);
     // New work in the closed conversation requires a new human answer.
     assert.equal(authorize(store, { clientRequestId: "close-after" }).status, "pending");
@@ -1043,7 +1043,7 @@ test("closeSession revokes standing grants and cancels undelivered requests", ()
 test("revokeDevice withdraws every unclaimed grant and undelivered request of one device across sessions", () => {
   const { store, advance } = memoryStore();
   try {
-    // examplePc, session-1: active permanent, active paragraph, unclaimed single, consumed single.
+    // example-pc, session-1: active permanent, active paragraph, unclaimed single, consumed single.
     const permanentRequest = authorize(store, { clientRequestId: "device-permanent" });
     const permanentGrant = answer(store, permanentRequest.requestId!, { kind: "permanent" })!;
     assert.equal(wait(store, permanentRequest.requestId!).status, "granted");
@@ -1059,7 +1059,7 @@ test("revokeDevice withdraws every unclaimed grant and undelivered request of on
       stopWhen: "确认停止",
     })!;
     assert.equal(wait(store, paragraphRequest.requestId!).status, "granted");
-    assert.equal(store.context({ sessionId: "session-1", deviceId: "examplePc" }).length, 1);
+    assert.equal(store.context({ sessionId: "session-1", deviceId: "example-pc" }).length, 1);
 
     const singleRequest = authorize(store, {
       clientRequestId: "device-single",
@@ -1076,7 +1076,7 @@ test("revokeDevice withdraws every unclaimed grant and undelivered request of on
     const consumedGrant = answer(store, consumedRequest.requestId!, { kind: "single" })!;
     assert.equal(wait(store, consumedRequest.requestId!).status, "granted");
 
-    // examplePc, session-2: pending, answered-but-undelivered, and a request already expired.
+    // example-pc, session-2: pending, answered-but-undelivered, and a request already expired.
     const pendingRequest = authorize(store, {
       sessionId: "session-2",
       clientRequestId: "device-pending",
@@ -1115,10 +1115,10 @@ test("revokeDevice withdraws every unclaimed grant and undelivered request of on
     advance(5);
     assert.equal(store.getRequest(expiringRequest.requestId!)!.status, "expired");
     const revokedAt = T0 + 10;
-    const result = store.revokeDevice("examplePc", "lost device", revokedAt);
+    const result = store.revokeDevice("example-pc", "lost device", revokedAt);
     assert.deepEqual(result, { revokedGrants: 4, cancelledRequests: 3 });
 
-    // Every unused examplePc grant is revoked with audit fields; the consumed single keeps its use.
+    // Every unused example-pc grant is revoked with audit fields; the consumed single keeps its use.
     for (const grant of [permanentGrant, paragraphGrant, singleGrant, answeredGrant]) {
       const row = store.getGrant(grant.grantId)!;
       assert.equal(row.revokedAt, revokedAt);
@@ -1130,7 +1130,7 @@ test("revokeDevice withdraws every unclaimed grant and undelivered request of on
     assert.equal(consumed.usedAt, T0);
     assert.equal(store.getRequest(consumedRequest.requestId!)!.status, "delivered");
 
-    // Undelivered examplePc requests are cancelled in place with history and cancellation audit.
+    // Undelivered example-pc requests are cancelled in place with history and cancellation audit.
     for (const request of [singleRequest, pendingRequest, answeredRequest]) {
       const row = store.getRequest(request.requestId!)!;
       assert.equal(row.status, "cancelled");
@@ -1146,20 +1146,20 @@ test("revokeDevice withdraws every unclaimed grant and undelivered request of on
     assert.equal(expired.cancelledAt, null);
     assert.equal(expired.cancelReason, null);
 
-    // No effective examplePc grant or pending request remains in either conversation.
+    // No effective example-pc grant or pending request remains in either conversation.
     assert.equal(
-      store.grants("session-1", { includeInactive: true }).filter((grant) => grant.deviceId === "examplePc")
+      store.grants("session-1", { includeInactive: true }).filter((grant) => grant.deviceId === "example-pc")
         .every((grant) => grant.revokedAt !== null || grant.usedAt !== null),
       true,
     );
     assert.equal(
-      store.grants("session-2", { includeInactive: true }).filter((grant) => grant.deviceId === "examplePc")
+      store.grants("session-2", { includeInactive: true }).filter((grant) => grant.deviceId === "example-pc")
         .every((grant) => grant.revokedAt !== null || grant.usedAt !== null),
       true,
     );
-    assert.equal(store.context({ sessionId: "session-1", deviceId: "examplePc" }).length, 0);
-    assert.equal(store.context({ sessionId: "session-2", deviceId: "examplePc" }).length, 0);
-    assert.equal(store.pending().some((request) => request.deviceId === "examplePc"), false);
+    assert.equal(store.context({ sessionId: "session-1", deviceId: "example-pc" }).length, 0);
+    assert.equal(store.context({ sessionId: "session-2", deviceId: "example-pc" }).length, 0);
+    assert.equal(store.pending().some((request) => request.deviceId === "example-pc"), false);
 
     // desktop is untouched in both conversations; its standing grant still authorizes.
     assert.equal(store.getGrant(otherGrant.grantId)!.revokedAt, null);
@@ -1168,7 +1168,7 @@ test("revokeDevice withdraws every unclaimed grant and undelivered request of on
     assert.equal(authorize(store, { deviceId: "desktop", clientRequestId: "desktop-after" }).status, "granted");
 
     // Revocation is idempotent: a second call changes nothing and preserves the first audit.
-    assert.deepEqual(store.revokeDevice("examplePc", "lost device", revokedAt + 100), {
+    assert.deepEqual(store.revokeDevice("example-pc", "lost device", revokedAt + 100), {
       revokedGrants: 0,
       cancelledRequests: 0,
     });
@@ -1176,7 +1176,7 @@ test("revokeDevice withdraws every unclaimed grant and undelivered request of on
     assert.equal(store.getGrant(permanentGrant.grantId)!.revokeReason, "lost device");
 
     // A revoked device needs a fresh human decision; its cancelled request cannot be reused.
-    assert.equal(authorize(store, { clientRequestId: "examplePc-after" }).status, "pending");
+    assert.equal(authorize(store, { clientRequestId: "example-pc-after" }).status, "pending");
     assert.equal(
       authorize(store, {
         sessionId: "session-2",
@@ -1187,8 +1187,8 @@ test("revokeDevice withdraws every unclaimed grant and undelivered request of on
     );
 
     assert.throws(() => store.revokeDevice("", "lost"), /agentId/);
-    assert.throws(() => store.revokeDevice("examplePc", " "), /reason/);
-    assert.throws(() => store.revokeDevice("examplePc", "lost", Number.NaN), /now/);
+    assert.throws(() => store.revokeDevice("example-pc", " "), /reason/);
+    assert.throws(() => store.revokeDevice("example-pc", "lost", Number.NaN), /now/);
   } finally {
     store.close();
   }
@@ -1300,7 +1300,7 @@ test("requests() lists pending and terminal history newest first with a bounded,
     assert.equal(denied.stopWhen, "设备建议的停止条件");
     assert.deepEqual(denied.scope, DEFAULT_SCOPE);
     assert.equal(denied.taskId, "task-1");
-    assert.equal(denied.deviceId, "examplePc");
+    assert.equal(denied.deviceId, "example-pc");
     assert.ok(denied.expiresAt !== null);
     const delivered = history.find((request) => request.requestId === deliveredRequest.requestId)!;
     assert.equal(delivered.status, "delivered");
@@ -1527,17 +1527,17 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
   old.exec(`
     INSERT INTO permission_request
       (request_id, session_id, device_id, capability, scope_json, intent_json, requested, stop_when, created_at)
-    VALUES ('req_old_pending', 's1', 'examplePc', 'shell', NULL,
+    VALUES ('req_old_pending', 's1', 'example-pc', 'shell', NULL,
             '${intent}', 'single', NULL, 500);
     INSERT INTO permission_request
       (request_id, session_id, device_id, capability, scope_json, intent_json, requested, stop_when, created_at, answered_at, decision)
-    VALUES ('req_old_answered', 's1', 'examplePc', 'shell', '{"cwd":"/srv/x"}',
+    VALUES ('req_old_answered', 's1', 'example-pc', 'shell', '{"cwd":"/srv/x"}',
             '${intent}', 'permanent', NULL, 500, 700, 'grant');
     INSERT INTO permission_grant
       (grant_id, request_id, session_id, device_id, capability, scope_json, kind, stop_when, created_at)
-    VALUES ('grant_old', 'req_old_answered', 's1', 'examplePc', 'shell', '{"cwd":"/srv/x"}', 'permanent', NULL, 700);
+    VALUES ('grant_old', 'req_old_answered', 's1', 'example-pc', 'shell', '{"cwd":"/srv/x"}', 'permanent', NULL, 700);
     INSERT INTO task (task_id, agent_id, objective, state, created_at, updated_at)
-    VALUES ('old-task', 'examplePc', '仍在这里', 'pending', 500, 500);
+    VALUES ('old-task', 'example-pc', '仍在这里', 'pending', 500, 500);
   `);
   old.close();
 
@@ -1574,14 +1574,14 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
     assert.equal(oldGrant.approvalId, null);
     assert.equal(store.grants("s1").length, 0, "legacy grant is not effective in the new channel");
     assert.equal(store.grants("s1", { includeInactive: true }).length, 1);
-    assert.equal(store.context({ sessionId: "s1", deviceId: "examplePc" }).length, 0);
+    assert.equal(store.context({ sessionId: "s1", deviceId: "example-pc" }).length, 0);
 
     // The legacy permanent grant does not satisfy a new authorize; a new pending is created.
     const fresh = authorize(store, {
       taskId: "task-new",
       leaseId: "lease-new",
       sessionId: "s1",
-      deviceId: "examplePc",
+      deviceId: "example-pc",
       capability: "shell",
       scope: { cwd: "/srv/x" },
       clientRequestId: "migration-fresh",
@@ -1598,7 +1598,7 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
         taskId: "task-new",
         leaseId: "lease-new",
         sessionId: "s1",
-        deviceId: "examplePc",
+        deviceId: "example-pc",
         capability: "shell",
         scope: { cwd: "/srv/x" },
         clientRequestId: "migration-after",
@@ -1618,8 +1618,8 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
       assert.equal(reopened.getGrant(grant.grantId)!.revokedAt, null);
 
       // Device revocation on the migrated file also keeps v1 grants fail-closed.
-      const cleanup = reopened.revokeDevice("examplePc", "device revoked", T0 + 10);
-      assert.equal(cleanup.revokedGrants, 2, "the legacy and new grants of examplePc are withdrawn");
+      const cleanup = reopened.revokeDevice("example-pc", "device revoked", T0 + 10);
+      assert.equal(cleanup.revokedGrants, 2, "the legacy and new grants of example-pc are withdrawn");
       assert.equal(cleanup.cancelledRequests, 2, "the two answered-but-undelivered requests are cancelled");
       assert.equal(reopened.getGrant("grant_old")!.revokedBy, "device-revocation");
       assert.equal(reopened.getGrant("grant_old")!.revokeReason, "device revoked");
@@ -1629,7 +1629,7 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
           taskId: "task-new",
           leaseId: "lease-new",
           sessionId: "s1",
-          deviceId: "examplePc",
+          deviceId: "example-pc",
           capability: "shell",
           scope: { cwd: "/srv/x" },
           clientRequestId: "migration-revoked",

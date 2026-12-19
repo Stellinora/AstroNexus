@@ -8,14 +8,22 @@
 > D1 栈、生产容器、卷、`core/ops/` 私有脚本和本机 `~/.config/astronexus/` 都不由这份
 > 材料管理，验证时不要碰它们。
 >
-> 当前测试与残余：Node 24.22.3 下在仓库根 `pnpm run check` = **373 tests: 371 pass / 0 fail / 2 skipped**（相对 370 新增 3：M1/M2 deployment-baseline；370 时相对 369 新增 1：gateway capabilities race 回归；369 时相对 359 新增 10：D3/D4 5、D5/D6 5 见 docs/00 01:05 节）；B6/B7 仓库侧与隔离本地验证已完成（M1/M2 后 `deployment-baseline.test.ts` 9 tests，`bash -n` 通过）；H2 B3 真实 owner HTTP list/export 已验证（list 标题正确、export 200 `astronexus-session-export-v1` 21 events；未重建镜像、未做真实 archive/unarchive/delete 冒烟，delete 仍 409 fail-closed）；D3–D6 工程侧验证完成（已随 `84017e7` 提交/推送；残余见 docs/35 §5）；C6/C7 隔离本地真实演练通过（限定环境；真实 DSH 0.3 astronexus-web 主进程由 owner HTTP RPC 驱动 + C1 runner/真实 worker；假 SSE 模型、无真实 provider key/真实 LLM；同机隔离；C7 stock 停止通道与记忆简报噪声待决策）；C1 设备管理 UI 已实现，隔离本地 headless Chrome 真实 Web 验收已通过（非 owner 浏览器/真机/生产入口未验）；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复）；正式 GHCR 镜像、examplePc、真实 owner QR 登录/回滚仍未验收。B3/C1 UI 入口见下文；残余见 [docs/35](../../docs/35-完整实施计划.md) B3/B6/B7。
+> **2026-12-19 云端发行线（工作流已支持，尚未打 tag/发布）**：云端发布改为 `cloud-v*` tag 触发的
+> `cloud-v<产品版本>` GHCR 不可变镜像（不生成 `latest`）；产品版本 `0.1.0-beta.1` 与 DSH 基座
+> `0.3.0-rc.2` 分开记录在 `release/cloud.json` / Dockerfile。GitHub Release 将提供版本化部署包
+> 与 `cloud-deploy-<version>.sh` / `cloud-upgrade-<version>.sh`（见
+> [release/README.md](../../release/README.md)）。`workflow_dispatch` 仍只构建并生成
+> verification artifact，不推 GHCR、不建 Release、不登录。**目前仍无正式 GHCR 镜像与云端
+> GitHub Release**；下文“尚无正式产物”指这一状态。
+>
+> 当前测试与残余：Node 24.22.3 下在仓库根 `pnpm run check` = **373 tests: 371 pass / 0 fail / 2 skipped**（相对 370 新增 3：M1/M2 deployment-baseline；370 时相对 369 新增 1：gateway capabilities race 回归；369 时相对 359 新增 10：D3/D4 5、D5/D6 5 见 docs/00 01:05 节）；B6/B7 仓库侧与隔离本地验证已完成（M1/M2 后 `deployment-baseline.test.ts` 9 tests，`bash -n` 通过）；H2 B3 真实 owner HTTP list/export 已验证（list 标题正确、export 200 `astronexus-session-export-v1` 21 events；未重建镜像、未做真实 archive/unarchive/delete 冒烟，delete 仍 409 fail-closed）；D3–D6 工程侧验证完成（已随 `84017e7` 提交/推送；残余见 docs/35 §5）；C6/C7 隔离本地真实演练通过（限定环境；真实 DSH 0.3 astronexus-web 主进程由 owner HTTP RPC 驱动 + C1 runner/真实 worker；假 SSE 模型、无真实 provider key/真实 LLM；同机隔离；C7 stock 停止通道与记忆简报噪声待决策）；C1 设备管理 UI 已实现，隔离本地 headless Chrome 真实 Web 验收已通过（非 owner 浏览器/真机/生产入口未验）；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复）；正式 GHCR 镜像、私有目标主机、真实 owner QR 登录/回滚仍未验收。B3/C1 UI 入口见下文；残余见 [docs/35](../../docs/35-完整实施计划.md) B3/B6/B7。
 > **2026-12-19 10:45 post-push（Windows workflow 移除前，保留历史）**：已推送 `84017e7`→`8b4e522`（当时 HEAD=origin/main=`8b4e522`；推送时工作树干净；docs 同步随后与 workflow 删除一同提交）；当前默认 **373 tests / 371 pass / 0 fail / 2 skipped**。Actions 结果见 docs/00、docs/35：core tests 成功，cloud image dispatch 成功但 build-only、未推 GHCR，Windows portable 首次 dispatch 失败后由 `8b4e522` 修复重跑成功（产物仅 unsigned Actions artifact，无 GitHub Release）。仍无 `v*` tag、正式 GHCR 镜像与 Windows 正式 Release；GitHub 侧 `windows-release`/tag/main 保护与 cloud-image 策略未确认配置。当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），无 cutover。 **2026-12-19 10:55**：Windows portable workflow 已按用户决定撤销；当前 active workflows 仅 core tests 与 cloud image；Windows/client 暂停；本次 docs 与 workflow 删除一同提交推送。
 
 ## 一、镜像来源（先看清再部署）
 
 | 来源 | 用途 | 现状（2026-12-18） |
 |---|---|---|
-| GitHub Actions → GHCR `ghcr.io/stellinora/astronexus-dsh:<tag>` | **唯一正式镜像来源**；`.github/workflows/cloud-image.yml` 只在推送 `v*` tag 时构建并推送（`workflow_dispatch` 只构建不推），tag 为不可变 tag/semver/short-sha，不生成 `latest` | **尚无正式产物**。还没推过 `v*` tag，因此不能声称已有正式镜像 |
+| GitHub Actions → GHCR `ghcr.io/stellinora/astronexus-dsh:<cloud-v产品版本>` | **唯一正式镜像来源**；`.github/workflows/cloud-image.yml` 只在推送 `cloud-v*` tag 时构建并推送（`workflow_dispatch` 只构建不推），tag 为不可变的产品版本标签、不生成 `latest`，Release 包再固定到 `tag@digest` | **尚无正式产物**。还没推过 `cloud-v*` tag，因此不能声称已有正式镜像 |
 | 本地构建镜像（如 `astronexus/dsh:0.3.0-rc.2`、`astronexus/dsh:beta-local-*`） | 开发、CI/本机冒烟、隔离演练 | 存在，但都是 beta/测试镜像，**不是正式部署物** |
 
 `compose.prod.yml` 不写 `build:`，只接受 `ASTRO_IMAGE` 显式指定的镜像：
@@ -25,7 +33,7 @@
 ASTRO_IMAGE=ghcr.io/stellinora/astronexus-dsh:<已发布的不可变 tag>
 ```
 
-在首个 `v*` tag 正式产物出现前，本地演练只能**显式**把 `ASTRO_IMAGE` 指向本地 beta 镜像，
+在首个 `cloud-v*` tag 正式产物出现前，本地演练只能**显式**把 `ASTRO_IMAGE` 指向本地 beta 镜像，
 并在记录里标明“演练、非正式”。不要用 `latest`，不要把本地 tag 当发布号。
 
 ## 二、目录与文件
@@ -39,6 +47,12 @@ ASTRO_IMAGE=ghcr.io/stellinora/astronexus-dsh:<已发布的不可变 tag>
 | `compose.yml`、`Caddyfile` | 本地构建/测试 compose 与可选的 Caddy 反代配置；不是本文件的正式部署入口。`proxy` profile 当前不启用（B4/B5 暂缓） |
 | `backup.sh` | 停服后备份 `DSH_HOME` 卷（会话、记忆/设备库与 B3 `session_ops_audit`）；活动容器占用卷时拒绝执行；排除配置与凭据 |
 | `restore.sh` | 把上述存档恢复到**空**卷；拒绝非空卷、携带凭据/`.env`/`cordis.patch.yml` 的存档 |
+
+版本化发行物由顶层 `release/` 生成（见 [release/README.md](../../release/README.md)）：`cloud-v*`
+tag 的 GitHub Release 提供 `astronexus-cloud-<版本>.tar.gz`（含本目录的 compose/env 示例、备份/
+恢复、`deploy.sh`/`upgrade.sh`、部署说明、版本清单与校验和）以及 `cloud-deploy-<版本>.sh` /
+`cloud-upgrade-<版本>.sh` 两个下载脚本。脚本固定到该 Release 的产品版本与 GHCR 镜像
+`tag@digest`；`workflow_dispatch` 的验证包带 `-verification` 后缀，部署脚本会拒绝它。
 
 `core/ops/` 是被 `.gitignore` 忽略的私有目录，里面仍有 0.2 时期的 `cloud-up.sh`、
 `executor-install.sh`、OIDC/NPM 例子和 demo；它们不是当前部署入口。需要的环境与配置
@@ -83,8 +97,10 @@ ASTRO_IMAGE=ghcr.io/stellinora/astronexus-dsh:<已发布的不可变 tag>
 
 ## 四、从零部署（演练/正式共用，正式镜像未产出前只能在隔离环境演练）
 
-以下命令在部署主机的仓库 `infra/docker/` 目录执行；生产目标主机的工作路径用私有值替换。
-不要把占位符或真实值写进仓库。
+有 GitHub Release 时，优先使用该版本的 `cloud-deploy-<版本>.sh` 从 Release 下载部署包并
+执行（见 [release/README.md](../../release/README.md)）；它的固定镜像、预检与配置骨架行为与
+包内 `deploy.sh` 等价。以下命令在部署主机的仓库 `infra/docker/` 目录执行，适用于从源码/隔离
+演练；生产目标主机的工作路径用私有值替换。不要把占位符或真实值写进仓库。
 
 1. **准备三个私有文件**（都已被 `.gitignore` 排除）：
 
@@ -106,8 +122,9 @@ ASTRO_IMAGE=ghcr.io/stellinora/astronexus-dsh:<已发布的不可变 tag>
    chown 10001:10001 <WORKSPACE_DIR>    # 或者在私有 .env 里用别的、已授权的挂载路径
    ```
 
-2. **确认正式镜像**：首个 `v*` tag 发布前没有正式镜像。发布后把 `ASTRO_IMAGE` 指向该不可变
-   tag，`docker pull "$ASTRO_IMAGE"`；本地 beta 演练必须显式使用本地镜像并在记录中标注。
+2. **确认正式镜像**：首个 `cloud-v*` tag 发布前没有正式镜像。发布后把 `ASTRO_IMAGE` 指向该
+   不可变 `tag@digest`（以对应 Release 的 `release.json` / `release.env` 为准），
+   `docker pull "$ASTRO_IMAGE"`；本地 beta 演练必须显式使用本地镜像并在记录中标注。
 
 3. **启动前检查**（不启动、不调模型）：
 
@@ -244,6 +261,12 @@ cookie 的旧签名密钥不会回来，用户需要重新登录一次，provide
 同级的访问控制渠道。
 
 ## 六、升级与回滚
+
+有 GitHub Release 时，优先使用**新版本** Release 的 `cloud-upgrade-<版本>.sh --dir <部署目录>`
+（见 [release/README.md](../../release/README.md)）：它先停服并用旧发布 `backup.sh` 做一致性
+备份，再替换包管理的文件、把 `.env` 的 `ASTRO_IMAGE` 重新固定到新版本 `tag@digest`、预检并
+启动；不会覆盖 `.env`/`dsh.env`/`cordis.patch.yml`，也不会自动回滚。下面的手工步骤适用于
+源码部署或没有发布包时的演练，两种路径都不要从可变 main 直接升级。
 
 升级（镜像更新）：
 

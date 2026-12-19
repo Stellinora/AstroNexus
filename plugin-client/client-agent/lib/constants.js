@@ -1,0 +1,25 @@
+/**
+ * 这个插件对外固定的身份、路由与默认值。
+ *
+ * Host 插件、Client 配置页和测试都依赖这些字符串；Client 模块是独立浏览器脚本，
+ * 不能 import 本文件，因此 client.js 内保留了同名的常量副本，改动时需一起改。
+ */
+
+/** npm 包名，同时也是 browser 模块加载器的注册 id。 */
+export const PLUGIN_NAME = "@astronexus/dsh-client-agent";
+/** 产品版本，随 package.json 的 version 一起更新。 */
+export const PLUGIN_VERSION = "0.1.0-beta.1";
+/** bundle patch 里插入的 Loader 行 id。 */
+export const PLUGIN_ROW_ID = "astronexus-client-agent";
+/** DSH credentials 里的记录 key：<owner>/<id>。 */
+export const CREDENTIAL_KEY = "astronexus-client-agent/device";
+/** Client 配置页在 plugins.row.config 槽位上的 key：<package>#<rowId>。 */
+export const ROW_CONFIG_KEY = `${PLUGIN_NAME}#${PLUGIN_ROW_ID}`;
+/** Host 在 /api 共享通道上注册的精确 GET 路由。 */
+export const STATUS_ROUTE = "/api/astronexus-client-agent/status";
+/** Client 从 document.baseURI 解析状态路由时使用的相对写法。 */
+export const STATUS_ROUTE_RELATIVE = "api/astronexus-client-agent/status";
+/** 云端任务默认在失败关闭策略下运行，直到 D1 审批桥落地。 */
+export const DEFAULT_APPROVAL_POLICY = "never";
+/** 云端设备协议认可的审批策略。 */
+export const APPROVAL_POLICIES = ["ask", "never"];

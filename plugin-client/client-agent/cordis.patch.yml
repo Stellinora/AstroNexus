@@ -1,0 +1,5 @@
+# 最小 bundle patch：只插入一行 Host 插件。配置由用户 profile 层覆盖；
+# Client 配置页注册在 client.js，挂载到这一行的 Configure 页面。
+- insert:
+    - id: astronexus-client-agent
+      name: '@astronexus/dsh-client-agent'

@@ -20,7 +20,7 @@ const DEVICE_METHODS = [
   "permission.wait",
 ];
 const INTENT = {
-  what: "在 examplePc 上跑 shell",
+  what: "在 example-pc 上跑 shell",
   why: "跑数据库迁移并读回结果",
   how: ["npm run migrate"],
   risk: "会改 schema 文件，可用 git 回滚",
@@ -227,7 +227,7 @@ async function harness(options = {}) {
 
   async function startTask(options = {}) {
     const {
-      agentId = "examplePc",
+      agentId = "example-pc",
       originSessionId = "session-1",
       deadlineAt,
       objective = "probe /srv/acme-api",
@@ -392,17 +392,17 @@ test("the legacy no-inject test host still gets device methods even without a we
 test("a gateway device revocation withdraws that device's grants and pending requests, and the listener is disposed", async () => {
   const h = await harness();
   try {
-    const examplePc = await h.startTask({ agentId: "examplePc", originSessionId: "session-1" });
+    const examplePc = await h.startTask({ agentId: "example-pc", originSessionId: "session-1" });
     const make = (started, capability, clientRequestId) =>
       authorizeBody(started.task.taskId, started.lease.leaseId, {
         capability,
         clientRequestId,
       });
 
-    // examplePc: one active permanent grant and one still-pending request.
+    // example-pc: one active permanent grant and one still-pending request.
     const permanent = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make(examplePc, "cap.permanent", "device-revoke-permanent"),
     );
     assert.equal(permanent.status, "pending");
@@ -412,7 +412,7 @@ test("a gateway device revocation withdraws that device's grants and pending req
       })).status,
       200,
     );
-    const permanentWait = await h.callDevice("permission.wait", "examplePc", {
+    const permanentWait = await h.callDevice("permission.wait", "example-pc", {
       taskId: examplePc.task.taskId,
       leaseId: examplePc.lease.leaseId,
       requestId: permanent.requestId,
@@ -420,12 +420,12 @@ test("a gateway device revocation withdraws that device's grants and pending req
     assert.equal(permanentWait.status, "granted");
     const pending = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make(examplePc, "cap.pending", "device-revoke-pending"),
     );
     assert.equal(pending.status, "pending");
 
-    // A different device is not touched by examplePc's revocation.
+    // A different device is not touched by example-pc's revocation.
     const desktop = await h.startTask({ agentId: "desktop", originSessionId: "session-1" });
     const desktopRequest = await h.callDevice(
       "permission.authorize",
@@ -449,8 +449,8 @@ test("a gateway device revocation withdraws that device's grants and pending req
     assert.equal(h.revocationListeners.size, 1);
     const revokedAt = h.now() + 5;
     const event = {
-      agentId: "examplePc",
-      label: "examplePc",
+      agentId: "example-pc",
+      label: "Example Device",
       kind: "device",
       source: "paired",
       revokedAt,
@@ -482,7 +482,7 @@ test("a gateway device revocation withdraws that device's grants and pending req
     // A fresh request under the same agentId cannot resurrect the revoked grant.
     const fresh = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make(examplePc, "cap.permanent", "device-revoke-after"),
     );
     assert.equal(fresh.status, "pending");
@@ -505,29 +505,29 @@ test("authorize uses the token agentId and task origin session, ignores forged i
     const { task, lease } = await h.startTask({ deadlineAt });
     const body = authorizeBody(task.taskId, lease.leaseId, {
       capability: "cap.permanent",
-      scope: { cwd: "/srv/acme-api", host: "examplePc" },
+      scope: { cwd: "/srv/acme-api", host: "example-pc" },
       // These are ignored: identity must come from the token/task row, never the body.
       agentId: "attacker",
       deviceId: "attacker",
       sessionId: "forged-session",
       expiresAt: T0 + 1,
     });
-    const first = await h.callDevice("permission.authorize", "examplePc", body);
+    const first = await h.callDevice("permission.authorize", "example-pc", body);
     assert.equal(first.status, "pending");
     assert.ok(first.requestId);
-    const retry = await h.callDevice("permission.authorize", "examplePc", body);
+    const retry = await h.callDevice("permission.authorize", "example-pc", body);
     assert.equal(retry.status, "pending");
     assert.equal(retry.requestId, first.requestId, "authorize is idempotent per task/lease/clientRequestId");
 
     const request = h.services.get("astronexusPermissions").getRequest(first.requestId);
     assert.equal(request.sessionId, "session-1");
-    assert.equal(request.deviceId, "examplePc");
+    assert.equal(request.deviceId, "example-pc");
     assert.equal(request.taskId, task.taskId);
     assert.equal(request.leaseId, lease.leaseId);
     assert.equal(request.clientRequestId, "client-1");
     assert.equal(request.callId, "call-1");
     assert.equal(request.capability, "cap.permanent");
-    assert.deepEqual(request.scope, { cwd: "/srv/acme-api", host: "examplePc" });
+    assert.deepEqual(request.scope, { cwd: "/srv/acme-api", host: "example-pc" });
     assert.deepEqual(request.intent, INTENT);
     assert.equal(request.requested, "permanent");
     assert.equal(request.status, "pending");
@@ -536,7 +536,7 @@ test("authorize uses the token agentId and task origin session, ignores forged i
     // Absent scope stays absent in the store and in the owner pending view.
     const noScope = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       authorizeBody(task.taskId, lease.leaseId, {
         clientRequestId: "client-no-scope",
         capability: "cap.no-scope",
@@ -566,7 +566,7 @@ test("device methods reject tasks for other devices, unknown tasks, mismatched l
       /does not belong to this device/,
     );
     await assert.rejects(
-      () => h.callDevice("permission.authorize", "examplePc", { ...body, taskId: "task_missing" }),
+      () => h.callDevice("permission.authorize", "example-pc", { ...body, taskId: "task_missing" }),
       /task is unknown/,
     );
 
@@ -574,7 +574,7 @@ test("device methods reject tasks for other devices, unknown tasks, mismatched l
     const other = await h.startTask({ agentId: "desktop", originSessionId: "session-2" });
     await assert.rejects(
       () =>
-        h.callDevice("permission.authorize", "examplePc", {
+        h.callDevice("permission.authorize", "example-pc", {
           ...body,
           leaseId: other.lease.leaseId,
         }),
@@ -598,13 +598,13 @@ test("device methods reject tasks for other devices, unknown tasks, mismatched l
 
     // The task deadline is enforced even though the lease is still live.
     h.advance(10_001);
-    await assert.rejects(() => h.callDevice("permission.authorize", "examplePc", body), /deadline/);
+    await assert.rejects(() => h.callDevice("permission.authorize", "example-pc", body), /deadline/);
 
     // Error messages never echo a token/body secret.
     const secret = "super-secret-device-token-123";
     await assert.rejects(
       () =>
-        h.callDevice("permission.authorize", "examplePc", {
+        h.callDevice("permission.authorize", "example-pc", {
           ...body,
           capability: "",
           token: secret,
@@ -625,12 +625,12 @@ test("device methods reject expired leases, released leases, stale attempts and 
     const { task, lease } = await h.startTask();
     const body = authorizeBody(task.taskId, lease.leaseId, { capability: "cap.guard2" });
     h.advance(h.leaseTtlMs + 1);
-    await assert.rejects(() => h.callDevice("permission.authorize", "examplePc", body), /expired/);
+    await assert.rejects(() => h.callDevice("permission.authorize", "example-pc", body), /expired/);
 
     // Reap and re-claim: the old lease id must not be usable on the new attempt.
     await h.tasks.reapExpired(h.now());
     const claimed = await h.tasks.claim({
-      agentId: "examplePc",
+      agentId: "example-pc",
       capacity: 1,
       now: h.now(),
       leaseTtlMs: h.leaseTtlMs,
@@ -639,13 +639,13 @@ test("device methods reject expired leases, released leases, stale attempts and 
     assert.ok(refreshed);
     assert.equal(refreshed.lease.attempt, 2);
     await assert.rejects(
-      () => h.callDevice("permission.authorize", "examplePc", body),
+      () => h.callDevice("permission.authorize", "example-pc", body),
       /lease is not active/,
     );
 
     const accepted = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       { ...body, leaseId: refreshed.lease.leaseId },
     );
     assert.equal(accepted.status, "pending");
@@ -653,7 +653,7 @@ test("device methods reject expired leases, released leases, stale attempts and 
     await h.tasks.report(refreshed.lease.leaseId, { kind: "done", summary: "done" }, h.now());
     await assert.rejects(
       () =>
-        h.callDevice("permission.authorize", "examplePc", {
+        h.callDevice("permission.authorize", "example-pc", {
           ...body,
           leaseId: refreshed.lease.leaseId,
         }),
@@ -681,7 +681,7 @@ test("device authorize rejects malformed intent types instead of coercing them t
     for (const [index, intent] of badIntents.entries()) {
       await assert.rejects(
         () =>
-          h.callDevice("permission.authorize", "examplePc", {
+          h.callDevice("permission.authorize", "example-pc", {
             ...base,
             intent,
           }),
@@ -695,7 +695,7 @@ test("device authorize rejects malformed intent types instead of coercing them t
       "rejected intents must not create a pending request",
     );
 
-    const accepted = await h.callDevice("permission.authorize", "examplePc", {
+    const accepted = await h.callDevice("permission.authorize", "example-pc", {
       ...base,
       intent: {
         what: "ask",
@@ -729,7 +729,7 @@ test("permanent path: pending -> owner answer -> wait -> automatic allow; revoke
       capability: "cap.permanent",
       scope: { cwd: "/srv/permanent" },
     });
-    const pending = await h.callDevice("permission.authorize", "examplePc", body);
+    const pending = await h.callDevice("permission.authorize", "example-pc", body);
     assert.equal(pending.status, "pending");
 
     const pendingResponse = await h.owner("GET", "/pending?sessionId=session-1", {
@@ -740,7 +740,7 @@ test("permanent path: pending -> owner answer -> wait -> automatic allow; revoke
     const listed = pendingResponse.body.requests.find((item) => item.requestId === pending.requestId);
     assert.ok(listed);
     assert.equal(listed.sessionId, "session-1");
-    assert.equal(listed.deviceId, "examplePc");
+    assert.equal(listed.deviceId, "example-pc");
     assert.equal(listed.taskId, task.taskId);
     assert.equal(listed.capability, "cap.permanent");
     assert.deepEqual(listed.scope, { cwd: "/srv/permanent" });
@@ -761,7 +761,7 @@ test("permanent path: pending -> owner answer -> wait -> automatic allow; revoke
     assert.equal(storedRequest.answeredBy, "owner");
     assert.match(storedRequest.approvalId, /^appr_/);
 
-    const decision = await h.callDevice("permission.wait", "examplePc", {
+    const decision = await h.callDevice("permission.wait", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: pending.requestId,
@@ -771,7 +771,7 @@ test("permanent path: pending -> owner answer -> wait -> automatic allow; revoke
 
     const again = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       { ...body, clientRequestId: "client-2" },
     );
     assert.equal(again.status, "granted");
@@ -785,7 +785,7 @@ test("permanent path: pending -> owner answer -> wait -> automatic allow; revoke
     assert.equal(grantView.grantId, decision.grantId);
     assert.equal(grantView.requestId, pending.requestId);
     assert.equal(grantView.sessionId, "session-1");
-    assert.equal(grantView.deviceId, "examplePc");
+    assert.equal(grantView.deviceId, "example-pc");
     assert.equal(grantView.capability, "cap.permanent");
     assert.deepEqual(grantView.scope, { cwd: "/srv/permanent" });
     assert.equal(grantView.kind, "permanent");
@@ -805,7 +805,7 @@ test("permanent path: pending -> owner answer -> wait -> automatic allow; revoke
 
     const next = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       { ...body, clientRequestId: "client-3" },
     );
     assert.equal(next.status, "pending", "a revoked grant must not allow the next authorize");
@@ -821,7 +821,7 @@ test("audit chain: task, origin session, request and grant stay linked through a
     const { task, lease } = await h.startTask({ originSessionId });
     const pending = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       authorizeBody(task.taskId, lease.leaseId, {
         capability: "cap.audit-link",
         clientRequestId: "audit-link",
@@ -833,20 +833,20 @@ test("audit chain: task, origin session, request and grant stay linked through a
     const request = service.getRequest(pending.requestId);
     assert.equal(request.sessionId, originSessionId);
     assert.equal(request.sessionId, (await h.tasks.get(task.taskId))?.originSessionId);
-    assert.equal(request.deviceId, "examplePc");
+    assert.equal(request.deviceId, "example-pc");
     assert.equal(request.taskId, task.taskId);
     assert.equal(request.leaseId, lease.leaseId);
     assert.equal(request.clientRequestId, "audit-link");
     assert.equal(request.callId, "call-audit-link");
     assert.equal(request.status, "pending");
     assert.equal(typeof request.createdAt, "number");
-    assert.equal((await h.tasks.get(task.taskId))?.agentId, "examplePc");
+    assert.equal((await h.tasks.get(task.taskId))?.agentId, "example-pc");
 
     const answered = await h.owner("POST", "/answer", {
       body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
     });
     assert.equal(answered.status, 200);
-    const decision = await h.callDevice("permission.wait", "examplePc", {
+    const decision = await h.callDevice("permission.wait", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: pending.requestId,
@@ -855,7 +855,7 @@ test("audit chain: task, origin session, request and grant stay linked through a
     const grant = service.getGrant(decision.grantId);
     assert.equal(grant.requestId, pending.requestId);
     assert.equal(grant.sessionId, originSessionId);
-    assert.equal(grant.deviceId, "examplePc");
+    assert.equal(grant.deviceId, "example-pc");
     assert.equal(grant.grantedBy, "owner");
     assert.equal(grant.approvalId, service.getRequest(pending.requestId).approvalId);
     assert.notEqual(grant.approvalId, null);
@@ -878,7 +878,7 @@ test("audit chain: task, origin session, request and grant stay linked through a
     const row = history.body.requests.find((item) => item.requestId === pending.requestId);
     assert.ok(row);
     assert.equal(row.sessionId, originSessionId);
-    assert.equal(row.deviceId, "examplePc");
+    assert.equal(row.deviceId, "example-pc");
     assert.equal(row.taskId, task.taskId);
     assert.equal(row.leaseId, lease.leaseId);
     assert.equal(row.answeredBy, "owner");
@@ -897,20 +897,20 @@ test("single path: wait consumes once, a retry sees consumed, and the next autho
       capability: "cap.single",
       requested: "single",
     });
-    const pending = await h.callDevice("permission.authorize", "examplePc", body);
+    const pending = await h.callDevice("permission.authorize", "example-pc", body);
     const answered = await h.owner("POST", "/answer", {
       body: { requestId: pending.requestId, decision: "grant", kind: "single" },
     });
     assert.equal(answered.status, 200);
 
-    const first = await h.callDevice("permission.wait", "examplePc", {
+    const first = await h.callDevice("permission.wait", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: pending.requestId,
     });
     assert.equal(first.status, "granted");
     assert.equal(first.kind, "single");
-    const retry = await h.callDevice("permission.wait", "examplePc", {
+    const retry = await h.callDevice("permission.wait", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: pending.requestId,
@@ -919,7 +919,7 @@ test("single path: wait consumes once, a retry sees consumed, and the next autho
 
     const next = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       { ...body, clientRequestId: "client-after-single" },
     );
     assert.equal(next.status, "pending", "a consumed single must not authorize another action");
@@ -944,7 +944,7 @@ test("paragraph path: human stopWhen, context obligation, device-scoped end, and
       requested: "paragraph",
       stopWhen: "设备建议的停止条件",
     });
-    const pending = await h.callDevice("permission.authorize", "examplePc", body);
+    const pending = await h.callDevice("permission.authorize", "example-pc", body);
     const pendingView = await h.owner("GET", "/pending?sessionId=session-1");
     assert.equal(pendingView.body.requests[0].stopWhen, "设备建议的停止条件");
 
@@ -970,7 +970,7 @@ test("paragraph path: human stopWhen, context obligation, device-scoped end, and
     });
     assert.equal(answered.status, 200);
 
-    const decision = await h.callDevice("permission.wait", "examplePc", {
+    const decision = await h.callDevice("permission.wait", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: pending.requestId,
@@ -979,7 +979,7 @@ test("paragraph path: human stopWhen, context obligation, device-scoped end, and
     assert.equal(decision.kind, "paragraph");
     assert.equal(decision.stopWhen, "迁移完成");
 
-    const context = await h.callDevice("permission.context", "examplePc", {
+    const context = await h.callDevice("permission.context", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       // Device-supplied identity is ignored.
@@ -1005,7 +1005,7 @@ test("paragraph path: human stopWhen, context obligation, device-scoped end, and
       /does not belong to this task/,
     );
 
-    const ended = await h.callDevice("permission.end", "examplePc", {
+    const ended = await h.callDevice("permission.end", "example-pc", {
       grantId: decision.grantId,
       taskId: task.taskId,
       leaseId: lease.leaseId,
@@ -1017,7 +1017,7 @@ test("paragraph path: human stopWhen, context obligation, device-scoped end, and
     assert.equal(endedGrant.revokedBy, "device");
     assert.equal(endedGrant.revokeReason, "device: stopWhen reached");
 
-    const contextAfterEnd = await h.callDevice("permission.context", "examplePc", {
+    const contextAfterEnd = await h.callDevice("permission.context", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
     });
@@ -1025,7 +1025,7 @@ test("paragraph path: human stopWhen, context obligation, device-scoped end, and
 
     const next = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       { ...body, clientRequestId: "client-after-paragraph" },
     );
     assert.equal(next.status, "pending");
@@ -1042,7 +1042,7 @@ test("deny is audited and leaves no grant; a conflicting second owner answer is 
       capability: "cap.deny",
       requested: "single",
     });
-    const pending = await h.callDevice("permission.authorize", "examplePc", body);
+    const pending = await h.callDevice("permission.authorize", "example-pc", body);
 
     const badKind = await h.owner("POST", "/answer", {
       body: { requestId: pending.requestId, decision: "grant", kind: "forever" },
@@ -1054,7 +1054,7 @@ test("deny is audited and leaves no grant; a conflicting second owner answer is 
     });
     assert.equal(denied.status, 200);
 
-    const decision = await h.callDevice("permission.wait", "examplePc", {
+    const decision = await h.callDevice("permission.wait", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: pending.requestId,
@@ -1087,13 +1087,13 @@ test("owner request history lists pending and terminal states newest first, boun
 
     const expired = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make("cap.history-expired", "history-expired"),
     );
     h.advance(1_000);
     const denied = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make("cap.history-denied", "history-denied", {
         requested: "paragraph",
         stopWhen: "迁移完成",
@@ -1108,10 +1108,10 @@ test("owner request history lists pending and terminal states newest first, boun
     h.advance(10);
     const cancelled = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make("cap.history-cancelled", "history-cancelled"),
     );
-    await h.callDevice("permission.cancel", "examplePc", {
+    await h.callDevice("permission.cancel", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: cancelled.requestId,
@@ -1119,7 +1119,7 @@ test("owner request history lists pending and terminal states newest first, boun
     h.advance(10);
     const delivered = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make("cap.history-delivered", "history-delivered"),
     );
     assert.equal(
@@ -1129,7 +1129,7 @@ test("owner request history lists pending and terminal states newest first, boun
       200,
     );
     assert.equal(
-      (await h.callDevice("permission.wait", "examplePc", {
+      (await h.callDevice("permission.wait", "example-pc", {
         taskId: task.taskId,
         leaseId: lease.leaseId,
         requestId: delivered.requestId,
@@ -1139,7 +1139,7 @@ test("owner request history lists pending and terminal states newest first, boun
     h.advance(10);
     const pending = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make("cap.history-pending", "history-pending"),
     );
 
@@ -1185,7 +1185,7 @@ test("owner request history lists pending and terminal states newest first, boun
         assert.equal(Object.hasOwn(request, field), true, `request history is missing ${field}`);
       }
       assert.equal(request.sessionId, "session-1");
-      assert.equal(request.deviceId, "examplePc");
+      assert.equal(request.deviceId, "example-pc");
       assert.equal(request.taskId, task.taskId);
       assert.equal(request.leaseId, lease.leaseId);
       assert.equal(Object.hasOwn(request, "approvalId"), false);
@@ -1261,10 +1261,10 @@ test("owner answer rejects cancelled, expired and terminal-task requests", async
 
     const cancelledRequest = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make("cap.cancelled", "client-cancelled"),
     );
-    await h.callDevice("permission.cancel", "examplePc", {
+    await h.callDevice("permission.cancel", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: cancelledRequest.requestId,
@@ -1277,7 +1277,7 @@ test("owner answer rejects cancelled, expired and terminal-task requests", async
 
     const expiringRequest = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make("cap.expiring", "client-expiring"),
     );
     h.advance(1_000);
@@ -1289,7 +1289,7 @@ test("owner answer rejects cancelled, expired and terminal-task requests", async
 
     const terminalRequest = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make("cap.terminal", "client-terminal"),
     );
     await h.tasks.report(lease.leaseId, { kind: "done", summary: "done" }, h.now());
@@ -1309,7 +1309,7 @@ test("concurrent owner answers with different decisions have exactly one winner"
     const { task, lease } = await h.startTask();
     const pending = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       authorizeBody(task.taskId, lease.leaseId, {
         capability: "cap.concurrent",
         clientRequestId: "client-concurrent",
@@ -1419,7 +1419,7 @@ test("device authorization and claim reject a missing or archived origin session
 
     const first = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       make("cap.session", "session-first"),
     );
     assert.equal(first.status, "pending");
@@ -1429,7 +1429,7 @@ test("device authorization and claim reject a missing or archived origin session
       () =>
         h.callDevice(
           "permission.authorize",
-          "examplePc",
+          "example-pc",
           make("cap.session-missing", "session-missing"),
         ),
       /does not exist/,
@@ -1447,7 +1447,7 @@ test("device authorization and claim reject a missing or archived origin session
       () =>
         h.callDevice(
           "permission.authorize",
-          "examplePc",
+          "example-pc",
           make("cap.session-archived", "session-archived"),
         ),
       /archived/,
@@ -1464,7 +1464,7 @@ test("device authorization and claim reject a missing or archived origin session
     state.archived.push("session-1");
     await assert.rejects(
       () =>
-        h.callDevice("permission.wait", "examplePc", {
+        h.callDevice("permission.wait", "example-pc", {
           taskId: task.taskId,
           leaseId: lease.leaseId,
           requestId: first.requestId,
@@ -1477,7 +1477,7 @@ test("device authorization and claim reject a missing or archived origin session
       "a rejected claim must not consume the grant",
     );
     state.archived.length = 0;
-    const delivered = await h.callDevice("permission.wait", "examplePc", {
+    const delivered = await h.callDevice("permission.wait", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: first.requestId,
@@ -1507,7 +1507,7 @@ test("startup session sweep closes archived or missing origins without touching 
       const { task, lease } = await h.startTask({ originSessionId: sessionId });
       return h.callDevice(
         "permission.authorize",
-        "examplePc",
+        "example-pc",
         authorizeBody(task.taskId, lease.leaseId, { capability, clientRequestId, ...overrides }),
       );
     };
@@ -1601,7 +1601,7 @@ test("workspace/session-archived ends the session's grants and cancel/liveness k
     const { task, lease } = await h.startTask();
     const permanent = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       authorizeBody(task.taskId, lease.leaseId, {
         capability: "cap.archive-permanent",
         clientRequestId: "client-perm",
@@ -1612,7 +1612,7 @@ test("workspace/session-archived ends the session's grants and cancel/liveness k
     });
     const pending = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       authorizeBody(task.taskId, lease.leaseId, {
         capability: "cap.archive-pending",
         clientRequestId: "client-pending",
@@ -1622,7 +1622,7 @@ test("workspace/session-archived ends the session's grants and cancel/liveness k
     // A human message ends an unclaimed single grant; a non-human injected message does not.
     const single = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       authorizeBody(task.taskId, lease.leaseId, {
         capability: "cap.message-single",
         clientRequestId: "client-single",
@@ -1648,7 +1648,7 @@ test("workspace/session-archived ends the session's grants and cancel/liveness k
       h.services.get("astronexusPermissions").getRequest(single.requestId).status,
       "expired",
     );
-    const expiredWait = await h.callDevice("permission.wait", "examplePc", {
+    const expiredWait = await h.callDevice("permission.wait", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: single.requestId,
@@ -1667,7 +1667,7 @@ test("workspace/session-archived ends the session's grants and cancel/liveness k
     );
     const next = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       authorizeBody(task.taskId, lease.leaseId, {
         capability: "cap.archive-permanent",
         clientRequestId: "client-after-archive",
@@ -1688,14 +1688,14 @@ test("wait polls until its timeout and returns pending when nobody answered; an 
     const { task, lease } = await h.startTask();
     const pending = await h.callDevice(
       "permission.authorize",
-      "examplePc",
+      "example-pc",
       authorizeBody(task.taskId, lease.leaseId, {
         capability: "cap.wait",
         clientRequestId: "client-wait",
       }),
     );
     const started = Date.now();
-    const noAnswer = await h.callDevice("permission.wait", "examplePc", {
+    const noAnswer = await h.callDevice("permission.wait", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: pending.requestId,
@@ -1709,7 +1709,7 @@ test("wait polls until its timeout and returns pending when nobody answered; an 
       "pending",
     );
 
-    const waiting = h.callDevice("permission.wait", "examplePc", {
+    const waiting = h.callDevice("permission.wait", "example-pc", {
       taskId: task.taskId,
       leaseId: lease.leaseId,
       requestId: pending.requestId,

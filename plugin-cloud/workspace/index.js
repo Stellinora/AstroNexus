@@ -656,7 +656,7 @@ function apply(ctx, rawConfig) {
             if (parts[1] !== "add") throw new Error("Usage: /ws-root <workspace> add <device>:<path> [rw|ro] [role] [name]");
             const location = parts[2] ?? "";
             const separator = location.indexOf(":");
-            if (separator <= 0) throw new Error("expect device:path, for example examplePc:/srv/acme-api");
+            if (separator <= 0) throw new Error("expect device:path, for example example-pc:/srv/acme-api");
             const entry = normalizeRoot({
               device: location.slice(0, separator),
               path: location.slice(separator + 1),

@@ -10,7 +10,7 @@ import { apply, inject } from "@astronexus/dsh-plugin-session-ops";
 
 const OWNER_PATH = "/_astronexus/sessions";
 const OWNER_PEER = { principal: { kind: "owner" } };
-const DEVICE_PEER = { principal: { kind: "device", deviceId: "examplePc" } };
+const DEVICE_PEER = { principal: { kind: "device", deviceId: "example-pc" } };
 
 const SESSIONS = new Map([
   [

@@ -1,6 +1,6 @@
 name: astronexus
 
-# 本地构建/测试 compose（beta）。正式镜像来自 GHCR 的 v* tag，生产模板见
+# 本地构建/测试 compose（beta）。正式镜像来自 GHCR 的 cloud-v* 发布线（见 release/README.md），生产模板见
 # compose.prod.yml 与 README.md；不要把本文件里的本地 tag 当成正式版本。
 services:
   dsh:
