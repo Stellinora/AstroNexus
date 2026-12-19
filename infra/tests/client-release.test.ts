@@ -132,9 +132,13 @@ const canRunPackTests =
   spawnSync("bash", ["-c", "command -v sha256sum >/dev/null"], { stdio: "ignore" }).status === 0;
 
 function runNode(args: string[], env: NodeJS.ProcessEnv = {}) {
+  // Keep these tests independent of GitHub Actions build metadata unless a test passes it explicitly.
+  const inherited = { ...process.env };
+  delete inherited.GITHUB_RUN_ID;
+  delete inherited.GITHUB_OUTPUT;
   return spawnSync(process.execPath, [CLI, ...args], {
     encoding: "utf8",
-    env: { ...process.env, ...env },
+    env: { ...inherited, ...env },
   });
 }
 
