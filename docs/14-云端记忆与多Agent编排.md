@@ -353,7 +353,7 @@ ROOT > Shizuku > Accessibility
 
 ## 8. 推荐落地顺序
 
-1. **冻结产物落地**：`vendor/dsh/` + sha256 + 依赖快照，镜像从 tarball 安装。
+1. **冻结产物落地**：`infra/vendor/dsh/` + sha256 + 依赖快照，镜像从 tarball 安装。
 2. **DSH Headless 记忆闭环**：memory 插件（ingest / 检索 / boot 注入 / 纠正 / 导出）与 reflect 插件（异步反思、经验生产）。
 3. **连动服务总线**：`ctx.astronexus.*` 服务与事件，三个插件共享。
 4. **orchestrate 插件**：任务状态 + DSH subagent / ACP 委派。

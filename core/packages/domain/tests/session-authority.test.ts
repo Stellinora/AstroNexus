@@ -10,8 +10,14 @@ import { SqliteExperienceStore } from "../experience/sqlite-store.ts";
 import { SqliteMemoryStore } from "../memory/sqlite-store.ts";
 import { SqliteSessionOpsAuditStore } from "../session-ops/audit-store.ts";
 
-const ROOT = new URL("../../../", import.meta.url).pathname;
-const CODE_ROOTS = ["packages", "services", "plugins", "mcp", "scripts"];
+const ROOT = new URL("../../../../", import.meta.url).pathname;
+/**
+ * Production code roots after the layout move. The moved plugin packages live under
+ * `plugin-cloud/` (cloud) and `plugin-client/` (device side), the shared domain stays under
+ * `core/packages/`, and the guard script lives under `infra/scripts/`. The archived dsh-client
+ * is not production code (the old scan excluded the top-level `archive/` too).
+ */
+const CODE_ROOTS = ["core/packages", "plugin-cloud", "plugin-client", "infra"];
 const CODE_EXTENSIONS = [".js", ".mjs", ".ts"];
 const LEGACY_SESSION_PATTERN = /session_head|session_turn|SqliteSessionStore|\/_astronexus\/sync/;
 
@@ -26,7 +32,14 @@ function productionCodeFiles(dir: string, files: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name === "tests" || entry.name === "test") continue;
+      if (
+        entry.name === "node_modules" ||
+        entry.name === "tests" ||
+        entry.name === "test" ||
+        entry.name === "archive"
+      ) {
+        continue;
+      }
       productionCodeFiles(path, files);
       continue;
     }
@@ -47,16 +60,16 @@ test("production code has no legacy cloud session tables, sync store or sync rou
 });
 
 test("memory and reflect keep consuming the DSH 0.3 session/event feed", () => {
-  const memory = readFileSync(join(ROOT, "packages/memory/index.js"), "utf8");
+  const memory = readFileSync(join(ROOT, "plugin-cloud/memory/index.js"), "utf8");
   assert.match(memory, /ctx\.on\("session\/event",\s*\(session, event\)/);
   assert.match(memory, /episodes\s*\.\s*record\(/);
-  const reflect = readFileSync(join(ROOT, "packages/reflect/index.js"), "utf8");
+  const reflect = readFileSync(join(ROOT, "plugin-cloud/reflect/index.js"), "utf8");
   assert.match(reflect, /ctx\.on\("session\/event", onTurnEnd\)/);
   assert.match(reflect, /recentUnreflected\(/);
 });
 
 test("session operations read DSH native session services and never touch session files", () => {
-  const source = readFileSync(join(ROOT, "packages/session-ops/index.js"), "utf8");
+  const source = readFileSync(join(ROOT, "plugin-cloud/session-ops/index.js"), "utf8");
   assert.match(source, /SESSION_QUERY_SERVICE\s*=\s*"sessionQuery"/);
   assert.match(source, /SESSION_PERSISTENCE_SERVICE\s*=\s*"sessionPersistence"/);
   assert.match(source, /WORKSPACE_REGISTRY_SERVICE\s*=\s*"workspaceRegistry"/);

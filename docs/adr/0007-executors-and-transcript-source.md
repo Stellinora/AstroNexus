@@ -5,12 +5,12 @@
 - 结案：触发 [ADR 0005](0005-freeze-dsh-and-couple.md) 的重审条件 2（「需要接入第二种会话来源」），结论是不改变冻结策略
 - 修订（2026-12）：**只保留反向连接**。电脑与手机一样出站拨号；`executor-acp`（ssh + ACP）不再默认挂载，代码保留给低延迟局域网场景。B 模式（云端持有工具循环）搁置，旧选型见 [21](../archive/21-B模式远端工具通道选型.md)；2026-12-16 晚的架构定稿见 [docs/34](../34-云主交互架构与待办.md)、最新决策与顺序见 [docs/35](../35-完整实施计划.md)
 - 修订（2026-12-12）：**出站 ACP 与设备侧常驻 ACP 宿主已删除**。没有任何功能依赖"云端主动连进设备"，
-  所以连接只剩两条：人 → 云端、设备 → 云端。随之删除：`packages/gateway/acp/`、`domain/executor/acp.ts`、
-  runner 的 `ASTRO_MODE=acp`、`profile-worker-acp`、`ops/providers/opencode-go-acp.yml`。
+  所以连接只剩两条：人 → 云端、设备 → 云端。随之删除：`plugin-cloud/gateway/acp/`、`domain/executor/acp.ts`、
+  runner 的 `ASTRO_MODE=acp`、`profile-worker-acp`、`core/ops/providers/opencode-go-acp.yml`。
   **对决策 3 的影响**：远程转录不再有"ACP 帧"这个来源，只能来自设备主动上报的
   `event` 帧与 `report` 摘要；要更细的转录，就得让设备自己写进 `event`。
    > **状态更正（2026-12-16 交接核对）**：决定已生效（不再部署/挂载），但代码清理当时未完成——
-   > `packages/domain/executor/acp.ts`、`runner.mjs` 的 `ASTRO_MODE=acp` 分支与测试仍在仓库，
+   > `core/packages/domain/executor/acp.ts`、`runner.mjs` 的 `ASTRO_MODE=acp` 分支与测试仍在仓库，
    > `profile-worker-acp` 和云端出站入口已不在。按 [docs/35](../35-完整实施计划.md) A3 清理；不要把 `acp` 当受支持模式，见 [docs/00](../00-交接-HANDOFF.md) §六。
    >
    > **2026-12-17 更新**：A3 已清理 `core/packages/domain/executor/acp.ts`、runner 的 `ASTRO_MODE=acp` 分支及对应测试；C4 又删除了 `capability`/`request` 旧模式，当前 runner 只有 `dsh` 模式，ACP 遗留不再存在。以上“仍在仓库”的交接核对应视为 2026-12-16 的历史记录。
@@ -34,7 +34,7 @@
    这**不是**跨 harness 归一化：不定义统一 schema，只为远端这次执行留一份素材。
 4. **同进程插件 3 → 6**：memory / reflect / orchestrate + 两个传输（`executor-acp` 出站、`executor-gateway` 入站）+ theme。仍是同一进程、同一 `ctx` 服务总线、同一个 SQLite **库**；「一个连接」不成立（7 条连接，WAL，写事务 `BEGIN IMMEDIATE`）。
 5. **不变量不变**：云端是唯一对话入口与记忆真相源；执行器不写记忆、不接受人类对话；反思仍在云端异步完成。
-6. **执行器有专属 profile**：`services/dsh/profile-worker/`——不装本 bundle、不声明 AstroNexus 人格、禁用委派与提问工具。执行器不是「另一个 AstroNexus」。
+6. **执行器有专属 profile**：`plugin-client/profile-worker/`——不装本 bundle、不声明 AstroNexus 人格、禁用委派与提问工具。执行器不是「另一个 AstroNexus」。
 
 ## 放弃的方案
 

@@ -20,9 +20,6 @@ jobs:
     name: core / pnpm run check
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: core
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -38,11 +35,13 @@ jobs:
         with:
           node-version: 24.22.3
 
-      # 依赖清单与锁文件在 core/；pnpm-workspace.yaml 把 storeDir 设为 core/.pnpm-store。
+      # 依赖清单与锁文件在仓库根；pnpm-workspace.yaml 把 storeDir 设为根 .pnpm-store。
+      # 所有步骤均在仓库根执行（本仓库是 pnpm workspace 根）。
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # core/ops 被 .gitignore 排除；core/scripts/guard.mjs 在它缺失时跳过，
-      # 本地存在时仍照常检查。无需在 CI 中创建或伪造 ops 目录。
+      # core/ops 仍被 .gitignore 排除（私有部署目录）；infra/scripts/guard.mjs
+      # 从仓库根检查 core、plugin-cloud、plugin-client、infra 四个自有源码顶层。
+      # 干净 checkout 缺少 core/ops 时 guard 无需伪造或创建该目录。
       - name: Run full check
         run: pnpm run check

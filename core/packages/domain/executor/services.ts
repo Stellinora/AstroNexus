@@ -13,7 +13,7 @@
  *
  *   - the providing plugin passes `GATEWAY_SERVICE` to `ctx.provide`;
  *   - the consuming plugin calls `readGatewayService(ctx)` and gets a typed handle;
- *   - `services/dsh/tests/plugin-wiring.test.ts` walks the composed patch and fails when an
+ *   - `plugin-cloud/tests/plugin-wiring.test.ts` walks the composed patch and fails when an
  *     `inject` name is neither provided by one of our plugins nor known to come from DSH.
  *
  * Only plugin *services* belong here. Domain stores and pure logic keep their own modules.

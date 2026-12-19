@@ -1,0 +1,10 @@
+storeDir: .pnpm-store
+
+# 插件按功能拆成多个包（docs/24）。工作区根在仓库根目录：
+# - core/packages/*：共享 domain 与协议占位
+# - plugin-cloud/*：云端插件包（含 bundle）
+# - plugin-client/device-permission：设备侧权限插件
+packages:
+  - 'core/packages/*'
+  - 'plugin-cloud/*'
+  - 'plugin-client/device-permission'

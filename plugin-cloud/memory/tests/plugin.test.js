@@ -1,0 +1,750 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.ts";
+import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
+import { apply } from "@astronexus/dsh-plugin-memory";
+
+function createContext() {
+  const listeners = new Map();
+  const disposers = [];
+  const ctx = {
+    listeners,
+    systemPrompt: {
+      specs: [],
+      context(spec) {
+        this.specs.push(spec);
+        return () => {};
+      },
+    },
+    tools: {
+      defs: new Map(),
+      register(definition) {
+        this.defs.set(definition.name, definition);
+        return () => this.defs.delete(definition.name);
+      },
+    },
+    services: new Map(),
+    provide(name, value) {
+      this.services.set(name, value);
+      return () => this.services.delete(name);
+    },
+    get(name) {
+      return this.services.get(name);
+    },
+    effect(fn) {
+      const disposer = fn();
+      if (typeof disposer === "function") disposers.push(disposer);
+    },
+    on(event, listener) {
+      listeners.set(event, listener);
+      return () => listeners.delete(event);
+    },
+    dispose() {
+      for (const disposer of disposers.reverse()) disposer();
+    },
+  };
+  return ctx;
+}
+
+function assistantMessage(content) {
+  return { message: { content } };
+}
+
+function userMessage(content) {
+  return { role: "user", content };
+}
+
+function bootSpec(ctx) {
+  return ctx.systemPrompt.specs.find((spec) => spec.name === "astronexus-memory");
+}
+
+function experienceSpec(ctx) {
+  return ctx.systemPrompt.specs.find((spec) => spec.name === "astronexus-experience");
+}
+
+test("memory plugin ingests user messages and records turn episodes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-plugin-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 200 });
+    const listener = ctx.listeners.get("session/event");
+    assert.equal(typeof listener, "function");
+    const session = { id: "session-a" };
+
+    listener(session, { type: "turn/start", seq: 1, time: 10, data: { turn: 1 } });
+    listener(session, {
+      type: "user/message",
+      seq: 2,
+      time: 11,
+      data: userMessage([{ type: "text", text: "记住：端口是 3080" }]),
+    });
+    await waitFor(() => bootSpec(ctx).text().includes("3080"));
+
+    listener(session, {
+      type: "assistant/message",
+      seq: 3,
+      time: 12,
+      data: assistantMessage([{ type: "text", text: "已记录这条信息，稍后确认" }]),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.doesNotMatch(bootSpec(ctx).text(), /已记录这条信息/);
+
+    listener(session, { type: "turn/end", seq: 4, time: 13, data: { turn: 1 } });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    ctx.dispose();
+
+    const episodes = new SqliteEpisodeStore(dbPath);
+    try {
+      const pending = await episodes.recentUnreflected();
+      assert.equal(pending.length, 1);
+      assert.equal(pending[0]?.turn, 1);
+      assert.deepEqual(
+        pending[0]?.transcript.map((message) => message.role),
+        ["user", "assistant"],
+      );
+    } finally {
+      await episodes.close();
+    }
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("memory plugin registers knowledge and experience tools", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-tools-"));
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath: join(dir, "memory.db"), bootTokenBudget: 200 });
+    const exec = { signal: new AbortController().signal };
+
+    const remember = ctx.tools.defs.get("memory_remember");
+    const search = ctx.tools.defs.get("memory_search");
+    const correct = ctx.tools.defs.get("memory_correct");
+    const list = ctx.tools.defs.get("memory_list");
+    const forget = ctx.tools.defs.get("memory_forget");
+    const exportTool = ctx.tools.defs.get("memory_export");
+    const statsTool = ctx.tools.defs.get("memory_stats");
+    const expRemember = ctx.tools.defs.get("experience_remember");
+    const expSearch = ctx.tools.defs.get("experience_search");
+    const expFeedback = ctx.tools.defs.get("experience_feedback");
+    const expList = ctx.tools.defs.get("experience_list");
+    const expExport = ctx.tools.defs.get("experience_export");
+    for (const tool of [
+      remember,
+      search,
+      correct,
+      list,
+      forget,
+      exportTool,
+      statsTool,
+      expRemember,
+      expSearch,
+      expFeedback,
+      expList,
+      expExport,
+    ]) {
+      assert.equal(typeof tool?.execute, "function");
+    }
+
+    const stored = await remember.execute({ text: "端口是 3080", kind: "fact" }, exec);
+    const found = await search.execute({ query: "3080" }, exec);
+    assert.equal(found.hits.length, 1);
+    assert.equal(found.hits[0].memoryId, stored.memoryId);
+
+    const fixed = await correct.execute(
+      { memoryId: stored.memoryId, text: "端口是 8080" },
+      exec,
+    );
+    assert.equal(fixed.previousEventId, stored.eventId);
+    assert.equal((await search.execute({ query: "3080" }, exec)).hits.length, 0);
+    assert.equal((await search.execute({ query: "8080" }, exec)).hits.length, 1);
+
+    const listed = await list.execute({}, exec);
+    assert.equal(listed.items.length, 1);
+    const forgotten = await forget.execute({ memoryId: stored.memoryId }, exec);
+    assert.equal(forgotten.lifecycle, "soft_deleted");
+    const stats = await statsTool.execute({}, exec);
+    assert.equal(stats.totalEvents, 3);
+    assert.equal(stats.active, 0);
+
+    const experience = await expRemember.execute(
+      {
+        situation: "部署后端口冲突",
+        action: "查占用端口的进程",
+        outcome: "旧实例未退出",
+        lesson: "部署前先停旧实例",
+        tags: ["ops"],
+      },
+      exec,
+    );
+    assert.equal(experience.created, true);
+    assert.equal(typeof experience.experienceId, "string");
+
+    const expFound = await expSearch.execute({ situation: "端口冲突" }, exec);
+    assert.equal(expFound.items.length, 1);
+    assert.equal(expFound.items[0].tags.includes("ops"), true);
+
+    const feedback = await expFeedback.execute(
+      { experienceId: experience.experienceId, success: true },
+      exec,
+    );
+    assert.equal(feedback.successCount, 1);
+    assert.ok(feedback.confidence > 0.6);
+
+    const expListed = await expList.execute({}, exec);
+    assert.equal(expListed.items.length, 1);
+
+    const expExported = await expExport.execute({}, exec);
+    assert.equal(expExported.lines, 1);
+    assert.match(expExported.jsonl, /部署后端口冲突/);
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("memory plugin injects matching experience for the current turn", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-inject-"));
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath: join(dir, "memory.db"), bootTokenBudget: 200 });
+    const exec = { signal: new AbortController().signal };
+
+    const remember = ctx.tools.defs.get("experience_remember");
+    await remember.execute(
+      {
+        situation: "部署后端口冲突",
+        action: "查占用端口的进程",
+        outcome: "旧实例未退出",
+        lesson: "部署前先确认旧实例已停止",
+        tags: ["ops"],
+        baseConfidence: 0.8,
+      },
+      exec,
+    );
+
+    const preStep = ctx.listeners.get("agent/pre-step");
+    const session = { id: "agent-1" };
+    const agent = { id: session.id };
+    const messages = [userMessage([{ type: "text", text: "部署后端口冲突了，怎么处理？" }])];
+    await preStep(
+      { agent, messages, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: "enter", messages }),
+    );
+
+    const provider = experienceSpec(ctx);
+    const first = provider.text({ session });
+    assert.match(first, /Known experience/);
+    assert.match(first, /部署前先确认旧实例已停止/);
+    assert.equal(provider.text({ session }), first);
+    assert.doesNotMatch(bootSpec(ctx).text(), /旧实例/);
+
+    await preStep(
+      { agent, messages, turn: 2, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: "enter", messages }),
+    );
+    assert.equal(provider.text({ session }), "");
+
+    const unrelated = [userMessage([{ type: "text", text: "今天天气怎么样" }])];
+    await preStep(
+      { agent, messages: unrelated, turn: 3, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: "enter", messages: unrelated }),
+    );
+    assert.equal(provider.text({ session }), "");
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("memory plugin skips short and slash-command messages", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-filter-"));
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath: join(dir, "memory.db"), bootTokenBudget: 200 });
+    const listener = ctx.listeners.get("session/event");
+    const session = { id: "session-b" };
+
+    listener(session, {
+      type: "user/message",
+      seq: 1,
+      data: userMessage([{ type: "text", text: "hi" }]),
+    });
+    listener(session, {
+      type: "user/message",
+      seq: 2,
+      data: userMessage([{ type: "text", text: "/help me please" }]),
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(bootSpec(ctx).text(), "");
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("memory plugin keeps human prompt provenance and skips runtime-context user messages", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-provenance-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 200 });
+    const listener = ctx.listeners.get("session/event");
+    const session = { id: "session-provenance" };
+
+    listener(session, { type: "turn/start", seq: 1, time: 10, data: { turn: 1 } });
+    // 0.3 user/message data is the message itself. Synthetic runtime context must not become a
+    // durable fact or an episode line; the human prompt after it must keep its source sequence.
+    listener(session, {
+      type: "user/message",
+      seq: 2,
+      time: 11,
+      data: {
+        role: "user",
+        content: [{ type: "text", text: "运行期上下文：当前草稿目录 /tmp/draft" }],
+        source: { kind: "runtime-context" },
+      },
+    });
+    listener(session, {
+      type: "user/message",
+      seq: 3,
+      time: 12,
+      data: {
+        role: "user",
+        content: [{ type: "text", text: "记住：数据库端口是 5432" }],
+        source: { kind: "user" },
+      },
+    });
+    listener(session, {
+      type: "assistant/message",
+      seq: 4,
+      time: 13,
+      data: {
+        turn: 1,
+        step: 1,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "好的，数据库端口 5432" }],
+        },
+        stream: [],
+      },
+    });
+    listener(session, {
+      type: "turn/end",
+      seq: 5,
+      time: 14,
+      data: { turn: 1, reason: { kind: "completed" } },
+    });
+
+    await waitFor(() => bootSpec(ctx).text().includes("5432"));
+    assert.doesNotMatch(bootSpec(ctx).text(), /draft/);
+
+    const episodes = new SqliteEpisodeStore(dbPath);
+    try {
+      const deadline = Date.now() + 2000;
+      let pending = [];
+      while (Date.now() < deadline) {
+        pending = await episodes.recentUnreflected();
+        if (pending.length > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(pending.length, 1);
+      assert.deepEqual(
+        pending[0]?.transcript.map((message) => message.text),
+        ["记住：数据库端口是 5432", "好的，数据库端口 5432"],
+      );
+      assert.deepEqual(
+        pending[0]?.transcript.map((message) => message.seq),
+        [3, 4],
+      );
+    } finally {
+      await episodes.close();
+    }
+    ctx.dispose();
+
+    const memory = new SqliteMemoryStore(dbPath);
+    try {
+      const events = await memory.list();
+      assert.equal(events.length, 1);
+      assert.equal(events[0]?.kind, "fact");
+      assert.equal(events[0]?.sourceRef, "session-provenance:3");
+      assert.equal(events[0]?.externalId, "dsh:session-provenance:3");
+      assert.equal(events[0]?.projectId, null);
+      assert.equal(events[0]?.visibility, "private");
+    } finally {
+      await memory.close();
+    }
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("memory plugin ignores synthetic user sources and still captures human prompts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-synthetic-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 200 });
+    const listener = ctx.listeners.get("session/event");
+    const session = { id: "session-synthetic" };
+
+    listener(session, { type: "turn/start", seq: 1, time: 10, data: { turn: 1 } });
+    const injected = [
+      {
+        seq: 2,
+        kind: "skill-catalog",
+        text: "<system-reminder>SYNTHETIC_SKILL_CATALOG_MARKER available skills</system-reminder>",
+      },
+      {
+        seq: 3,
+        kind: "time-context",
+        text: "<system-reminder>SYNTHETIC_TIME_CONTEXT_MARKER 2026-12-19</system-reminder>",
+      },
+      {
+        seq: 4,
+        kind: "goal",
+        text: "SYNTHETIC_GOAL_CONTEXT_MARKER continue the goal",
+      },
+      {
+        seq: 5,
+        kind: "runtime-context",
+        text: "SYNTHETIC_RUNTIME_CONTEXT_MARKER draft /tmp/draft",
+      },
+    ];
+    for (const entry of injected) {
+      listener(session, {
+        type: "user/message",
+        seq: entry.seq,
+        time: 10 + entry.seq,
+        data: {
+          role: "user",
+          content: [{ type: "text", text: entry.text }],
+          source: { kind: entry.kind, form: "snapshot" },
+        },
+      });
+    }
+    listener(session, {
+      type: "user/message",
+      seq: 6,
+      time: 20,
+      data: {
+        role: "user",
+        content: [{ type: "text", text: "记住：部署前先停旧实例" }],
+        source: { kind: "user", rpcId: "request-1" },
+      },
+    });
+    listener(session, {
+      type: "assistant/message",
+      seq: 7,
+      time: 21,
+      data: {
+        turn: 1,
+        step: 1,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "好的，已记住部署前先停旧实例" }],
+          source: { kind: "model", provider: "mock", model: "mock-model" },
+        },
+        stream: [],
+      },
+    });
+    listener(session, {
+      type: "turn/end",
+      seq: 8,
+      time: 22,
+      data: { turn: 1, reason: { kind: "completed" } },
+    });
+
+    await waitFor(() => bootSpec(ctx).text().includes("部署前先停旧实例"));
+    for (const marker of [
+      "SYNTHETIC_SKILL_CATALOG_MARKER",
+      "SYNTHETIC_TIME_CONTEXT_MARKER",
+      "SYNTHETIC_GOAL_CONTEXT_MARKER",
+      "SYNTHETIC_RUNTIME_CONTEXT_MARKER",
+    ]) {
+      assert.equal(bootSpec(ctx).text().includes(marker), false);
+    }
+
+    const episodes = new SqliteEpisodeStore(dbPath);
+    try {
+      const deadline = Date.now() + 2000;
+      let pending = [];
+      while (Date.now() < deadline) {
+        pending = await episodes.recentUnreflected();
+        if (pending.length > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(pending.length, 1);
+      assert.deepEqual(
+        pending[0]?.transcript.map((message) => message.text),
+        ["记住：部署前先停旧实例", "好的，已记住部署前先停旧实例"],
+      );
+    } finally {
+      await episodes.close();
+    }
+    ctx.dispose();
+
+    const memory = new SqliteMemoryStore(dbPath);
+    try {
+      const events = await memory.list();
+      assert.equal(events.length, 1);
+      assert.equal(events[0]?.sourceRef, "session-synthetic:6");
+      assert.equal(events[0]?.kind, "fact");
+    } finally {
+      await memory.close();
+    }
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("experience injection keys on the human prompt, not a later synthetic time-context message", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-synthetic-injection-"));
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath: join(dir, "memory.db"), bootTokenBudget: 200 });
+    const exec = { signal: new AbortController().signal };
+    await ctx.tools.defs.get("experience_remember").execute(
+      {
+        situation: "部署后端口冲突",
+        lesson: "部署前先确认旧实例已停止",
+        baseConfidence: 0.8,
+      },
+      exec,
+    );
+
+    const preStep = ctx.listeners.get("agent/pre-step");
+    const session = { id: "agent-synthetic" };
+    const agent = { id: session.id };
+    const messages = [
+      {
+        role: "user",
+        content: [{ type: "text", text: "部署后端口冲突了，怎么处理？" }],
+        source: { kind: "user" },
+      },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "<system-reminder>2026-12-19 12:00 Asia/Shanghai</system-reminder>" },
+        ],
+        source: { kind: "time-context", form: "snapshot" },
+      },
+    ];
+    await preStep(
+      { agent, messages, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: "enter", messages }),
+    );
+    assert.match(experienceSpec(ctx).text({ session }), /Known experience/);
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("memory_forget is a soft delete and memory_export keeps the full sourced history", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-export-"));
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath: join(dir, "memory.db"), bootTokenBudget: 200, projectId: "p1" });
+    const exec = { signal: new AbortController().signal };
+    const remember = ctx.tools.defs.get("memory_remember");
+    const correct = ctx.tools.defs.get("memory_correct");
+    const forget = ctx.tools.defs.get("memory_forget");
+    const list = ctx.tools.defs.get("memory_list");
+    const search = ctx.tools.defs.get("memory_search");
+    const exportTool = ctx.tools.defs.get("memory_export");
+
+    const stored = await remember.execute(
+      { text: "部署端口是 3080", kind: "fact", sourceRef: "session-export:7" },
+      exec,
+    );
+    const corrected = await correct.execute(
+      { memoryId: stored.memoryId, text: "部署端口是 8080" },
+      exec,
+    );
+    assert.equal(corrected.previousEventId, stored.eventId);
+    const forgotten = await forget.execute({ memoryId: stored.memoryId }, exec);
+    assert.equal(forgotten.lifecycle, "soft_deleted");
+    assert.equal((await search.execute({ query: "8080" }, exec)).hits.length, 0);
+
+    const inactive = await list.execute({ includeInactive: true }, exec);
+    assert.equal(inactive.items.length, 1);
+    assert.equal(inactive.items[0]?.lifecycle, "soft_deleted");
+
+    const exported = await exportTool.execute({}, exec);
+    assert.equal(exported.lines, 3);
+    const records = exported.jsonl
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(
+      records.map((record) => record.lifecycle),
+      ["active", "active", "soft_deleted"],
+    );
+    for (const record of records) {
+      assert.equal(record.kind, "fact");
+      assert.equal(record.projectId, "p1");
+      assert.equal(record.visibility, "project");
+      assert.equal(record.sourceRef, "session-export:7");
+    }
+    assert.match(exported.jsonl, /3080/);
+    assert.match(exported.jsonl, /8080/);
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("memory plugin can re-inject experience after configured turns", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-reinject-"));
+  const ctx = createContext();
+  try {
+    apply(ctx, {
+      dbPath: join(dir, "memory.db"),
+      bootTokenBudget: 200,
+      experienceReinjectAfterTurns: 2,
+    });
+    const exec = { signal: new AbortController().signal };
+    await ctx.tools.defs.get("experience_remember").execute(
+      {
+        situation: "部署后端口冲突",
+        lesson: "部署前先确认旧实例已停止",
+        baseConfidence: 0.8,
+      },
+      exec,
+    );
+
+    const preStep = ctx.listeners.get("agent/pre-step");
+    const session = { id: "agent-r" };
+    const agent = { id: session.id };
+    const messages = [userMessage([{ type: "text", text: "部署后端口冲突了" }])];
+    const provider = experienceSpec(ctx);
+
+    await preStep(
+      { agent, messages, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: "enter", messages }),
+    );
+    assert.match(provider.text({ session }), /Known experience/);
+
+    await preStep(
+      { agent, messages, turn: 2, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: "enter", messages }),
+    );
+    assert.equal(provider.text({ session }), "");
+
+    await preStep(
+      { agent, messages, turn: 4, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: "enter", messages }),
+    );
+    assert.match(provider.text({ session }), /Known experience/);
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function waitFor(predicate, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) throw new Error("timed out waiting for memory ingest");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test("memory tools confine projectId to the deployment's own projects", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-scope-"));
+  try {
+    const ctx = createContext();
+    apply(ctx, { dbPath: join(dir, "memory.db"), projectId: "p1" });
+    try {
+      const search = ctx.tools.defs.get("memory_search");
+      await assert.rejects(
+        () => search.execute({ query: "任何东西", projectId: "p2" }),
+        /outside this deployment/,
+      );
+      // The deployment's own project and an omitted projectId both stay allowed.
+      assert.deepEqual((await search.execute({ query: "任何东西", projectId: "p1" })).hits, []);
+      assert.deepEqual((await search.execute({ query: "任何东西" })).hits, []);
+
+      const remember = ctx.tools.defs.get("memory_remember");
+      await assert.rejects(
+        () => remember.execute({ text: "写进别人的项目", projectId: "p2" }),
+        /outside this deployment/,
+      );
+
+      const experience = ctx.tools.defs.get("experience_search");
+      await assert.rejects(
+        () => experience.execute({ situation: "任何情境", projectId: "p2" }),
+        /outside this deployment/,
+      );
+    } finally {
+      ctx.dispose();
+    }
+
+    // A multi-project deployment opts in explicitly instead of trusting model arguments.
+    const shared = createContext();
+    apply(shared, { dbPath: join(dir, "memory2.db"), projectId: "p1", allowedProjects: ["p2"] });
+    try {
+      const search = shared.tools.defs.get("memory_search");
+      assert.deepEqual((await search.execute({ query: "任何东西", projectId: "p2" })).hits, []);
+    } finally {
+      shared.dispose();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("explicit tool writes attribute provenance to the calling cloud session and tool call", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-tool-provenance-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 200 });
+    const exec = {
+      signal: new AbortController().signal,
+      agent: { id: "session-cloud-7" },
+      callId: "call-77",
+    };
+    const remember = ctx.tools.defs.get("memory_remember");
+    const search = ctx.tools.defs.get("memory_search");
+    const expRemember = ctx.tools.defs.get("experience_remember");
+    const expFeedback = ctx.tools.defs.get("experience_feedback");
+
+    await remember.execute({ text: "云会话写入的端口是 3080" }, exec);
+    let found = await search.execute({ query: "3080" }, exec);
+    assert.equal(found.hits[0]?.sourceRef, "session-cloud-7:tool:call-77");
+
+    // A caller-supplied source stays authoritative.
+    await remember.execute({ text: "显式来源的端口是 8080", sourceRef: "doc:runbook" }, exec);
+    found = await search.execute({ query: "8080" }, exec);
+    assert.equal(found.hits[0]?.sourceRef, "doc:runbook");
+
+    // No execution context means no invented attribution.
+    await remember.execute({ text: "无上下文的端口是 9090" });
+    found = await search.execute({ query: "9090" });
+    assert.equal(found.hits[0]?.sourceRef, "");
+
+    const experience = await expRemember.execute(
+      { situation: "端口冲突", lesson: "先查占用" },
+      exec,
+    );
+    const stored = await ctx.services.get("astronexusMemory").experience.list();
+    assert.deepEqual(stored[0]?.sourceRefs, ["session-cloud-7:tool:call-77"]);
+
+    await expFeedback.execute({ experienceId: experience.experienceId, success: true }, exec);
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

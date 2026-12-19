@@ -29,7 +29,7 @@
 
 `astronexus-web` = `@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-web-app` + `@astronexus/dsh-bundle`。
 
-隐私覆盖（`profile-web/cordis.patch.yml`）：
+隐私覆盖（`core/profiles/astronexus-web/cordis.patch.yml`）：
 
 - `session-log-deepseek` 关闭：不上传会话到 DeepSeek。
 - 环境变量 `DSH_TELEMETRY_MODE=DISABLED`、`DSH_TELEMETRY_DISABLED=1`：关闭 OTel。
@@ -44,7 +44,7 @@
 
 1. **Phase 0**：web profile、镜像、compose、Caddy 示例、隐私开关。
 2. **Phase 1**：视觉主题（覆盖 `--dsw-*` token、logo、文案），先做客户端插件构建 spike，失败则用反代注入 CSS 兜底。
-   已落地：`services/dsh/bundle/lib/client.js` 手写 client bundle（无需构建链）。两轮视觉审查后调整了：
+   已落地：`plugin-cloud/bundle/lib/client.js` 手写 client bundle（无需构建链）。两轮视觉审查后调整了：
    品牌蓝 `#4d6bfe`、侧栏 `--dsw-specific-sidebar-fill`、输入框 `--dsw-specific-input-major`、
    明暗分层与次要文字对比度。仍待处理：HARNESS 徽章、工作区/插件等 IA、禁用态发送按钮。
 3. **Phase 2**：记忆检索面板、`memory_*` 工具卡片（`tool.call.toolview`）。
@@ -54,7 +54,7 @@
 
 ```bash
 dsh --profile astronexus-web --dump-config   # 有 webserver，session-log-deepseek disabled
-docker compose -f docker/compose.yml config
+docker compose -f infra/docker/compose.yml config
 ```
 
 本机 `dsh --profile astronexus-web --no-open --port 3080` 打开返回 200。

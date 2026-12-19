@@ -1,0 +1,8 @@
+# 复制为 infra/docker/cordis.patch.yml，作为 $DSH_HOME/cordis.patch.yml 的只读部署覆盖。
+# 只放部署级、非凭据配置（例如 gateway 的 agents 与设备路由 overlay）。
+# 不要在这里保存静态设备 token：设备身份优先走 C1 配对/轮换/吊销；
+# 旧 tokens/agents 仅作为兼容导入路径，配对码默认 kind=dsh。
+#
+# 设备路由由 gateway CLI 的 render 生成后粘贴/应用到本文件，例如：
+#   node /opt/astronexus/gateway/cli.mjs render
+[]

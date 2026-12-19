@@ -10,7 +10,7 @@ pnpm patch @deepseek-ai/dsh@0.3.0-rc.2
 pnpm patch-commit <临时目录>
 ```
 
-把产出的 `.patch` 复制到本目录。容器里由 `services/dsh/Dockerfile` 在从 `vendor/dsh/` 安装后应用，
+把产出的 `.patch` 复制到本目录。容器里由 `infra/docker/Dockerfile` 在从 `infra/vendor/dsh/` 安装后应用，
 本地开发可 `git apply` / `patch -p1`。
 
 ## 登记

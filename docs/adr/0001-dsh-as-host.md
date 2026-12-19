@@ -10,7 +10,7 @@
 ## 决策
 
 - 云端只跑 DSH 进程，memory / reflect / orchestrate 以插件形式挂载。
-- 业务算法、存储、schema 放在 `services/dsh/bundle/src/domain/`，不 import `@deepseek-ai/*`。
+- 业务算法、存储、schema 放在 `core/packages/domain/`，不 import `@deepseek-ai/*`。
 - 插件入口只做 `apply(ctx)` 注册与适配，不写算法。
 
 ## 放弃的方案

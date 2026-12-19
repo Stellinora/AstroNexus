@@ -1,0 +1,44 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": [
+      "ES2023"
+    ],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@astronexus/protocol": [
+        "core/packages/protocol/src/index.ts"
+      ],
+      "@astronexus/protocol/*": [
+        "core/packages/protocol/src/*"
+      ],
+      "@astronexus/dsh-domain/*": [
+        "core/packages/domain/*"
+      ],
+      "@astronexus/dsh-domain": [
+        "core/packages/domain/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "core/**/*.ts",
+    "plugin-cloud/**/*.ts",
+    "plugin-client/**/*.ts",
+    "infra/**/*.ts"
+  ],
+  "exclude": [
+    "**/node_modules",
+    "**/dist",
+    "core/ops",
+    "infra/vendor"
+  ]
+}

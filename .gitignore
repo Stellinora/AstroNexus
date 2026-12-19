@@ -17,8 +17,14 @@ dist/
 # 这些文件保留在本地（或私有仓库），本仓库只放普通代码与脱敏文档。
 core/ops/
 
-# 本地工作区数据（docker/workspace 由运行时创建）
-core/docker/workspace/
+# 本地工作区数据（infra/docker/workspace 由运行时创建）
+infra/docker/workspace/
+
+# 部署目录里的本机生成文件：模型 key 环境、部署覆盖与备份，都不进公开仓库。
+# （.env / .env.* 已由上面的环境与凭据规则覆盖；示例文件仍保持可见。）
+infra/docker/dsh.env
+infra/docker/cordis.patch.yml
+infra/docker/backups/
 .test/
 
 # DSH 会话恢复资料（可能含私密会话内容和本机路径，绝不能提交到公开仓库）

@@ -46,8 +46,9 @@ AstroNexus 是一个**绑定 DSH 的云端记忆与多 Agent 编排系统**：�
 - [30-会话与权限模型](30-会话与权限模型.md)（入口与旧同步已归档；授予语义按 docs/35 D1 改为设备侧 agent 申请额外权限；当前通道见 docs/36）
 - [36-设备侧权限申请通道设计](36-设备侧权限申请通道设计.md)（D1a 设计定稿；D1b/D1c/D1d 已实现并有测试/真实 E2E，D1e 2026-12-19 在隔离本地环境（假 Anthropic SSE 模型、同机 runner、无真实 LLM/真实断网）补齐真实浏览器遗留项（当前边界 Web 无 owner/取消入口、owner 无取消 pending API；证据为隔离本地证据（不提交）；详见 docs/35 D1e/F2 与 docs/37）；D1e 完成；D1f 仅扩展点，D1 整体未完全收口）
 - [37-D1 安全审计记录](37-D1安全审计记录.md)（2026-12-18；云侧独立只读审计，已修高/中/低危项与残余风险）
+- [38-仓库结构](38-仓库结构.md)（2026-12-19 顶层目录迁移：目标树、旧→新映射与迁移后验证；仓库根 `pnpm run check` = 377 tests / 375 pass / 0 fail / 2 skipped）
 - [23-各端安装](23-各端安装.md)
-- [core/docker/README.md](../core/docker/README.md)（B6/B7 部署/运维/备份恢复基线，含 B3 会话运维 API 与 C1 设备管理 UI 入口；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），正式镜像尚无产物、旧生产未动无 cutover）
+- [infra/docker/README.md](../infra/docker/README.md)（B6/B7 部署/运维/备份恢复基线，含 B3 会话运维 API 与 C1 设备管理 UI 入口；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），正式镜像尚无产物、旧生产未动无 cutover）
 
 ### 设计依据与背景
 

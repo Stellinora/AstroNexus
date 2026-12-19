@@ -1,0 +1,13 @@
+.git
+.gitignore
+.github
+node_modules
+**/node_modules
+.pnpm-store
+**/.pnpm-store
+infra/docker/workspace
+docs
+*.log
+.test
+.dsh-recovered
+core/ops

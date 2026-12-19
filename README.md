@@ -6,6 +6,8 @@
 >
 > **2026-12-19 发布前审查 / post-push**：H2 B3 真实契约 bug 已修复并通过真实 owner HTTP list/export（list 标题正确、export 200 `astronexus-session-export-v1` 21 events；未重建 Docker 镜像、未做真实 archive/unarchive/delete 冒烟，delete 仍 409 fail-closed）；H1 本地恢复目录已加入根 `.gitignore` 并验证忽略；M1/M2 B6/B7 备份凭据边界与活动卷 fail-closed 已加固；H1/H2/M1/M2 与 B3 真实契约修复已提交/推送。M3 Windows workflow 曾加固并随 `84017e7`/`8b4e522` 提交，历史首次 dispatch run `50429347618` 失败（`-Release:$bool` 作为字符串传给外部 powershell.exe），`8b4e522` 修复后重跑 run `50429772045` 成功（HEAD `8b4e522`），产物仅开发/测试 Actions artifact（unsigned，无 GitHub Release）；该 workflow 已于 2026-12-19 按用户决定撤销，当前 active workflows 仅 core tests 与 cloud image，`v*` tag 之后只触发 cloud image，Windows 正式 workflow/Release 暂停；原 Windows release GitHub 保护/审批与 `v*` 双触发计划未配置、随撤销成为历史，不再作为当前发布前置。发布前只读审查未发现新的可远程利用鉴权绕过、DOM XSS 或设备 token 越权；M4 C7 停止通道与 L1–L7/B6 token URL 残余见 [docs/37](docs/37-D1安全审计记录.md)；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），无 cutover；云镜像未打 tag、未推 GHCR、无正式发布，仍待发布决定；HEAD = `8b4e522` 之后本次提交撤销 Windows workflow 并同步文档（最新提交以 git log 为准）；提交后工作树干净。
 
+> 注：上方既有状态、测试计数与验证结果为仓库布局迁移前的记录；布局迁移后已在仓库根运行 `pnpm install --frozen-lockfile` 与 `pnpm run check`：**377 tests / 375 pass / 0 fail / 2 skipped**，workspace 脚本测试全过。上方其余计数仍为迁移前记录，未随本轮更新。
+
 ```
 你 ──▶ 云端 DSH（Web 入口；会话 / 记忆 / 编排权威）
               └── 整件事委派 ──▶ 设备侧 agent（在设备上调用本地工具）
@@ -19,28 +21,34 @@
 
 | 目录 | 内容 |
 |---|---|
-| [`core/`](core/) | 云端：DSH 镜像、插件包、测试（`pnpm run check`） |
-| [`archive/dsh-client/`](archive/dsh-client/) | 已归档的旧本地客户端（会话同步 / 聊天壳）；不再是入口 |
-| [`plugins/`](plugins/) | 各端共用的插件（暂空） |
-| [`docs/`](docs/) | 设计与交接文档，**接手先读 [`docs/00-交接-HANDOFF.md`](docs/00-交接-HANDOFF.md)** |
+| [`core/`](core/) | 云端 DSH 基座与共享 core 包（`core/packages/domain` / `protocol` / `schema`、profiles、brand、patches、tests）；见 [core/README.md](core/README.md) 与 [core/DSH.md](core/DSH.md) |
+| [`plugin-cloud/`](plugin-cloud/) | 云端插件（bundle、memory、reflect、gateway、orchestrate、workspace、permission、session-ops、device-provider），各自 package（bundle / workspace 带 README） |
+| [`plugin-client/`](plugin-client/) | 客户端插件与设备侧（device-permission、device runner、device/linux、device/windows、profile-worker、tests）；旧本地客户端归档在 [`plugin-client/archive/dsh-client/`](plugin-client/archive/dsh-client/) |
+| [`docs/`](docs/) | 设计与交接文档，**接手先读 [`docs/00-交接-HANDOFF.md`](docs/00-交接-HANDOFF.md)**；目录迁移映射见 [docs/38](docs/38-仓库结构.md) |
+| [`infra/`](infra/) | Docker（Dockerfile / entrypoint / compose / 备份恢复）、vendor、scripts、tests、mcp；见 [infra/docker/README.md](infra/docker/README.md) |
+
+旧顶层 `plugins/`、`core/plugins/` 的说明已归档到
+[`docs/archive/plugins-shared.md`](docs/archive/plugins-shared.md) 与
+[`docs/archive/core-plugins-frozen.md`](docs/archive/core-plugins-frozen.md)。
 
 ## 快速开始
 
 ```bash
-cd core
 pnpm install
 pnpm run check        # typecheck + 依赖规则 + 测试 + workspace 脚本测试
 ```
 
-云端 Web 是当前唯一优先的客户端入口（[docs/23](docs/23-各端安装.md)）；旧 `dsh-client` 只保留在 `archive/dsh-client/`，不参与主验收。
+命令入口是仓库根的 `package.json` / `pnpm-workspace.yaml` / `pnpm-lock.yaml`，不再先 `cd core`。
 
-部署与运维基线（B6/B7/B3，仓库侧材料；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），旧生产未动、无 cutover，正式 GHCR 镜像未产出）：[core/docker/README.md](core/docker/README.md)。
+云端 Web 是当前唯一优先的客户端入口（[docs/23](docs/23-各端安装.md)）；旧 `dsh-client` 只保留在 `plugin-client/archive/dsh-client/`，不参与主验收。
+
+部署与运维基线（B6/B7/B3，仓库侧材料；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），旧生产未动、无 cutover，正式 GHCR 镜像未产出）：[infra/docker/README.md](infra/docker/README.md)。
 
 ## 不在这个仓库里的东西
 
 反向代理与登录配置、机器地址与密钥**仍不进本仓库**；旧 0.2 的 `core/ops/` 也仍被
 `.gitignore` 忽略。当前 0.3 的部署模板、运维/备份/恢复脚本与说明已收进
-[core/docker/README.md](core/docker/README.md)（B6/B7）：正式镜像只能来自 GHCR 的 `v*` tag，
+[infra/docker/README.md](infra/docker/README.md)（B6/B7）：正式镜像只能来自 GHCR 的 `v*` tag，
 目前尚无正式产物，真实恢复验收未做；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复；
 旧生产未动、无 cutover；examplePc 未验）；需要机器相关配置时仍从
 私有环境获取。
