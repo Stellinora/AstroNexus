@@ -245,7 +245,8 @@ cloud：
 - `release/scripts/cloud-release.mjs`：校验元数据并对接 Dockerfile/`plugin-cloud/bundle`；
   `meta` 子命令为工作流提供输出，`build` 子命令打包 Release 资产与校验和。
 - `release/cloud/deploy.sh`：包内首次部署；只接受已发布包，固定 `release.env` 的镜像。
-- `release/cloud/upgrade.sh`：包内升级；停服备份后替换受管文件、重固定镜像、预检并启动。
+- `release/cloud/upgrade.sh`：包内升级；停服前校验本包受管文件完整，停服后用**本包**的
+  `backup.sh` 备份，再替换受管文件、重固定镜像、预检并启动（不执行目标目录里的旧备份脚本）。
 - `release/cloud/bootstrap.sh.in`：GitHub 下载脚本模板（分别生成 deploy/upgrade 资产）。
 - `release/cloud/README.md.in`、`release-notes.md.in`：部署说明与发布说明模板。
 - `infra/tests/cloud-release.test.ts`：YAML/脚本语法、元数据、资产/校验和、拒绝 verification

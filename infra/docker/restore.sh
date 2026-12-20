@@ -83,13 +83,24 @@ umask 077
 tar -xzf "/backup/$BACKUP_NAME" -C /target --no-same-owner
 chown -R 10001:10001 /target
 if [ -f /target/memory/memory.db ]; then
+  # 备份快照可能是 WAL 模式；直接在 /target 上只读打开会让 SQLite 以 root 身份创建
+  # memory.db-shm/-wal，落在已 chown 给 10001 的卷里并保持 root 属主，容器里 uid 10001
+  # 随后打开同一个库就会失败。改在可写临时副本上校验，绝不改动目标卷里的属主/文件。
+  check="$(mktemp -d /tmp/astronexus-restore-check.XXXXXX)"
+  trap "rm -rf \"\$check\"" EXIT
+  for suffix in "" -wal -shm -journal; do
+    if [ -f "/target/memory/memory.db$suffix" ]; then
+      cp "/target/memory/memory.db$suffix" "$check/memory.db$suffix"
+    fi
+  done
+  chmod -R u+rwX "$check"
   node -e "
     const { DatabaseSync } = require(\"node:sqlite\");
-    const db = new DatabaseSync(\"/target/memory/memory.db\", { readOnly: true });
-    const row = db.prepare(\"PRAGMA integrity_check\").get();
+    const db = new DatabaseSync(process.argv[1]);
+    const rows = db.prepare(\"PRAGMA integrity_check\").all();
     db.close();
-    if (!row || row.integrity_check !== \"ok\") process.exit(1);
-  "
+    if (rows.length !== 1 || rows[0].integrity_check !== \"ok\") process.exit(1);
+  " "$check/memory.db"
 fi
 '
 

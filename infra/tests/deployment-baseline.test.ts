@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -123,6 +133,146 @@ function fakeDocker(dir: string, body: string): string {
   return bin;
 }
 
+const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
+/**
+ * A Docker stand-in for running the embedded helper scripts on the test host.
+ *
+ * It records every invocation, pretends the named volume exists and is idle, and for
+ * `docker run` rewrites the container's /source, /out, /target and /backup paths to
+ * test-owned directories before executing the `-c` script with the local shell. That lets
+ * the tests exercise the real backup/restore script bodies without a Docker daemon; the
+ * source tree is made read-only with chmod to model the read-only volume mount.
+ */
+function containerDocker(dir: string): { bin: string; log: string } {
+  const bin = join(dir, "container-bin");
+  mkdirSync(bin, { recursive: true });
+  const log = join(dir, "docker.log");
+  const implementation = join(dir, "fake-container-docker.mjs");
+  writeFileSync(
+    implementation,
+    [
+      'import { appendFileSync } from "node:fs";',
+      'import { spawnSync } from "node:child_process";',
+      "const args = process.argv.slice(2);",
+      'appendFileSync(process.env.FAKE_DOCKER_LOG, `docker ${args.join(" ")}\\n`);',
+      'if (args[0] === "volume" || args[0] === "ps") process.exit(0);',
+      'if (args[0] !== "run") process.exit(0);',
+      "let script = null;",
+      "const env = { ...process.env };",
+      "for (let index = 1; index < args.length; index += 1) {",
+      "  const arg = args[index];",
+      '  if (arg === "--rm") continue;',
+      '  if (arg === "--user" || arg === "--entrypoint") { index += 1; continue; }',
+      '  if (arg === "-e") {',
+      "    const raw = args[++index];",
+      "    const eq = raw.indexOf(\"=\");",
+      '    if (eq === -1) env[raw] = "";',
+      "    else env[raw.slice(0, eq)] = raw.slice(eq + 1);",
+      "    continue;",
+      "  }",
+      '  if (arg === "-v") { index += 1; continue; }',
+      '  if (arg === "-c") { script = args[++index]; continue; }',
+      "}",
+      "if (!script) process.exit(2);",
+      'if (process.env.FAKE_SKIP_CHOWN === "1") {',
+      '  script = script.split("chown -R 10001:10001 /target").join(":");',
+      "}",
+      "const replacements = [",
+      '  ["/source", process.env.FAKE_BACKUP_SOURCE_DIR],',
+      '  ["/out", process.env.FAKE_BACKUP_OUT_DIR],',
+      '  ["/target", process.env.FAKE_RESTORE_TARGET_DIR],',
+      '  ["/backup", process.env.FAKE_RESTORE_ARCHIVE_DIR],',
+      '  ["/tmp/astronexus-backup", process.env.FAKE_BACKUP_WORK_DIR],',
+      "];",
+      "for (const [from, to] of replacements) {",
+      "  if (to) script = script.split(from).join(to);",
+      "}",
+      'const result = spawnSync("sh", ["-c", script], { env, stdio: "inherit" });',
+      "process.exit(result.status ?? 1);",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(bin, "docker"),
+    `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(implementation)} "$@"\n`,
+  );
+  chmodSync(join(bin, "docker"), 0o755);
+  return { bin, log };
+}
+
+function setTreeMode(root: string, fileMode: number, directoryMode: number): void {
+  const walk = (path: string) => {
+    if (statSync(path).isDirectory()) {
+      for (const entry of readdirSync(path)) walk(join(path, entry));
+      chmodSync(path, directoryMode);
+    } else {
+      chmodSync(path, fileMode);
+    }
+  };
+  walk(root);
+}
+
+function seedWalVolume(volume: string): void {
+  mkdirSync(join(volume, "memory"), { recursive: true });
+  mkdirSync(join(volume, "sessions"), { recursive: true });
+  mkdirSync(join(volume, "profiles", "astronexus"), { recursive: true });
+  writeFileSync(join(volume, "sessions", "conversation.jsonl"), '{"role":"user"}\n');
+  writeFileSync(join(volume, "profiles", "astronexus", ".env"), "PROFILE_SETTING=keep\n");
+  writeFileSync(join(volume, "profiles", "astronexus", "cordis.yml"), "[]\n");
+  writeFileSync(join(volume, ".env"), "DEEPSEEK_API_KEY=must-not-backup\n");
+  writeFileSync(join(volume, ".env.local"), "LOCAL=must-not-backup\n");
+  writeFileSync(join(volume, "cordis.patch.yml"), "[]\n");
+  writeFileSync(join(volume, "profiles", "astronexus", "cordis.patch.yml"), "[]\n");
+  writeFileSync(join(volume, ".credentials.yaml"), "secret\n");
+  writeFileSync(join(volume, "server.key"), "secret\n");
+  writeFileSync(join(volume, "cert.pem"), "secret\n");
+  // The infra tests may not import node:sqlite directly (dependency guard keeps SQLite in the
+  // domain layer), so seed the fixture in a child process. Kill it without closing the DB so
+  // rows committed only to the WAL remain uncheckpointed, like a stopped WAL-mode volume.
+  const seeded = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      [
+        'const { DatabaseSync } = require("node:sqlite");',
+        "const db = new DatabaseSync(process.argv[1]);",
+        'db.exec("PRAGMA journal_mode = WAL;");',
+        'db.exec("PRAGMA wal_autocheckpoint = 0;");',
+        'db.exec("CREATE TABLE snapshot_probe (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);");',
+        'const insert = db.prepare("INSERT INTO snapshot_probe (id, payload) VALUES (?, ?)");',
+        'for (let index = 0; index < 25; index += 1) insert.run(index, `row-${index}`);',
+        'process.kill(process.pid, "SIGKILL");',
+      ].join("\n"),
+      join(volume, "memory", "memory.db"),
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(seeded.signal, "SIGKILL", `WAL fixture seeding failed: ${seeded.stderr}`);
+}
+
+function sqliteReport(dbPath: string, sql: string): { integrity: string[]; rows: Array<Record<string, unknown>> } {
+  const result = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      [
+        'const { DatabaseSync } = require("node:sqlite");',
+        "const db = new DatabaseSync(process.argv[1]);",
+        'const integrity = db.prepare("PRAGMA integrity_check").all().map((row) => row.integrity_check);',
+        "const rows = db.prepare(process.argv[2]).all();",
+        "db.close();",
+        "process.stdout.write(JSON.stringify({ integrity, rows }));",
+      ].join("\n"),
+      dbPath,
+      sql,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, `SQLite probe failed: ${result.stderr}`);
+  return JSON.parse(result.stdout) as { integrity: string[]; rows: Array<Record<string, unknown>> };
+}
+
 test("M1 restore refuses .env and profile-level cordis.patch.yml without invoking Docker", { skip: !canRunPosixScripts }, () => {
   const tmp = mkdtempSync(join(tmpdir(), "astro-m1-restore-"));
   try {
@@ -231,6 +381,233 @@ test("M2 backup refuses an in-use DSH_HOME volume and never starts a helper or s
     assert.equal(/^run\b/m.test(calls), false, "no helper container may start for an in-use volume");
     assert.equal(existsSync(out), false, "no backup output may be created for an in-use volume");
   } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("WAL backup snapshots a read-only source through a writable staging copy and keeps the credential boundary", { skip: !canRunPosixScripts }, () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-wal-backup-"));
+  const volume = join(tmp, "volume");
+  try {
+    mkdirSync(volume);
+    seedWalVolume(volume);
+    const dbPath = join(volume, "memory", "memory.db");
+    const walPath = `${dbPath}-wal`;
+    const shmPath = `${dbPath}-shm`;
+    assert.ok(existsSync(walPath) && statSync(walPath).size > 0, "fixture must have uncheckpointed WAL content");
+    assert.ok(existsSync(shmPath), "fixture must have the WAL SHM file");
+    const dbBefore = readFileSync(dbPath);
+    const walBefore = readFileSync(walPath);
+
+    const { bin, log } = containerDocker(tmp);
+    const out = join(tmp, "backups");
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      ASTRO_IMAGE: "unused",
+      DSH_HOME_VOLUME: "fake-volume",
+      FAKE_DOCKER_LOG: log,
+      FAKE_BACKUP_SOURCE_DIR: volume,
+      FAKE_BACKUP_OUT_DIR: out,
+      FAKE_BACKUP_WORK_DIR: join(tmp, "work"),
+    };
+    setTreeMode(volume, 0o444, 0o555);
+    // The real helper runs as root; keep the test-owned volume root writable so tar can
+    // reproduce its mode on the staging directory while memory/ stays read-only for SQLite.
+    chmodSync(volume, 0o755);
+    const run = spawnSync("bash", [backupScript, out], { env, encoding: "utf8" });
+    assert.equal(run.status, 0, `WAL backup failed: ${run.stderr}`);
+    assert.ok(readFileSync(log, "utf8").includes("fake-volume:/source:ro"), "source volume must stay read-only");
+
+    // The source volume is never written to: same bytes, no new journal/sidecar files.
+    assert.deepEqual(readFileSync(dbPath), dbBefore);
+    assert.deepEqual(readFileSync(walPath), walBefore);
+    assert.equal(existsSync(`${dbPath}-journal`), false, "backup must not create a journal on the read-only source");
+
+    const archives = readdirSync(out).filter((name) => /^dsh-home-.*\.tar\.gz$/.test(name));
+    assert.equal(archives.length, 1, "exactly one backup archive must be produced");
+    const archivePath = join(out, archives[0]!);
+    assert.equal(statSync(archivePath).mode & 0o777, 0o600);
+
+    const listing = spawnSync("tar", ["-tzf", archivePath], { encoding: "utf8" });
+    assert.equal(listing.status, 0, listing.stderr);
+    const members = new Set(
+      listing.stdout
+        .split("\n")
+        .map((line) => line.replace(/^\.\//, "").replace(/\/$/, ""))
+        .filter(Boolean),
+    );
+    for (const expected of [
+      "MANIFEST",
+      "memory/memory.db",
+      "sessions/conversation.jsonl",
+      "profiles/astronexus/.env",
+      "profiles/astronexus/cordis.yml",
+    ]) {
+      assert.ok(members.has(expected), `${expected} must be in the backup`);
+    }
+    for (const excluded of [
+      ".env",
+      ".env.local",
+      "cordis.patch.yml",
+      "profiles/astronexus/cordis.patch.yml",
+      ".credentials.yaml",
+      "server.key",
+      "cert.pem",
+    ]) {
+      assert.equal(members.has(excluded), false, `${excluded} must stay out of the backup`);
+    }
+    assert.equal(
+      [...members].some((member) => member.startsWith("memory/memory.db-")),
+      false,
+      "the tar tree must not add the source WAL/SHM files beside the snapshotted DB",
+    );
+
+    const extracted = join(tmp, "extracted");
+    mkdirSync(extracted);
+    const untar = spawnSync("tar", ["-xzf", archivePath, "-C", extracted], { encoding: "utf8" });
+    assert.equal(untar.status, 0, untar.stderr);
+    assert.match(readFileSync(join(extracted, "MANIFEST"), "utf8"), /^format=astronexus-dsh-home-backup-v1$/m);
+    assert.equal(existsSync(join(extracted, "memory", "memory.db-wal")), false, "snapshot must be a single self-contained DB file");
+    // The chmod-based read-only simulation also archived the 0555 directory mode; a real
+    // read-only mount would not change the volume's modes. Make the checked-out copy writable
+    // so the test can open the WAL-mode snapshot.
+    setTreeMode(extracted, 0o644, 0o755);
+    const report = sqliteReport(
+      join(extracted, "memory", "memory.db"),
+      "SELECT id, payload FROM snapshot_probe ORDER BY id",
+    );
+    assert.deepEqual(report.integrity, ["ok"]);
+    assert.equal(report.rows.length, 25, "rows committed only in the source WAL must be in the snapshot");
+    assert.equal(report.rows[0]?.payload, "row-0");
+    assert.equal(report.rows[24]?.payload, "row-24");
+  } finally {
+    try {
+      setTreeMode(volume, 0o644, 0o755);
+    } catch {
+      // The fixture may not exist if setup failed before seeding.
+    }
+    try {
+      setTreeMode(tmp, 0o644, 0o755);
+    } catch {
+      // Best-effort: only needed when the fixture or an extracted archive copied a 0555 mode.
+    }
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("WAL backup aborts without writing an archive when the source DB cannot be opened", { skip: !canRunPosixScripts }, () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-wal-backup-fail-"));
+  try {
+    const volume = join(tmp, "volume");
+    mkdirSync(join(volume, "memory"), { recursive: true });
+    writeFileSync(join(volume, "memory", "memory.db"), "this is not a sqlite database\n");
+    writeFileSync(join(volume, "memory", "memory.db-wal"), "also not a wal\n");
+    const { bin, log } = containerDocker(tmp);
+    const out = join(tmp, "backups");
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      ASTRO_IMAGE: "unused",
+      DSH_HOME_VOLUME: "fake-volume",
+      FAKE_DOCKER_LOG: log,
+      FAKE_BACKUP_SOURCE_DIR: volume,
+      FAKE_BACKUP_OUT_DIR: out,
+      FAKE_BACKUP_WORK_DIR: join(tmp, "work"),
+    };
+    setTreeMode(volume, 0o444, 0o555);
+    chmodSync(volume, 0o755);
+    const run = spawnSync("bash", [backupScript, out], { env, encoding: "utf8" });
+    assert.notEqual(run.status, 0, "an unreadable/corrupt memory DB must fail the backup");
+    assert.deepEqual(
+      readdirSync(out).filter((name) => name.endsWith(".tar.gz")),
+      [],
+      "a failed backup must not leave an archive behind",
+    );
+  } finally {
+    try {
+      setTreeMode(join(tmp, "volume"), 0o644, 0o755);
+    } catch {
+      // Nothing to restore if the fixture was not created.
+    }
+    try {
+      setTreeMode(tmp, 0o644, 0o755);
+    } catch {
+      // Best-effort: only needed when the fixture copied a 0555 mode.
+    }
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("restore validates a WAL snapshot on a temporary copy and leaves no sidecar files in the target", { skip: !canRunPosixScripts }, () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-wal-restore-"));
+  try {
+    const source = join(tmp, "archive-src");
+    mkdirSync(join(source, "memory"), { recursive: true });
+    const created = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        [
+          'const { DatabaseSync } = require("node:sqlite");',
+          "const db = new DatabaseSync(process.argv[1]);",
+          'db.exec("PRAGMA journal_mode = WAL;");',
+          'db.exec("CREATE TABLE restore_probe (id INTEGER PRIMARY KEY);");',
+          'db.exec("INSERT INTO restore_probe VALUES (7);");',
+          "db.close();",
+        ].join("\n"),
+        join(source, "memory", "memory.db"),
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(created.status, 0, created.stderr);
+    assert.equal(existsSync(join(source, "memory", "memory.db-wal")), false, "fixture should carry only the single DB file");
+    writeFileSync(join(source, "MANIFEST"), "format=astronexus-dsh-home-backup-v1\n");
+    const archive = join(tmp, "dsh-home-test.tar.gz");
+    const tar = spawnSync("tar", ["-C", source, "-czf", archive, "./MANIFEST", "./memory/memory.db"], {
+      encoding: "utf8",
+    });
+    assert.equal(tar.status, 0, tar.stderr);
+
+    const target = join(tmp, "target");
+    mkdirSync(target);
+    const { bin, log } = containerDocker(tmp);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      ASTRO_IMAGE: "unused",
+      DSH_HOME_VOLUME: "fake-volume",
+      FAKE_DOCKER_LOG: log,
+      FAKE_RESTORE_TARGET_DIR: target,
+      FAKE_RESTORE_ARCHIVE_DIR: tmp,
+      // The test runs unprivileged; ownership is restored by root in the real helper.
+      FAKE_SKIP_CHOWN: "1",
+    };
+    const run = spawnSync("bash", [restoreScript, archive], { env, encoding: "utf8" });
+    assert.equal(run.status, 0, `restore failed: ${run.stderr}`);
+    assert.ok(existsSync(join(target, "memory", "memory.db")));
+    assert.equal(
+      existsSync(join(target, "memory", "memory.db-wal")),
+      false,
+      "validation must not leave a root-owned -wal in the target volume",
+    );
+    assert.equal(
+      existsSync(join(target, "memory", "memory.db-shm")),
+      false,
+      "validation must not leave a root-owned -shm in the target volume",
+    );
+    const restored = sqliteReport(join(target, "memory", "memory.db"), "SELECT id FROM restore_probe");
+    assert.deepEqual(restored.integrity, ["ok"]);
+    assert.deepEqual(
+      restored.rows.map((row) => row.id),
+      [7],
+    );
+  } finally {
+    try {
+      setTreeMode(tmp, 0o644, 0o755);
+    } catch {
+      // Best-effort cleanup for any read-only directories left by archive extraction.
+    }
     rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -662,7 +662,7 @@ function writeOldDeployment(tmp: string, name: string, backupExitCode = 0): Fake
   writeFileSync(join(target, ".env"), `ASTRO_IMAGE=${oldImage}\nDSH_HOME_VOLUME=old-volume\nCUSTOM_SETTING=keep-me\n`);
   writeFileSync(join(target, "compose.prod.yml"), "services: {}\n");
   writeFileSync(join(target, "restore.sh"), "#!/usr/bin/env bash\nexit 0\n");
-  writeFileSync(join(target, "backup.sh"), `#!/usr/bin/env bash\nprintf 'backup image=%s volume=%s dir=%s\\n' "$ASTRO_IMAGE" "$DSH_HOME_VOLUME" "$1" >> "$FAKE_LOG"\nexit ${backupExitCode}\n`);
+  writeFileSync(join(target, "backup.sh"), `#!/usr/bin/env bash\nprintf 'stale-backup image=%s volume=%s dir=%s\\n' "$ASTRO_IMAGE" "$DSH_HOME_VOLUME" "$1" >> "$FAKE_LOG"\nexit ${backupExitCode}\n`);
   writeFileSync(join(target, "release.env"), `PRODUCT_VERSION=${oldVersion}\nRELEASE_MODE=release\nIMAGE_REF=${oldImage}\n`);
   writeFileSync(join(target, "cordis.patch.yml"), "[]\n# user-owned config must survive\n");
   writeFileSync(join(target, "dsh.env"), "# user-owned secret file must survive\n");
@@ -670,11 +670,22 @@ function writeOldDeployment(tmp: string, name: string, backupExitCode = 0): Fake
   return { target, backupDir, bin, log, oldImage, oldVersion };
 }
 
+function writeBundleBackup(packageDir: string, log: string, backupExitCode: number): void {
+  const path = join(packageDir, "backup.sh");
+  writeFileSync(
+    path,
+    `#!/usr/bin/env bash\nprintf 'backup image=%s volume=%s dir=%s source=bundle\\n' "$ASTRO_IMAGE" "$DSH_HOME_VOLUME" "$1" >> "${log}"\nexit ${backupExitCode}\n`,
+  );
+  chmodSync(path, 0o755);
+}
+
 test("upgrade stops, backs up, replaces managed files, repins the image and preserves user config", { skip: !canRunShellTests }, () => {
   const tmp = mkdtempSync(join(tmpdir(), "astro-cloud-upgrade-"));
   try {
     const { packageDir, manifest } = buildReleaseAssets(tmp);
-    const install = writeOldDeployment(tmp, "old");
+    // The target's stale backup.sh would fail; the new bundle's fixed backup.sh must be used.
+    const install = writeOldDeployment(tmp, "old", 1);
+    writeBundleBackup(packageDir, install.log, 0);
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       PATH: `${install.bin}:${process.env.PATH ?? ""}`,
@@ -696,6 +707,8 @@ test("upgrade stops, backs up, replaces managed files, repins the image and pres
     assert.ok(configIndex > backupIndex, "new config validation must run after the backup");
     assert.ok(log[backupIndex]?.includes(`image=${install.oldImage}`));
     assert.ok(log[backupIndex]?.includes("volume=old-volume"));
+    assert.ok(log[backupIndex]?.includes("source=bundle"), "upgrade must use the new bundle's backup.sh");
+    assert.equal(log.some((line) => line.startsWith("stale-backup ")), false, "the target's stale backup.sh must not run");
     assert.equal(log.some((line) => line.includes(" up -d")), false, "--no-start must not start the service");
 
     const updatedEnv = readFileSync(join(install.target, ".env"), "utf8");
@@ -715,7 +728,10 @@ test("upgrade aborts without changing config and tries to restart the old servic
   const tmp = mkdtempSync(join(tmpdir(), "astro-cloud-upgrade-fail-"));
   try {
     const { packageDir } = buildReleaseAssets(tmp);
-    const install = writeOldDeployment(tmp, "oldfail", 1);
+    // The stale target backup.sh would succeed; only the bundle backup.sh fails, proving
+    // the failure path is driven by the script that actually ran.
+    const install = writeOldDeployment(tmp, "oldfail", 0);
+    writeBundleBackup(packageDir, install.log, 1);
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       PATH: `${install.bin}:${process.env.PATH ?? ""}`,
@@ -732,9 +748,36 @@ test("upgrade aborts without changing config and tries to restart the old servic
     assert.notEqual(run.status, 0, "a failed backup must abort the upgrade");
     assert.match(run.stderr, /备份失败/);
     const log = readFileSync(install.log, "utf8");
+    assert.match(log, /^backup .*source=bundle$/m);
+    assert.equal(/^stale-backup /m.test(log), false, "the target's stale backup.sh must not run");
     assert.match(log, /docker compose -f compose\.prod\.yml start dsh/, "the script should try to restart the old service");
     assert.equal(readFileSync(join(install.target, ".env"), "utf8"), beforeEnv, ".env must stay unchanged");
     assert.equal(readFileSync(join(install.target, "release.env"), "utf8"), beforeRelease, "release.env must stay unchanged");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("upgrade rejects an incomplete bundle before stopping the service or touching the target", { skip: !canRunShellTests }, () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-cloud-upgrade-incomplete-"));
+  try {
+    const { packageDir } = buildReleaseAssets(tmp);
+    const install = writeOldDeployment(tmp, "incomplete");
+    rmSync(join(packageDir, "README.md"));
+    const beforeEnv = readFileSync(join(install.target, ".env"), "utf8");
+    const run = runBash(
+      join(packageDir, "upgrade.sh"),
+      ["--target", install.target, "--backup-dir", install.backupDir, "--no-start"],
+      {
+        ...process.env,
+        PATH: `${install.bin}:${process.env.PATH ?? ""}`,
+        FAKE_LOG: install.log,
+      },
+    );
+    assert.notEqual(run.status, 0, "an incomplete bundle must not be applied");
+    assert.match(run.stderr, /缺少 README\.md/);
+    assert.equal(existsSync(install.log), false, "no Docker command may run for an incomplete bundle");
+    assert.equal(readFileSync(join(install.target, ".env"), "utf8"), beforeEnv);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

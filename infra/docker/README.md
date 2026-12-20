@@ -11,7 +11,7 @@
 > **2026-12-19 云端发行线（工作流已支持，尚未打 tag/发布）**：云端发布改为 `cloud-v*` tag 触发的
 > `cloud-v<产品版本>` GHCR 不可变镜像（不生成 `latest`）；产品版本 `0.1.0-beta.1` 与 DSH 基座
 > `0.3.0-rc.2` 分开记录在 `release/cloud.json` / Dockerfile。GitHub Release 将提供版本化部署包
-> 与 `cloud-deploy-<version>.sh` / `cloud-upgrade-<version>.sh`（见
+> 与 `cloud-deploy-<version>.sh` 首次部署下载脚本；升级使用新部署包内的 `upgrade.sh`（见
 > [release/README.md](../../release/README.md)）。`workflow_dispatch` 仍只构建并生成
 > verification artifact，不推 GHCR、不建 Release、不登录。**目前仍无正式 GHCR 镜像与云端
 > GitHub Release**；下文“尚无正式产物”指这一状态。
@@ -50,9 +50,10 @@ ASTRO_IMAGE=ghcr.io/stellinora/astronexus-dsh:<已发布的不可变 tag>
 
 版本化发行物由顶层 `release/` 生成（见 [release/README.md](../../release/README.md)）：`cloud-v*`
 tag 的 GitHub Release 提供 `astronexus-cloud-<版本>.tar.gz`（含本目录的 compose/env 示例、备份/
-恢复、`deploy.sh`/`upgrade.sh`、部署说明、版本清单与校验和）以及 `cloud-deploy-<版本>.sh` /
-`cloud-upgrade-<版本>.sh` 两个下载脚本。脚本固定到该 Release 的产品版本与 GHCR 镜像
-`tag@digest`；`workflow_dispatch` 的验证包带 `-verification` 后缀，部署脚本会拒绝它。
+恢复、`deploy.sh`/`upgrade.sh`、部署说明、版本清单与校验和）以及 `cloud-deploy-<版本>.sh`
+首次部署下载脚本；升级用新部署包内的 `upgrade.sh`，不再单独发布 `cloud-upgrade-*.sh` 资产。
+脚本固定到该 Release 的产品版本与 GHCR 镜像 `tag@digest`；`workflow_dispatch` 的验证包带
+`-verification` 后缀，部署脚本会拒绝它。
 
 `core/ops/` 是被 `.gitignore` 忽略的私有目录，里面仍有 0.2 时期的 `cloud-up.sh`、
 `executor-install.sh`、OIDC/NPM 例子和 demo；它们不是当前部署入口。需要的环境与配置
@@ -221,6 +222,13 @@ DSH 原生文件，不能靠 tar 得到同一时点的恢复级快照。因此 `
 **只读**方式挂载进临时容器，`sessions/`、profiles 与 `memory.db` 没有活动 writer，才是按本文
 承诺恢复的一致快照。直接写卷挂载点的宿主机进程不在检测范围内，需操作者自行避免。
 
+**WAL 安全**：停服卷里的 `memory.db` 常处于 SQLite WAL 模式。源卷只读挂载时，即使只读打开
+数据库，SQLite 也需要可写的 `-shm`/`-wal` 目录，否则会以 `unable to open database file`
+（errcode 14）失败。`backup.sh` 因此在临时容器内把 `memory.db` 连同 `-wal`/`-shm`/`-journal`
+复制到可写临时目录，再用 SQLite backup API 生成单文件一致快照并做 `integrity_check`；源卷
+始终保持只读、不被修改。`restore.sh` 也在可写临时副本上校验恢复出的库，不会在目标卷留下
+root 属主的 `-wal`/`-shm` 文件（否则容器内 uid 10001 随后打开库会失败）。
+
 存档默认 0600；它不备份任意层级的 `cordis.patch.yml`、DSH_HOME 根的 `.env`/`.env.*`、
 `.credentials*`、`*.key`、`*.pem`。profile 级 `cordis.patch.yml` 在容器启动时由入口脚本从镜像
 重新同步，不需要手工恢复。根 `.env.*` 规则只匹配卷根，因此根目录下若有人放 `.env.example`
@@ -262,10 +270,13 @@ cookie 的旧签名密钥不会回来，用户需要重新登录一次，provide
 
 ## 六、升级与回滚
 
-有 GitHub Release 时，优先使用**新版本** Release 的 `cloud-upgrade-<版本>.sh --dir <部署目录>`
-（见 [release/README.md](../../release/README.md)）：它先停服并用旧发布 `backup.sh` 做一致性
-备份，再替换包管理的文件、把 `.env` 的 `ASTRO_IMAGE` 重新固定到新版本 `tag@digest`、预检并
-启动；不会覆盖 `.env`/`dsh.env`/`cordis.patch.yml`，也不会自动回滚。下面的手工步骤适用于
+有 GitHub Release 时，优先下载并解压**新版本**的部署包，运行包内
+`upgrade.sh --target <部署目录>`（见 [release/README.md](../../release/README.md)）：它先停服，
+用**新包内**的 `backup.sh`（配合目标当前的旧镜像 `ASTRO_IMAGE`）做一致性备份，再替换包管理的
+文件、把 `.env` 的 `ASTRO_IMAGE` 重新固定到新版本 `tag@digest`、预检并启动；不会覆盖
+`.env`/`dsh.env`/`cordis.patch.yml`，也不会自动回滚。升级前备份不执行目标目录里可能仍带旧
+WAL 只读打开问题的 `backup.sh`；停服前还会先确认本包受管文件齐全，缺文件时拒绝且不改动目标。
+下面的手工步骤适用于
 源码部署或没有发布包时的演练，两种路径都不要从可变 main 直接升级。
 
 升级（镜像更新）：

@@ -20,6 +20,10 @@
 # 绝不会替用户停止/重启容器。请先停掉云端服务（例如
 #   docker compose -f compose.prod.yml stop dsh
 # ），再执行备份；备份后自行启动。memory.db 仍用 SQLite backup API 生成自身的一致性快照。
+# 停服卷里的 memory.db 可能是 WAL 模式；源卷以只读方式挂载时，SQLite 连只读打开也需要可写的
+# -shm/-wal 目录（否则报 unable to open database file / errcode 14）。因此脚本先把 memory.db
+# 及其 WAL/SHM/journal 边车文件复制到容器内可写临时目录，再用旧镜像的 node:sqlite backup API
+# 生成单文件一致快照；源卷始终只读且不被修改。
 # 运行中容器用 `docker ps --filter volume=<volume>` 检测；直接写卷挂载点的宿主机进程不在
 # 检测范围内，操作者需自行保证没有别的 writer。
 #
@@ -74,15 +78,29 @@ docker run --rm --user root \
 set -eu
 umask 077
 work=/tmp/astronexus-backup
+stage="$(mktemp -d /tmp/astronexus-backup-source.XXXXXX)"
+trap "rm -rf \"\$stage\"" EXIT
 mkdir -p "$work/memory"
 
 if [ -f /source/memory/memory.db ]; then
+  # 源卷是只读挂载；WAL 数据库需要可写的 -shm/-wal 才能打开。复制 db 与边车文件到可写
+  # 临时目录后再用 backup API 生成快照，避免在原只读目录里创建/改写任何文件。
+  for suffix in "" -wal -shm -journal; do
+    if [ -f "/source/memory/memory.db$suffix" ]; then
+      cp "/source/memory/memory.db$suffix" "$stage/memory.db$suffix"
+    fi
+  done
+  chmod -R u+rwX "$stage"
   node --input-type=module -e "
     import { DatabaseSync, backup } from \"node:sqlite\";
-    const source = new DatabaseSync(\"/source/memory/memory.db\", { readOnly: true });
-    await backup(source, \"$work/memory/memory.db\");
+    const source = new DatabaseSync(process.argv[1]);
+    await backup(source, process.argv[2]);
     source.close();
-  "
+    const snapshot = new DatabaseSync(process.argv[2]);
+    const rows = snapshot.prepare(\"PRAGMA integrity_check\").all();
+    snapshot.close();
+    if (rows.length !== 1 || rows[0].integrity_check !== \"ok\") process.exit(1);
+  " "$stage/memory.db" "$work/memory/memory.db"
 fi
 
 cd /source
