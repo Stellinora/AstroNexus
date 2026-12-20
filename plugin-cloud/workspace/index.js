@@ -12,10 +12,18 @@
  *
  * @module @astronexus/dsh-plugin-workspace
  */
+import { randomUUID } from "node:crypto";
 import { readFile, readdir, rename, rm, mkdir, writeFile } from "node:fs/promises";
 import { join, posix, resolve, win32 } from "node:path";
 
 import { WORKSPACE_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+import {
+  parseTaskGrantRef,
+  parseWorkspaceTargetRef,
+  taskGrantExpired,
+  taskGrantRef,
+  workspaceTargetRef,
+} from "@astronexus/dsh-domain/executor/workspace-target.ts";
 
 /** Stable Loader identity. */
 const name = "astronexus-workspace";
@@ -27,6 +35,9 @@ const ROLES = ["primary", "mirror", "archive", "scratch"];
 const MODES = ["ro", "rw"];
 
 const DEFAULTS = { storeRoot: "/workspaces", tenant: "", preset: "" };
+
+/** How long a task-scoped grant stays redeemable before it is treated as gone. */
+const TASK_GRANT_TTL_MS = 30 * 60 * 1000;
 
 /**
  * Validate the row's raw configuration without a schema library.
@@ -237,11 +248,37 @@ function apply(ctx, rawConfig) {
   const config = readConfig(rawConfig);
 
   /**
-   * Read-only handle for sibling plugins (a plugin asks "which directory is this workspace
-   * pointing at, on which device").
-   *
-   * Deliberately read-only: writing the trust root stays behind the `workspace_*` tools, so a
-   * sibling cannot change what a workspace may reach as a side effect of asking about it.
+   * Ephemeral task-scoped grants. They are keyed by grant id, checked against the session that
+   * requested them, and consumed by the one dispatch that carries them. Nothing here is written
+   * to `workspace.json`; a cloud restart intentionally loses unredeemed grants (fail closed).
+   */
+  const taskGrants = new Map();
+
+  const targetFromRoot = (definition, root) => ({
+    ...(definition === undefined
+      ? {}
+      : { workspaceId: definition.workspaceId, workspaceName: definition.name }),
+    device: root.device,
+    path: root.path,
+    role: root.role,
+    mode: root.mode,
+    ...(root.name === undefined ? {} : { name: root.name }),
+  });
+
+  const targetFromGrant = (grant) => ({
+    ...(grant.workspaceId === undefined ? {} : { workspaceId: grant.workspaceId }),
+    ...(grant.workspaceName === undefined ? {} : { workspaceName: grant.workspaceName }),
+    device: grant.device,
+    path: grant.path,
+    role: grant.role,
+    mode: grant.mode,
+    ...(grant.name === undefined ? {} : { name: grant.name }),
+  });
+
+  /**
+   * Handle for sibling plugins. It can read the trust root (never write it) and resolve the two
+   * kinds of temporary dispatch references. Grant consumption is the only mutation, and it only
+   * affects the in-memory grant table above.
    */
   const service = {
     resolve: async (reference, options = {}) => {
@@ -274,6 +311,59 @@ function apply(ctx, rawConfig) {
         name: definition.name,
         rootCount: definition.roots.length,
       }));
+    },
+    resolveTarget: async (reference, options = {}) => {
+      const permanent = parseWorkspaceTargetRef(reference);
+      if (permanent !== undefined) {
+        const root = await storeRoot(config);
+        const definition = await readDefinition(root, permanent.workspaceId);
+        if (definition === undefined) {
+          return { ok: false, reason: `no workspace matches "${permanent.workspaceId}"` };
+        }
+        const rootEntry = definition.roots.find(
+          (entry) => entry.device === permanent.device && entry.path === permanent.path,
+        );
+        if (rootEntry === undefined) {
+          return {
+            ok: false,
+            reason: `workspace "${definition.name}" has no root ${permanent.device}:${permanent.path}`,
+          };
+        }
+        return { ok: true, target: targetFromRoot(definition, rootEntry) };
+      }
+      const grantId = parseTaskGrantRef(reference);
+      if (grantId === undefined) return { ok: false, reason: "unrecognized workspace target reference" };
+      const grant = taskGrants.get(grantId);
+      if (grant === undefined) {
+        return { ok: false, reason: "task-scoped grant is unknown or already consumed" };
+      }
+      if (taskGrantExpired(grant, Date.now())) {
+        taskGrants.delete(grantId);
+        return { ok: false, reason: "task-scoped grant has expired" };
+      }
+      if (
+        options.originSessionId === undefined ||
+        grant.issuedForSessionId !== options.originSessionId
+      ) {
+        return { ok: false, reason: "task-scoped grant belongs to another conversation" };
+      }
+      return { ok: true, target: targetFromGrant(grant), grant };
+    },
+    consumeTaskGrant: async (grantId, options = {}) => {
+      const grant = taskGrants.get(grantId);
+      if (grant === undefined) return false;
+      if (taskGrantExpired(grant, Date.now())) {
+        taskGrants.delete(grantId);
+        return false;
+      }
+      if (
+        options.originSessionId === undefined ||
+        grant.issuedForSessionId !== options.originSessionId
+      ) {
+        return false;
+      }
+      taskGrants.delete(grantId);
+      return true;
     },
   };
   // A minimal host (a test harness, or an embedder) may have no service registry; the tools
@@ -351,11 +441,11 @@ function apply(ctx, rawConfig) {
   ctx.tools.register({
     name: "workspace_root_add",
     description:
-      "Record a directory that a workspace may reach on a device. The directory stays where it is; this only adds it to the workspace's trusted list. The same directory added twice is a no-op; reusing a root name for a different directory is rejected.",
+      "Permanently allow a directory for a workspace by writing it to workspace.json. Use this ONLY when the user explicitly asks to permanently allow this directory. A directory the user named for just this task is a task-scoped grant (workspace_task_grant) and must never be written here; a device-reported allowedRoots list is only a candidate and must not be copied here automatically. The directory stays where it is; the same directory added twice is a no-op; reusing a root name for a different directory is rejected.",
     parameters: {
       type: "object",
       additionalProperties: false,
-      required: ["workspace", "device", "path"],
+      required: ["workspace", "device", "path", "permanent"],
       properties: {
         workspace: { type: "string", description: "Workspace id, name, or unique id prefix." },
         device: { type: "string", description: "Device id that holds the directory." },
@@ -363,6 +453,10 @@ function apply(ctx, rawConfig) {
         name: { type: "string", description: "Root alias, unique within the workspace, such as \"api\" or \"web\"." },
         role: { type: "string", description: "primary (default), mirror, archive, or scratch." },
         mode: { type: "string", description: "rw (default) or ro." },
+        permanent: {
+          type: "boolean",
+          description: "Must be true. Set it only when the user explicitly said to allow this directory permanently; it records that this is a permanent trust-root change.",
+        },
       },
     },
     output: {
@@ -382,6 +476,11 @@ function apply(ctx, rawConfig) {
     },
     async execute(args, exec) {
       exec.signal?.throwIfAborted?.();
+      if (args.permanent !== true) {
+        throw new Error(
+          "workspace_root_add writes a permanent trust-root entry; pass permanent: true only when the user explicitly asked to allow this directory permanently. Use workspace_task_grant for a task-scoped grant.",
+        );
+      }
       const root = await storeRoot(config);
       const definition = await requireDefinition(root, args.workspace);
       const entry = normalizeRoot(args);
@@ -394,7 +493,7 @@ function apply(ctx, rawConfig) {
   ctx.tools.register({
     name: "workspace_roots",
     description:
-      "Show a workspace: its trust root, the directories it may reach, and which directory would be chosen for reading and for writing under the given filters. When several match, the choice is flagged as arbitrary.",
+      "Show a workspace: its trust root, the directories it may reach, and which directory would be chosen for reading and for writing under the given filters. When several match, the choice is flagged as arbitrary: do not treat that as a decision — narrow it with workspace_resolve or ask the user.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -449,6 +548,218 @@ function apply(ctx, rawConfig) {
         ...(target(read) === undefined ? {} : { readTarget: target(read) }),
         ...(target(write) === undefined ? {} : { writeTarget: target(write) }),
         arbitrary: Boolean(read.ambiguous || write.ambiguous),
+      };
+    },
+  });
+
+  ctx.tools.register({
+    name: "workspace_resolve",
+    description:
+      "Resolve one workspace root without guessing. Filters by workspace (id, name, or unique id prefix), optional device, optional root alias, and read/write intent. Success returns the single matching root and a targetRef. If several roots still match, ok is false, ambiguous is true, and the candidates are listed: ask the user which root they mean rather than picking one. To delegate a device subagent to the returned root, pass its targetRef string as the cwd argument of that device's delegate tool; the cloud resolves it and the device still validates its own allowedRoots. targetRef is a virtual reference, not a cloud directory.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["workspace"],
+      properties: {
+        workspace: { type: "string", description: "Workspace id, name, or unique id prefix." },
+        device: { type: "string", description: "Restrict to this device id." },
+        name: { type: "string", description: "Restrict to this root alias." },
+        intent: { type: "string", description: "read (default) or write; write keeps only mode=rw roots." },
+      },
+    },
+    output: {
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["ok", "workspaceId", "workspaceName", "intent", "ambiguous", "candidates"],
+        properties: {
+          ok: { type: "boolean" },
+          workspaceId: { type: "string" },
+          workspaceName: { type: "string" },
+          intent: { type: "string" },
+          root: ROOT_SCHEMA,
+          targetRef: { type: "string" },
+          reason: { type: "string" },
+          ambiguous: { type: "boolean" },
+          candidates: { type: "array", items: { type: "string" } },
+        },
+      },
+      render: (_args, value) => {
+        if (value.ok === true) {
+          const root = value.root;
+          return [
+            {
+              type: "text",
+              text:
+                `Resolved ${value.workspaceName} root ${root.name ?? "(unnamed)"} — ${root.role}/${root.mode} on ${root.device}:${root.path}\n` +
+                `targetRef: ${value.targetRef}\n` +
+                "To delegate a device subagent to this root, pass this targetRef as the cwd argument of that device's delegate tool.",
+            },
+          ];
+        }
+        const candidates = value.candidates.length === 0 ? "" : `\nCandidates:\n${value.candidates.map((entry) => `  ${entry}`).join("\n")}`;
+        return [
+          {
+            type: "text",
+            text:
+              `Could not select one root for ${value.workspaceName}: ${value.reason}${candidates}\n` +
+              (value.ambiguous ? "Ask the user which root they mean; do not guess." : "Report this rather than inventing a target."),
+          },
+        ];
+      },
+    },
+    async execute(args, exec) {
+      exec.signal?.throwIfAborted?.();
+      const root = await storeRoot(config);
+      const definition = await requireDefinition(root, args.workspace);
+      const intent = args.intent === "write" ? "write" : "read";
+      const picked = resolveRoot(definition, {
+        intent,
+        ...(args.device === undefined ? {} : { device: args.device }),
+        ...(args.name === undefined ? {} : { name: args.name }),
+      });
+      if (!picked.ok) {
+        return {
+          ok: false,
+          workspaceId: definition.workspaceId,
+          workspaceName: definition.name,
+          intent,
+          reason: picked.reason,
+          ambiguous: false,
+          candidates: [],
+        };
+      }
+      if (picked.ambiguous) {
+        return {
+          ok: false,
+          workspaceId: definition.workspaceId,
+          workspaceName: definition.name,
+          intent,
+          reason: `${picked.candidates.length} roots match; pass device or name to narrow it, or ask the user`,
+          ambiguous: true,
+          candidates: picked.candidates,
+        };
+      }
+      return {
+        ok: true,
+        workspaceId: definition.workspaceId,
+        workspaceName: definition.name,
+        intent,
+        root: publicRoot(picked.root),
+        targetRef: workspaceTargetRef({
+          workspaceId: definition.workspaceId,
+          device: picked.root.device,
+          path: picked.root.path,
+        }),
+        ambiguous: false,
+        candidates: [],
+      };
+    },
+  });
+
+  ctx.tools.register({
+    name: "workspace_task_grant",
+    description:
+      "Create a temporary, task-scoped grant for one directory the user explicitly assigned in this conversation. This NEVER writes workspace.json and is not a permanent allow. Use workspace_root_add instead only when the user explicitly says to allow the directory permanently. A device-reported allowedRoots entry is a candidate, not a reason to call this tool. The returned targetRef can be passed as the cwd argument of a device delegate tool; the device still enforces its own allowedRoots/realpath boundary. The grant belongs to the current conversation, expires, and is consumed by one dispatch.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["device", "path", "userApproved"],
+      properties: {
+        device: { type: "string", description: "Device id that holds the directory." },
+        path: { type: "string", description: "Absolute path on that device; POSIX or Windows form." },
+        name: { type: "string", description: "Optional root alias for this task." },
+        role: { type: "string", description: "scratch (default) or another declared role." },
+        mode: { type: "string", description: "rw (default) or ro." },
+        workspace: { type: "string", description: "Optional workspace id/name for attribution; this does not add the directory to it." },
+        userApproved: {
+          type: "boolean",
+          description: "Must be true. Set it only when the user explicitly assigned this directory for this task; never for an inference or a device-reported root.",
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["grantId", "targetRef", "device", "path", "role", "mode", "permanent", "expiresAt"],
+        properties: {
+          grantId: { type: "string" },
+          targetRef: { type: "string" },
+          device: { type: "string" },
+          path: { type: "string" },
+          role: { type: "string" },
+          mode: { type: "string" },
+          name: { type: "string" },
+          workspaceId: { type: "string" },
+          permanent: { type: "boolean" },
+          expiresAt: { type: "integer" },
+        },
+      },
+      render: (_args, value) => [
+        {
+          type: "text",
+          text:
+            `Task-scoped grant ${value.grantId} for ${value.device}:${value.path} (${value.mode}); not written to workspace.json.\n` +
+            `targetRef: ${value.targetRef}\n` +
+            "Pass this targetRef as the cwd argument of the device's delegate tool. The device still validates its own allowedRoots; this grant is not a device permission.",
+        },
+      ],
+    },
+    async execute(args, exec) {
+      exec.signal?.throwIfAborted?.();
+      if (args.userApproved !== true) {
+        throw new Error(
+          "workspace_task_grant requires userApproved: true; create a grant only when the user explicitly assigned this directory for this task",
+        );
+      }
+      const sessionId = typeof exec?.agent?.id === "string" ? exec.agent.id : "";
+      if (sessionId === "") {
+        throw new Error("a task-scoped grant requires the owning conversation (exec.agent.id)");
+      }
+      const entry = normalizeRoot({
+        device: args.device,
+        path: args.path,
+        name: args.name,
+        role: args.role ?? "scratch",
+        mode: args.mode,
+      });
+      let workspaceId;
+      let workspaceName;
+      if (args.workspace !== undefined) {
+        const root = await storeRoot(config);
+        const definition = await requireDefinition(root, args.workspace);
+        workspaceId = definition.workspaceId;
+        workspaceName = definition.name;
+      }
+      const now = Date.now();
+      const grant = {
+        kind: "task-scoped",
+        grantId: `grant-${randomUUID()}`,
+        authorization: "user-explicit",
+        device: entry.device,
+        path: entry.path,
+        role: entry.role,
+        mode: entry.mode,
+        ...(entry.name === undefined ? {} : { name: entry.name }),
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(workspaceName === undefined ? {} : { workspaceName }),
+        issuedAt: now,
+        expiresAt: now + TASK_GRANT_TTL_MS,
+        issuedForSessionId: sessionId,
+      };
+      taskGrants.set(grant.grantId, grant);
+      return {
+        grantId: grant.grantId,
+        targetRef: taskGrantRef(grant.grantId),
+        device: grant.device,
+        path: grant.path,
+        role: grant.role,
+        mode: grant.mode,
+        ...(grant.name === undefined ? {} : { name: grant.name }),
+        ...(grant.workspaceId === undefined ? {} : { workspaceId: grant.workspaceId }),
+        permanent: false,
+        expiresAt: grant.expiresAt,
       };
     },
   });

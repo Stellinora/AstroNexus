@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { SqliteTaskStore } from "../executor/sqlite-store.ts";
+import type { TaskScopedGrant, WorkspaceRootTarget } from "../executor/workspace-target.ts";
 
 const T0 = 1_000_000;
 
@@ -69,6 +70,64 @@ test("opening the same file twice does not re-run the migration", async () => {
     assert.equal(task.objective, "第二次");
     await second.close();
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a task target and task-scoped grant round-trip through the queue, separate from workspace config", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-target-"));
+  const path = join(dir, "memory.db");
+  const store = new SqliteTaskStore(path, { now: () => T0, leaseTtlMs: 60_000 });
+  try {
+    const target: WorkspaceRootTarget = {
+      workspaceId: "ws-1",
+      workspaceName: "acme",
+      device: "laptop",
+      path: "/srv/acme-api",
+      role: "primary",
+      mode: "rw",
+      name: "api",
+    };
+    const grant: TaskScopedGrant = {
+      kind: "task-scoped",
+      grantId: "grant-1",
+      authorization: "user-explicit",
+      device: "laptop",
+      path: "/srv/one-off",
+      role: "scratch",
+      mode: "rw",
+      issuedAt: T0,
+      expiresAt: T0 + 60_000,
+      issuedForSessionId: "session-cloud-1",
+    };
+    const submitted = await store.submit({
+      agentId: "laptop",
+      objective: "work in the selected root",
+      cwd: target.path,
+      workspaceTarget: target,
+      taskGrant: grant,
+    });
+    assert.deepEqual(submitted.workspaceTarget, target);
+    assert.deepEqual(submitted.taskGrant, grant);
+    assert.equal(submitted.cwd, target.path);
+
+    const [claimed] = await store.claim({
+      agentId: "laptop",
+      capacity: 1,
+      now: T0,
+      leaseTtlMs: 60_000,
+    });
+    assert.deepEqual(claimed?.workspaceTarget, target);
+    assert.deepEqual(claimed?.taskGrant, grant);
+    assert.equal(claimed?.cwd, target.path);
+
+    // Ordinary tasks keep the old shape: no target/grant means null on the task and absent on
+    // the envelope, so existing workers and tests do not see invented fields.
+    const plain = await store.submit({ agentId: "laptop", objective: "plain" });
+    assert.equal(plain.workspaceTarget, null);
+    assert.equal(plain.taskGrant, null);
+  } finally {
+    await store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

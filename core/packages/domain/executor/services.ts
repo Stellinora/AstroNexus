@@ -25,6 +25,7 @@ import type { TaskStore } from "./contracts.ts";
 import type { AgentKind } from "./contracts.ts";
 import type { Device, DeviceSource } from "./device-store.ts";
 import type { DeviceToolRoute } from "./device-routes.ts";
+import type { TaskScopedGrant, WorkspaceRootTarget } from "./workspace-target.ts";
 import type { BootRequest, BootSnapshot } from "../memory/contracts.ts";
 import type { ExperienceHit, ExperienceSearchQuery } from "../experience/contracts.ts";
 import type {
@@ -216,6 +217,24 @@ export type WorkspaceResolution =
     };
 
 /**
+ * One dispatch target, resolved from a virtual workspace reference.
+ *
+ * `grant` is present only for a task-scoped grant. A permanent root has no grant because the
+ * user already made that directory reachable through `workspace.json`; the device still has to
+ * allow it under its own roots.
+ */
+export type WorkspaceTargetResolution =
+  | {
+      readonly ok: true;
+      readonly target: WorkspaceRootTarget;
+      readonly grant?: TaskScopedGrant;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+    };
+
+/**
  * What the workspace plugin provides. Read-only on purpose: a sibling must not write the trust
  * root behind the plugin's back (that is what the workspace_* tools are for).
  */
@@ -231,6 +250,22 @@ export interface WorkspaceService {
   ): Promise<WorkspaceResolution>;
   /** Every workspace in the trust root, for tools that list them. */
   list(): Promise<readonly WorkspaceSummary[]>;
+  /**
+   * Resolve a virtual workspace reference (permanent root or in-memory task grant) into one
+   * concrete target. A task grant is also checked against the session that claimed it.
+   */
+  resolveTarget(
+    reference: string,
+    options?: { readonly originSessionId?: string },
+  ): Promise<WorkspaceTargetResolution>;
+  /**
+   * Consume a task grant for the one dispatch that will carry it. Returns false when the grant
+   * is unknown, expired, belongs to another session, or was already consumed.
+   */
+  consumeTaskGrant(
+    grantId: string,
+    options: { readonly originSessionId?: string },
+  ): Promise<boolean>;
 }
 
 /**
@@ -357,5 +392,18 @@ export function readWorkspaceService(ctx: unknown): WorkspaceService {
       `this plugin requires the workspace service (${WORKSPACE_SERVICE}); compose @astronexus/dsh-plugin-workspace before it`,
     );
   }
+  return service as WorkspaceService;
+}
+
+/**
+ * The workspace service when composed, or undefined. Device delegation treats it as optional so
+ * profiles without the workspace plugin keep their previous "ignore the cloud cwd" behavior; a
+ * delegation that actually carries a workspace reference fails closed instead.
+ * @param ctx - plugin context.
+ * @returns the workspace service, if composed.
+ */
+export function readWorkspaceServiceOptional(ctx: unknown): WorkspaceService | undefined {
+  const service = readOptional(ctx, WORKSPACE_SERVICE);
+  if (service === undefined || service === null) return undefined;
   return service as WorkspaceService;
 }

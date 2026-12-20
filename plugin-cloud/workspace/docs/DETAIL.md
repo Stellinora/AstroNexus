@@ -18,10 +18,14 @@ workspace_create { "name": "acme" }
 一个工作区可以横跨多个仓库，所以**多个 `primary` 是合法的**：
 
 ```
-workspace_root_add { "workspace": "acme", "device": "example-pc", "path": "/srv/acme-api", "name": "api" }
-workspace_root_add { "workspace": "acme", "device": "example-pc", "path": "/srv/acme-web", "name": "web" }
-workspace_root_add { "workspace": "acme", "device": "example-pc", "path": "D:\\code\\acme-web", "name": "web-pc", "role": "mirror", "mode": "ro" }
+workspace_root_add { "workspace": "acme", "device": "example-pc", "path": "/srv/acme-api", "name": "api", "permanent": true }
+workspace_root_add { "workspace": "acme", "device": "example-pc", "path": "/srv/acme-web", "name": "web", "permanent": true }
+workspace_root_add { "workspace": "acme", "device": "example-pc", "path": "D:\\code\\acme-web", "name": "web-pc", "role": "mirror", "mode": "ro", "permanent": true }
 ```
+
+`permanent: true` is required and means the user explicitly asked to allow the directory
+permanently. Without it the call is rejected and `workspace.json` is not written. A directory the
+user assigned for one task only belongs in `workspace_task_grant`, never here.
 
 - `path` 必须是绝对路径，**POSIX 与 Windows 写法都接受**。
 - `name` 是别名，工作区内唯一；同名不同路径会被拒绝。
@@ -48,10 +52,26 @@ workspace_delete { "workspace": "blog", "confirm": true }
 
 ```
 workspace_roots { "workspace": "acme", "name": "api" }
+workspace_resolve { "workspace": "acme", "name": "api", "intent": "write" }
 ```
 
-返回清单，以及读/写各自会选中哪个。多个候选同时匹配时返回 `arbitrary: true`：
+`workspace_roots` 返回清单，以及读/写各自会选中哪个。多个候选同时匹配时返回 `arbitrary: true`：
 多仓库工作区里，「随便挑一个」和「挑中的就是你要的」必须能区分。
+
+`workspace_resolve` 是给 AI 的无 UI 入口：唯一命中时返回一个虚拟 `targetRef`；多个候选时返回
+`ok: false, ambiguous: true` 和候选列表，要求调用方问用户而不是猜。该 `targetRef` 可作为设备
+委派工具的 `cwd` 参数，`device-provider` 会把它解析成设备侧绝对路径；`targetRef` 本身不是云侧目录。
+
+## 临时授权（task-scoped grant）
+
+```
+workspace_task_grant { "device": "example-pc", "path": "/srv/one-off", "userApproved": true }
+```
+
+仅在用户明确为**这一次任务**指派目录时使用。它写入进程内 grant 表（绑定会话、30 分钟过期、
+一次消费），不写 `workspace.json`。设备侧目前没有执行额外授权的协议：`device-provider` 要求设备
+声明 `x-astronexus-task-grant` 才会派发这类任务，当前客户端不声明，因此会失败关闭。设备仍以
+自己的 `allowedRoots`/realpath 为最终边界。
 
 ## 命令
 

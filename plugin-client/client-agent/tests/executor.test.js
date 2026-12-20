@@ -284,6 +284,38 @@ test("rejects a task cwd outside allowedRoots before creating an agent", async (
   }
 });
 
+test("still validates a cloud workspace target path against this device's allowedRoots", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    // The cloud may attach target metadata, but the device's own roots are the boundary: a path
+    // outside them is refused before any Agent/session is created.
+    const outcome = await executor.execute(
+      {
+        objective: "write in the selected root",
+        cwd: tree.outside,
+        workspaceTarget: {
+          workspaceId: "ws-1",
+          workspaceName: "acme",
+          device: "device-a",
+          path: tree.outside,
+          role: "primary",
+          mode: "rw",
+          name: "api",
+        },
+      },
+      { settings: settingsFor(tree.root) },
+    );
+    assert.equal(outcome.kind, "failed");
+    assert.equal(outcome.retryable, false);
+    assert.match(outcome.error, /outside this host's allowedRoots/);
+    assert.equal(host.created.length, 0);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
 test("resolves symlinks before the allowedRoots check", async (t) => {
   const tree = makeTempTree();
   try {

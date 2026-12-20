@@ -3,6 +3,13 @@ import { test } from "node:test";
 
 import { apply, inject } from "@astronexus/dsh-plugin-device-provider";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
+import {
+  parseTaskGrantRef,
+  parseWorkspaceTargetRef,
+  taskGrantRef,
+  WORKSPACE_TASK_GRANT_CAPABILITY,
+  workspaceTargetRef,
+} from "@astronexus/dsh-domain/executor/workspace-target.ts";
 
 /**
  * A gateway stand-in: the provider only needs `tasks.submit/get/cancel`. A tiny in-memory queue
@@ -135,13 +142,14 @@ function route(agentId, overrides = {}) {
   };
 }
 
-function boot({ config = {}, gw = gateway(), memory } = {}) {
+function boot({ config = {}, gw = gateway(), memory, workspace } = {}) {
   const registered = [];
   const disposers = [];
   const tools = [];
   const ctx = {
     astronexusGateway: gw,
     ...(memory === undefined ? {} : { astronexusMemory: memory }),
+    ...(workspace === undefined ? {} : { astronexusWorkspaces: workspace }),
     tools: {
       register(definition) {
         tools.push(definition);
@@ -1069,4 +1077,267 @@ test("completion is a native subagent-seam result, not a worker transcript merge
   // the device branch and the task is attributable to the spawning cloud session.
   assert.equal(JSON.stringify(result).includes("README"), false);
   assert.equal(gw.submitted[0].originSessionId, PARENT.id);
+});
+
+/** A workspace service stand-in: permanent targets and/or task grants, with observable calls. */
+function workspaceStandIn({ targets = {}, grants = {}, consumeResult = true } = {}) {
+  const calls = { resolveTarget: [], consume: [] };
+  return {
+    calls,
+    async resolveTarget(reference, options = {}) {
+      calls.resolveTarget.push({ reference, options });
+      const permanent = parseWorkspaceTargetRef(reference);
+      if (permanent !== undefined) {
+        const key = `${permanent.workspaceId}\u0000${permanent.device}\u0000${permanent.path}`;
+        return targets[key] ?? { ok: false, reason: "unknown workspace root" };
+      }
+      const grantId = parseTaskGrantRef(reference);
+      if (grantId !== undefined) return grants[grantId] ?? { ok: false, reason: "unknown task grant" };
+      return { ok: false, reason: "unrecognized workspace target reference" };
+    },
+    async consumeTaskGrant(grantId, options = {}) {
+      calls.consume.push({ grantId, options });
+      return consumeResult;
+    },
+  };
+}
+
+function target(overrides = {}) {
+  return {
+    workspaceId: "ws-1",
+    workspaceName: "acme",
+    device: "wsl",
+    path: "/srv/acme-api",
+    role: "primary",
+    mode: "rw",
+    name: "api",
+    ...overrides,
+  };
+}
+
+function grant(overrides = {}) {
+  return {
+    kind: "task-scoped",
+    grantId: "grant-1",
+    authorization: "user-explicit",
+    device: "wsl",
+    path: "/srv/one-off",
+    role: "scratch",
+    mode: "rw",
+    issuedAt: 1,
+    expiresAt: Date.now() + 60_000,
+    issuedForSessionId: PARENT.id,
+    ...overrides,
+  };
+}
+
+test("workspace target references round-trip and are not cloud directories", () => {
+  const ref = workspaceTargetRef({ workspaceId: "ws-1", device: "wsl", path: "D:\\code\\acme-api" });
+  assert.ok(ref.startsWith("/.astronexus/workspace-target/"));
+  assert.deepEqual(parseWorkspaceTargetRef(ref), {
+    workspaceId: "ws-1",
+    device: "wsl",
+    path: "D:\\code\\acme-api",
+  });
+  assert.equal(parseWorkspaceTargetRef("/srv/acme-api"), undefined);
+  assert.equal(parseWorkspaceTargetRef(ref.slice(0, -1)), undefined);
+  assert.equal(parseTaskGrantRef(taskGrantRef("grant-1")), "grant-1");
+  assert.equal(parseTaskGrantRef("/.astronexus/task-grant/../x"), undefined);
+});
+
+test("a workspace target reference resolves to the device path, never the virtual cloud path", async () => {
+  const ref = workspaceTargetRef({ workspaceId: "ws-1", device: "wsl", path: "/srv/acme-api" });
+  const workspace = workspaceStandIn({
+    targets: { "ws-1\u0000wsl\u0000/srv/acme-api": { ok: true, target: target() } },
+  });
+  const { registered, gw } = boot({ workspace });
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    cwd: ref,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await run.result;
+  assert.equal(workspace.calls.resolveTarget.length, 1);
+  assert.equal(workspace.calls.resolveTarget[0].reference, ref);
+  assert.equal(workspace.calls.resolveTarget[0].options.originSessionId, PARENT.id);
+  const [input] = gw.submitted;
+  assert.equal(input.cwd, "/srv/acme-api");
+  assert.notEqual(input.cwd, ref);
+  assert.deepEqual(input.workspaceTarget, target());
+  assert.equal("taskGrant" in input, false);
+});
+
+test("a workspace target without the workspace service fails closed and queues nothing", async () => {
+  const ref = workspaceTargetRef({ workspaceId: "ws-1", device: "wsl", path: "/srv/acme-api" });
+  const { registered, gw } = boot();
+  await assert.rejects(
+    () =>
+      registered[0].start({
+        prompt: PROMPT,
+        cwd: ref,
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    /workspace service is not composed/,
+  );
+  assert.equal(gw.submitted.length, 0);
+});
+
+test("a workspace target for another device or a read-only root is refused before queueing", async () => {
+  const ref = workspaceTargetRef({ workspaceId: "ws-1", device: "wsl", path: "/srv/acme-api" });
+  const otherDevice = workspaceStandIn({
+    targets: { "ws-1\u0000wsl\u0000/srv/acme-api": { ok: true, target: target({ device: "other" }) } },
+  });
+  const wrong = boot({ workspace: otherDevice });
+  await assert.rejects(
+    () =>
+      wrong.registered[0].start({
+        prompt: PROMPT,
+        cwd: ref,
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    /belongs to device other/,
+  );
+  assert.equal(wrong.gw.submitted.length, 0);
+
+  const readOnly = workspaceStandIn({
+    targets: { "ws-1\u0000wsl\u0000/srv/acme-api": { ok: true, target: target({ mode: "ro" }) } },
+  });
+  const ro = boot({ workspace: readOnly });
+  await assert.rejects(
+    () =>
+      ro.registered[0].start({
+        prompt: PROMPT,
+        cwd: ref,
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    /read-only/,
+  );
+  assert.equal(ro.gw.submitted.length, 0);
+});
+
+test("parallel subagents on several devices and roots each carry their own target", async () => {
+  const roots = [
+    ["devA", "/srv/a-api", target({ workspaceId: "ws-1", workspaceName: "acme", device: "devA", path: "/srv/a-api", name: "api" })],
+    ["devA", "/srv/a-web", target({ workspaceId: "ws-1", workspaceName: "acme", device: "devA", path: "/srv/a-web", name: "web" })],
+    ["devB", "D:\\code\\b-api", target({ workspaceId: "ws-1", workspaceName: "acme", device: "devB", path: "D:\\code\\b-api", name: "api" })],
+  ];
+  const targets = {};
+  for (const [device, path, entry] of roots) {
+    targets[`ws-1\u0000${device}\u0000${path}`] = { ok: true, target: entry };
+  }
+  const workspace = workspaceStandIn({ targets });
+  const bootA = boot({ config: { agentId: "devA" }, workspace });
+  const bootB = boot({ config: { agentId: "devB" }, workspace });
+  const starts = [
+    [bootA.registered[0], roots[0]],
+    [bootA.registered[0], roots[1]],
+    [bootB.registered[0], roots[2]],
+  ];
+  const runs = await Promise.all(
+    starts.map(([provider, [device, path]]) =>
+      provider.start({
+        prompt: PROMPT,
+        cwd: workspaceTargetRef({ workspaceId: "ws-1", device, path }),
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    ),
+  );
+  await Promise.all(runs.map((run) => run.result));
+  assert.deepEqual(bootA.gw.submitted.map((input) => input.cwd), ["/srv/a-api", "/srv/a-web"]);
+  assert.deepEqual(bootB.gw.submitted.map((input) => input.cwd), ["D:\\code\\b-api"]);
+  assert.deepEqual(
+    bootA.gw.submitted.map((input) => input.workspaceTarget.name),
+    ["api", "web"],
+  );
+  assert.equal(bootA.gw.submitted[0].workspaceTarget.device, "devA");
+  assert.equal(bootB.gw.submitted[0].workspaceTarget.device, "devB");
+});
+
+test("a task-scoped grant is refused unless the device advertises grant support", async () => {
+  const resolved = {
+    ok: true,
+    target: target({ workspaceId: undefined, workspaceName: undefined, device: "wsl", path: "/srv/one-off", role: "scratch", name: undefined }),
+    grant: grant(),
+  };
+  const workspace = workspaceStandIn({ grants: { "grant-1": resolved } });
+  const gw = gateway();
+  gw.devices = directory([route("wsl", { effective: ["shell"] })]);
+  const { registered } = boot({ gw, workspace, config: { agentId: "wsl" } });
+  await assert.rejects(
+    () =>
+      registered[0].start({
+        prompt: PROMPT,
+        cwd: taskGrantRef("grant-1"),
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    new RegExp(`lacks required capabilities: ${WORKSPACE_TASK_GRANT_CAPABILITY}`),
+  );
+  assert.equal(gw.submitted.length, 0);
+  assert.equal(workspace.calls.consume.length, 0);
+});
+
+test("a task-scoped grant is consumed once and carried on its task", async () => {
+  const resolved = {
+    ok: true,
+    // Optional keys are omitted here the same way the workspace service omits absent aliases.
+    target: { device: "wsl", path: "/srv/one-off", role: "scratch", mode: "rw" },
+    grant: grant(),
+  };
+  const workspace = workspaceStandIn({ grants: { "grant-1": resolved } });
+  const gw = gateway();
+  gw.devices = directory([
+    route("wsl", { effective: ["shell", WORKSPACE_TASK_GRANT_CAPABILITY] }),
+  ]);
+  const { registered } = boot({ gw, workspace, config: { agentId: "wsl" } });
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    cwd: taskGrantRef("grant-1"),
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await run.result;
+  assert.equal(workspace.calls.consume.length, 1);
+  assert.deepEqual(workspace.calls.consume[0], {
+    grantId: "grant-1",
+    options: { originSessionId: PARENT.id },
+  });
+  const [input] = gw.submitted;
+  assert.equal(input.cwd, "/srv/one-off");
+  assert.equal(input.taskGrant.grantId, "grant-1");
+  assert.equal(input.taskGrant.kind, "task-scoped");
+  assert.equal(input.taskGrant.authorization, "user-explicit");
+});
+
+test("a task-scoped grant that cannot be consumed is not queued", async () => {
+  const resolved = {
+    ok: true,
+    target: { device: "wsl", path: "/srv/one-off", role: "scratch", mode: "rw" },
+    grant: grant(),
+  };
+  const workspace = workspaceStandIn({
+    grants: { "grant-1": resolved },
+    consumeResult: false,
+  });
+  const gw = gateway();
+  gw.devices = directory([
+    route("wsl", { effective: ["shell", WORKSPACE_TASK_GRANT_CAPABILITY] }),
+  ]);
+  const { registered } = boot({ gw, workspace, config: { agentId: "wsl" } });
+  await assert.rejects(
+    () =>
+      registered[0].start({
+        prompt: PROMPT,
+        cwd: taskGrantRef("grant-1"),
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    /grant could not be consumed/,
+  );
+  assert.equal(gw.submitted.length, 0);
 });

@@ -2,8 +2,9 @@
 
 工作区 = 身份 + 多个根。云端自动建目录承载，设备目录按需挂载，派发时确定性选根。
 
-- 工具：`workspace_create` / `workspace_root_add` / `workspace_roots` / `workspace_root_remove` / `workspace_list` / `workspace_delete`
+- 工具：`workspace_create` / `workspace_root_add` / `workspace_roots` / `workspace_resolve` / `workspace_task_grant` / `workspace_root_remove` / `workspace_list` / `workspace_delete`
 - 命令：`/ws-new`（建工作区）、`/ws-root`（查看/添加根目录）
+- 永久根只能由用户显式永久允许后通过 `workspace_root_add { permanent: true }` 写入；task-scoped grant 只在内存中，不写 `workspace.json`
 - 配置：`storeRoot`（默认 `/workspaces`）、`tenant`、`preset`（后两者默认空）
 
 详见 [docs/DETAIL.md](docs/DETAIL.md) 与 [docs/25-工作区落地.md](../../docs/25-工作区落地.md)。
