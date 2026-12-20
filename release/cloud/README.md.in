@@ -19,7 +19,7 @@ verification artifact，则它不是发布物，部署脚本会拒绝它；不�
 | `.env.example` | 非敏感运行配置样例；release 包中 `ASTRO_IMAGE` 已固定到本版不可变引用 |
 | `dsh.env.example` | 云端模型 provider key 样例（复制为 `dsh.env`，`chmod 600`，不要提交） |
 | `cordis.patch.example.yml` | 部署级非凭据覆盖样例（复制为 `cordis.patch.yml`） |
-| `backup.sh` / `restore.sh` | 停服一致性备份与空卷恢复（排除配置与凭据） |
+| `backup.sh` / `restore.sh` | 停服一致性备份（WAL 安全的单文件 memory 快照）与空卷恢复（排除配置与凭据） |
 | `deploy.sh` | 本包内首次部署入口：只使用本包固定镜像，创建缺失配置骨架，预检后启动 |
 | `upgrade.sh` | 从新版本包升级已有部署目录：停服 → 备份 → 替换受管文件 → 重置镜像固定 → 启动 |
 | `release.json` | 机器可读版本清单：产品/DSH/镜像/来源/发行渠道 |
@@ -109,9 +109,9 @@ cd @PACKAGE_NAME@
 bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astronexus
 ```
 
-`upgrade.sh` 会：停掉云端服务 → 用旧发布的 `backup.sh` 做一致性备份（备份失败则中止并尝试
-重启旧服务）→ 替换本包管理的文件（保留 `.env`、`dsh.env`、`cordis.patch.yml`、工作区和数据卷）
-→ 把 `.env` 的 `ASTRO_IMAGE` 重新固定到新版本的不可变引用 → 预检 → 启动。
+`upgrade.sh` 会：停掉云端服务 → 用**本包内**的 `backup.sh` 做一致性备份（备份失败则中止并
+尝试重启旧服务）→ 替换本包管理的文件（保留 `.env`、`dsh.env`、`cordis.patch.yml`、工作区和
+数据卷）→ 把 `.env` 的 `ASTRO_IMAGE` 重新固定到新版本的不可变引用 → 预检 → 启动。
 `--no-start` 可只更新文件/配置并完成预检，由操作者确认后再启动。
 
 注意：
@@ -119,6 +119,9 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 - 升级会替换发布包管理的文件，**本地对 `compose.prod.yml` / `deploy.sh` / `upgrade.sh` /
   `backup.sh` / `restore.sh` / `README.md` 的修改会被新版本覆盖**；请把个性化配置放在
   `.env`、`dsh.env`、`cordis.patch.yml` 或独立的 compose override 中并自行维护。
+- 升级前备份使用本包内的 `backup.sh`（目标目录里的旧副本不会执行），但仍以目标当前的旧镜像
+  里的 `node:sqlite` 生成快照；旧版本若受 WAL 只读打开问题影响，也能在升级前完成备份。
+  停服前会先确认本包受管文件齐全，缺失时直接拒绝且不改动目标。
 - 升级不会自动回滚。失败时脚本会打印旧镜像、旧版本与备份目录；可重新运行升级，或把
   `.env` 的 `ASTRO_IMAGE` 改回上一枚已记录的不可变引用后重新 `up -d`。回滚跨 DSH 大版本时
   不能只改镜像 tag；先确认 profile/数据库兼容与备份恢复演练。
@@ -144,6 +147,10 @@ ASTRO_IMAGE="<当前记录的不可变镜像 @sha256:...>" DSH_HOME_VOLUME="<新
 恢复前请停掉目标容器；先恢复到空卷、验收后再显式切换 `DSH_HOME_VOLUME`，旧卷先保留。
 `.credentials.yaml`、`DSH_HOME` 的 `.env*` 与 `cordis.patch.yml` 不在备份里，恢复后需从
 独立渠道放回并重新登录一次 owner。存档含敏感数据，请按与生产同级的访问控制保管。
+
+`backup.sh` 兼容停服卷里的 SQLite WAL 数据库：在临时容器内把 `memory.db` 及 `-wal`/`-shm`
+复制到可写临时目录后用 backup API 生成单文件快照并校验，源卷保持只读；`restore.sh` 在
+可写临时副本上校验恢复后的库，不会在目标卷留下 root 属主的 WAL/SHM 边车文件。
 
 ## 八、版本与校验信息
 

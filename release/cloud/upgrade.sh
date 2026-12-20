@@ -2,7 +2,7 @@
 # AstroNexus Cloud 发布包内的升级入口。
 #
 # 从“新版本”的发布包运行本脚本，把它应用到已有的部署目录（通常由上一版 deploy.sh 部署）。
-# 流程：停服 → 用旧发布的 backup.sh 做停服一致性备份 → 替换发布包管理的文件 →
+# 流程：停服 → 用本发布包内的 backup.sh 做停服一致性备份 → 替换发布包管理的文件 →
 # 把 .env 的 ASTRO_IMAGE 重新固定到本版不可变引用 → 预检 → 启动。
 # 不会删除数据卷，不会覆盖 .env / dsh.env / cordis.patch.yml 中操作者自己的配置，也不会
 # 自动回滚；备份路径与旧镜像会在失败时打印出来，供人工处理。
@@ -25,9 +25,10 @@ previous published release bundle.
   --no-start          Update files/config and run preflight, but leave the service stopped.
   --help              Show this help.
 
-The script always stops the cloud service and runs the old release's backup.sh first. It
-never starts/stops unrelated containers and never deletes volumes or user config. It
-refuses workflow_dispatch verification bundles. There is no automatic rollback.
+The script always stops the cloud service and runs this release's backup.sh first, using
+the target deployment's current ASTRO_IMAGE so the old image's node:sqlite performs the
+snapshot. It never starts/stops unrelated containers and never deletes volumes or user
+config. It refuses workflow_dispatch verification bundles. There is no automatic rollback.
 EOF
 }
 
@@ -79,6 +80,25 @@ for required in .env compose.prod.yml backup.sh restore.sh release.env; do
 done
 grep -qx 'RELEASE_MODE=release' "$TARGET/release.env" || die "目标不是已发布的 release 部署目录；拒绝升级"
 
+MANAGED_FILES=(
+  compose.prod.yml
+  .env.example
+  dsh.env.example
+  cordis.patch.example.yml
+  backup.sh
+  restore.sh
+  deploy.sh
+  upgrade.sh
+  README.md
+  release.json
+  release.env
+  SHA256SUMS
+)
+# 在停服/备份前先确认新包完整，避免只替换了一部分受管文件后才发现缺少文件。
+for file in "${MANAGED_FILES[@]}"; do
+  [ -f "$ROOT/$file" ] || die "新发布包缺少 $file，无法升级；目标未作任何修改"
+done
+
 old_version="$(env_get PRODUCT_VERSION "$TARGET/release.env")"
 [ -n "$old_version" ] || old_version="(unknown)"
 old_image="$(env_get ASTRO_IMAGE "$TARGET/.env")"
@@ -100,8 +120,11 @@ say "升级目标：$TARGET（$old_version → $PRODUCT_VERSION）；旧镜像�
 say "停止云端服务（只为一致性备份；不触碰其它容器）"
 ( cd "$TARGET" && docker compose -f compose.prod.yml stop dsh )
 
-say "备份当前 DSH_HOME 卷 $volume 到 $BACKUP_DIR"
-if ! ( cd "$TARGET" && ASTRO_IMAGE="$old_image" DSH_HOME_VOLUME="$volume" bash ./backup.sh "$BACKUP_DIR" ); then
+say "备份当前 DSH_HOME 卷 $volume 到 $BACKUP_DIR（使用本发布的 backup.sh）"
+# 用新发布包里的 backup.sh，而不是目标目录里可能仍带旧 bug 的副本；仍用目标当前的旧镜像，
+# 保证快照由正在使用的旧镜像里的 node:sqlite 生成。这样从受 WAL 只读打开问题影响的旧
+# 版本升级时，升级前备份不会卡在旧脚本上。
+if ! ( cd "$TARGET" && ASTRO_IMAGE="$old_image" DSH_HOME_VOLUME="$volume" bash "$ROOT/backup.sh" "$BACKUP_DIR" ); then
   printf '%s\n' "[upgrade] 备份失败，升级中止，未修改目标文件。" >&2
   if ( cd "$TARGET" && docker compose -f compose.prod.yml start dsh ); then
     printf '%s\n' "[upgrade] 已尝试重新启动旧服务；请检查备份失败原因并确认服务状态。" >&2
@@ -122,22 +145,7 @@ on_exit() {
 trap on_exit EXIT
 
 # 备份成功后才替换发布包管理的文件；用户配置（.env/dsh.env/cordis.patch.yml）与数据不动。
-MANAGED_FILES=(
-  compose.prod.yml
-  .env.example
-  dsh.env.example
-  cordis.patch.example.yml
-  backup.sh
-  restore.sh
-  deploy.sh
-  upgrade.sh
-  README.md
-  release.json
-  release.env
-  SHA256SUMS
-)
 for file in "${MANAGED_FILES[@]}"; do
-  [ -f "$ROOT/$file" ] || die "新发布包缺少 $file，无法升级"
   cp -p "$ROOT/$file" "$TARGET/$file"
 done
 
