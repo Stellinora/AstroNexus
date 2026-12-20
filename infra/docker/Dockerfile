@@ -60,6 +60,8 @@ COPY plugin-cloud/device-provider ./device-provider
 COPY plugin-cloud/permission ./permission
 # B3 会话数据运维：owner-only 会话清单/导出/归档审计（只读 DSH 原生会话服务，无模型工具）
 COPY plugin-cloud/session-ops ./session-ops
+# 联网搜索 provider：只在 ctx.web 注册搜索后端，不注册模型工具；无 API key/外部依赖
+COPY plugin-cloud/web-search ./web-search
 # 设备侧权限：显式申请/结束工具、段落义务注入、0.3 审批接缝（经 runner 的每任务 loopback 桥）
 COPY plugin-client/device-permission ./device-permission
 # 工作区信任根：独立包，和 bundle 分开装，避免又挤成一个包
@@ -126,6 +128,8 @@ RUN set -eux; \
     dsh plugin --profile astronexus-web add /opt/astronexus/permission; \
     dsh plugin --profile astronexus add /opt/astronexus/session-ops; \
     dsh plugin --profile astronexus-web add /opt/astronexus/session-ops; \
+    dsh plugin --profile astronexus add /opt/astronexus/web-search; \
+    dsh plugin --profile astronexus-web add /opt/astronexus/web-search; \
     dsh plugin --profile worker add /opt/astronexus/device-permission; \
     dsh --profile astronexus --dump-config > /opt/astronexus/composed-headless.yml; \
     dsh --profile astronexus-web --dump-config > /opt/astronexus/composed-web.yml; \
@@ -136,6 +140,10 @@ RUN set -eux; \
     grep -q 'webserver' /opt/astronexus/composed-web.yml; \
     grep -q 'astronexus-workspace' /opt/astronexus/composed-web.yml; \
     grep -q 'astronexus-session-ops' /opt/astronexus/composed-web.yml; \
+    grep -q 'astronexus-web-search' /opt/astronexus/composed-headless.yml; \
+    grep -q 'astronexus-web-search' /opt/astronexus/composed-web.yml; \
+    grep -q 'searchProvider: multi' /opt/astronexus/composed-headless.yml; \
+    grep -q 'searchProvider: multi' /opt/astronexus/composed-web.yml; \
     awk '/id: session-log-deepseek/{f=1} f&&/disabled: true/{found=1;exit} END{exit !found}' /opt/astronexus/composed-web.yml
 
 # 现有 client-entrypoint 直接把 /opt/astronexus/profile-worker 拷进各自容器的 DSH_HOME，

@@ -19,6 +19,16 @@
       You are AstroNexus, a cloud memory and multi-agent orchestration assistant.
       You are powered by the {{model}} model.
 
+# 联网搜索/抓取：DeepSeek 的搜索与抓取 provider 在下方关闭（查询词/URL 不发出）；
+# `web_search` 改由本仓库的多引擎搜索 provider（searchProvider: multi）提供。
+# patch 的 config 是整体替换，所以 `web` 行整段重述，并保留本地匿名 http 抓取 provider。
+# `web_search`/`web_fetch` 的模型契约仍由 DSH 内置 `@deepseek-ai/dsh-tool-web` 拥有。
+- id: web
+  name: '@deepseek-ai/dsh-web'
+  config:
+    searchProvider: multi
+    fetchProvider: http
+
 - insert:
     - id: astronexus-theme
       name: '@astronexus/dsh-bundle'
@@ -26,6 +36,16 @@
       name: '@astronexus/dsh-plugin-memory'
     - id: astronexus-reflect
       name: '@astronexus/dsh-plugin-reflect'
+    # 搜索 provider：只在 ctx.web 注册 `id: multi`，不注册模型工具；无 API key/无外部依赖。
+    # 默认只启用 bing + ddg；结果过滤与同站限制沿用的是本机 @local 插件的策略。
+    - id: astronexus-web-search
+      name: '@astronexus/dsh-plugin-web-search'
+      config:
+        engines: [bing, ddg]
+        perDomainLimit: 2
+        blockHosts: [360doc.com, docin.com, doc88.com, book118.com, 360kan.com, 360.cn, wenku.baidu.com, doc.baidu.com, so.com, sogou.com, bing.com]
+        blockUrlPatterns: ['/link\?(?:url|m)=', '360kan\.com/s\?']
+        penalizedHosts: [csdn.net, 51cto.com, jianshu.com, runoob.com, baijiahao.baidu.com]
     # 连接层：队列、设备注册表、租约回收、入站协议。
     - id: astronexus-gateway
       name: '@astronexus/dsh-plugin-gateway'

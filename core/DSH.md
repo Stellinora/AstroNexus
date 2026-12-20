@@ -32,7 +32,7 @@ core/
 
 ```text
 plugin-cloud/bundle/        # 浏览器品牌 + C1 设备管理 settings.section + cordis.patch.yml 装配清单
-plugin-cloud/               # memory / reflect / gateway / orchestrate / workspace / permission / session-ops / device-provider
+plugin-cloud/               # memory / reflect / gateway / orchestrate / workspace / permission / session-ops / web-search / device-provider
 plugin-cloud/tests/         # plugin-wiring / subagent seam 测试
 plugin-client/profile-worker/  # profile 名 worker：base + headless；设备执行器，不装 bundle；含 package.json 与 cordis.patch.yml
 plugin-client/device/runner/runner.mjs  # 设备侧参考脚本（独立脚本，不是插件）
@@ -56,6 +56,7 @@ infra/{vendor,scripts,tests,mcp}/       # 冻结 DSH 产物 / guard / deployment
 | workspace | `@astronexus/dsh-plugin-workspace` | 信任根：6 个 `workspace_*` 工具 + `/ws-new` `/ws-root` + `astronexusWorkspaces` |
 | permission | `@astronexus/dsh-plugin-permission` | 设备侧权限申请通道：`permission.authorize/wait/context/end/cancel` 设备方法 + owner API；**云端不注册任何权限模型工具**（旧三工具已删除）；`astronexusPermissions` 服务 |
 | session-ops | `@astronexus/dsh-plugin-session-ops` | B3 owner-only `/_astronexus/sessions`（list/export/archive/unarchive/delete/audit，无模型工具）；`delete` fail-closed 409；archive/unarchive 走原生 workspaceRegistry；export SHA-256；审计 append-only `session_ops_audit`；代码已提交/推送，真实镜像未验；H2 真实 owner HTTP list/export 已通过（未重建镜像、未做真实 archive/unarchive/delete 冒烟，delete 仍 409） |
+| web-search | `@astronexus/dsh-plugin-web-search` | 无 API key、无外部依赖的多引擎 `ctx.web` 搜索 provider（id `multi`，默认 bing + ddg）；云端 bundle patch 把 `web.searchProvider` 指到 `multi`，`fetchProvider: http` 保持不变；模型工具契约仍由 DSH `dsh-tool-web` 拥有 |
 | device-permission | `@astronexus/dsh-plugin-device-permission` | 设备侧权限桥客户端（worker 挂载）：`permission_ask/wait/cancel/end` 显式工具、`permission.context` 段落义务注入、DSH 0.3 `approval/request` answerer；经 runner 每任务 loopback 桥访问云端 |
 | device-provider | `@astronexus/dsh-plugin-device-provider` | 每设备一个 subagent provider；由部署配置按设备挂载，默认不在 bundle patch。含来源会话、有界记忆简报、设备目录预检/多设备路由、离线 waiter（C6，代码已提交/推送）与默认关闭的 `authorizeDelegation` 扩展点 |
 
@@ -72,7 +73,7 @@ infra/{vendor,scripts,tests,mcp}/       # 冻结 DSH 产物 / guard / deployment
 3. `$DSH_HOME/cordis.patch.yml`
 4. `--patch <path>`
 
-`plugin-cloud/bundle/cordis.patch.yml` 是插件行装配处（当前有 theme/memory/reflect/gateway/orchestrate/permission/session-ops 等行，外加使用 `provider: device` 的 `tool-subagent-device`；**旧 communicator 包及其 `device_probe/list/read/exec` 行已随 C4 删除**；`orchestrate` 行在 D2 后只是兼容壳，不注册工具）；部署级配置（`gateway` 行的 `agents`/`tokens`、`device-provider` 实例、provider 密钥环境等）通常在 `$DSH_HOME/cordis.patch.yml`。改插件归属时，配置行 schema 也要跟着改。`$DSH_HOME` 是卷，`infra/docker/docker-entrypoint.sh` 每次启动会把镜像烘焙的 profile 配置拷回并补挂包。
+`plugin-cloud/bundle/cordis.patch.yml` 是插件行装配处（当前有 theme/memory/reflect/gateway/orchestrate/permission/session-ops/web-search 等行，外加使用 `provider: device` 的 `tool-subagent-device`；**旧 communicator 包及其 `device_probe/list/read/exec` 行已随 C4 删除**；`orchestrate` 行在 D2 后只是兼容壳，不注册工具）；其中 `web` 行把搜索 provider 设为 `multi`（`@astronexus/dsh-plugin-web-search` 注册）并保留 `fetchProvider: http`，`web-search-deepseek`/`web-deepseek-api` 仍在同一层关闭。部署级配置（`gateway` 行的 `agents`/`tokens`、`device-provider` 实例、provider 密钥环境等）通常在 `$DSH_HOME/cordis.patch.yml`。改插件归属时，配置行 schema 也要跟着改。`$DSH_HOME` 是卷，`infra/docker/docker-entrypoint.sh` 每次启动会把镜像烘焙的 profile 配置拷回并补挂包。
 
 0.3 起，Web 专属的关闭项和五个 `preset-*`（standard/chat/ptc/minimal/cordis）从 bundle 移到 `core/profiles/astronexus-web/cordis.patch.yml`；bundle 仍挂在 headless，避免 0.3 Loader 对未命中的 patch 目标报 not found。worker 额外禁用 `agent-team` / `tool-agent-team`，并移除 `tool-subagent-list-agents`；标准/ptc preset 的 `tool-plugin-manager` 按原有安全策略保持 `disabled: true`。worker 挂载 `@astronexus/dsh-plugin-device-permission`（`plugin-client/profile-worker/cordis.patch.yml`）。**C1 设备管理 UI（2026-12-18，未提交）**：`plugin-cloud/bundle/lib/client.js` 通过 DSH 0.3 原生 `settings.section`（id `astronexus-devices`、order 30、label「设备管理」）注册 Web Settings →「设备管理」，复用现有 owner-only `/_astronexus/devices`，无新增 HTTP 端点或模型工具；不展示 token 明文/hash/provider key；已知限制为导航项静态可见、服务端强制 owner（非 owner 403）。隔离本地 headless Chrome 真实 Web 验收已通过（非 owner 浏览器/真机/生产入口未验）；当前内网 beta 镜像不含 C1 UI 与 B3。
 

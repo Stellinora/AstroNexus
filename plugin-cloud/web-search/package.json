@@ -1,0 +1,19 @@
+{
+  "name": "@astronexus/dsh-plugin-web-search",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Multi-engine, no-API-key search provider for DSH's built-in web_search tool (ctx.web search provider id: multi).",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ]
+}

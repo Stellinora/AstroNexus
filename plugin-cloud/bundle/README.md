@@ -18,6 +18,9 @@
 
 `cordis.patch.yml` 仍是本部署的装配清单：它插入我们自己的插件行
 （现在指向 `plugin-cloud/*` 里的独立包），也负责关掉上游那些会登录/上报 DeepSeek 的行。
+其中 `web` 行把 `searchProvider` 设为 `multi`、保留 `fetchProvider: http`，搜索 provider
+由同一层的 `astronexus-web-search` 行挂载（包在 `plugin-cloud/web-search/`）；模型侧的
+`web_search`/`web_fetch` 契约仍归 DSH 内置 `dsh-tool-web`。
 **新增插件行请改这里**，但插件代码不要写回这个目录。
 
 ## C1 设备管理 UI（2026-12-18 实现；已随 84017e7 提交并推送）

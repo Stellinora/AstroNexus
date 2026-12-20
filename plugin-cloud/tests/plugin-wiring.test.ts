@@ -29,6 +29,7 @@ const DSH_SERVICES = [
   "subagents", // 委派接缝（dsh-subagent）：注册 provider、启动子代理
   "systemPrompt", // 提示词上下文
   "tools", // 工具注册
+  "web", // 联网搜索/抓取（dsh-web）；本仓库只注册 search provider，模型工具仍由 dsh-tool-web 拥有
   "webServer", // HTTP 路由（只有 Web profile 有）
 ];
 

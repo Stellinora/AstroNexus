@@ -39,6 +39,7 @@ DSH 进程（profile: astronexus / astronexus-web）
 | **workspace 插件** | `plugin-cloud/workspace/` | 信任根（`workspace.json`）、确定性选根、工具与 `/ws-new` `/ws-root`、只读服务 | 任务派发、目录同步 |
 | **permission 插件** | `plugin-cloud/permission/` | 权限 store（D1c，store v2）、`permission.authorize/wait/context/end/cancel` 设备方法、owner API；**云端不注册任何权限模型工具**（旧三工具已删除） | D1e 真实浏览器并发/过期/取消/两个 pending/client2 已于 2026-12-19 在隔离本地环境（假 Anthropic SSE 模型、同机 runner、无真实 LLM/真实断网）补验（当前产品边界 Web 无 owner/取消入口、owner 无取消 pending API；owner 会话归档路径取消等边界见 docs/37）、自动审批范围等残余；owner `/requests` 终态历史与来源会话存在/未归档检查已实现（见 [docs/37](../docs/37-D1安全审计记录.md)） |
 | **session-ops 插件** | `plugin-cloud/session-ops/` | B3 owner-only `/_astronexus/sessions`（list/export/archive/unarchive/delete/audit，无模型工具）、会话唯一源核对、导出/归档审计；`delete` fail-closed 409，审计 append-only `session_ops_audit`；代码已提交/推送 | 模型工具、真实生产会话删除（DSH 0.3 无删除 API）；真实镜像/owner HTTP 待验 |
+| **web-search 插件** | `plugin-cloud/web-search/` | 无 API key、无外部依赖的多引擎 `ctx.web` 搜索 provider（id `multi`，默认 bing + ddg），供内置 `web_search` 使用；云端由 `plugin-cloud/bundle/cordis.patch.yml` 设置 `web.searchProvider: multi`，`web_fetch` 仍走本地 http provider | 注册模型工具（`web_search`/`web_fetch` 契约仍归 DSH `dsh-tool-web`）、DeepSeek 网关、API key |
 | **device-permission 插件** | `plugin-client/device-permission/` | 设备侧权限桥客户端：`permission_ask/wait/cancel/end` 显式工具、`permission.context` 段落义务注入、DSH 0.3 `approval/request` answerer；由 `plugin-client/profile-worker` 挂载 | 云端权限记录、owner API（由 permission 插件提供） |
 | **device-provider 插件** | `plugin-cloud/device-provider/` | subagent provider 到设备任务的适配（每设备一实例）：来源会话、有界记忆简报、设备目录预检/多设备路由、离线 waiter（C6，代码已提交/推送）、默认关闭的委派审批扩展点 | 任务队列本身 |
 | **domain 内核** | `core/packages/domain/` | 共享纯逻辑、契约、SQLite 存储、检索、权限/会话/执行器算法 | DSH 上下文、HTTP 传输 |
@@ -69,7 +70,7 @@ core/                          # 云端 DSH 基座与共享 core 包
 关联目录（不在 `core/` 内，完整映射见 [docs/38](../docs/38-仓库结构.md)）：
 
 ```text
-plugin-cloud/                  # 云端插件：bundle / memory / reflect / gateway / orchestrate / workspace / permission / session-ops / device-provider
+plugin-cloud/                  # 云端插件：bundle / memory / reflect / gateway / orchestrate / workspace / permission / session-ops / web-search / device-provider
 plugin-client/profile-worker/  # profile 名 worker（设备执行器；不装 bundle）
 plugin-client/device/          # Linux/Windows 设备侧示例与打包；runner.mjs
 infra/docker/                  # Dockerfile / docker-entrypoint.sh / compose / 备份恢复
