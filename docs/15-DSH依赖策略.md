@@ -1,6 +1,6 @@
 # 15 · DSH 依赖策略
 
-> 状态：**已定；2026-12-17 冻结版本更新为 `0.3.0-rc.2`**。适用于 `core`（独立仓库 `AstroNexus-core`）。§一至 §八 保留 2026-11 原文作为冻结记录，当前冻结版本、Node、镜像验证边界与回滚说明见 §九。
+> 状态：**已定；2026-12-20 冻结版本更新为 `0.3.0-rc.4`**。适用于 `core`（独立仓库 `AstroNexus-core`）。§一至 §八 保留 2026-11 原文作为冻结记录；§九 保留 2026-12-17 的 `0.3.0-rc.2` 迁移记录，当前冻结版本、Node、镜像验证边界与回滚说明见 §十。
 > 相关：[ADR 0005](adr/0005-freeze-dsh-and-couple.md)、[14 §4.4 / §5.3](14-云端记忆与多Agent编排.md)、[11 #24](11-未决问题与待办.md)、[13 §2.3](13-双项目拆分.md)。
 
 ## 一、事实基线（2026-11 原文，冻结记录）
@@ -115,3 +115,33 @@ fork 的硬性约束：
 - **回滚**：旧 `0.2.1-rc.2` tarball 保留在 `infra/vendor`，compose 注释记录了把 `DSH_VERSION` 与 image tag 改回 `0.2.1-rc.2` 的做法；**回滚本身未演练**，生产回滚前需确认 profile/会话卷与配置的兼容性。
 - §八 原先未勾选的「Docker 打通后首次从 vendor 安装的镜像验证」已于 2026-12-17 在本机完成（经镜像源）；第三方传递依赖仍需 registry 解析，完全离线构建仍未做，生产部署仍未进行。
 - 0.3 的 API 适配与配置迁移范围见 [docs/32](32-0.3会话能力与升级验证.md) §九；历史清理与剩余 C4 边界见 [docs/00](00-交接-HANDOFF.md)。冻结平台、深度连动、`domain/` DSH-free、跨 harness 归一化移出范围这几条决策不变。
+
+## 十、2026-12-20 更新：0.1.0 正式版前冻结基线迁到 `0.3.0-rc.4`
+
+0.1.0 正式版准备期间，用 DSH CLI `0.3.0-rc.4` 重跑真实云端 seam 测试时发现：DSH 会拒绝加载
+`engines.dsh` 与本机版本不一致的 bundle。`@astronexus/dsh-bundle@0.0.0` 当时声明精确
+`0.3.0-rc.2`，在 rc.4 上被跳过（日志为 incompatible bundle），因此 `device_provider` 行没有加载、
+模型工具面缺少 `device_delegate`。这不是测试脚本问题，而是真实兼容性回归，故按 §四 checklist
+把云端基线迁到 `0.3.0-rc.4`，同时完成 0.1.0 发布元数据准备。
+
+- **冻结产物**：`infra/vendor/dsh/` 新增 `deepseek-ai-dsh-0.3.0-rc.4.tgz`（SHA-256
+  `b4fb1d441a2249ad0fbfdadbe43962dc9361ec90186921b9c8e93d615ace8382`），保留 `0.3.0-rc.2` 与
+  `0.2.1-rc.2` tarball 供回滚；`SHA256SUMS` 覆盖三份并校验通过。`resolved-tree.txt` 以 rc.4 干净
+  安装重生成（2026-12-20，node v24.22.3 / npm 11.19.1 / registry `https://registry.npmjs.org/`，
+  661 行）。
+- **版本定义**：`infra/docker/Dockerfile` 的 `ARG DSH_VERSION=0.3.0-rc.4`、`infra/docker/compose.yml`、
+  `plugin-cloud/bundle/package.json` 的 `engines.dsh=0.3.0-rc.4`、`release/cloud.json` 的
+  `base.dsh=0.3.0-rc.4` 已一致；Node 仍为 24.22.3。客户端插件保持
+  `engines.dsh=^0.3.0-rc.2`（兼容范围覆盖 rc.2 与 rc.4），`release/client.json` 的
+  `dsh.validated` 更新为 `0.3.0-rc.4`。`core/patches/` 仍没有 `.patch`。
+- **隔离验证（2026-12-20）**：仓库根 `pnpm run check` = 441 tests / 439 pass / 0 fail / 2 skipped；
+  `ASTRO_DSH03_CLI=<rc.4>/bin/dsh` 的真实云端 seam 集成单测 pass 1；
+  `astronexus` / `astronexus-web` / `worker` 三个 profile 在隔离 `DSH_HOME` 下 `--dump-config`
+  均 exit 0、stderr 0 行；client-agent 0.1.0 验证 tarball 在隔离 rc.4 profile 中完成
+  `dsh plugin add`、Host 激活并走通假云端 enroll → hello → pull。rc.2 也做过 client 兼容冒烟。
+- **未验证与边界**：真实主机部署/升级、真实 Windows 宿主安装、真实云端与真实模型链路、真实浏览器
+  Configure 页仍未验收；本机隔离证据不能写成生产或真机通过。rc.4 镜像构建与容器冒烟结果见
+  `release/0.1.0-acceptance.md`（若该文件记录为未完成，则以未完成为准）。
+- **回滚**：rc.2 tarball 仍保留；回滚需要同时把 Dockerfile/compose、bundle `engines.dsh`、
+  `release/cloud.json` 与 `resolved-tree.txt` 改回 `0.3.0-rc.2`，并重新跑 profile dump、seam 与
+  发布元数据测试。**回滚未演练**，不要只改镜像 tag。

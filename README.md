@@ -6,18 +6,18 @@
 
 两条发行线独立发布；下列链接直接指向对应 GitHub Release 的标签页：
 
-| 发行线 | 目标版本 | Release 标签页 |
+| 发行线 | 当前仓库目标版本 | Release 标签页 |
 |---|---|---|
-| AstroNexus Cloud | `0.1.0-beta.1` | [`cloud-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.1.0-beta.1) |
-| AstroNexus Client Agent | `0.1.0-beta.1` | [`client-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.0-beta.1) |
+| AstroNexus Cloud | `0.1.0`（待发布，尚未打 `cloud-v0.1.0` tag） | 最新已发布 [`cloud-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.1.0-beta.1) |
+| AstroNexus Client Agent | `0.1.0`（待发布，尚未打 `client-v0.1.0` tag） | 最新已发布 [`client-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.0-beta.1) |
 
-> **当前状态（2026-12-20）**：`cloud-v0.1.0-beta.1` 与 `client-v0.1.0-beta.1` 两个预发布已发布；云端镜像已推 GHCR，并已在一台仅 Tailscale 可达的私有主机上用官方镜像完成部署（复用既有 DSH 数据卷；旧公网生产未 cutover，旧 intranet 已停服并保留回滚），未发布 npm。两个 Release 由 GitHub Actions 的 `GITHUB_TOKEN` 创建，页面作者为 `github-actions[bot]`；后续待接入个人 GitHub 插件和单独 PAT 后再切换发布身份。
+> **当前状态（2026-12-20）**：仓库发布元数据已把两条线准备为 `0.1.0` 正式版（stable、非 prerelease），但**尚未打 tag、创建 Release 或部署**；是否切正式版以所有 P0 分支合并与验收结果为准。DSH 冻结基线已从 `0.3.0-rc.2` 升到 `0.3.0-rc.4`（rc.4 会拒绝加载精确 `engines.dsh` 不匹配的 bundle），云与 client 已分别做隔离 seam / 宿主冒烟，真实环境验收仍待完成。最新已发布仍是 `cloud-v0.1.0-beta.1` 与 `client-v0.1.0-beta.1` 两个预发布；云端镜像已推 GHCR，并已在一台仅 Tailscale 可达的私有主机上用官方镜像完成部署（复用既有 DSH 数据卷；旧公网生产未 cutover，旧 intranet 已停服并保留回滚），未发布 npm。两个 Release 由 GitHub Actions 的 `GITHUB_TOKEN` 创建，页面作者为 `github-actions[bot]`；后续待接入个人 GitHub 插件和单独 PAT 后再切换发布身份。
 >
 > 后续 GitHub Release 资产收敛：cloud 只发布部署包、manifest 与 `cloud-deploy` 脚本；client-agent 只发布插件 tarball 与 manifest。release notes 仍保留在 Release 正文；已发布的 `0.1.0-beta.1` 资产暂不改动。见 [release/README.md](release/README.md)。
 >
 > 工作流按 **3×3** 拆分：`check/build/release` × `cloud/client-agent/client-ui`。当前实际运行 cloud 与 client-agent；`client-ui` 三条为占位，等 UI 目标开工时替换。build 只构建并上传构建物；release 由 build 成功结束触发（`workflow_run`），消费构建物后打包资产并创建 GitHub Release。cloud 与 client-agent 继续使用 `cloud-v*` / `client-v*` 标签线；client-ui 未来使用独立 `client-ui-v*` 标签线。
 >
-> 本地全量检查：**436 tests / 434 pass / 0 fail / 2 skipped**；client-agent 包内测试 42 pass。**未完成**：真实浏览器 Configure 页、真实云端/真实模型 E2E、Windows 宿主安装、两项 opt-in 集成重跑、候选镜像隔离 staging 验收，以及旧生产 cutover 与真实主机验收。下方旧状态块保留为历史记录，不再是当前状态。
+> 本地全量检查：**442 tests / 440 pass / 0 fail / 2 skipped**（Node 24.22.3）；client-agent 包内测试 46 pass。0.1.0 准备已在隔离环境补做：rc.4 真实云端 seam、client 真实宿主 enroll→hello→pull、真实 Chromium Configure 页与复制按钮、本地 rc.4 镜像构建/容器 401 冒烟、隔离 Docker 备份/恢复；详见 [release/0.1.0-acceptance.md](release/0.1.0-acceptance.md)。**未完成**：真实云端/真实模型 E2E、Windows 宿主安装、两项 opt-in 集成重跑、候选镜像 GHCR 隔离 staging 验收，以及旧生产 cutover 与真实主机部署/升级/回滚验收。下方旧状态块保留为历史记录，不再是当前状态。
 
 版本、资产与发布检查见 [release/README.md](release/README.md)；实际发布状态以对应 Release 页为准。
 

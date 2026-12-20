@@ -3,7 +3,7 @@
 #
 # 从 GitHub Release @RELEASE_TAG@ 下载版本化插件 tarball @TARBALL_ASSET@，校验内嵌 SHA-256，
 # 然后执行 DSH 官方的 `dsh plugin --profile <profile> add <tarball>`。不会自动发布 npm 包，
-# 不会在未显式给出 --profile 时修改任何 DSH profile；这是 beta 插件，只应连接到单租户受控云端。
+# 不会在未显式给出 --profile 时修改任何 DSH profile；这个插件只应连接到单租户受控云端。
 # 下载的 tarball 会保留在稳定目录（默认 $DSH_HOME/astronexus-client-agent/releases/<version>），
 # 因为目标 profile 的 package.json 会把 tarball 记为 file: 依赖；不要在安装后删除或移动它。
 set -euo pipefail

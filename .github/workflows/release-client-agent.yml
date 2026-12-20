@@ -1,7 +1,8 @@
 name: release client agent
 
 # Client Agent release stage: package GitHub Release assets from the tarball built by the
-# separate build-client-agent workflow, then publish the prerelease. No DSH profile is modified.
+# separate build-client-agent workflow, then publish the GitHub release. No DSH profile is modified.
+# Metadata decides whether it is a prerelease (--prerelease --latest=false) or a stable release (--latest).
 on:
   workflow_run:
     workflows: ["build client agent"]
@@ -127,7 +128,7 @@ jobs:
           retention-days: 7
 
   release:
-    name: publish client agent GitHub prerelease
+    name: publish client agent GitHub release
     needs: package
     if: needs.package.result == 'success'
     runs-on: ubuntu-latest
@@ -143,7 +144,7 @@ jobs:
           name: client-release-assets
           path: ${{ runner.temp }}/client-release-assets
 
-      - name: Verify tag, manifest and checksums; publish GitHub prerelease
+      - name: Verify tag, manifest and checksums; publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

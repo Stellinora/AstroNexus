@@ -5,7 +5,7 @@
 ## 生成
 
 ```bash
-pnpm patch @deepseek-ai/dsh@0.3.0-rc.2
+pnpm patch @deepseek-ai/dsh@0.3.0-rc.4
 # 编辑 pnpm 打印的临时目录
 pnpm patch-commit <临时目录>
 ```

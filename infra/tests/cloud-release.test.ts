@@ -177,11 +177,11 @@ test("cloud release metadata keeps product version, release tag and DSH base sep
   const meta = META;
   assert.equal(meta.schemaVersion, 1);
   assert.equal(meta.line, "cloud");
-  assert.equal(meta.version, "0.1.0-beta.1");
-  assert.equal(meta.prerelease, true);
-  assert.equal(meta.channel, "beta");
+  assert.equal(meta.version, "0.1.0");
+  assert.equal(meta.prerelease, false);
+  assert.equal(meta.channel, "stable");
   assert.equal(meta.tag, `cloud-v${meta.version}`);
-  assert.equal(meta.base.dsh, "0.3.0-rc.2");
+  assert.equal(meta.base.dsh, "0.3.0-rc.4");
   assert.equal(meta.base.node, "24.22.3");
   assert.equal(meta.image.repository, "ghcr.io/stellinora/astronexus-dsh");
   assert.equal(meta.image.platform, "linux/amd64");
@@ -199,7 +199,7 @@ test("cloud release metadata keeps product version, release tag and DSH base sep
   assert.equal(valid.status, 0, valid.stderr);
   assert.equal(valid.stdout.trim(), meta.tag);
 
-  const wrongTag = runNode(["meta", "--mode", "release", "--check-tag", "v0.1.0-beta.1"]);
+  const wrongTag = runNode(["meta", "--mode", "release", "--check-tag", "v0.1.0"]);
   assert.notEqual(wrongTag.status, 0, "a generic v* tag must not be accepted as the cloud release tag");
   assert.match(wrongTag.stderr, /does not match/);
 
@@ -215,14 +215,34 @@ test("meta writes the expected GitHub Actions outputs", () => {
     const run = runNode(["meta", "--mode", "verification", "--github-output"], { GITHUB_OUTPUT: output });
     assert.equal(run.status, 0, run.stderr);
     const text = readFileSync(output, "utf8");
-    assert.match(text, /^PRODUCT_VERSION=0\.1\.0-beta\.1$/m);
-    assert.match(text, /^RELEASE_TAG=cloud-v0\.1\.0-beta\.1$/m);
-    assert.match(text, /^DSH_VERSION=0\.3\.0-rc\.2$/m);
+    assert.match(text, /^PRODUCT_VERSION=0\.1\.0$/m);
+    assert.match(text, /^RELEASE_TAG=cloud-v0\.1\.0$/m);
+    assert.match(text, /^DSH_VERSION=0\.3\.0-rc\.4$/m);
     assert.match(text, /^RELEASE_MODE=verification$/m);
-    assert.match(text, /^PRERELEASE=true$/m);
+    assert.match(text, /^PRERELEASE=false$/m);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("frozen DSH vendor tarball, checksum and resolved tree match the cloud base version", () => {
+  const version = META.base.dsh;
+  const tarball = join(ROOT, "infra/vendor/dsh", `deepseek-ai-dsh-${version}.tgz`);
+  assert.ok(existsSync(tarball), `vendor tarball for cloud base ${version} must exist`);
+  const checksumLine = readRoot("infra/vendor/dsh/SHA256SUMS")
+    .split("\n")
+    .find((line) => line.endsWith(`./deepseek-ai-dsh-${version}.tgz`));
+  assert.ok(checksumLine, `SHA256SUMS must list deepseek-ai-dsh-${version}.tgz`);
+  assert.equal(
+    checksumLine.split(/\s+/)[0],
+    sha256(tarball),
+    "vendor tarball must match its recorded SHA-256",
+  );
+  assert.match(
+    readRoot("infra/vendor/dsh/resolved-tree.txt"),
+    new RegExp(`^@deepseek-ai/dsh@${version.replace(/\./g, "\\.")}$`, "m"),
+    "resolved-tree.txt must be regenerated for the frozen cloud base",
+  );
 });
 
 test("cloud build and release workflows are separate and keep dispatch build-only", () => {
@@ -297,7 +317,7 @@ test("cloud build and release workflows are separate and keep dispatch build-onl
 
   assert.match(release.if ?? "", /needs\.package\.result == 'success'/);
   assert.equal(release.environment, "cloud-release");
-  const publish = getStep(release, "Verify tag, manifest and checksums; publish GitHub prerelease");
+  const publish = getStep(release, "Verify tag, manifest and checksums; publish GitHub release");
   assert.match(publish.run ?? "", /sha256sum -c SHA256SUMS/);
   assert.match(publish.run ?? "", /gh api .*commits\/\$RELEASE_TAG/);
   assert.match(publish.run ?? "", /gh release view/);
@@ -305,6 +325,7 @@ test("cloud build and release workflows are separate and keep dispatch build-onl
   assert.match(publish.run ?? "", /--verify-tag/);
   assert.match(publish.run ?? "", /--prerelease/);
   assert.match(publish.run ?? "", /--latest=false/);
+  assert.match(publish.run ?? "", /release_args\+=\(--latest\)/, "stable metadata must publish with --latest");
   assert.match(publish.run ?? "", /\$\{DSH_VERSION\}/);
   assert.match(publish.env?.SOURCE_SHA ?? "", /workflow_run\.head_sha/);
   const releaseCommand = (publish.run ?? "").split("gh release create").pop() ?? "";
@@ -405,7 +426,7 @@ test("release build stages pinned assets with version, DSH base and verifiable c
 
     assert.equal(manifest.version, META.version);
     assert.equal(manifest.tag, META.tag);
-    assert.equal(manifest.prerelease, true);
+    assert.equal(manifest.prerelease, false);
     assert.equal(manifest.distribution, "github-release");
     assert.equal(manifest.dsh.version, META.base.dsh);
     assert.equal(manifest.image.ref, IMAGE_REF);
@@ -485,6 +506,11 @@ test("release build stages pinned assets with version, DSH base and verifiable c
       false,
       "release notes must not instruct users to verify a removed outer SHA256SUMS asset",
     );
+    // 稳定版发行说明不能继续把本版本描述为 beta 预发布。
+    assert.match(notes, /正式版（stable）/);
+    assert.equal(/\*\*预发布（prerelease）\*\*/.test(notes), false);
+    assert.equal(/本版本为 beta 预发布/.test(notes), false);
+    assert.equal(/已知边界（beta）/.test(readme), false);
 
     // 生成物里不能残留模板占位符（@KEY@）。
     const textAssets = [

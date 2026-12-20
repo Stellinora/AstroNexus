@@ -222,14 +222,14 @@ test("client release metadata matches the client-agent package and rejects non-c
   assert.equal(META.schemaVersion, 1);
   assert.equal(META.line, "client");
   assert.equal(META.product, "AstroNexus Client Agent");
-  assert.equal(META.version, "0.1.0-beta.1");
-  assert.equal(META.prerelease, true);
-  assert.equal(META.channel, "beta");
+  assert.equal(META.version, "0.1.0");
+  assert.equal(META.prerelease, false);
+  assert.equal(META.channel, "stable");
   assert.equal(META.tag, `client-v${META.version}`);
   assert.equal(META.package.name, "@astronexus/dsh-client-agent");
   assert.equal(META.package.path, "plugin-client/client-agent");
   assert.equal(META.dsh.compatibility, "^0.3.0-rc.2");
-  assert.equal(META.dsh.validated, "0.3.0-rc.2");
+  assert.equal(META.dsh.validated, "0.3.0-rc.4");
   assert.equal(META.node, ">=24");
 
   assert.equal(PACKAGE.name, META.package.name);
@@ -267,13 +267,13 @@ test("client release metadata matches the client-agent package and rejects non-c
     "the package must bundle @deepseek-ai/schemastery for directory installs",
   );
   assert.equal(PACKAGE.name, "@astronexus/dsh-client-agent");
-  assert.equal(PACKAGE.version, "0.1.0-beta.1");
+  assert.equal(PACKAGE.version, "0.1.0");
 
   const valid = runNode(["meta", "--mode", "release", "--check-tag", META.tag, "--get", "RELEASE_TAG"]);
   assert.equal(valid.status, 0, valid.stderr);
   assert.equal(valid.stdout.trim(), META.tag);
 
-  for (const badTag of ["v0.1.0-beta.1", `cloud-v${META.version}`]) {
+  for (const badTag of ["v0.1.0", `cloud-v${META.version}`]) {
     const bad = runNode(["meta", "--mode", "release", "--check-tag", badTag]);
     assert.notEqual(bad.status, 0, `${badTag} must not be accepted for the client release line`);
     assert.match(bad.stderr, /does not match/);
@@ -292,12 +292,12 @@ test("meta writes the expected GitHub Actions outputs", () => {
     assert.equal(run.status, 0, run.stderr);
     const text = readFileSync(output, "utf8");
     assert.match(text, /^PRODUCT=AstroNexus Client Agent$/m);
-    assert.match(text, /^PRODUCT_VERSION=0\.1\.0-beta\.1$/m);
-    assert.match(text, /^RELEASE_TAG=client-v0\.1\.0-beta\.1$/m);
+    assert.match(text, /^PRODUCT_VERSION=0\.1\.0$/m);
+    assert.match(text, /^RELEASE_TAG=client-v0\.1\.0$/m);
     assert.match(text, /^PACKAGE_NAME=@astronexus\/dsh-client-agent$/m);
     assert.match(text, /^DSH_COMPATIBILITY=\^0\.3\.0-rc\.2$/m);
-    assert.match(text, /^DSH_VALIDATED=0\.3\.0-rc\.2$/m);
-    assert.match(text, /^PRERELEASE=true$/m);
+    assert.match(text, /^DSH_VALIDATED=0\.3\.0-rc\.4$/m);
+    assert.match(text, /^PRERELEASE=false$/m);
     assert.match(text, /^RELEASE_MODE=verification$/m);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -378,7 +378,7 @@ test("client-agent build and release workflows are separate and keep dispatch ve
   assert.match(release.if ?? "", /needs\.package\.result == 'success'/);
   assert.equal(release.environment, "client-agent-release");
 
-  const publish = releaseSteps.find((step) => step.name === "Verify tag, manifest and checksums; publish GitHub prerelease");
+  const publish = releaseSteps.find((step) => step.name === "Verify tag, manifest and checksums; publish GitHub release");
   assert.ok(publish);
   assert.match(publish.run ?? "", /sha256sum -c SHA256SUMS/);
   assert.match(publish.run ?? "", /gh api .*commits\/\$RELEASE_TAG/);
@@ -387,6 +387,7 @@ test("client-agent build and release workflows are separate and keep dispatch ve
   assert.match(publish.run ?? "", /--verify-tag/);
   assert.match(publish.run ?? "", /--prerelease/);
   assert.match(publish.run ?? "", /--latest=false/);
+  assert.match(publish.run ?? "", /release_args\+=\(--latest\)/, "stable metadata must publish with --latest");
   assert.match(publish.run ?? "", /client-install-/);
   assert.match(publish.run ?? "", /astronexus-client-/);
   const releaseCommand = (publish.run ?? "").split("gh release create").pop() ?? "";
@@ -430,7 +431,7 @@ test("release build stages a versioned plugin tarball with manifest, install doc
     const tarballPath = join(outDir, tarballName);
     assert.equal(manifest.version, META.version);
     assert.equal(manifest.tag, META.tag);
-    assert.equal(manifest.prerelease, true);
+    assert.equal(manifest.prerelease, false);
     assert.equal(manifest.distribution, "github-release");
     assert.equal(manifest.package.name, META.package.name);
     assert.equal(manifest.package.version, META.version);
@@ -489,7 +490,8 @@ test("release build stages a versioned plugin tarball with manifest, install doc
     assert.ok(notes.includes(META.package.name));
     assert.ok(notes.includes(tarballName));
     assert.ok(notes.includes(manifest.package.sha256));
-    assert.match(notes, /预发布/);
+    assert.match(notes, /正式版（stable）/);
+    assert.equal(/为\*\*预发布（prerelease）\*\*/.test(notes), false);
     assert.match(notes, /@deepseek-ai\/schemastery/);
     for (const [label, text] of [
       ["INSTALL.md", install],

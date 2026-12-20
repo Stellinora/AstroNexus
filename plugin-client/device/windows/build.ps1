@@ -23,7 +23,7 @@
 param(
   [string]$PackageVersion = '0.1.0',
   [string]$NodeVersion = '24.22.3',
-  [string]$DshVersion = '0.3.0-rc.2',
+  [string]$DshVersion = '0.3.0-rc.4',
   [string]$WorkDir = (Join-Path $env:TEMP 'astronexus-winbuild'),
   [string]$OutDir = (Join-Path $env:TEMP 'astronexus-win-artifacts'),
   [string]$SevenZip = '',

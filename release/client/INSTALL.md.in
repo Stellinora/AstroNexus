@@ -124,21 +124,23 @@ bash @INSTALL_SCRIPT_ASSET@ --profile <profile>
 - **卸载**：使用 `dsh plugin --profile <profile> remove @PACKAGE_NAME@`（按 DSH 流程），再按需
   清理 profile 中不再需要的 Cordis 配置与凭据。本发布没有自动化卸载脚本，也没有做卸载验收。
 
-## 验证状态与边界（beta）
+## 验证状态与边界（@CHANNEL@）
 
 - 本版本的 tarball 由 `pnpm pack` 生成，并通过 `bundledDependencies` 自带
   `@deepseek-ai/schemastery` 及其运行时依赖（包内 `node_modules/`）；SHA-256 可对照 manifest 的
   `package.sha256` 复核。发布工程在隔离的 DSH `@DSH_VALIDATED@` 临时 profile 中验证官方
   `dsh plugin --profile <profile> add <tarball>` 安装，以及解压后从内层 `package/` 加载插件入口；
   `--dump-config` 可见 `astronexus-client-agent` 行。**没有**安装到长期使用的 profile。
-- **尚未验证**：真实浏览器中的 Configure 页面渲染、点击、主题与布局（含复制按钮的剪贴板
-  行为）；真实云端和真实模型下的完整设备链路；Windows 下的宿主安装。不要把这项写成已验收。
+- **隔离环境已验证（2026-12-20）**：真实 Chromium 中 Configure 页面的渲染、保存与“复制完整
+  地址”按钮的 Clipboard API 行为（隔离 DSH `0.3.0-rc.4` profile，正常路径 console errors=0）。
+- **尚未验证**：真实云端和真实模型下的完整设备链路、非 owner 浏览器、Windows 下的宿主安装；
+  复制按钮在非安全上下文中的选区降级仅有单元测试，未在真实浏览器逐项验收。不要把未验证项写成已验收。
   完整技术说明与验证记录见仓库 `docs/39-Client-Agent插件.md`。
-- 本包依赖 DSH 0.3.0-rc.2 的若干 Host/Client 接口；DSH 预发布版本升级时可能需要复核。云端
-  owner 审批桥已实现在包内，默认 `approvalPolicy: "ask"`，云端不可达/无答案/超时失败关闭；
-  真实云端、真实模型与真实工具审批路径尚未验证。Client 页覆盖云端地址、配对码、
-  `allowedRoots` / `workingDirectory`、`declaredCapabilities` 与 `agentPreset`；`approvalPolicy`
-  与云端工作区/目录选择器仍不在 UI 中。
-- Beta 只面向单租户受控环境。B6 决策：0.1.0-beta 阶段不修云端启动日志的 owner 引导 URL
+- 本包依赖 DSH `@DSH_VALIDATED@`（兼容范围 `@DSH_COMPATIBILITY@`）的若干 Host/Client 接口；
+  DSH 预发布版本升级时可能需要复核。云端 owner 审批桥已实现在包内，默认 `approvalPolicy: "ask"`，
+  云端不可达/无答案/超时失败关闭；真实云端、真实模型与真实工具审批路径尚未验证。Client 页覆盖
+  云端地址、配对码、`allowedRoots` / `workingDirectory`、`declaredCapabilities` 与 `agentPreset`；
+  `approvalPolicy` 与云端工作区/目录选择器仍不在 UI 中。
+- 插件只面向单租户受控环境。B6 决策：当前版本不修云端启动日志的 owner 引导 URL
   （可能带 process credential）；云端日志只能由 owner 访问，**禁止外发**、集中采集或粘贴到工单；
   本发布不实现日志脱敏/过滤。

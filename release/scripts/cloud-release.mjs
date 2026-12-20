@@ -45,9 +45,9 @@ const USAGE = `cloud release metadata and asset builder
     --generated-at <UTC time>     Optional YYYY-MM-DDTHH:MM:SSZ override
 
   Examples:
-    node release/scripts/cloud-release.mjs meta --mode release --check-tag cloud-v0.1.0-beta.1 --github-output
+    node release/scripts/cloud-release.mjs meta --mode release --check-tag cloud-v0.1.0 --github-output
     node release/scripts/cloud-release.mjs build --mode release --out /tmp/cloud-assets \\
-      --image-digest sha256:<64-hex> --commit <40-hex> --source-ref refs/tags/cloud-v0.1.0-beta.1
+      --image-digest sha256:<64-hex> --commit <40-hex> --source-ref refs/tags/cloud-v0.1.0
 `;
 
 function fail(message) {
@@ -126,7 +126,7 @@ function loadMetadata() {
 
   const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?$/;
   const versionMatch = typeof meta.version === "string" ? meta.version.match(semver) : null;
-  check(Boolean(versionMatch), "version must be a SemVer product version such as 0.1.0-beta.1");
+  check(Boolean(versionMatch), "version must be a SemVer product version such as 0.1.0");
   check(typeof meta.prerelease === "boolean", "prerelease must be true or false");
   if (versionMatch) {
     const prereleasePart = versionMatch[4] ?? null;
@@ -369,6 +369,11 @@ function runBuild(argv) {
       IMAGE_DIGEST: imageDigest || "(not published — verification build)",
       IMAGE_PUBLISHED: String(imagePublished),
       RELEASE_REPOSITORY: meta.repository,
+      CHANNEL: meta.channel,
+      RELEASE_CHANNEL_LABEL: meta.prerelease ? `预发布（${meta.channel}）` : `正式版（${meta.channel}）`,
+      RELEASE_CUTOVER_NOTE: meta.prerelease
+        ? "不是生产 cutover 声明"
+        : "不等于生产已 cutover，部署/升级仍需按维护窗口与仓库流程执行",
       PACKAGE_NAME: packageName,
       BUNDLE_ASSET: bundleAsset,
       MANIFEST_ASSET: manifestAsset,
