@@ -9,90 +9,127 @@
 
 本包是 DSH NEXT 的 Host 插件加一个最小 Client 配置页，**不是云端服务镜像**。它通过 GitHub
 Release 上的 npm 风格插件 tarball 分发；包在 npm registry 上没有发布，包内 `private` 标记保持
-原样。安装使用 DSH 官方的 `dsh plugin --profile <profile> add <tarball>`（DSH 会把它转发给
-目标 profile 的 pnpm）。
+原样。DSH Desktop 用 **Plugins → Add plugin** 选择本地目录安装；DSH CLI 用
+`dsh plugin --profile <profile> add <tarball>` 安装（DSH 会把它转发给目标 profile 的 pnpm）。
 
 ## 前提
 
-- 目标主机安装 DSH CLI 0.3，版本满足 `@DSH_COMPATIBILITY@`；本版在 `@DSH_VALIDATED@` 上验证。
-- Node 满足 `@NODE_ENGINE@`（与包 `engines.node` 相同）。
-- 目标主机 `pnpm` 在 PATH 上；`dsh plugin` 通过 pnpm 管理 profile 的依赖。
-- 目标 profile 的包管理器能从 npm registry 解析 `@deepseek-ai/schemastery`（tarball 声明
-  的范围是 `~3.20.0`）。它在 tarball 的 `dependencies` 里，**不在 tarball 文件清单里**；不能
-  用"把 tarball 解压后复制文件"的方式替代 profile 安装。离线或受限 registry 环境需要自行
-  提供可解析的源或缓存，否则插件安装会在依赖阶段失败。
-- 准备一个明确的目标 profile 名，例如 `<profile>`。如果该 profile 正在运行，请按 DSH 的插件
-  管理流程处理重启；本说明和脚本不替你管理宿主进程，也不会猜测目标 profile。
-- DSH 的 profile 会把本地 tarball 记录为 `file:` 依赖（写在
-  `$DSH_HOME/profiles/<profile>/package.json`）。安装脚本因此默认把下载文件保留在
-  `${DSH_HOME:-$HOME/.dsh}/astronexus-client-agent/releases/@PRODUCT_VERSION@/`；手动安装时也应
-  使用持久目录。**安装后不要删除或移动该 tarball**，否则后续 `pnpm install` / 插件管理可能
-  无法重新解析；如果移动了它，请用新路径重新执行 `dsh plugin --profile <profile> add <tarball>`。
+- DSH 0.3 满足 `@DSH_COMPATIBILITY@`（本版在 `@DSH_VALIDATED@` 上验证）；Node 满足 `@NODE_ENGINE@`。
+- `pnpm` 在 PATH 上；DSH 通过它管理 profile 的依赖。
+- tarball 通过 `bundledDependencies` 自带 `@deepseek-ai/schemastery`（含运行时依赖
+  `@deepseek-ai/cosmokit`），位于包内 `node_modules/`。CLI 安装 tarball 与解压后从 GUI 选择内层
+  `package/` 都不要求目标 profile 从 npm registry 解析该依赖；离线环境也无需额外提供它的源或
+  缓存。**不要删除或移动解压目录中的 `node_modules/`**。
+- **已发布的 `0.1.0-beta.1` tarball 早于自带依赖打包**，不含包内 `node_modules/`，仍需要目标
+  profile 从 npm registry 解析 `@deepseek-ai/schemastery`。已发布资产不改；请使用后续版本，或
+  用旧 tarball 走 CLI/手动依赖。
+- 准备好明确的目标 profile 名（`<profile>`）；若该 profile 正在运行，按 DSH 插件管理流程处理
+  重启。本说明和脚本不管理宿主进程，也不会猜测目标 profile。
+- profile 会把本地 tarball 记录为 `file:` 依赖（写在 `$DSH_HOME/profiles/<profile>/package.json`）。
+  tarball 要放在持久目录，**安装后不要删除或移动**；移动后用新路径重新执行
+  `dsh plugin --profile <profile> add <tarball>`。
+- 完整配置字段、行为与验证记录见仓库 `docs/39-Client-Agent插件.md`；面向用户的简述见
+  `plugin-client/client-agent/README.md`。
 - 不要在仓库、工单或聊天里写入配对码、device token 或本机私有路径。
 
-## 方式 A：从 GitHub Release 使用安装脚本
+## 方式 A：DSH Desktop GUI（本地目录）
 
-从本版本 Release 下载 `@INSTALL_SCRIPT_ASSET@` 与 `SHA256SUMS`，先校验脚本本身，再显式指定目标
-profile：
+**Plugins → Add plugin** 只接受本地目录，不能直接选择 `.tgz`。解压 tarball 后选择内层 `package/`
+（含 `package.json`），不要选外层解压目录。目录安装是链接，不会安装目录里的依赖；解压目录和
+其中的 `node_modules/` 必须保留在原处。
+
+1. 把 `@TARBALL_ASSET@` 放到持久目录并解压。tar 根目录只有一个 `package/`，插件就在这一层。
+2. Windows PowerShell 示例（Windows 10 1803+ 自带 `tar`；没有时用 7-Zip 先解 `.tgz` 再解里面
+   的 `.tar`）：
+
+   ```powershell
+   New-Item -ItemType Directory -Force "$env:USERPROFILE\astronexus-client" | Out-Null
+   tar -xzf .\@TARBALL_ASSET@ -C "$env:USERPROFILE\astronexus-client"
+   Test-Path "$env:USERPROFILE\astronexus-client\package\package.json"   # 应为 True
+   ```
+
+3. 在 DSH Desktop 打开 **Plugins → Add plugin**，选择
+   `C:\Users\<user>\astronexus-client\package`（内层 `package/`），启用该行，按 DSH 流程重启/启动
+   profile。
+4. 打开该行 **Configure**，填写 `cloudBaseUrl` 与一次性 `pairingCode`（见“安装后”）。
+
+## 方式 B：DSH CLI（tarball）
+
+从 GitHub Release 下载 `@TARBALL_ASSET@`（浏览器或
+`gh release download @RELEASE_TAG@ --repo @RELEASE_REPOSITORY@ --pattern '@TARBALL_ASSET@'`），
+用 `@MANIFEST_ASSET@` 的 `package.sha256` 核对校验和，然后放到持久目录并安装：
+
+```bash
+dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
+```
+
+Windows PowerShell 示例（路径按实际下载位置替换）：
+
+```powershell
+Get-FileHash .\@TARBALL_ASSET@ -Algorithm SHA256   # 对照 manifest 的 package.sha256
+dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\@TARBALL_ASSET@"
+```
+
+若你从内部构建产物取得 `SHA256SUMS`，可在该目录执行 `sha256sum -c SHA256SUMS` 一次性校验。
+**不要用临时目录安装，也不要在安装后删除 tarball**：profile 的 `file:` 依赖会继续指向这个路径。
+
+## 方式 C（可选）：内部构建产物中的安装脚本
+
+安装脚本只随内部构建产物 `client-release-assets` 提供，**不是**本 Release 的独立资产（本 Release
+只发布 tarball 与 manifest）。若你持有 `@INSTALL_SCRIPT_ASSET@` 与 `SHA256SUMS`，先校验脚本，再
+显式指定 profile：
 
 ```bash
 grep ' @INSTALL_SCRIPT_ASSET@$' SHA256SUMS | sha256sum -c -
 bash @INSTALL_SCRIPT_ASSET@ --profile <profile>
 ```
 
-脚本会从 GitHub Release `@RELEASE_TAG@` 下载 `@TARBALL_ASSET@`、核对脚本内嵌的 SHA-256，然后
-执行 `dsh plugin --profile <profile> add <tarball>`。tarball 默认保留在
-`${DSH_HOME:-$HOME/.dsh}/astronexus-client-agent/releases/@PRODUCT_VERSION@/`；可用
-`--download-dir <dir>` 改为其它持久目录，因为目标 profile 会把它记为 `file:` 依赖，安装后
-不要删除/移动。`--download-only` 只下载/校验并打印路径；`DSH_BIN` 可指向特定的 dsh 可执行
-文件（默认 `dsh`）。使用自建 HTTPS 镜像源时设置 `ASTRO_RELEASE_BASE_URL`。
-
-## 方式 B：手动安装
-
-从 GitHub Release 下载 tarball（浏览器、`gh release download @RELEASE_TAG@ --repo @RELEASE_REPOSITORY@ --pattern '@TARBALL_ASSET@'` 或已有镜像均可），
-核对校验和后在目标主机执行：
-
-```bash
-grep ' @TARBALL_ASSET@$' SHA256SUMS | sha256sum -c -
-# 先放在持久目录；安装时记录的路径会成为目标 profile 的 file: 依赖
-dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
-```
-
-如果所有资产都已下载，也可以用 `sha256sum -c SHA256SUMS` 一次性校验。**不要用临时目录安装，
-也不要在安装后删除 tarball**：DSH profile 的 `file:` 依赖会继续指向这个路径。
+脚本下载并校验 tarball 后执行 `dsh plugin --profile <profile> add`；tarball 默认保留在
+`${DSH_HOME:-$HOME/.dsh}/astronexus-client-agent/releases/@PRODUCT_VERSION@/`。`--download-dir <dir>`
+可改为其它持久目录，`--download-only` 只下载/校验并打印路径，`DSH_BIN` 可指向特定的 dsh 可执行
+文件，使用自建 HTTPS 镜像源时设置 `ASTRO_RELEASE_BASE_URL`。
 
 ## 安装后
 
-1. 按 DSH 的流程重启或启动目标 profile，确认插件 Host 行已加载。
-2. 在 **Plugins** → 对应的 AstroNexus Client Agent 行打开 **Configure** 页面。
-3. 填写 `cloudBaseUrl` 与一次性 `pairingCode`；配对码只在匿名 enroll 时使用，成功后 Host 会
-   尝试清除（Client 页也有清除按钮）。`allowedRoots`、`workingDirectory`、`agentPreset`、
-   `declaredCapabilities`、`approvalPolicy` 目前通过 profile Cordis 配置或 settings/configEditor
-   的通用 API 修改，不在最小 Client 页内。
-4. 首次配对需要云端 owner 生成的有效配对码。客户端只应连接受控的云端环境；不要把配对码、
-   device token 或 owner 启动日志贴到聊天、工单或 issue。
+1. 按 DSH 流程重启或启动目标 profile，确认插件 Host 行已加载。
+2. 在 **Plugins** → 对应的 AstroNexus Client Agent 行打开 **Configure**。
+3. 填写 `cloudBaseUrl` 与一次性 `pairingCode`。`cloudBaseUrl` 必须是完整设备协议基址，以
+   `/_astronexus/executor` 结尾，例如 `https://cloud.example/_astronexus/executor`；只填主机地址
+   或根路径会在 `/enroll` 得到 405/404。页面提供完整示例、当前完整地址显示和“复制完整地址”
+   按钮（只复制 `cloudBaseUrl`；HTTP/Tailscale 等非安全上下文下 Clipboard API 不可用时退回选区
+   复制）。
+4. 配对码只用于匿名 enroll，成功后 Host 会尝试清除（页面也有清除按钮）。云端 gateway 默认
+   配对码 TTL 约 10 分钟，生成后尽快填写；过期后 `/enroll` 返回 HTTP 401，请让云端 owner
+   重新生成一次性码并保存，不是插件代码问题。
+5. 配对成功只表示设备在线。要执行云端任务，本机 profile 至少要设置 `allowedRoots` 或
+   `workingDirectory`（绝对路径；两者都为空时执行器会失败），按需设置 `declaredCapabilities`、
+   `agentPreset`、`approvalPolicy`（当前通过 profile Cordis 配置或 settings/configEditor 通用
+   API 修改，不在最小 Client 页内）。云端还需按仓库 `infra/docker/README.md` 的 C8 步骤为设备
+   启用委派路由/provider；否则设备虽已配对、在线，模型侧仍没有 `device_delegate`。
+6. 客户端只应连接受控的云端环境；不要把配对码、device token 或 owner 启动日志贴到聊天、
+   工单或 issue。
 
 ## 升级与卸载
 
-- **升级**：使用新版本 Release 的 tarball（或新的安装脚本）重复
-  `dsh plugin --profile <profile> add <新 tarball>`；包名相同，由 pnpm 更新。升级前请按 DSH 的
-  profile 管理流程备份/停止对应 profile，并确认新包 `engines.dsh` 与宿主兼容。
+- **升级**：使用新版本 Release 的 tarball 重复 `dsh plugin --profile <profile> add <新 tarball>`；
+  包名相同，由 pnpm 更新。升级前按 DSH profile 管理流程备份/停止 profile，并确认新包
+  `engines.dsh` 与宿主兼容。
 - **卸载**：使用 `dsh plugin --profile <profile> remove @PACKAGE_NAME@`（按 DSH 流程），再按需
   清理 profile 中不再需要的 Cordis 配置与凭据。本发布没有自动化卸载脚本，也没有做卸载验收。
 
 ## 验证状态与边界（beta）
 
-- 本版本的 tarball 由 `pnpm pack` 生成，内容清单、`SHA256SUMS` 与本说明书可由 Release 资产复核。
-  发布工程在隔离的 DSH `@DSH_VALIDATED@` 临时 profile 中用官方
-  `dsh plugin --profile <profile> add <tarball>` 试装过该 tarball，并从 npm 解析了
-  `@deepseek-ai/schemastery` 3.20.1；`--dump-config` 可见 `astronexus-client-agent` 行。**没有**
-  安装到长期使用的 profile。
-- **尚未验证**：真实浏览器中的 Configure 页面渲染、点击、主题与布局；真实云端和真实模型下的
-  完整设备链路；Windows 下的宿主安装。不要把这些写成已验收。
+- 本版本的 tarball 由 `pnpm pack` 生成，并通过 `bundledDependencies` 自带
+  `@deepseek-ai/schemastery` 及其运行时依赖（包内 `node_modules/`）；SHA-256 可对照 manifest 的
+  `package.sha256` 复核。发布工程在隔离的 DSH `@DSH_VALIDATED@` 临时 profile 中验证官方
+  `dsh plugin --profile <profile> add <tarball>` 安装，以及解压后从内层 `package/` 加载插件入口；
+  `--dump-config` 可见 `astronexus-client-agent` 行。**没有**安装到长期使用的 profile。
+- **尚未验证**：真实浏览器中的 Configure 页面渲染、点击、主题与布局（含复制按钮的剪贴板
+  行为）；真实云端和真实模型下的完整设备链路；Windows 下的宿主安装。不要把这项写成已验收。
+  完整技术说明与验证记录见仓库 `docs/39-Client-Agent插件.md`。
 - 本包依赖 DSH 0.3.0-rc.2 的若干 Host/Client 接口；DSH 预发布版本升级时可能需要复核。D1 审批
   桥尚未实现，默认 `approvalPolicy: "never"`（失败关闭）；Client 页当前只覆盖 `cloudBaseUrl`
   与 `pairingCode` 两个字段。
 - Beta 只面向单租户受控环境。B6 决策：0.1.0-beta 阶段不修云端启动日志的 owner 引导 URL
-  （可能带 process credential）；云端日志只能由 owner 访问，禁止外发、集中采集或粘贴到工单；
-  本发布不实现日志脱敏/过滤。更完整的 Host 行为、凭据与配对验证记录见仓库
-  `plugin-client/client-agent/README.md`。
+  （可能带 process credential）；云端日志只能由 owner 访问，**禁止外发**、集中采集或粘贴到工单；
+  本发布不实现日志脱敏/过滤。

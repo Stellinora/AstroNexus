@@ -40,8 +40,9 @@ The tarball is kept because DSH records it as a file: dependency in the target p
 delete or move it after installation.
 
 Requires DSH CLI 0.3 (compatible with ${DSH_COMPATIBILITY}, validated on ${DSH_VALIDATED})
-and pnpm on PATH. The target profile's package manager must resolve @deepseek-ai/schemastery
-(~3.20.0) from an npm registry or configured cache. The plugin tarball is not published to npm.
+and pnpm on PATH. The tarball bundles its @deepseek-ai/schemastery runtime dependency (and its
+@deepseek-ai/cosmokit dependency) inside package/node_modules, so the target profile does not need
+to resolve it from an npm registry. The plugin tarball is not published to npm.
 EOF
 }
 
@@ -130,5 +131,6 @@ say "在目标 profile '$PROFILE' 上安装 ${PACKAGE_NAME}（DSH 兼容 $DSH_CO
 
 say "Tarball 保留在 $WORK/$ASSET"
 say "目标 profile 的 package.json 会把该 tarball 记为 file: 依赖；安装后不要删除或移动它，否则后续 pnpm install / 插件管理可能无法重新解析。"
-say "安装命令已完成。请按 DSH 流程重启/启动 profile '$PROFILE'，然后在 Plugins → AstroNexus Client Agent → Configure 填写 cloudBaseUrl 与一次性 pairingCode。"
+say "安装命令已完成。请按 DSH 流程重启/启动 profile '$PROFILE'，然后在 Plugins → AstroNexus Client Agent → Configure 填写 cloudBaseUrl（完整到 /_astronexus/executor，例如 https://cloud.example/_astronexus/executor）与一次性 pairingCode。"
+say "DSH Desktop 的 Plugins → Add plugin 只能选本地目录：解压 tarball 后选内层 package/（含 package.json），保留解压目录及其 node_modules/，不要选外层目录或 tgz。"
 say "本脚本不会修改其它 profile；不要把配对码、device token 或云端 owner 引导日志贴到聊天、工单或 issue。"

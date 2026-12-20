@@ -31,6 +31,11 @@ test("package manifest declares a DSH bundle and a minimal web client half", () 
   assert.equal(manifest.exports["./locale/*.json"], "./locale/*.json");
   assert.equal(manifest.exports["./icon"], "./icon.svg");
   assert.equal(typeof manifest.dependencies["@deepseek-ai/schemastery"], "string");
+  assert.ok(
+    Array.isArray(manifest.bundledDependencies)
+      && manifest.bundledDependencies.includes("@deepseek-ai/schemastery"),
+    "the plugin tarball must bundle its only runtime dependency",
+  );
   for (const required of [
     "index.js",
     "client.js",

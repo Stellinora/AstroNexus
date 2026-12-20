@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -32,6 +32,7 @@ type ClientPackage = {
   dependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
+  bundledDependencies?: string[];
   dsh?: { bundle?: { patch?: string }; client?: unknown };
   exports?: Record<string, unknown>;
   files?: string[];
@@ -126,6 +127,18 @@ const REQUIRED_TARBALL_ENTRIES = [
   "package/locale/zh.json",
 ];
 
+// Mirrors release/scripts/client-release.mjs: the runtime dependency closure is vendored into
+// package/node_modules by pnpm pack through bundledDependencies, so a directory install that DSH
+// merely links still resolves @deepseek-ai/schemastery without a registry fetch.
+const REQUIRED_BUNDLED_ENTRIES = [
+  "package/node_modules/@deepseek-ai/schemastery/package.json",
+  "package/node_modules/@deepseek-ai/schemastery/lib/index.mjs",
+  "package/node_modules/@deepseek-ai/cosmokit/package.json",
+  "package/node_modules/@deepseek-ai/cosmokit/lib/index.js",
+];
+const ALLOWED_BUNDLED_ENTRY =
+  /^package\/node_modules\/(?:@deepseek-ai\/(?:schemastery|cosmokit)|@standard-schema\/spec)\//;
+
 const canRunPackTests =
   process.platform !== "win32" &&
   spawnSync("pnpm", ["--version"], { stdio: "ignore" }).status === 0 &&
@@ -190,6 +203,21 @@ function extractTarball(tarballPath: string, outDir: string): void {
   assert.equal(run.status, 0, run.stderr);
 }
 
+function assertTarballEntries(tarballPath: string): string[] {
+  const list = spawnSync("tar", ["-tzf", tarballPath], { encoding: "utf8" });
+  assert.equal(list.status, 0, list.stderr);
+  const entries = list.stdout.split("\n").filter(Boolean).sort();
+  for (const required of [...REQUIRED_TARBALL_ENTRIES, ...REQUIRED_BUNDLED_ENTRIES]) {
+    assert.ok(entries.includes(required), `tarball should include ${required}`);
+  }
+  const unexpected = entries.filter(
+    (entry) => entry.startsWith("package/node_modules/") && !ALLOWED_BUNDLED_ENTRY.test(entry),
+  );
+  assert.deepEqual(unexpected, [], "only the bundled runtime dependency closure may be in package/node_modules");
+  assert.equal(entries.some((entry) => /^package\/tests\//.test(entry)), false, "tarball must not contain tests");
+  return entries;
+}
+
 test("client release metadata matches the client-agent package and rejects non-client tags", () => {
   assert.equal(META.schemaVersion, 1);
   assert.equal(META.line, "client");
@@ -233,6 +261,11 @@ test("client release metadata matches the client-agent package and rejects non-c
     }
   }
   assert.match(PACKAGE.dependencies?.["@deepseek-ai/schemastery"] ?? "", /^~?3\.20\./);
+  assert.ok(
+    Array.isArray(PACKAGE.bundledDependencies) &&
+      PACKAGE.bundledDependencies.includes("@deepseek-ai/schemastery"),
+    "the package must bundle @deepseek-ai/schemastery for directory installs",
+  );
   assert.equal(PACKAGE.name, "@astronexus/dsh-client-agent");
   assert.equal(PACKAGE.version, "0.1.0-beta.1");
 
@@ -412,10 +445,7 @@ test("release build stages a versioned plugin tarball with manifest, install doc
     assert.equal(manifest.source.ref, `refs/tags/${META.tag}`);
     assert.equal(manifest.source.workflowRun, "12345");
 
-    const list = spawnSync("tar", ["-tzf", tarballPath], { encoding: "utf8" });
-    assert.equal(list.status, 0, list.stderr);
-    assert.deepEqual(list.stdout.split("\n").filter(Boolean).sort(), [...REQUIRED_TARBALL_ENTRIES].sort());
-    assert.equal(list.stdout.split("\n").some((entry) => /(^|\/)(?:tests|node_modules)\//.test(entry)), false);
+    assertTarballEntries(tarballPath);
 
     const packedJson = spawnSync("tar", ["-xOzf", tarballPath, "package/package.json"], { encoding: "utf8" });
     assert.equal(packedJson.status, 0, packedJson.stderr);
@@ -425,6 +455,7 @@ test("release build stages a versioned plugin tarball with manifest, install doc
     assert.equal(packed.private, true);
     assert.equal(packed.engines?.dsh, META.dsh.compatibility);
     assert.equal(packed.engines?.node, META.node);
+    assert.ok(packed.bundledDependencies?.includes("@deepseek-ai/schemastery"));
     for (const [name, spec] of Object.entries(packed.dependencies ?? {})) {
       assert.equal(/^(workspace:|link:|file:|portal:)/.test(spec) || spec.startsWith("."), false, `${name} resolves from a registry`);
     }
@@ -460,6 +491,18 @@ test("release build stages a versioned plugin tarball with manifest, install doc
     assert.ok(notes.includes(manifest.package.sha256));
     assert.match(notes, /预发布/);
     assert.match(notes, /@deepseek-ai\/schemastery/);
+    for (const [label, text] of [
+      ["INSTALL.md", install],
+      ["RELEASE_NOTES.md", notes],
+    ] as const) {
+      assert.ok(text.includes("Add plugin"), `${label} explains the DSH Desktop GUI entry`);
+      assert.ok(text.includes("package/"), `${label} names the inner package directory`);
+      assert.ok(text.includes("bundledDependencies"), `${label} explains the bundled runtime dependency`);
+      assert.ok(text.includes("/_astronexus/executor"), `${label} shows the complete device-protocol path`);
+      assert.ok(text.includes("allowedRoots"), `${label} calls out the task-directory prerequisite`);
+      assert.ok(text.includes("device_delegate"), `${label} notes the cloud-side delegation enablement`);
+      assert.ok(text.includes("401"), `${label} tells the user to regenerate an expired pairing code`);
+    }
 
     const installScript = readFileSync(join(outDir, installScriptName), "utf8");
     assert.ok(installScript.includes(`ASSET="${tarballName}"`));
@@ -500,9 +543,7 @@ test("verification build is clearly distinct and has no install/release assets",
     assert.equal(manifest.dsh.compatibility, META.dsh.compatibility);
 
     // 包本身仍可被 tar 检查；verification 只是在发行层与 release 资产分开。
-    const list = spawnSync("tar", ["-tzf", join(outDir, tarballName)], { encoding: "utf8" });
-    assert.equal(list.status, 0, list.stderr);
-    assert.deepEqual(list.stdout.split("\n").filter(Boolean).sort(), [...REQUIRED_TARBALL_ENTRIES].sort());
+    assertTarballEntries(join(outDir, tarballName));
 
     // release 模式不接受 branch ref；verification 模式不应被误当作正式发布。
     const wrongRef = runNode(buildArgs(join(tmp, "bad-ref"), "release", { sourceRef: "refs/heads/main" }));
@@ -590,9 +631,7 @@ test("pack output can be consumed by the release build through --prebuilt-tarbal
     assert.deepEqual(readdirSync(packDir), [tarballName]);
     const packedTarball = join(packDir, tarballName);
 
-    const list = spawnSync("tar", ["-tzf", packedTarball], { encoding: "utf8" });
-    assert.equal(list.status, 0, list.stderr);
-    assert.deepEqual(list.stdout.split("\n").filter(Boolean).sort(), [...REQUIRED_TARBALL_ENTRIES].sort());
+    assertTarballEntries(packedTarball);
 
     const outDir = join(tmp, "release-assets");
     const args = buildArgs(outDir, "release", { runId: "67890" });
@@ -615,6 +654,48 @@ test("pack output can be consumed by the release build through --prebuilt-tarbal
       readdirSync(outDir).sort(),
       [tarballName, manifestName, "INSTALL.md", "RELEASE_NOTES.md", `client-install-${META.version}.sh`, "SHA256SUMS"].sort(),
     );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("the packed tarball is self-contained when DSH links the extracted package directory", { skip: !canRunPackTests }, () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-client-bundled-"));
+  try {
+    const packDir = join(tmp, "pack");
+    const pack = runNode(["pack", "--mode", "release", "--out", packDir]);
+    assert.equal(pack.status, 0, pack.stderr);
+    const tarball = join(packDir, `astronexus-client-${META.version}.tgz`);
+    assertTarballEntries(tarball);
+
+    // A DSH Desktop directory install links the selected directory instead of installing its
+    // dependencies. Extracting the tarball and importing the inner package/ reproduces that layout:
+    // no profile node_modules and no registry install is involved.
+    const extracted = join(tmp, "extracted");
+    extractTarball(tarball, extracted);
+    const packageDir = join(extracted, "package");
+    assert.ok(existsSync(join(packageDir, "package.json")));
+    assert.ok(existsSync(join(packageDir, "node_modules", "@deepseek-ai", "schemastery", "package.json")));
+    assert.ok(existsSync(join(packageDir, "node_modules", "@deepseek-ai", "cosmokit", "package.json")));
+
+    const entry = pathToFileURL(join(packageDir, "index.js")).href;
+    const load = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        [
+          'const mod = await import(process.env.PLUGIN_ENTRY);',
+          'if (mod.name !== "astronexus-client-agent") process.exit(2);',
+          'if (mod.Config === undefined) process.exit(3);',
+          'if (Reflect.get(mod.Config, Symbol.for("schemastery")) !== true) process.exit(4);',
+          'console.log(typeof mod.apply, typeof mod.Config);',
+        ].join("\n"),
+      ],
+      { encoding: "utf8", cwd: tmp, env: { ...process.env, PLUGIN_ENTRY: entry } },
+    );
+    assert.equal(load.status, 0, `bundled plugin entry failed to load: ${load.stderr}`);
+    assert.equal(load.stdout.trim(), "function function");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

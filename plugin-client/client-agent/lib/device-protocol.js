@@ -30,6 +30,20 @@ function cloudErrorMessage(text) {
 }
 
 /**
+ * 只有 405/404 才补充设备协议路径提示；其它状态保持原样。这里不改变 URL 校验或重试语义，
+ * 只是把“cloudBaseUrl 只填到主机/根路径”这个常见配置错误说明清楚，示例不含真实主机。
+ */
+function endpointHint(status) {
+  if (status === 405) {
+    return " (the endpoint refused this request; if cloudBaseUrl only points at the host or root, include the device protocol path, for example https://cloud.example/_astronexus/executor)";
+  }
+  if (status === 404) {
+    return " (if cloudBaseUrl only points at the host or root, check that it includes the device protocol path, for example https://cloud.example/_astronexus/executor)";
+  }
+  return "";
+}
+
+/**
  * @param options.fetchImpl - 测试可注入的 fetch。
  * @returns { enroll, call } 两个方法；所有请求都用 POST + JSON。
  */
@@ -92,11 +106,14 @@ export function createDeviceProtocolClient({ fetchImpl = globalThis.fetch } = {}
 
     if (!response.ok) {
       const detail = cloudErrorMessage(text);
-      throw new ClientAgentError(`cloud request failed: HTTP ${response.status}${detail === "" ? "" : ` ${detail}`}`, {
-        status: response.status,
-        retryable: response.status === 408 || response.status === 429 || response.status >= 500,
-        code: "http",
-      });
+      throw new ClientAgentError(
+        `cloud request failed: HTTP ${response.status}${detail === "" ? "" : ` ${detail}`}${endpointHint(response.status)}`,
+        {
+          status: response.status,
+          retryable: response.status === 408 || response.status === 429 || response.status >= 500,
+          code: "http",
+        },
+      );
     }
 
     let payload;

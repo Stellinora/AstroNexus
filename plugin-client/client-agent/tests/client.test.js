@@ -39,7 +39,7 @@ function collectText(node) {
     .join("\n");
 }
 
-function loadClientModule() {
+function loadClientModule(globals = {}) {
   const source = readFileSync(new URL("../client.js", import.meta.url), "utf8");
   let loaded;
   const sandbox = {
@@ -50,6 +50,7 @@ function loadClientModule() {
         },
       },
     },
+    ...globals,
   };
   vm.runInNewContext(source, sandbox, { filename: "client.js" });
   assert.ok(loaded, "client.js should register a module definition");
@@ -99,6 +100,11 @@ test("client module registers the row config page and both locale dictionaries",
   const { zh, en } = localeRegistrations[0].dictionaries;
   assert.ok(zh && en);
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort());
+  for (const dictionary of [zh, en]) {
+    assert.match(dictionary.cloudBaseUrlHint, /\/_astronexus\/executor/);
+    assert.equal(dictionary.cloudBaseUrlExample, "https://cloud.example/_astronexus/executor");
+    assert.ok(dictionary.copyCloudBaseUrl.length > 0);
+  }
 
   const usedKeys = new Set([...source.matchAll(/\bt\("([^"]+)"\)/g)].map((match) => match[1]));
   for (const key of usedKeys) {
@@ -284,7 +290,236 @@ test("a read-only form disables its controls", () => {
   );
   assert.ok(saveButton);
   assert.equal(saveButton.props.disabled, true);
+  const copyButton = elements.find(
+    (element) => element.type === "button" && element.children.includes("copyCloudBaseUrl"),
+  );
+  assert.ok(copyButton);
+  assert.equal(copyButton.props.disabled, false, "copying the non-secret URL stays available when read-only");
   for (const input of elements.filter((element) => element.type === "input")) {
     assert.equal(input.props.disabled, true);
   }
+});
+
+test("the cloudBaseUrl field shows the full URL and copies only that URL with one click", async () => {
+  const copied = [];
+  const { definition } = loadClientModule({
+    navigator: {
+      clipboard: {
+        async writeText(text) {
+          copied.push(text);
+        },
+      },
+    },
+  });
+  let component;
+  const ctx = {
+    effect: (fn) => fn(),
+    locale: { register: () => () => {} },
+    slots: {
+      inject: (_name, callback) => callback(),
+      register: (_options, registered) => {
+        component = registered;
+        return () => {};
+      },
+    },
+  };
+  definition.apply(ctx);
+
+  const t = (key) => key;
+  const fullUrl = "https://cloud.example/_astronexus/executor";
+  const pageElement = component({
+    view: "page",
+    t,
+    form: {
+      state: {
+        status: "ready",
+        value: { cloudBaseUrl: fullUrl, pairingCode: "must-not-be-copied" },
+        base: {},
+        user: {},
+        revision: 1,
+        writable: true,
+      },
+      mutate: async () => true,
+    },
+  });
+  const tree = pageElement.type(pageElement.props);
+  const elements = collectElements(tree);
+
+  const codeTexts = elements
+    .filter((element) => element.type === "code")
+    .map((element) => element.children.join(""));
+  assert.ok(codeTexts.includes("cloudBaseUrlExample"), "renders the full example URL");
+  assert.ok(codeTexts.includes(fullUrl), "renders the current full URL so its executor path is visible");
+
+  const copyButton = elements.find(
+    (element) => element.type === "button" && element.children.includes("copyCloudBaseUrl"),
+  );
+  assert.ok(copyButton);
+  assert.equal(copyButton.props.disabled, false);
+  await copyButton.props.onClick();
+  assert.deepEqual(copied, [fullUrl], "only cloudBaseUrl is copied, never the pairing code");
+});
+
+test("copy falls back to a temporary textarea when navigator.clipboard is unavailable", async () => {
+  const events = [];
+  const textarea = {
+    value: "",
+    style: {},
+    setAttribute(name) {
+      events.push(`attr:${name}`);
+    },
+    select() {
+      events.push("select");
+    },
+    setSelectionRange() {},
+    remove() {
+      events.push("remove");
+    },
+  };
+  const { definition } = loadClientModule({
+    navigator: {},
+    document: {
+      body: {
+        appendChild(node) {
+          assert.equal(node, textarea);
+          events.push("append");
+        },
+        removeChild() {
+          events.push("removeChild");
+        },
+      },
+      createElement(tag) {
+        assert.equal(tag, "textarea");
+        return textarea;
+      },
+      execCommand(command) {
+        events.push(`exec:${command}`);
+        return true;
+      },
+    },
+  });
+  let component;
+  const ctx = {
+    effect: (fn) => fn(),
+    locale: { register: () => () => {} },
+    slots: {
+      inject: (_name, callback) => callback(),
+      register: (_options, registered) => {
+        component = registered;
+        return () => {};
+      },
+    },
+  };
+  definition.apply(ctx);
+
+  const t = (key) => key;
+  const fullUrl = "https://cloud.example/_astronexus/executor";
+  const pageElement = component({
+    view: "page",
+    t,
+    form: {
+      state: {
+        status: "ready",
+        value: { cloudBaseUrl: fullUrl },
+        base: {},
+        user: {},
+        revision: 1,
+        writable: true,
+      },
+      mutate: async () => true,
+    },
+  });
+  const elements = collectElements(pageElement.type(pageElement.props));
+  const copyButton = elements.find(
+    (element) => element.type === "button" && element.children.includes("copyCloudBaseUrl"),
+  );
+  assert.ok(copyButton);
+  await copyButton.props.onClick();
+
+  assert.equal(textarea.value, fullUrl);
+  assert.ok(events.includes("append"));
+  assert.ok(events.includes("select"));
+  assert.ok(events.includes("exec:copy"));
+  assert.ok(events.includes("remove"));
+});
+
+test("copy falls back to selection when the Clipboard API rejects (e.g. an HTTP origin)", async () => {
+  const events = [];
+  const textarea = {
+    value: "",
+    style: {},
+    setAttribute() {},
+    select() {
+      events.push("select");
+    },
+    setSelectionRange() {},
+    remove() {
+      events.push("remove");
+    },
+  };
+  const { definition } = loadClientModule({
+    navigator: {
+      clipboard: {
+        async writeText() {
+          throw new Error("Clipboard API is unavailable in an insecure context");
+        },
+      },
+    },
+    document: {
+      body: {
+        appendChild() {
+          events.push("append");
+        },
+        removeChild() {},
+      },
+      createElement() {
+        return textarea;
+      },
+      execCommand() {
+        events.push("exec");
+        return true;
+      },
+    },
+  });
+  let component;
+  const ctx = {
+    effect: (fn) => fn(),
+    locale: { register: () => () => {} },
+    slots: {
+      inject: (_name, callback) => callback(),
+      register: (_options, registered) => {
+        component = registered;
+        return () => {};
+      },
+    },
+  };
+  definition.apply(ctx);
+
+  const t = (key) => key;
+  const fullUrl = "https://cloud.example/_astronexus/executor";
+  const pageElement = component({
+    view: "page",
+    t,
+    form: {
+      state: {
+        status: "ready",
+        value: { cloudBaseUrl: fullUrl },
+        base: {},
+        user: {},
+        revision: 1,
+        writable: true,
+      },
+      mutate: async () => true,
+    },
+  });
+  const elements = collectElements(pageElement.type(pageElement.props));
+  const copyButton = elements.find(
+    (element) => element.type === "button" && element.children.includes("copyCloudBaseUrl"),
+  );
+  assert.ok(copyButton);
+  await copyButton.props.onClick();
+
+  assert.equal(textarea.value, fullUrl);
+  assert.ok(events.includes("select"));
+  assert.ok(events.includes("exec"));
 });

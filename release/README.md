@@ -59,8 +59,10 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 包路径、`package.json` 的 name/version、`engines.dsh`/`engines.node`、bundle patch 与 Client
 入口文件存在；它还会拒绝 `dependencies`/`optionalDependencies`/`peerDependencies` 中的
 `workspace:`、`link:`、`file:`、`portal:` 等本地说明符，避免把本地 link 当成发布方案。打包时
-它用 `pnpm pack` 生成 tarball，并检查必需文件/禁止项（tests、node_modules、env/凭据/key 等）
-以及包内 `package.json` 的身份、engines 与依赖说明符。
+它用 `pnpm pack` 生成 tarball，并检查必需文件/禁止项（tests、`.git`、env/凭据/key/log 等）、
+只允许 `bundledDependencies` 的运行时依赖子树进入 `package/node_modules/`，以及包内
+`package.json` 的身份、engines、依赖说明符和必须自带的 `@deepseek-ai/schemastery` /
+`@deepseek-ai/cosmokit` manifest。
 
 ## 标签与 Release 约定
 
@@ -152,23 +154,47 @@ registry，包内 `private` 保持原样。
 `tar`、`curl` 或 `gh`；不需要 Node。Node 只在发布构建（打包资产）中用于元数据校验/清单生成。
 
 **client**：在目标 DSH 主机上从 `client-v<版本>` Release 下载
-`astronexus-client-<版本>.tgz`（可用 manifest 中的 `package.sha256` 校验），放在持久目录后显式
-指定 profile：
+`astronexus-client-<版本>.tgz`（可用 manifest 中的 `package.sha256` 校验），放在持久目录。
+安装有两条路径，最终都在 **Plugins** → AstroNexus Client Agent → **Configure** 填写
+`cloudBaseUrl` 与一次性 `pairingCode`：
 
 ```bash
+# DSH CLI：直接装 tarball（显式指定 profile）
 dsh plugin --profile <profile> add <persistent-dir>/astronexus-client-<版本>.tgz
 ```
 
+DSH Desktop 的 **Plugins → Add plugin** 只能选本地目录：解压 tarball 后选择内层 `package/`
+（含 `package.json` 的那一层，不是外层解压目录或 `.tgz`）。目录安装是链接，解压目录和其中
+的 `node_modules/` 必须保留在原处。Windows 上可用 `tar -xzf .\astronexus-client-<版本>.tgz -C
+<持久目录>`（或 7-Zip），再在 Add plugin 中选择 `<持久目录>\package`。
+
 前提：DSH CLI 0.3 满足 `release/client.json` 的 `dsh.compatibility`（当前 `^0.3.0-rc.2`，在
-`0.3.0-rc.2` 上验证）、Node 满足 `node`（当前 `>=24`）、`pnpm` 在 PATH 上；目标 profile 的包
-管理器必须能从 npm registry/缓存解析 tarball 声明的 `@deepseek-ai/schemastery`（`~3.20.0`）。
-该依赖不在 tarball 文件清单内，不能用解压复制文件替代 profile 安装。本流程**不会**自动停止/
-重启宿主进程；安装后按 DSH 流程重启/启动目标 profile，并在 **Plugins** → AstroNexus Client
-Agent → **Configure** 填写 `cloudBaseUrl` 与一次性 `pairingCode`。
+`0.3.0-rc.2` 上验证）、Node 满足 `node`（当前 `>=24`）、`pnpm` 在 PATH 上。tarball 通过
+`bundledDependencies` 自带 `@deepseek-ai/schemastery`（`~3.20.0`）及其运行时依赖
+`@deepseek-ai/cosmokit`，位于包内 `node_modules/`；CLI 安装与解压后从 GUI 选择内层 `package/`
+都不再要求目标 profile 从 npm registry 解析它。本流程**不会**自动停止/重启宿主进程；安装后
+按 DSH 流程重启/启动目标 profile。**已发布的 `0.1.0-beta.1` tarball 早于自包含打包**，仍按旧
+说明需要目标 profile 从 npm registry 解析该依赖；已发布资产不改，需使用后续版本或旧 tarball
+走 CLI/手动依赖。
+
+`cloudBaseUrl` 必须是完整设备协议基址，以 `/_astronexus/executor` 结尾，例如
+`https://cloud.example/_astronexus/executor`；只填主机地址或根路径会出现 405/404。Configure
+页提供完整示例、当前完整地址预览和“复制完整地址”按钮，按钮只复制 `cloudBaseUrl`（非安全
+上下文的 HTTP/Tailscale 访问退回选区复制）。配对码是一次性的，默认约 10 分钟有效；过期后
+`/enroll` 返回 401，需要云端 owner 重新生成。
+
+配对成功不等于任务可执行：本机还需在 profile 配置 `allowedRoots` 或 `workingDirectory`
+（两者都为空时执行器会失败），按需配置 `declaredCapabilities`/`agentPreset`；云端还需按
+[infra/docker/README.md](../infra/docker/README.md) 的 C8 步骤启用该设备的委派路由/provider，
+否则模型侧没有 `device_delegate`。完整说明见 `docs/39-Client-Agent插件.md`。
 
 DSH 的 profile `package.json` 会把本地 tarball 记录为 `file:` 依赖。请把 tarball 保留在持久
 目录，**不要在安装后删除或移动**；移动后需要按新路径重新执行
 `dsh plugin --profile <profile> add <tarball>`。这是当前不发布 npm registry 时的安装边界。
+
+面向用户的安装说明见 [plugin-client/client-agent/README.md](../plugin-client/client-agent/README.md)
+与 [release/client/INSTALL.md.in](client/INSTALL.md.in)（模板；安装说明不作为独立 Release 资产）；
+完整技术说明与验证记录见 [docs/39-Client-Agent插件.md](../docs/39-Client-Agent插件.md)。
 
 ## 发布步骤（由负责人手工执行，本目录不自动执行）
 
@@ -270,6 +296,16 @@ client：
   client-agent（插件 tarball、manifest）；release notes 仍作为 GitHub Release 正文，不再发布为
   独立文件。`pnpm run check` 通过：**436 tests / 434 pass / 0 fail / 2 skipped**。已发布的
   `0.1.0-beta.1` 资产未改动。
-- 已知发布前残余：`plugin-client/client-agent/README.md` 仍按 workspace/private/临时状态描述，
-  未在本次发布工程中改动（当前 `0.1.0-beta.1` 仍保留 `INSTALL.md`；后续 Release 的安装命令放在
-  release notes 正文中）；历史状态文档中的旧 `v*` 口径与全仓库脱敏不在本目录的自动变更范围。
+- 2026-12-20（本地目录安装修复，尚未 bump 版本）：client-agent tarball 通过
+  `bundledDependencies` 在 `package/node_modules/` 自带 `@deepseek-ai/schemastery` 与
+  `@deepseek-ai/cosmokit`，CLI 装 tarball 和 DSH Desktop 解压后选内层 `package/` 目录都可加载；
+  `client-release.mjs` 校验打包后的依赖清单与 bundle 子树，`infra/tests/client-release.test.ts`
+  增加了解压后仅靠包内 `node_modules` 加载入口的测试。Client Configure 页增加
+  `cloudBaseUrl` 完整地址预览、`/_astronexus/executor` 明确示例与一键复制（Clipboard API 不可用
+  或拒绝时退回选区复制），`client.test.js` 覆盖复制路径。已在隔离临时 DSH_HOME/profile 中用
+  DSH CLI 0.3.0-rc.2 验证 tarball 安装与 `link:` 目录安装，`--dump-config-schema` 识别
+  `cloudBaseUrl`；真实浏览器仍未验收。已发布 `0.1.0-beta.1` 资产未改，后续发布需要 bump
+  版本/标签。
+- 已知发布前残余：当前 `INSTALL.md`/release notes 模板已按自包含 tarball 与 GUI/CLI 双路径
+  更新；已发布的 `0.1.0-beta.1` 仍保留其旧 `INSTALL.md` 与旧依赖说明（资产不改）；历史状态
+  文档中的旧 `v*` 口径与全仓库脱敏不在本目录的自动变更范围。

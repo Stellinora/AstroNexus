@@ -95,6 +95,28 @@ const REQUIRED_TARBALL_ENTRIES = [
   "package/locale/zh.json",
 ];
 
+// 这些运行时依赖通过 package.json 的 bundledDependencies 随 tarball 自包含（pnpm pack 会把
+// 传递闭包写进 package/node_modules）。这样 CLI 装 tarball、以及把 tarball 解压后从 DSH
+// Desktop 的 Plugins → Add plugin 选择内层 package/ 目录（DSH 只链接该目录），都不再要求
+// 目标 profile 另外从 npm registry 解析运行时依赖。
+const REQUIRED_BUNDLED_ENTRIES = [
+  "package/node_modules/@deepseek-ai/schemastery/package.json",
+  "package/node_modules/@deepseek-ai/schemastery/lib/index.mjs",
+  "package/node_modules/@deepseek-ai/cosmokit/package.json",
+  "package/node_modules/@deepseek-ai/cosmokit/lib/index.js",
+];
+
+// 只允许真正随插件分发的依赖子树进入 tarball；其它 node_modules 内容（开发依赖、.pnpm
+// 缓存或意外多打的包）仍然禁止，避免把 tarball 当成本地依赖快照发布。
+const ALLOWED_BUNDLED_PREFIXES = [
+  "package/node_modules/@deepseek-ai/schemastery/",
+  "package/node_modules/@deepseek-ai/cosmokit/",
+  "package/node_modules/@standard-schema/spec/",
+];
+
+const REQUIRED_BUNDLED_DECLARATION = "@deepseek-ai/schemastery";
+const REQUIRED_BUNDLED_PACKAGES = [REQUIRED_BUNDLED_DECLARATION, "@deepseek-ai/cosmokit"];
+
 function fail(message) {
   console.error(`[client-release] ${message}`);
   process.exit(1);
@@ -367,8 +389,18 @@ function validateTarball(tarballPath, packageDir) {
   for (const required of REQUIRED_TARBALL_ENTRIES) {
     if (!entries.includes(required)) throw new Error(`client tarball is missing required entry: ${required}`);
   }
+  for (const required of REQUIRED_BUNDLED_ENTRIES) {
+    if (!entries.includes(required)) {
+      throw new Error(`client tarball is missing required bundled dependency entry: ${required}`);
+    }
+  }
+  for (const entry of entries) {
+    if (!entry.startsWith("package/node_modules/")) continue;
+    if (!ALLOWED_BUNDLED_PREFIXES.some((prefix) => entry.startsWith(prefix))) {
+      throw new Error(`client tarball contains an unexpected bundled dependency entry: ${entry}`);
+    }
+  }
   const forbidden = [
-    [/^package\/node_modules\//, "node_modules"],
     [/^package\/tests\//, "tests"],
     [/^package\/\.git\//, ".git"],
     [/(^|\/)\.env(?:\.|$)/, "env file"],
@@ -402,6 +434,33 @@ function validateTarball(tarballPath, packageDir) {
   const dependencyErrors = [];
   checkDependencySpecifiers(packed, dependencyErrors, "packed package.json");
   if (dependencyErrors.length > 0) throw new Error(dependencyErrors.join("\n"));
+  if (
+    !Array.isArray(packed.bundledDependencies) ||
+    !packed.bundledDependencies.includes(REQUIRED_BUNDLED_DECLARATION)
+  ) {
+    throw new Error(
+      `packed package.json must list ${REQUIRED_BUNDLED_DECLARATION} in bundledDependencies so directory installs are self-contained`,
+    );
+  }
+  for (const name of REQUIRED_BUNDLED_PACKAGES) {
+    const bundledManifest = spawnSync(
+      "tar",
+      ["-xOzf", tarballPath, `package/node_modules/${name}/package.json`],
+      { encoding: "utf8" },
+    );
+    if (bundledManifest.status !== 0) {
+      throw new Error(`client tarball is missing the bundled ${name} manifest: ${bundledManifest.stderr}`);
+    }
+    let bundled;
+    try {
+      bundled = JSON.parse(bundledManifest.stdout);
+    } catch (error) {
+      throw new Error(`bundled ${name} manifest is not valid JSON: ${error.message}`);
+    }
+    if (bundled.name !== name) {
+      throw new Error(`bundled ${name} manifest declares the wrong package name: ${bundled.name}`);
+    }
+  }
   return packed;
 }
 

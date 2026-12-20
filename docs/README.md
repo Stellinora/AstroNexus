@@ -48,6 +48,7 @@ AstroNexus 是一个**绑定 DSH 的云端记忆与多 Agent 编排系统**：�
 - [37-D1 安全审计记录](37-D1安全审计记录.md)（2026-12-18；云侧独立只读审计，已修高/中/低危项与残余风险）
 - [38-仓库结构](38-仓库结构.md)（2026-12-19 顶层目录迁移：目标树、旧→新映射与迁移后验证；仓库根 `pnpm run check` = 377 tests / 375 pass / 0 fail / 2 skipped）
 - [23-各端安装](23-各端安装.md)
+- [39-Client-Agent 插件](39-Client-Agent插件.md)（DSH 客户端插件：安装/依赖、配置与配对、协议、测试与验证记录；用户入口见 [plugin-client/client-agent/README.md](../plugin-client/client-agent/README.md)）
 - [infra/docker/README.md](../infra/docker/README.md)（B6/B7 部署/运维/备份恢复基线，含 B3 会话运维 API 与 C1 设备管理 UI 入口；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），正式镜像尚无产物、旧生产未动无 cutover）
 - [release/README.md](../release/README.md)（产品发行线：cloud/client 独立版本与标签，GitHub Release 版本化部署包与 client 插件 tarball；当前 `cloud-v0.1.0-beta.1` / `client-v0.1.0-beta.1`）
 

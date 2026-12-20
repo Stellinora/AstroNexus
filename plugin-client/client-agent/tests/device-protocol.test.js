@@ -95,6 +95,38 @@ test("HTTP errors keep status and retryability", async () => {
   }
 });
 
+test("405 and 404 responses hint at the device-protocol path without changing their semantics", async () => {
+  let response = { status: 405, body: { ok: false, error: { message: "method not allowed" } } };
+  const cloud = await startFakeCloud(() => response);
+  try {
+    const client = createDeviceProtocolClient();
+    await assert.rejects(
+      () => client.enroll(cloud.url, { code: "pair-code" }),
+      (error) => {
+        assert.equal(error.status, 405);
+        assert.equal(error.retryable, false);
+        assert.match(error.message, /405/);
+        assert.match(error.message, /method not allowed/);
+        assert.match(error.message, /\/_astronexus\/executor/);
+        return true;
+      },
+    );
+    response = { status: 404, body: { ok: false, error: { message: "not found" } } };
+    await assert.rejects(
+      () => client.call(cloud.url, "token-1", "hello", {}),
+      (error) => {
+        assert.equal(error.status, 404);
+        assert.equal(error.retryable, false);
+        assert.match(error.message, /not found/);
+        assert.match(error.message, /\/_astronexus\/executor/);
+        return true;
+      },
+    );
+  } finally {
+    await cloud.close();
+  }
+});
+
 test("invalid JSON and rejected responses are non-retryable", async () => {
   let response = { status: 200, body: "not json" };
   const cloud = await startFakeCloud(() => response);
