@@ -18,7 +18,7 @@ DSH 进程（profile: astronexus / astronexus-web）
 ├─ reflect       异步反思 Worker：episode → 知识 + 经验
 ├─ gateway       反向连接、队列/租约、设备注册表、设备方法钩子 → astronexusGateway
 ├─ orchestrate   空兼容壳（D2 后旧 agent_* 工具、花名册、审批门已退役）
-├─ workspace     工作区信任根（6 个工具 + 2 个命令）→ astronexusWorkspaces
+├─ workspace     工作区信任根（8 个工具 + 2 个命令）→ astronexusWorkspaces
 ├─ permission    设备权限申请设备方法 + owner API（无模型工具）→ astronexusPermissions
 ├─ session-ops   owner-only 会话运维 API（无模型工具；B3，代码已提交/推送）
 └─ domain        纯 TS 内核：存储、schema、检索、流水线算法（禁止 DSH 依赖）

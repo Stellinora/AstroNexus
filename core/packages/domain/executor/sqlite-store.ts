@@ -20,6 +20,7 @@ import type {
   TaskStore,
   TaskSubmit,
 } from "./contracts.ts";
+import type { TaskScopedGrant, WorkspaceRootTarget } from "./workspace-target.ts";
 
 const TASK_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS task (
@@ -32,6 +33,9 @@ CREATE TABLE IF NOT EXISTS task (
   origin_session_id TEXT,
   -- Absolute directory on the executor; NULL keeps the executor's own default.
   cwd TEXT,
+  -- Workspace target metadata for attribution; never a device permission decision.
+  workspace_target_json TEXT,
+  task_grant_json TEXT,
   state TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   max_attempts INTEGER NOT NULL DEFAULT 3,
@@ -98,6 +102,8 @@ CREATE INDEX IF NOT EXISTS task_log_task ON task_log(task_id, id);
 const TASK_ADDED_COLUMNS: readonly { readonly name: string; readonly sql: string }[] = [
   { name: "origin_session_id", sql: "ALTER TABLE task ADD COLUMN origin_session_id TEXT" },
   { name: "cwd", sql: "ALTER TABLE task ADD COLUMN cwd TEXT" },
+  { name: "workspace_target_json", sql: "ALTER TABLE task ADD COLUMN workspace_target_json TEXT" },
+  { name: "task_grant_json", sql: "ALTER TABLE task ADD COLUMN task_grant_json TEXT" },
 ];
 
 interface TaskRow {
@@ -108,6 +114,8 @@ interface TaskRow {
   requires_json: string;
   origin_session_id: string | null;
   cwd: string | null;
+  workspace_target_json: string | null;
+  task_grant_json: string | null;
   state: string;
   attempts: number;
   max_attempts: number;
@@ -217,6 +225,9 @@ export class SqliteTaskStore implements TaskStore {
         requires_json: JSON.stringify(input.requires ?? []),
         origin_session_id: input.originSessionId ?? null,
         cwd: input.cwd ?? null,
+        workspace_target_json:
+          input.workspaceTarget === undefined ? null : JSON.stringify(input.workspaceTarget),
+        task_grant_json: input.taskGrant === undefined ? null : JSON.stringify(input.taskGrant),
         state: "pending",
         attempts: 0,
         max_attempts: input.maxAttempts ?? 3,
@@ -232,10 +243,10 @@ export class SqliteTaskStore implements TaskStore {
       this.#db
         .prepare(
           `INSERT INTO task (task_id, agent_id, project_id, objective, requires_json,
-                             origin_session_id, cwd,
+                             origin_session_id, cwd, workspace_target_json, task_grant_json,
                              state, attempts, max_attempts, dedupe_key, origin, deadline_at,
                              created_at, updated_at, started_at, ended_at, outcome_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           row.task_id,
@@ -245,6 +256,8 @@ export class SqliteTaskStore implements TaskStore {
           row.requires_json,
           row.origin_session_id,
           row.cwd,
+          row.workspace_target_json,
+          row.task_grant_json,
           row.state,
           row.attempts,
           row.max_attempts,
@@ -313,6 +326,12 @@ export class SqliteTaskStore implements TaskStore {
           taskId: row.task_id,
           lease: toLease(lease),
           cwd: row.cwd,
+          ...(row.workspace_target_json === null
+            ? {}
+            : { workspaceTarget: parseJsonObject<WorkspaceRootTarget>(row.workspace_target_json) }),
+          ...(row.task_grant_json === null
+            ? {}
+            : { taskGrant: parseJsonObject<TaskScopedGrant>(row.task_grant_json) }),
           objective: row.objective,
           requires: parseList(row.requires_json),
           projectId: row.project_id,
@@ -581,6 +600,12 @@ function toTask(row: TaskRow): Task {
     origin: row.origin as TaskOrigin,
     originSessionId: row.origin_session_id ?? null,
     cwd: row.cwd ?? null,
+    workspaceTarget:
+      row.workspace_target_json === null
+        ? null
+        : parseJsonObject<WorkspaceRootTarget>(row.workspace_target_json),
+    taskGrant:
+      row.task_grant_json === null ? null : parseJsonObject<TaskScopedGrant>(row.task_grant_json),
     deadlineAt: row.deadline_at === null ? null : Number(row.deadline_at),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -625,6 +650,10 @@ function normalizeOrigin(value: unknown): TaskOrigin {
   if (value === undefined || value === "agent") return "agent";
   if (value === "human") return "human";
   throw new Error(`unknown task origin: ${String(value)}`);
+}
+
+function parseJsonObject<T>(value: string): T {
+  return JSON.parse(value) as T;
 }
 
 function parseList(json: string): readonly AgentCapability[] {

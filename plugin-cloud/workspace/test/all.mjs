@@ -12,6 +12,7 @@ apply({
   provide: (name, value) => { provided[name] = value; },
 }, { storeRoot: store, tenant: "acme", preset: "standard" });
 const exec = { signal: { throwIfAborted() {} } };
+const execWithAgent = { signal: { throwIfAborted() {} }, agent: { id: "session-test" } };
 let failures = 0;
 const check = (label, cond, detail = "") => { if (!cond) { failures++; console.log("✗", label, detail); } else console.log("✓", label); };
 
@@ -20,20 +21,40 @@ check("建工作区", w.created && w.roots.length === 0, JSON.stringify(w.trustR
 const w2 = await tools.workspace_create.execute({ name: "acme" }, exec);
 check("重名复用", w2.created === false && w2.workspaceId === w.workspaceId);
 
-const a = await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/acme-api", name: "api" }, exec);
-const b = await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/acme-web", name: "web" }, exec);
+// A permanent root is written only when the caller explicitly marks it permanent. A missing flag
+// must leave workspace.json byte-for-byte untouched (this is the gate that keeps device-reported
+// candidates and task-scoped grants out of the permanent trust root).
+const beforePermanentGate = await readFile(join(store, w.workspaceId, "workspace.json"), "utf8");
+let noPermanent = "";
+try {
+  await tools.workspace_root_add.execute(
+    { workspace: "acme", device: "example-pc", path: "/srv/not-permanent" },
+    exec,
+  );
+} catch (error) {
+  noPermanent = error.message;
+}
+const afterPermanentGate = await readFile(join(store, w.workspaceId, "workspace.json"), "utf8");
+check(
+  "未显式 permanent 时不写 workspace.json",
+  noPermanent.includes("permanent") && beforePermanentGate === afterPermanentGate,
+  noPermanent,
+);
+
+const a = await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/acme-api", name: "api", permanent: true }, exec);
+const b = await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/acme-web", name: "web", permanent: true }, exec);
 check("同设备两个仓库目录都是 primary", a.changed && b.changed && b.rootCount === 2);
-check("Windows 路径可挂", (await tools.workspace_root_add.execute({ workspace: "acme", device: "pc", path: "D:\\code\\w", name: "w-pc", role: "mirror", mode: "ro" }, exec)).changed);
-check("同路径重复挂幂等", (await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/acme-api" }, exec)).changed === false);
+check("Windows 路径可挂", (await tools.workspace_root_add.execute({ workspace: "acme", device: "pc", path: "D:\\code\\w", name: "w-pc", role: "mirror", mode: "ro", permanent: true }, exec)).changed);
+check("同路径重复挂幂等", (await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/acme-api", permanent: true }, exec)).changed === false);
 
 let denied = "";
-try { await tools.workspace_root_add.execute({ workspace: "acme", device: "cloud", path: "/workspaces/acme" }, exec); } catch (e) { denied = e.message; }
+try { await tools.workspace_root_add.execute({ workspace: "acme", device: "cloud", path: "/workspaces/acme", permanent: true }, exec); } catch (e) { denied = e.message; }
 check("云端不能当可访问目录", denied.includes("trust root"));
 let conflict = "";
-try { await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/other", name: "api" }, exec); } catch (e) { conflict = e.message; }
+try { await tools.workspace_root_add.execute({ workspace: "acme", device: "example-pc", path: "/srv/other", name: "api", permanent: true }, exec); } catch (e) { conflict = e.message; }
 check("别名冲突被拒", conflict.includes("already used"));
 let relative = "";
-try { await tools.workspace_root_add.execute({ workspace: "acme", device: "pc", path: "rel/x" }, exec); } catch (e) { relative = e.message; }
+try { await tools.workspace_root_add.execute({ workspace: "acme", device: "pc", path: "rel/x", permanent: true }, exec); } catch (e) { relative = e.message; }
 check("相对路径被拒", relative.includes("not an absolute path"));
 
 const r = await tools.workspace_roots.execute({ workspace: "acme" }, exec);
@@ -42,6 +63,25 @@ const rApi = await tools.workspace_roots.execute({ workspace: "acme", name: "api
 check("按别名选中且不任意", rApi.readTarget === "example-pc:/srv/acme-api" && rApi.arbitrary === false);
 const rPc = await tools.workspace_roots.execute({ workspace: "acme", device: "pc" }, exec);
 check("ro 设备无写目标", rPc.writeTarget === undefined);
+
+// AI-facing no-UI resolution: one match returns a virtual targetRef; several matches report the
+// ambiguity instead of silently picking the first declaration-order root.
+const resolvedApi = await tools.workspace_resolve.execute({ workspace: "acme", name: "api" }, exec);
+check(
+  "workspace_resolve 唯一命中返回 targetRef",
+  resolvedApi.ok === true && resolvedApi.targetRef.startsWith("/.astronexus/workspace-target/") &&
+    resolvedApi.root.device === "example-pc" && resolvedApi.root.path === "/srv/acme-api",
+  JSON.stringify(resolvedApi),
+);
+const resolvedAmbiguous = await tools.workspace_resolve.execute({ workspace: "acme" }, exec);
+check(
+  "workspace_resolve 多个候选报告歧义而不是乱猜",
+  resolvedAmbiguous.ok === false && resolvedAmbiguous.ambiguous === true &&
+    resolvedAmbiguous.candidates.length === 3 && resolvedAmbiguous.root === undefined,
+  JSON.stringify(resolvedAmbiguous),
+);
+const resolvedNone = await tools.workspace_resolve.execute({ workspace: "acme", name: "nope" }, exec);
+check("workspace_resolve 无匹配返回原因", resolvedNone.ok === false && typeof resolvedNone.reason === "string");
 
 const list = await tools.workspace_list.execute({}, exec);
 check("列出全部", list.workspaces.length === 1 && list.workspaces[0].rootCount === 3);
@@ -78,6 +118,62 @@ check("服务能按别名选中设备目录",
 const missing = await svc.resolve("acme", { name: "nope" });
 check("服务对不存在的别名报 no-root 而不是抛错",
   missing.ok === false && typeof missing.reason === "string", JSON.stringify(missing));
+const target = await svc.resolveTarget(resolvedApi.targetRef, {});
+check("服务按永久 targetRef 解析设备目录",
+  target.ok === true && target.target.device === "example-pc" &&
+    target.target.path === "/srv/acme-api" && target.grant === undefined,
+  JSON.stringify(target));
+const unknownTarget = await svc.resolveTarget("/.astronexus/workspace-target/not-a-token", {});
+check("服务对畸形 targetRef 失败关闭", unknownTarget.ok === false);
+
+// Task-scoped grants live only in memory, are tied to the owning conversation, and are consumed
+// by one dispatch. They never modify workspace.json.
+const beforeTaskGrant = await readFile(join(store, w.workspaceId, "workspace.json"), "utf8");
+let grantWithoutApproval = "";
+try {
+  await tools.workspace_task_grant.execute(
+    { device: "example-pc", path: "/srv/one-off" },
+    execWithAgent,
+  );
+} catch (error) {
+  grantWithoutApproval = error.message;
+}
+check("临时授权必须有用户显式指派标记", grantWithoutApproval.includes("userApproved"));
+let grantWithoutConversation = "";
+try {
+  await tools.workspace_task_grant.execute(
+    { device: "example-pc", path: "/srv/one-off", userApproved: true },
+    exec,
+  );
+} catch (error) {
+  grantWithoutConversation = error.message;
+}
+check("临时授权需要所属会话", grantWithoutConversation.includes("conversation"));
+const grant = await tools.workspace_task_grant.execute(
+  { device: "example-pc", path: "/srv/one-off", userApproved: true },
+  execWithAgent,
+);
+const afterTaskGrant = await readFile(join(store, w.workspaceId, "workspace.json"), "utf8");
+check(
+  "临时授权不落盘为永久根",
+  grant.permanent === false && beforeTaskGrant === afterTaskGrant &&
+    grant.targetRef.startsWith("/.astronexus/task-grant/"),
+  JSON.stringify(grant),
+);
+const grantWrongSession = await svc.resolveTarget(grant.targetRef, { originSessionId: "other-session" });
+check("临时授权不属于别的会话", grantWrongSession.ok === false);
+const grantResolved = await svc.resolveTarget(grant.targetRef, { originSessionId: "session-test" });
+check(
+  "服务按 taskGrant 引用解析目标",
+  grantResolved.ok === true && grantResolved.target.device === "example-pc" &&
+    grantResolved.target.path === "/srv/one-off" && grantResolved.grant?.grantId === grant.grantId,
+  JSON.stringify(grantResolved),
+);
+check("错误会话不能消费临时授权", (await svc.consumeTaskGrant(grant.grantId, { originSessionId: "other" })) === false);
+check("正确会话消费临时授权一次", (await svc.consumeTaskGrant(grant.grantId, { originSessionId: "session-test" })) === true);
+check("临时授权二次消费失败关闭", (await svc.consumeTaskGrant(grant.grantId, { originSessionId: "session-test" })) === false);
+const grantAfterConsume = await svc.resolveTarget(grant.targetRef, { originSessionId: "session-test" });
+check("已消费临时授权不可再解析", grantAfterConsume.ok === false);
 const listed = await svc.list();
 check("服务能列出工作区", listed.length === 1 && listed[0].name === "acme" && listed[0].rootCount === 2, JSON.stringify(listed));
 
@@ -85,7 +181,7 @@ check("服务能列出工作区", listed.length === 1 && listed[0].name === "acm
 // filesystem, so a path that does not exist here is accepted and the device's ASTRO_ROOTS/realpath
 // check remains the security boundary.
 const ghost = await tools.workspace_root_add.execute(
-  { workspace: "acme", device: "ghost", path: "/does/not/exist/on/this/host", name: "ghost" },
+  { workspace: "acme", device: "ghost", path: "/does/not/exist/on/this/host", name: "ghost", permanent: true },
   exec,
 );
 check("清单不校验设备目录存在性（安全边界在设备侧）", ghost.changed && ghost.rootCount === 3);

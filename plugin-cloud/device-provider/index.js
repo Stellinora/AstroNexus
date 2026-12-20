@@ -26,6 +26,7 @@ import {
   GATEWAY_SERVICE,
   readGatewayService,
   readMemoryService,
+  readWorkspaceServiceOptional,
 } from "@astronexus/dsh-domain/executor/services.ts";
 import {
   deviceRouteCandidates,
@@ -33,6 +34,11 @@ import {
   resolveDeviceRoutes,
 } from "@astronexus/dsh-domain/executor/device-routes.ts";
 import { buildDelegationBrief } from "@astronexus/dsh-domain/executor/delegation-brief.ts";
+import {
+  parseTaskGrantRef,
+  parseWorkspaceTargetRef,
+  WORKSPACE_TASK_GRANT_CAPABILITY,
+} from "@astronexus/dsh-domain/executor/workspace-target.ts";
 
 /** Stable Loader identity. */
 const name = "astronexus-device-provider";
@@ -83,6 +89,9 @@ function apply(ctx, config = {}) {
   // and then the objective is exactly the model's prompt. `injectMemory: false` is the explicit
   // deployment switch for keeping briefs off while memory is composed.
   const memory = readMemoryService(ctx);
+  // Optional: profiles without the workspace plugin keep ignoring the cloud cwd. A delegation
+  // that actually carries one of our virtual target references fails closed instead.
+  const workspaceService = readWorkspaceServiceOptional(ctx);
   const injectMemory = config.injectMemory !== false;
   const projectId = config.projectId ?? null;
   const offlineWaitMs =
@@ -110,6 +119,47 @@ function apply(ctx, config = {}) {
         "device-provider requires request.parent.id: the spawning cloud session owns the delegation",
       );
     }
+    // A workspace target is supplied as a virtual reference in DSH's per-call `cwd` (see
+    // @astronexus/dsh-domain/executor/workspace-target). It is a lookup key, never a directory
+    // to forward: resolve it through the cloud trust root and, if it is a task grant, ensure the
+    // grant belongs to this conversation and that this device advertises grant support. A plain
+    // cloud cwd that is not one of our references stays ignored, as before.
+    const targetReference = typeof request?.cwd === "string" ? request.cwd : undefined;
+    const grantId = parseTaskGrantRef(targetReference);
+    const permanentReference = parseWorkspaceTargetRef(targetReference);
+    let resolvedTarget;
+    if (grantId !== undefined || permanentReference !== undefined) {
+      if (workspaceService === undefined || typeof workspaceService.resolveTarget !== "function") {
+        throw new Error(
+          "device delegation carries a workspace target reference, but the workspace service is not composed; no task was queued",
+        );
+      }
+      const resolution = await workspaceService.resolveTarget(targetReference, { originSessionId });
+      if (resolution === null || typeof resolution !== "object" || resolution.ok !== true) {
+        const reason = resolution?.reason ?? "unknown workspace target reference";
+        throw new Error(`device delegation target was refused: ${reason}; no task was queued`);
+      }
+      if (resolution.target.device !== agentId) {
+        throw new Error(
+          `device delegation target belongs to device ${resolution.target.device}, not ${agentId}; no task was queued`,
+        );
+      }
+      if (resolution.target.mode !== "rw") {
+        throw new Error(
+          `device delegation target ${resolution.target.device}:${resolution.target.path} is read-only; ` +
+            "the device cannot enforce mode=ro for a task yet; no task was queued",
+        );
+      }
+      resolvedTarget = resolution;
+    }
+    // A task-scoped grant needs device support beyond its ordinary allowedRoots boundary. No
+    // current client advertises it, so an elevated temporary grant fails closed at preflight
+    // instead of being sent as an ignored envelope field.
+    const preflightRequires =
+      grantId === undefined || requires.includes(WORKSPACE_TASK_GRANT_CAPABILITY)
+        ? requires
+        : [...requires, WORKSPACE_TASK_GRANT_CAPABILITY];
+
     // Preflight before approval and before queueing. If the target is revoked/disabled/lacks a
     // required capability, the model gets a diagnostic plus the tools it can actually call now;
     // no task is enqueued. An offline target is not a dead end: the provider waits on the
@@ -118,7 +168,7 @@ function apply(ctx, config = {}) {
     // target is routable does the D1f hook run and the one task get submitted. A task that fails
     // or times out after this point is reported as that task's diagnostic and is never replayed
     // on another device.
-    const waited = await ensureTargetRoutable(gateway, agentId, requires, {
+    const waited = await ensureTargetRoutable(gateway, agentId, preflightRequires, {
       signal: request?.signal,
       offlineWaitMs,
     });
@@ -131,6 +181,23 @@ function apply(ctx, config = {}) {
       throw new Error("device delegation was not authorized");
     }
     if (request?.signal?.aborted === true) throw abortedBeforeQueue();
+    if (grantId !== undefined) {
+      if (
+        workspaceService === undefined ||
+        typeof workspaceService.consumeTaskGrant !== "function"
+      ) {
+        throw new Error(
+          "device delegation carries a task-scoped grant, but the workspace service cannot consume it; no task was queued",
+        );
+      }
+      const consumed = await workspaceService.consumeTaskGrant(grantId, { originSessionId });
+      if (consumed !== true) {
+        throw new Error(
+          "task-scoped grant could not be consumed for this conversation; it may be expired or already used; no task was queued",
+        );
+      }
+    }
+    if (request?.signal?.aborted === true) throw abortedBeforeQueue();
     const prompt = textOf(request.prompt);
     // Bounded memory floor shared with the other delegation path. The helper is optional-service
     // safe: without memory (or with `injectMemory: false`) the objective is the prompt as-is.
@@ -141,6 +208,15 @@ function apply(ctx, config = {}) {
       objective,
       requires,
       originSessionId,
+      ...(resolvedTarget === undefined
+        ? {}
+        : {
+            // The resolved device-side directory comes from the cloud trust root. It is not the
+            // spawning session's cloud cwd; the device re-validates it against allowedRoots.
+            cwd: resolvedTarget.target.path,
+            workspaceTarget: resolvedTarget.target,
+            ...(resolvedTarget.grant === undefined ? {} : { taskGrant: resolvedTarget.grant }),
+          }),
       // 0.3 resolves `cwd` to an absolute cloud-side directory. The device must use its own
       // default/configured directory instead; forwarding this would leak the cloud filesystem.
       origin: "agent",

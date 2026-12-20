@@ -53,7 +53,7 @@ infra/{vendor,scripts,tests,mcp}/       # 冻结 DSH 产物 / guard / deployment
 | reflect | `@astronexus/dsh-plugin-reflect` | 定时/回合结束调 LLM，只有 `inject`，没有工具 |
 | gateway | `@astronexus/dsh-plugin-gateway` | `astronexusGateway` + 反向协议、队列/租约/注册表、插件注册的设备方法钩子；旧会话同步路由、出站 `./acp` 入口（A2/A3）与 `RequestBroker`/请求等待方（C4）已清理 |
 | orchestrate | `@astronexus/dsh-plugin-orchestrate` | D2 后为空兼容壳（保留 `astronexus-orchestrate` 行避免旧 profile/patch not found）；旧 4 个 `agent_*` 工具/花名册/审批门已退役，不注册工具或服务 |
-| workspace | `@astronexus/dsh-plugin-workspace` | 信任根：6 个 `workspace_*` 工具 + `/ws-new` `/ws-root` + `astronexusWorkspaces` |
+| workspace | `@astronexus/dsh-plugin-workspace` | 信任根：8 个 `workspace_*` 工具 + `/ws-new` `/ws-root` + `astronexusWorkspaces` |
 | permission | `@astronexus/dsh-plugin-permission` | 设备侧权限申请通道：`permission.authorize/wait/context/end/cancel` 设备方法 + owner API；**云端不注册任何权限模型工具**（旧三工具已删除）；`astronexusPermissions` 服务 |
 | session-ops | `@astronexus/dsh-plugin-session-ops` | B3 owner-only `/_astronexus/sessions`（list/export/archive/unarchive/delete/audit，无模型工具）；`delete` fail-closed 409；archive/unarchive 走原生 workspaceRegistry；export SHA-256；审计 append-only `session_ops_audit`；代码已提交/推送，真实镜像未验；H2 真实 owner HTTP list/export 已通过（未重建镜像、未做真实 archive/unarchive/delete 冒烟，delete 仍 409） |
 | device-permission | `@astronexus/dsh-plugin-device-permission` | 设备侧权限桥客户端（worker 挂载）：`permission_ask/wait/cancel/end` 显式工具、`permission.context` 段落义务注入、DSH 0.3 `approval/request` answerer；经 runner 每任务 loopback 桥访问云端 |

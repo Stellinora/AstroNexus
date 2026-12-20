@@ -9,6 +9,8 @@
  * The design is documented in docs/20-执行器与任务编排框架.md.
  */
 
+import type { TaskScopedGrant, WorkspaceRootTarget } from "./workspace-target.ts";
+
 /** Stable executor identity. Config-assigned, never derived from a connection. */
 export type AgentId = string;
 
@@ -102,6 +104,16 @@ export interface TaskSubmit {
    * does, against its own roots.
    */
   readonly cwd?: string;
+  /**
+   * Workspace root selected for this task. Present only when the submitter resolved a workspace
+   * reference; it is audit metadata and never a device-side permission decision.
+   */
+  readonly workspaceTarget?: WorkspaceRootTarget;
+  /**
+   * Temporary authorization the user gave for this task. It must never be copied into
+   * `workspace.json`; the device's own allowedRoots/realpath check remains the boundary.
+   */
+  readonly taskGrant?: TaskScopedGrant;
 }
 
 export type TaskOutcome =
@@ -134,6 +146,10 @@ export interface Task {
   readonly originSessionId: string | null;
   /** Absolute directory on the executor, when the submitter named one. */
   readonly cwd: string | null;
+  /** Workspace root selected for this task, for attribution and later device enforcement. */
+  readonly workspaceTarget: WorkspaceRootTarget | null;
+  /** Task-scoped grant carried by this task, if any. Never stored in the trust root. */
+  readonly taskGrant: TaskScopedGrant | null;
   readonly deadlineAt: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -224,6 +240,10 @@ export interface TaskEnvelope {
   readonly lease: Lease;
   /** Absolute directory on this executor, or null for its default. */
   readonly cwd: string | null;
+  /** Workspace root metadata the cloud attached; the device still validates `cwd` itself. */
+  readonly workspaceTarget?: WorkspaceRootTarget;
+  /** Task-scoped grant, present only for a task the cloud resolved from such a grant. */
+  readonly taskGrant?: TaskScopedGrant;
   readonly objective: string;
   readonly requires: readonly AgentCapability[];
   readonly projectId: string | null;
