@@ -4,7 +4,11 @@
  * Config 的所有字段都声明为 volatile，Loader 传给 apply 的是带 get() 的引用；测试和
  * 旧组合也可能直接传普通值，所以这里同时接受两种形状。
  */
-import { APPROVAL_POLICIES, DEFAULT_APPROVAL_POLICY } from "./constants.js";
+import {
+  APPROVAL_POLICIES,
+  DEFAULT_APPROVAL_POLICY,
+  DEFAULT_APPROVAL_WAIT_MS,
+} from "./constants.js";
 import { ConfigError } from "./errors.js";
 
 /**
@@ -76,8 +80,18 @@ export function normalizeApprovalPolicy(value) {
 }
 
 /**
+ * @param value - 配置里的等待上限（毫秒）。
+ * @returns 非负有限毫秒数；非法值回落到失败关闭的默认等待上限。
+ */
+export function normalizeApprovalWaitMs(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : DEFAULT_APPROVAL_WAIT_MS;
+}
+
+/**
  * 只用于判断“连接相关配置是否变了”的稳定签名。allowedRoots、workingDirectory、
- * agentPreset、approvalPolicy 不参与重连；下一个任务会重新读取它们。
+ * agentPreset、approvalPolicy、approvalWaitMs 不参与重连；下一个任务会重新读取它们。
  * @param settings - readSettings() 的结果。
  * @returns 连接相关字段的 JSON 字符串。
  */

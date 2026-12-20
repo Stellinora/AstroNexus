@@ -29,6 +29,7 @@ function fakeZ() {
   });
   return {
     string: () => schema("string"),
+    number: () => schema("number"),
     array: (inner) => {
       const node = schema("array");
       node.inner = inner;
@@ -51,6 +52,7 @@ test("Config exposes the expected native-schema fields and metadata", () => {
     "agentPreset",
     "allowedRoots",
     "approvalPolicy",
+    "approvalWaitMs",
     "cloudBaseUrl",
     "declaredCapabilities",
     "pairingCode",
@@ -86,7 +88,10 @@ test("Config exposes the expected native-schema fields and metadata", () => {
 
   assert.equal(fields.approvalPolicy.type, "union");
   assert.deepEqual(fields.approvalPolicy.list, ["ask", "never"]);
-  assert.equal(fields.approvalPolicy.meta.default, "never");
+  assert.equal(fields.approvalPolicy.meta.default, "ask");
+
+  assert.equal(fields.approvalWaitMs.type, "number");
+  assert.equal(fields.approvalWaitMs.meta.default, 60_000);
 
   for (const [name, value] of Object.entries(CONFIG_DEFAULTS)) {
     assert.deepEqual(fields[name].meta.default, value, `CONFIG_DEFAULTS.${name} should match the schema default`);

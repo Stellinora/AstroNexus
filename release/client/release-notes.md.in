@@ -86,9 +86,12 @@ dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
   重新生成并保存，不是代码问题。配对成功后 Host 会尝试清除该字段，页面也可手动清除。
 - 配对成功只表示设备在线。要执行云端任务，本机 profile 至少要设置 `allowedRoots` 或
   `workingDirectory`（绝对路径；两者都为空时执行器会失败），按需设置 `declaredCapabilities`、
-  `agentPreset`、`approvalPolicy`（当前通过 profile Cordis 配置或 settings/configEditor 通用
-  API 修改，不在最小 Client 页内）。云端还需按仓库 `infra/docker/README.md` 的 C8 步骤启用
-  该设备的委派路由/provider，否则模型侧没有 `device_delegate`。
+  `agentPreset`、`approvalPolicy`（默认 `ask`）与 `approvalWaitMs`（默认 60000；当前通过
+  profile Cordis 配置或 settings/configEditor 通用 API 修改，不在最小 Client 页内）。默认
+  `ask` 时，需要额外权限的工具审批会向云端 owner 申请；单次/永久以外的段落授予不受本客户端
+  支持，owner 选择段落时设备会撤销该授予并失败关闭。云端还需按仓库
+  `infra/docker/README.md` 的 C8 步骤启用该设备的委派路由/provider，否则模型侧没有
+  `device_delegate`。
 - 不要将配对码、device token 或云端 owner 引导日志写到仓库、聊天或工单。
 
 ## 验证状态与已知边界（beta）
@@ -101,8 +104,9 @@ dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
   行为）；真实云端与真实模型下的完整设备链路；Windows 下的宿主安装。不要把这项写成已验收。
   完整技术说明与验证记录见仓库 `docs/39-Client-Agent插件.md`。
 - 包仍是 `private: true` 且不发布到 npm registry；本 Release 的 tarball 是唯一安装物。本包依赖
-  DSH 0.3.0-rc.2 的若干 Host/Client 接口；DSH 预发布版本升级时可能需要复核。D1 审批桥尚未实现，
-  默认 `approvalPolicy: "never"`（失败关闭）；Client 配置页目前只覆盖 `cloudBaseUrl` 与
+  DSH 0.3.0-rc.2 的若干 Host/Client 接口；DSH 预发布版本升级时可能需要复核。云端 owner
+  审批桥已实现在包内，默认 `approvalPolicy: "ask"`，云端不可达/无答案/超时失败关闭；真实
+  云端、真实模型与真实工具审批路径尚未验证。Client 配置页目前只覆盖 `cloudBaseUrl` 与
   `pairingCode` 两个字段。
 - Beta 只应连接单租户受控云端。云端启动日志的 owner 引导 URL 可能带 process credential，
   只能由 owner 访问，禁止外发、集中采集或粘贴到工单；本发布不实现日志脱敏/过滤。

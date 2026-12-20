@@ -7,6 +7,8 @@
  *
  * 执行器只依赖 Host 服务：agents、agentDefaultModel、可选的 sessions、agentPresets、
  * subagents、approval。路径校验使用本机 Node fs（宿主是本地 DSH NEXT）。
+ * 云端审批桥由 runtime 通过 execute 的 context.approvalBridge 传入；执行器只负责在 ask
+ * 策略下注册一个终端 answerer，不持有设备 token，也不知道云端协议。
  */
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
@@ -163,8 +165,8 @@ function reasonOfCancel(cause) {
 }
 
 /**
- * 把一个 turn/end 原因映射为云端 TaskOutcome。D1 审批桥落地前，blocked 等需要人工介入的
- * 原因按失败返回，而不是无限等待。
+ * 把一个 turn/end 原因映射为云端 TaskOutcome。blocked 等需要人工介入的原因按失败返回，
+ * 而不是无限等待。
  */
 function outcomeFromReason(reason, text) {
   if (reason === null || typeof reason !== "object") {
@@ -235,6 +237,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     const agentPresets = ctx.get("agentPresets");
     const subagents = ctx.get("subagents");
     const approval = ctx.get("approval");
+    const approvalPolicy = normalizeApprovalPolicy(settings.approvalPolicy);
 
     const agentPreset = typeof settings.agentPreset === "string" ? settings.agentPreset.trim() : "";
     let presetId;
@@ -308,6 +311,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     let handle;
     let stopAgentErrors = noop;
     let stopSessionEvents = noop;
+    let stopApprovalAnswerer = noop;
     let removeAbortListener = noop;
     let outcome = { started: false, text: "", reason: undefined };
     let agentFailure;
@@ -318,6 +322,31 @@ export function createLocalAgentExecutor(ctx, options = {}) {
         await presetMount(agentCtx);
         if (typeof hooks.prepareAgent === "function") {
           await hooks.prepareAgent({ agentCtx, agent, task, context });
+        }
+        // Under ask, register a terminal answerer for this agent (and its scoped descendants).
+        // It runs before ordinary listeners and never calls next(): a local UI answerer must not
+        // approve a task that belongs to the cloud owner. Without a bridge the answerer is
+        // itself terminal and fails closed. The `never` policy rejects before dispatch.
+        if (approvalPolicy === "ask") {
+          if (typeof agentCtx?.on !== "function") {
+            throw new ClientAgentError("the local agent has no scoped event context for approval requests", {
+              retryable: false,
+              code: "approval-answerer",
+            });
+          }
+          const answerFromBridge =
+            typeof context.approvalBridge?.answer === "function"
+              ? (request) => context.approvalBridge.answer(request, { cwd: cwdResult.cwd })
+              : () => "unavailable";
+          const disposer = agentCtx.on(
+            "approval/request",
+            (request) =>
+              Promise.resolve()
+                .then(() => answerFromBridge(request))
+                .catch(() => "unavailable"),
+            { prepend: true },
+          );
+          if (typeof disposer === "function") stopApprovalAnswerer = disposer;
         }
       };
       handle = await agents.create({
@@ -341,7 +370,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
         });
       }
 
-      // 每个任务的 Agent 都显式设置审批策略；默认 never 使没有 D1 审批桥时的行为确定且失败关闭。
+      // 每个任务的 Agent 都显式设置审批策略；默认 ask 经云端 owner 申请，没有答案时失败关闭。
       if (approval !== undefined) {
         if (typeof approval.setPolicy !== "function") {
           throw new ClientAgentError("the approval service cannot set a policy", {
@@ -349,7 +378,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
             code: "approval-policy",
           });
         }
-        approval.setPolicy(agent, normalizeApprovalPolicy(settings.approvalPolicy));
+        approval.setPolicy(agent, approvalPolicy);
       }
 
       const onAbort = () => {
@@ -426,6 +455,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     } finally {
       stopAgentErrors();
       stopSessionEvents();
+      stopApprovalAnswerer();
       removeAbortListener();
       const disposer = handle?.dispose;
       if (typeof disposer === "function") {

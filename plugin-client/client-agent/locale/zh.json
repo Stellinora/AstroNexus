@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "AstroNexus 云端代理",
-    "description": "将本机 DSH 宿主与 AstroNexus 云端配对，在隔离的本地 Agent 中执行委派任务。在本行的配置页填写 cloudBaseUrl 与 pairingCode；设备令牌保存在 DSH 凭据中。D1 审批桥尚未实现，工具审批默认按失败关闭处理。"
+    "description": "将本机 DSH 宿主与 AstroNexus 云端配对，在隔离的本地 Agent 中执行委派任务。在本行的配置页填写 cloudBaseUrl 与 pairingCode；设备令牌保存在 DSH 凭据中。需要额外权限的工具审批会向云端 owner 申请，没有批准时默认失败关闭。"
   }
 }

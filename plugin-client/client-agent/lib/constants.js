@@ -19,7 +19,9 @@ export const ROW_CONFIG_KEY = `${PLUGIN_NAME}#${PLUGIN_ROW_ID}`;
 export const STATUS_ROUTE = "/api/astronexus-client-agent/status";
 /** Client 从 document.baseURI 解析状态路由时使用的相对写法。 */
 export const STATUS_ROUTE_RELATIVE = "api/astronexus-client-agent/status";
-/** 云端任务默认在失败关闭策略下运行，直到 D1 审批桥落地。 */
-export const DEFAULT_APPROVAL_POLICY = "never";
+/** 云端任务默认把需要审批的工具调用交给云端 owner；没有云端答案时失败关闭。 */
+export const DEFAULT_APPROVAL_POLICY = "ask";
 /** 云端设备协议认可的审批策略。 */
 export const APPROVAL_POLICIES = ["ask", "never"];
+/** 等待云端 owner 回答一条工具审批请求的默认上限；超时后工具调用失败关闭，pending 留给云端 TTL。 */
+export const DEFAULT_APPROVAL_WAIT_MS = 60_000;

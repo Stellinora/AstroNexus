@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "AstroNexus cloud agent",
-    "description": "Pairs this DSH host with an AstroNexus cloud and runs delegated tasks in isolated local agents. Configure cloudBaseUrl and pairingCode on the row's Configure page. The device token stays in DSH credentials; the D1 approval bridge is not implemented, so approvals fail closed by default."
+    "description": "Pairs this DSH host with an AstroNexus cloud and runs delegated tasks in isolated local agents. Configure cloudBaseUrl and pairingCode on the row's Configure page. The device token stays in DSH credentials. Tool approvals that need extra permission are requested from the cloud owner and fail closed without an approval by default."
   }
 }

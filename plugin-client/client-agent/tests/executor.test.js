@@ -9,22 +9,40 @@ import { createLocalAgentExecutor, resolveExecutionCwd } from "../lib/local-agen
 function createEventBus() {
   const listeners = new Map();
   return {
-    on(event, listener) {
-      let set = listeners.get(event);
-      if (set === undefined) {
-        set = new Set();
-        listeners.set(event, set);
+    on(event, listener, options) {
+      let list = listeners.get(event);
+      if (list === undefined) {
+        list = [];
+        listeners.set(event, list);
       }
-      set.add(listener);
+      const entry = {
+        listener,
+        prepend: options === true || options?.prepend === true,
+      };
+      if (entry.prepend) list.unshift(entry);
+      else list.push(entry);
       return () => {
-        set.delete(listener);
-        if (set.size === 0) listeners.delete(event);
+        const index = list.indexOf(entry);
+        if (index !== -1) list.splice(index, 1);
+        if (list.length === 0) listeners.delete(event);
       };
     },
     emit(event, ...args) {
-      const set = listeners.get(event);
-      if (set === undefined) return;
-      for (const listener of [...set]) listener(...args);
+      const list = listeners.get(event);
+      if (list === undefined) return;
+      for (const { listener } of [...list]) listener(...args);
+    },
+    async waterfall(event, ...args) {
+      const list = listeners.get(event);
+      if (list === undefined) return "unavailable";
+      let index = 0;
+      const next = async () => {
+        if (index >= list.length) return "unavailable";
+        const { listener } = list[index];
+        index += 1;
+        return await listener(...args, next);
+      };
+      return await next();
     },
   };
 }
@@ -62,7 +80,7 @@ function createFakeHost(options = {}) {
         session,
         followupCalled: false,
         cancelled: undefined,
-        ctx: { on: (event, listener) => bus.on(event, listener) },
+        ctx: { on: (event, listener, options) => bus.on(event, listener, options) },
         async whenIdle() {
           if (this.followupCalled !== true) return;
           await idlePromise;
@@ -165,6 +183,7 @@ function createFakeHost(options = {}) {
 
   return {
     ctx: { get: (name) => services[name], logger },
+    bus,
     logger,
     created,
     messages,
@@ -523,6 +542,113 @@ test("a session flush failure is non-fatal", async () => {
     );
     assert.deepEqual(outcome, { kind: "done", summary: "fake answer" });
     assert.ok(host.loggerMessages.some((line) => line.includes("could not flush")));
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("under ask, forwards tool approvals to the cloud bridge and beats a local answerer", async () => {
+  const tree = makeTempTree();
+  try {
+    const controller = new AbortController();
+    let host;
+    let approvalOutcome;
+    let finishApproval;
+    const approvalFinished = new Promise((resolve) => {
+      finishApproval = resolve;
+    });
+    host = createFakeHost({
+      waitForAbort: true,
+      onFollowup: () => {
+        void host.bus
+          .waterfall("approval/request", {
+            toolName: "bash",
+            callId: "call-9",
+            reason: "needs extra permission",
+            signal: controller.signal,
+          })
+          .then((outcome) => {
+            approvalOutcome = outcome;
+            finishApproval();
+          });
+      },
+    });
+    // A local interactive answerer must never get to answer a cloud task first.
+    host.bus.on("approval/request", () => Promise.resolve("allowed-once"));
+    const bridgeCalls = [];
+    const approvalBridge = {
+      async answer(request, options) {
+        bridgeCalls.push({ request, options });
+        return "rejected";
+      },
+    };
+    const executor = createLocalAgentExecutor(host.ctx);
+    const execution = executor.execute(
+      { objective: "say hello", cwd: null },
+      {
+        signal: controller.signal,
+        settings: settingsFor(tree.root, { approvalPolicy: "ask" }),
+        approvalBridge,
+      },
+    );
+
+    await approvalFinished;
+    assert.equal(approvalOutcome, "rejected");
+    assert.equal(bridgeCalls.length, 1);
+    assert.equal(bridgeCalls[0].request.toolName, "bash");
+    assert.equal(bridgeCalls[0].request.signal, controller.signal);
+    assert.equal(bridgeCalls[0].options.cwd, realpathSync(tree.root));
+
+    controller.abort();
+    const outcome = await execution;
+    assert.equal(outcome.kind, "cancelled");
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("under ask without a bridge, approvals fail closed and a local answerer cannot approve", async () => {
+  const tree = makeTempTree();
+  try {
+    const controller = new AbortController();
+    let host;
+    let approvalOutcome;
+    let finishApproval;
+    const approvalFinished = new Promise((resolve) => {
+      finishApproval = resolve;
+    });
+    host = createFakeHost({
+      waitForAbort: true,
+      onFollowup: () => {
+        void host.bus
+          .waterfall("approval/request", {
+            toolName: "bash",
+            callId: "call-10",
+            reason: "needs extra permission",
+            signal: controller.signal,
+          })
+          .then((outcome) => {
+            approvalOutcome = outcome;
+            finishApproval();
+          });
+      },
+    });
+    host.bus.on("approval/request", () => Promise.resolve("allowed-once"));
+    const executor = createLocalAgentExecutor(host.ctx);
+    const execution = executor.execute(
+      { objective: "say hello", cwd: null },
+      {
+        signal: controller.signal,
+        settings: settingsFor(tree.root, { approvalPolicy: "ask" }),
+      },
+    );
+
+    await approvalFinished;
+    assert.equal(approvalOutcome, "unavailable");
+
+    controller.abort();
+    const outcome = await execution;
+    assert.equal(outcome.kind, "cancelled");
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });
   }

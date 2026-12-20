@@ -14,6 +14,7 @@ function makeConfig(overrides = {}) {
     agentPreset: "",
     declaredCapabilities: [],
     approvalPolicy: "never",
+    approvalWaitMs: 60_000,
     ...overrides,
   };
   const config = {};
@@ -223,6 +224,124 @@ test("pairs, runs one delegated task, reports it and clears the pairing code", {
     const logText = logger.messages.map((message) => message.text).join("\n");
     assert.ok(!logText.includes("token-1"));
     assert.ok(!logText.includes("pair-code"));
+  } finally {
+    await runtime.stop();
+    await cloud.close();
+  }
+});
+
+test("passes a per-task cloud approval bridge to the executor", { timeout: 10_000 }, async () => {
+  let pulled = false;
+  const cloud = await startFakeCloud((request) => {
+    if (request.url === "/enroll") {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          result: {
+            agentId: "agent-1",
+            token: "token-1",
+            tokenExpiresAt: null,
+            label: "Test device",
+            leaseTtlMs: 3000,
+          },
+        },
+      };
+    }
+    if (request.headers.authorization !== "Bearer token-1") {
+      return { status: 401, body: { ok: false, error: { message: "bad token" } } };
+    }
+    if (request.url === "/hello") {
+      return { status: 200, body: { ok: true, result: { accepted: true, granted: [], leaseTtlMs: 3000 } } };
+    }
+    if (request.url === "/pull") {
+      if (!pulled) {
+        pulled = true;
+        return { status: 200, body: { ok: true, result: { tasks: [taskEnvelope] } } };
+      }
+      return { status: 200, body: { ok: true, result: { tasks: [] } } };
+    }
+    if (request.url === "/permission.authorize") {
+      return { status: 200, body: { ok: true, result: { status: "pending", requestId: "req-1" } } };
+    }
+    if (request.url === "/permission.wait") {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          result: { status: "granted", requestId: "req-1", kind: "single", grantId: "grant-1" },
+        },
+      };
+    }
+    if (request.url === "/report") {
+      return { status: 200, body: { ok: true, result: { accepted: true, state: "done" } } };
+    }
+    if (request.url === "/heartbeat") {
+      return { status: 200, body: { ok: true, result: { accepted: true, expiresAt: 1 } } };
+    }
+    return { status: 404, body: { ok: false, error: { message: "unknown" } } };
+  });
+
+  const { config, state } = makeConfig({
+    cloudBaseUrl: cloud.url,
+    pairingCode: "pair-code",
+    approvalPolicy: "ask",
+    approvalWaitMs: 1_000,
+  });
+  const store = makeCredentialStore();
+  const editor = makeConfigEditor(state);
+  const logger = makeLogger();
+  let approvalOutcome;
+  const executor = {
+    async execute(task, context) {
+      if (task.taskId !== "task-1") throw new Error("unexpected task");
+      if (context.settings.approvalPolicy !== "ask") throw new Error("approval policy was not passed through");
+      if (context.settings.approvalWaitMs !== 1_000) throw new Error("approval wait was not passed through");
+      approvalOutcome = await context.approvalBridge.answer(
+        { toolName: "bash", callId: "call-1", reason: "run the migration" },
+        { cwd: "/srv/project" },
+      );
+      return { kind: "done", summary: "asked the owner" };
+    },
+  };
+  const runtime = makeRuntime({
+    ctx: { logger },
+    config,
+    credentials: store,
+    configEditor: editor,
+    entry: { id: "astronexus-client-agent" },
+    executor,
+  });
+
+  try {
+    runtime.start();
+    await waitFor(() => cloud.requests.some((request) => request.url === "/report"), {
+      label: "report request",
+    });
+
+    assert.equal(approvalOutcome, "allowed-once");
+    const authorize = cloud.requests.find((request) => request.url === "/permission.authorize");
+    assert.equal(authorize.headers.authorization, "Bearer token-1");
+    assert.equal(authorize.body.taskId, "task-1");
+    assert.equal(authorize.body.leaseId, "lease-1");
+    assert.equal(authorize.body.clientRequestId, "approval:call-1");
+    assert.equal(authorize.body.capability, "bash");
+    assert.equal(authorize.body.requested, "single");
+    assert.deepEqual(authorize.body.scope, { cwd: "/srv/project" });
+    assert.equal(authorize.body.intent.why, "run the migration");
+
+    const wait = cloud.requests.find((request) => request.url === "/permission.wait");
+    assert.equal(wait.headers.authorization, "Bearer token-1");
+    assert.equal(wait.body.taskId, "task-1");
+    assert.equal(wait.body.leaseId, "lease-1");
+    assert.equal(wait.body.requestId, "req-1");
+
+    const report = cloud.requests.find((request) => request.url === "/report");
+    assert.deepEqual(report.body.outcome, { kind: "done", summary: "asked the owner" });
+    const status = runtime.getStatus();
+    assert.ok(!JSON.stringify(status).includes("token-1"));
+    const logText = logger.messages.map((message) => message.text).join("\n");
+    assert.ok(!logText.includes("token-1"));
   } finally {
     await runtime.stop();
     await cloud.close();
