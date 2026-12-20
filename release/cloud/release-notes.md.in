@@ -32,26 +32,22 @@
 | `@BUNDLE_ASSET@` | 云端版本化部署包（compose / env 示例 / backup-restore / 部署说明 / 版本清单 / 校验和） |
 | `@MANIFEST_ASSET@` | 机器可读版本清单（产品版本、DSH 基座、镜像 tag/digest、来源提交） |
 | `@DEPLOY_ASSET@` | 从本 Release 下载部署包并执行的首次部署脚本 |
-| `@UPGRADE_ASSET@` | 从本 Release 下载升级包并升级已有部署的脚本 |
-| `@RELEASE_NOTES_ASSET@` | 本说明 |
-| `SHA256SUMS` | 上述资产的 SHA-256 校验和 |
 
 ```bash
-# 先校验下载的资产（在 Release 资产目录执行）
-sha256sum -c SHA256SUMS
-
-# 首次部署（脚本会核对部署包内嵌的 SHA-256）
-grep ' @DEPLOY_ASSET@$' SHA256SUMS | sha256sum -c -
+# 首次部署（脚本会下载部署包并核对内嵌的 SHA-256）
 bash @DEPLOY_ASSET@ --dir /opt/astronexus-cloud
 
-# 升级已有部署（使用新版本 Release 的 upgrade 脚本）
-bash @UPGRADE_ASSET@ --dir /opt/astronexus-cloud --backup-dir /secure/backups/astronexus
+# 升级已有部署：下载并解压新版本 @BUNDLE_ASSET@，进入解包目录后执行包内脚本
+bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astronexus
 ```
 
-部署包 `@BUNDLE_ASSET@` 的 SHA-256 为 `@BUNDLE_SHA256@`。部署包内另有 `SHA256SUMS` 可校验
-包内文件；`release.json` 是版本清单。脚本只固定到本 Release 的版本与镜像，不读取可变 main，
-也不会从设备或仓库生成密钥。首次部署会创建空配置骨架，需在主机上填写云端 provider key 后
-重新运行；详见包内 `README.md`。
+部署包 `@BUNDLE_ASSET@` 的 SHA-256 为 `@BUNDLE_SHA256@`；首次部署脚本内嵌该 SHA-256 校验，
+部署包内另有 `SHA256SUMS` 可校验包内文件。`release.json` 是版本清单。脚本只固定到本 Release
+的版本与镜像，不读取可变 main，也不会从设备或仓库生成密钥。首次部署会创建空配置骨架，需在
+主机上填写云端 provider key 后重新运行；详见包内 `README.md`。
+
+本 Release 只发布部署包、manifest 和首次部署脚本；不再单独发布升级启动脚本、release notes
+文件或独立 `SHA256SUMS` 资产。release notes 仍显示在 GitHub Release 页面。
 
 ## 本版范围与已知限制（beta）
 

@@ -37,13 +37,12 @@ verification artifact，则它不是发布物，部署脚本会拒绝它；不�
 
 ## 三、从 GitHub Release 部署（推荐）
 
-在部署主机上，从本版本的 GitHub Release `@RELEASE_TAG@` 下载 `@DEPLOY_ASSET@` 与
-`SHA256SUMS`，先校验脚本本身，再运行。脚本会下载 `@BUNDLE_ASSET@`、核对本脚本内嵌的
-SHA-256，然后解包并执行包内的 `deploy.sh`：
+在部署主机上，从本版本的 GitHub Release `@RELEASE_TAG@` 下载 `@DEPLOY_ASSET@`（可选同时
+下载 manifest 用于核对版本和镜像 digest），然后运行。脚本会下载 `@BUNDLE_ASSET@`、核对
+本脚本内嵌的 SHA-256，然后解包并执行包内的 `deploy.sh`：
 
 ```bash
 # 以实际下载位置为准
-grep ' @DEPLOY_ASSET@$' SHA256SUMS | sha256sum -c -
 bash @DEPLOY_ASSET@ --dir /opt/astronexus-cloud
 ```
 
@@ -101,12 +100,13 @@ bash deploy.sh
 
 ## 六、升级
 
-升级必须使用**新版本**的 GitHub Release 资产 `@UPGRADE_ASSET@`，不要从可变 main 部署：
+升级必须使用**新版本**的部署包，不要从可变 main 部署。Release 不再单独发布升级启动脚本；
+下载并解压新版本 `@BUNDLE_ASSET@`，进入解包目录执行包内的 `upgrade.sh`：
 
 ```bash
-# 在新版本的 release assets 目录中
-grep ' @UPGRADE_ASSET@$' SHA256SUMS | sha256sum -c -
-bash @UPGRADE_ASSET@ --dir /opt/astronexus-cloud --backup-dir /secure/backups/astronexus
+tar -xzf /path/to/@BUNDLE_ASSET@
+cd @PACKAGE_NAME@
+bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astronexus
 ```
 
 `upgrade.sh` 会：停掉云端服务 → 用旧发布的 `backup.sh` 做一致性备份（备份失败则中止并尝试
@@ -151,12 +151,12 @@ ASTRO_IMAGE="<当前记录的不可变镜像 @sha256:...>" DSH_HOME_VOLUME="<新
   `@DSH_VERSION@` 由镜像 `DSH_VERSION` 独立记录。客户端发行线使用独立的 `client-v*` 标签和
   自己的产品版本，不与本包版本绑定。
 - 镜像固定引用：`@IMAGE_REF@`；镜像 digest：`@IMAGE_DIGEST@`；不使用 `latest`。
-- Release 资产校验：
+- 首次部署脚本内嵌 `@BUNDLE_ASSET@` 的 SHA-256 校验。部署包内仍有 `SHA256SUMS`，解包后可在包内
+  校验文件：
   ```bash
-  sha256sum -c SHA256SUMS
-  # 包内文件校验（解包后）：
   cd @PACKAGE_NAME@ && sha256sum -c SHA256SUMS
   ```
+- Release 不再单独发布 `SHA256SUMS` 文件；版本和镜像 digest 见 manifest 与 `release.json`。
 - 本包机器清单见 `release.json`；版本与来源字段应与 GitHub Release 标题/标签一致。
 
 ## 九、已知边界（beta）

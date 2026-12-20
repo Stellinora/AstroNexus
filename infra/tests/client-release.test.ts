@@ -356,6 +356,13 @@ test("client-agent build and release workflows are separate and keep dispatch ve
   assert.match(publish.run ?? "", /--latest=false/);
   assert.match(publish.run ?? "", /client-install-/);
   assert.match(publish.run ?? "", /astronexus-client-/);
+  const releaseCommand = (publish.run ?? "").split("gh release create").pop() ?? "";
+  assert.match(releaseCommand, /"\$tarball" "\$manifest"/);
+  assert.equal(
+    /"\$install_script"|INSTALL\.md|RELEASE_NOTES\.md|SHA256SUMS/.test(releaseCommand),
+    false,
+    "only the plugin tarball and manifest may be GitHub Release assets",
+  );
 
   // 只有 release job 可以创建 GitHub Release；build-only dispatch 不会走到它。
   for (const name of Object.keys(releaseWorkflow.jobs)) {

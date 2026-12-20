@@ -11,11 +11,13 @@
 | AstroNexus Cloud | `0.1.0-beta.1` | [`cloud-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.1.0-beta.1) |
 | AstroNexus Client Agent | `0.1.0-beta.1` | [`client-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.0-beta.1) |
 
-> **当前状态（2026-12-19）**：`cloud-v0.1.0-beta.1` 与 `client-v0.1.0-beta.1` 两个预发布已发布；云端镜像已推 GHCR，未部署到生产主机，也未发布 npm。两个 Release 由 GitHub Actions 的 `GITHUB_TOKEN` 创建，页面作者为 `github-actions[bot]`；后续待接入个人 GitHub 插件和单独 PAT 后再切换发布身份。
+> **当前状态（2026-12-20）**：`cloud-v0.1.0-beta.1` 与 `client-v0.1.0-beta.1` 两个预发布已发布；云端镜像已推 GHCR，并已在一台仅 Tailscale 可达的私有主机上用官方镜像完成部署（复用既有 DSH 数据卷；旧公网生产未 cutover，旧 intranet 已停服并保留回滚），未发布 npm。两个 Release 由 GitHub Actions 的 `GITHUB_TOKEN` 创建，页面作者为 `github-actions[bot]`；后续待接入个人 GitHub 插件和单独 PAT 后再切换发布身份。
+>
+> 后续 GitHub Release 资产收敛：cloud 只发布部署包、manifest 与 `cloud-deploy` 脚本；client-agent 只发布插件 tarball 与 manifest。release notes 仍保留在 Release 正文；已发布的 `0.1.0-beta.1` 资产暂不改动。见 [release/README.md](release/README.md)。
 >
 > 工作流按 **3×3** 拆分：`check/build/release` × `cloud/client-agent/client-ui`。当前实际运行 cloud 与 client-agent；`client-ui` 三条为占位，等 UI 目标开工时替换。build 只构建并上传构建物；release 由 build 成功结束触发（`workflow_run`），消费构建物后打包资产并创建 GitHub Release。cloud 与 client-agent 继续使用 `cloud-v*` / `client-v*` 标签线；client-ui 未来使用独立 `client-ui-v*` 标签线。
 >
-> 本地全量检查：**436 tests / 434 pass / 0 fail / 2 skipped**；client-agent 包内测试 42 pass。**未完成**：真实浏览器 Configure 页、真实云端/真实模型 E2E、Windows 宿主安装、两项 opt-in 集成重跑、候选镜像隔离 staging 验收，以及部署。下方旧状态块保留为历史记录，不再是当前状态。
+> 本地全量检查：**436 tests / 434 pass / 0 fail / 2 skipped**；client-agent 包内测试 42 pass。**未完成**：真实浏览器 Configure 页、真实云端/真实模型 E2E、Windows 宿主安装、两项 opt-in 集成重跑、候选镜像隔离 staging 验收，以及旧生产 cutover 与真实主机验收。下方旧状态块保留为历史记录，不再是当前状态。
 
 版本、资产与发布检查见 [release/README.md](release/README.md)；实际发布状态以对应 Release 页为准。
 

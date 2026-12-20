@@ -199,6 +199,8 @@ jobs:
           else
             release_args+=(--latest)
           fi
+          # Publish only the plugin tarball and its manifest.
+          # Install helper, INSTALL.md, release notes and checksums remain internal.
           ( cd "$assets" && gh release create "$RELEASE_TAG" \
-              "$tarball" "$install_script" INSTALL.md "$manifest" RELEASE_NOTES.md SHA256SUMS \
+              "$tarball" "$manifest" \
               "${release_args[@]}" )

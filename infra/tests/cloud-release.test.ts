@@ -307,6 +307,13 @@ test("cloud build and release workflows are separate and keep dispatch build-onl
   assert.match(publish.run ?? "", /--latest=false/);
   assert.match(publish.run ?? "", /\$\{DSH_VERSION\}/);
   assert.match(publish.env?.SOURCE_SHA ?? "", /workflow_run\.head_sha/);
+  const releaseCommand = (publish.run ?? "").split("gh release create").pop() ?? "";
+  assert.match(releaseCommand, /"\$bundle" "\$manifest" "\$deploy"/);
+  assert.equal(
+    /"\$upgrade"|RELEASE_NOTES\.md|SHA256SUMS/.test(releaseCommand),
+    false,
+    "only the bundle, manifest and deploy bootstrap may be GitHub Release assets",
+  );
 
   for (const job of Object.values(releaseWorkflow.jobs)) {
     if (job === release) continue;
@@ -462,15 +469,22 @@ test("release build stages pinned assets with version, DSH base and verifiable c
     assert.match(readme, new RegExp(META.base.dsh.replace(/\./g, "\\.")));
     assert.ok(readme.includes(IMAGE_REF));
     assert.match(readme, /cloud-deploy-/);
-    assert.match(readme, /cloud-upgrade-/);
+    assert.match(readme, /bash upgrade\.sh/);
+    assert.equal(/cloud-upgrade-/.test(readme), false, "bundle README must not reference a removed release upgrade bootstrap");
 
     const notes = readFileSync(join(outDir, "RELEASE_NOTES.md"), "utf8");
     assert.ok(notes.includes(META.version));
     assert.ok(notes.includes(META.base.dsh));
     assert.ok(notes.includes(IMAGE_DIGEST));
     assert.ok(notes.includes(sha256(join(outDir, `${FW}-${META.version}.tar.gz`))));
-    assert.match(notes, /sha256sum -c SHA256SUMS/);
-    assert.match(notes, /cloud-upgrade-/);
+    assert.match(notes, /cloud-deploy-/);
+    assert.match(notes, /bash upgrade\.sh/);
+    assert.equal(/cloud-upgrade-/.test(notes), false, "release notes must not reference a removed release upgrade bootstrap");
+    assert.equal(
+      /sha256sum -c SHA256SUMS/.test(notes),
+      false,
+      "release notes must not instruct users to verify a removed outer SHA256SUMS asset",
+    );
 
     // 生成物里不能残留模板占位符（@KEY@）。
     const textAssets = [

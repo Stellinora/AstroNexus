@@ -41,8 +41,9 @@ EOF
   cat <<'EOF'
 
 Asset download order: $ASTRO_RELEASE_BASE_URL (HTTPS) if set, else authenticated `gh`
-when available, else unauthenticated HTTPS via curl. The SHA-256 is embedded in this
-script; also verify this script against the release's SHA256SUMS asset before running it.
+when available, else unauthenticated HTTPS via curl. The bundle SHA-256 is embedded in
+this script; no separate SHA256SUMS asset is published, so obtain this script only from
+the trusted GitHub Release page over HTTPS.
 EOF
 }
 

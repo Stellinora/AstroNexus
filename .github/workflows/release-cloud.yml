@@ -200,6 +200,9 @@ jobs:
           else
             release_args+=(--latest)
           fi
+          # Publish only the deployment bundle, manifest and deploy bootstrap.
+          # Upgrade, release notes and checksums remain internal build artifacts;
+          # the release body still uses RELEASE_NOTES.md.
           ( cd "$assets" && gh release create "$RELEASE_TAG" \
-              "$bundle" "$manifest" "$deploy" "$upgrade" RELEASE_NOTES.md SHA256SUMS \
+              "$bundle" "$manifest" "$deploy" \
               "${release_args[@]}" )

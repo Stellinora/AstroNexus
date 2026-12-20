@@ -22,6 +22,10 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 两个 tag 对应的产品版本均为 `0.1.0-beta.1`（beta 预发布），不发布 `latest`，不发布 npm，不部署
 主机。两条线各自有产品版本、标签、DSH 基座/兼容范围和发布资产，互不绑定。
 
+> **资产收敛（2026-12-20 起）**：后续 cloud Release 只发布部署包、manifest 和首次部署脚本；
+> client-agent Release 只发布插件 tarball 和 manifest。`0.1.0-beta.1` 仍保留其发布时的旧资产
+> 集合。具体见下方“Release 资产”。
+
 ## 版本口径（不要混在一起）
 
 | 概念 | 唯一来源 | 当前值 | 说明 |
@@ -67,8 +71,10 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
   镜像（`cloud-v<产品版本>`，不生成 `latest`），并上传 `cloud-build` 元数据 artifact。
 - `build-cloud` 成功后，`release-cloud` 由 `workflow_run` 触发：下载 `cloud-build` 元数据与构建
   提交，验证标签/版本，打包部署包，上传 `cloud-release-assets`，再用 `gh release create` 创建
-  prerelease。发布前再次用 GitHub API 复核远端标签仍指向本次构建提交；同名 Release 已存在时
-  拒绝覆盖。dispatch 触发的 build 会被 release workflow 的 job 条件跳过。
+  prerelease。GitHub Release 只上传部署包、manifest 与 `cloud-deploy` 脚本；部署包、升级脚本、
+  release notes 和校验和保留在内部 `cloud-release-assets` artifact 中。发布前再次用 GitHub API
+  复核远端标签仍指向本次构建提交；同名 Release 已存在时拒绝覆盖。dispatch 触发的 build 会被
+  release workflow 的 job 条件跳过。
 - `build-cloud` 的 `workflow_dispatch` 是 **build-only 验证**：只构建镜像（不登录 GHCR、不推送、
   不生成部署验证包）；打包逻辑仍由 `release/cloud-release.mjs` 的本地测试覆盖。旧
   `workflow_dispatch` 的部署验证包已随 build/release 拆分移除。
@@ -82,9 +88,10 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
   已发布的 client-agent 0.1.0-beta.1；工作流与目标名称为 client-agent。
 - `build-client-agent` 成功后，`release-client-agent` 由 `workflow_run` 触发：下载构建产物，通过
   `--prebuilt-tarball` 生成 manifest、安装说明、安装脚本、发布说明与 `SHA256SUMS`，上传
-  `client-release-assets`，再用 `gh release create` 创建 prerelease。不会重新 `pnpm pack`。发布前
-  用 GitHub API 复核远端标签仍指向构建提交；dispatch 触发的 build 会被 release workflow 的 job
-  条件跳过。
+  `client-release-assets`，再用 `gh release create` 创建 prerelease。GitHub Release 只上传
+  插件 tarball 与 manifest；安装说明、安装脚本、release notes 和校验和保留在内部 artifact 中。
+  不会重新 `pnpm pack`。发布前用 GitHub API 复核远端标签仍指向构建提交；dispatch 触发的 build
+  会被 release workflow 的 job 条件跳过。
 - `build-client-agent` 的 `workflow_dispatch` 只生成验证用 tarball 与 `client-agent-build` artifact；
   不创建 GitHub Release，不发布 npm registry。
 - `client-v*` 标签线只服务 client-agent（当前为 DSH 适配器）；未来 client-ui 使用独立
@@ -114,33 +121,29 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 
 ## Release 资产
 
-从 `cloud-v<版本>` 构建并在 GitHub Release 中提供：
+从下一个 cloud Release 开始只发布：
 
 - `astronexus-cloud-<版本>.tar.gz`：版本化部署包（compose、env 示例、backup/restore、
   deploy/upgrade 包内脚本、部署说明、`release.json`、`release.env`、包内 `SHA256SUMS`）。
 - `astronexus-cloud-<版本>.manifest.json`：与包内 `release.json` 相同的机器可读清单。
 - `cloud-deploy-<版本>.sh`：从该 Release 下载部署包、校验内嵌 SHA-256 后执行 `deploy.sh` 的
   首次部署脚本。
-- `cloud-upgrade-<版本>.sh`：从该 Release 下载新包，对已有部署目录执行 `upgrade.sh` 的升级
-  脚本（先停服、备份，再换文件并固定新镜像）。
-- `RELEASE_NOTES.md`：发布说明（同时作为 GitHub Release notes）。
-- `SHA256SUMS`：以上所有资产的 SHA-256 校验和。
 
-从 `client-v<版本>` 构建并在 GitHub Release 中提供：
+不再把 `cloud-upgrade-<版本>.sh`、`RELEASE_NOTES.md`、`SHA256SUMS` 作为独立 Release 资产上传。
+release notes 仍显示在 GitHub Release 页面；升级使用新部署包内的 `upgrade.sh`。部署包内部的
+`SHA256SUMS` 保留用于包内文件校验。
+
+从下一个 client-agent Release 开始只发布：
 
 - `astronexus-client-<版本>.tgz`：版本化 DSH NEXT 插件 tarball（由 `pnpm pack` 生成；包含
   Host 入口、Client 配置页、lib、locale、icon、README）。
 - `astronexus-client-<版本>.manifest.json`：机器可读清单（产品/包版本、DSH 兼容与已验证版本、
   tarball 文件名与 SHA-256、private 标记、依赖、来源提交）。
-- `client-install-<版本>.sh`：从该 Release 下载 tarball、校验内嵌 SHA-256 后执行官方
-  `dsh plugin --profile <profile> add <tarball>` 的安装脚本；不会自动猜目标 profile。
-- `INSTALL.md`：安装前提、安装步骤、Schemastery 依赖说明与已知边界。
-- `RELEASE_NOTES.md`：发布说明（同时作为 GitHub Release notes）。
-- `SHA256SUMS`：以上所有资产的 SHA-256 校验和。
 
-两条线都使用 `SHA256SUMS` 的相对文件名清单；`-verification` 构建的 tarball/manifest 带
-`-verification` 后缀并缺少仅发布资产。客户端 tarball 不发布到 npm registry，包内 `private`
-保持原样。
+不再把 `client-install-<版本>.sh`、`INSTALL.md`、`RELEASE_NOTES.md`、`SHA256SUMS` 作为独立 Release
+资产上传；安装使用 DSH 命令，release notes 仍显示在 GitHub Release 页面。`-verification` 构建的
+tarball/manifest 保留 `-verification` 后缀；它们不是 Release 资产。客户端 tarball 不发布到 npm
+registry，包内 `private` 保持原样。
 
 ## 安装/部署入口
 
@@ -148,28 +151,24 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 （可用 `--dir` 或 `ASTRO_CLOUD_DIR` 覆盖）。部署主机只需要 bash、Docker/Compose、`sha256sum`、
 `tar`、`curl` 或 `gh`；不需要 Node。Node 只在发布构建（打包资产）中用于元数据校验/清单生成。
 
-**client**：在目标 DSH 主机上从 `client-v<版本>` Release 下载 `client-install-<版本>.sh` 与
-`SHA256SUMS`，显式指定 profile，例如：
+**client**：在目标 DSH 主机上从 `client-v<版本>` Release 下载
+`astronexus-client-<版本>.tgz`（可用 manifest 中的 `package.sha256` 校验），放在持久目录后显式
+指定 profile：
 
 ```bash
-grep ' client-install-<版本>.sh$' SHA256SUMS | sha256sum -c -
-bash client-install-<版本>.sh --profile <profile>
+dsh plugin --profile <profile> add <persistent-dir>/astronexus-client-<版本>.tgz
 ```
 
-或手动把 tarball 放到持久目录后执行 `dsh plugin --profile <profile> add <persistent-dir>/astronexus-client-<版本>.tgz`。前提：DSH CLI
-0.3 满足 `release/client.json` 的 `dsh.compatibility`（当前 `^0.3.0-rc.2`，在 `0.3.0-rc.2` 上
-验证）、Node 满足 `node`（当前 `>=24`）、`pnpm` 在 PATH 上；目标 profile 的包管理器必须能从
-npm registry/缓存解析 tarball 声明的 `@deepseek-ai/schemastery`（`~3.20.0`）。该依赖不在
-tarball 文件清单内，不能用解压复制文件替代 profile 安装。安装脚本**不会**自动停止/重启宿主
-进程，也不会在未显式提供 `--profile` 时修改任何 profile；安装后按 DSH 流程重启/启动目标
-profile，并在 **Plugins** → AstroNexus Client Agent → **Configure** 填写 `cloudBaseUrl` 与
-一次性 `pairingCode`。
+前提：DSH CLI 0.3 满足 `release/client.json` 的 `dsh.compatibility`（当前 `^0.3.0-rc.2`，在
+`0.3.0-rc.2` 上验证）、Node 满足 `node`（当前 `>=24`）、`pnpm` 在 PATH 上；目标 profile 的包
+管理器必须能从 npm registry/缓存解析 tarball 声明的 `@deepseek-ai/schemastery`（`~3.20.0`）。
+该依赖不在 tarball 文件清单内，不能用解压复制文件替代 profile 安装。本流程**不会**自动停止/
+重启宿主进程；安装后按 DSH 流程重启/启动目标 profile，并在 **Plugins** → AstroNexus Client
+Agent → **Configure** 填写 `cloudBaseUrl` 与一次性 `pairingCode`。
 
-DSH 的 profile `package.json` 会把本地 tarball 记录为 `file:` 依赖。安装脚本因此默认把
-tarball 保留在 `${DSH_HOME:-$HOME/.dsh}/astronexus-client-agent/releases/<版本>/`（可用
-`--download-dir` 指定其它持久目录），**不要在安装后删除或移动**；手动安装也应使用持久目录。
-移动后需要按新路径重新执行 `dsh plugin --profile <profile> add <tarball>`。这是当前不发布
-npm registry 时的安装边界。
+DSH 的 profile `package.json` 会把本地 tarball 记录为 `file:` 依赖。请把 tarball 保留在持久
+目录，**不要在安装后删除或移动**；移动后需要按新路径重新执行
+`dsh plugin --profile <profile> add <tarball>`。这是当前不发布 npm registry 时的安装边界。
 
 ## 发布步骤（由负责人手工执行，本目录不自动执行）
 
@@ -200,15 +199,17 @@ npm registry 时的安装边界。
    `client-agent-build` 只构建、不创建 Release。
 4. 在 `main` 的目标提交上创建并推送 `client-v<版本>` 标签（不要移动已发布标签）。
 5. `build-client-agent` 打包并校验插件 tarball、上传 `client-agent-build`；成功后
-   `release-client-agent` 消费该 tarball，生成安装说明/清单/校验和并创建 prerelease GitHub
-   Release。不执行 npm publish。若 Release 已存在，工作流会失败而不是覆盖。
-6. 发布后用 `client-install-<版本>.sh` 或手动 `dsh plugin --profile <profile> add <tarball>` 在
-   隔离的 DSH 0.3 profile 中安装并验收；不要直接安装到长期使用的 live profile。真实浏览器
-   Configure 页与真实云端/模型链路仍需按验证计划确认。
+   `release-client-agent` 消费该 tarball，生成并校验 manifest 等内部资产，但只把 tarball 与
+   manifest 发布为 GitHub Release 资产。不执行 npm publish。若 Release 已存在，工作流会失败
+   而不是覆盖。
+6. 发布后手动 `dsh plugin --profile <profile> add <tarball>` 在隔离的 DSH 0.3 profile 中安装并
+   验收；不要直接安装到长期使用的 live profile。真实浏览器 Configure 页与真实云端/模型链路
+   仍需按验证计划确认。
 
 如果 tag 已存在但 Release 未创建（例如推送后 Release 步骤失败），已推送的资产不可被同名
-静默重建；应先了解失败原因，再由负责人决定是否重跑失败的工作流、补建 Release（资产与校验和
-必须匹配）还是提升产品版本重发。不要在未确认的情况下删除或覆盖已发布的 tag/Release。
+静默重建；应先了解失败原因，再由负责人决定是否重跑失败的工作流、补建 Release（tarball 与
+manifest 中的 SHA-256 必须匹配）还是提升产品版本重发。不要在未确认的情况下删除或覆盖已发布的
+tag/Release。
 
 ## 脚本说明
 
@@ -230,10 +231,12 @@ client：
   已验证版本、Node 要求）。
 - `release/scripts/client-release.mjs`：校验元数据与客户端包；`pack` 用 `pnpm pack` 产出并校验
   tarball，`build` 子命令可用 `--prebuilt-tarball` 消费 pack 产物，生成 manifest、安装说明、
-  安装脚本、发布说明与外部 `SHA256SUMS`。
+  安装脚本、发布说明与外部 `SHA256SUMS`；其中只有 tarball 与 manifest 会发布为 GitHub Release
+  资产，其余保留在内部 artifact 中。
 - `release/client/install.sh.in`：GitHub Release 下载/校验/调用 `dsh plugin ... add` 的安装
-  脚本模板。
-- `release/client/INSTALL.md.in`、`release-notes.md.in`：安装说明与发布说明模板。
+  脚本模板；供内部打包和历史版本复用，未来 Release 不再将它作为独立资产上传。
+- `release/client/INSTALL.md.in`、`release-notes.md.in`：安装说明与发布说明模板；发布说明会作为
+  GitHub Release 正文，INSTALL.md 不作为独立 Release 资产上传。
 - `infra/tests/client-release.test.ts`：元数据/包一致性、YAML、tarball 内容、校验和、
   Schemastery 依赖说明、verification 区分的静态/行为测试，以及假 `dsh`/假下载源的安装脚本
   行为测试（不安装到真实 profile，不运行真实 DSH）。
@@ -263,6 +266,10 @@ client：
   tag 触发。没有部署主机，也没有 npm publish。
 - 拆分后本地未复跑 Docker 构建或真实宿主；客户端真实浏览器视觉、真实云端/模型链路与 Windows
   宿主安装仍未验证。
+- 2026-12-20：后续 Release 资产收敛为 cloud（部署包、manifest、`cloud-deploy` 脚本）和
+  client-agent（插件 tarball、manifest）；release notes 仍作为 GitHub Release 正文，不再发布为
+  独立文件。`pnpm run check` 通过：**436 tests / 434 pass / 0 fail / 2 skipped**。已发布的
+  `0.1.0-beta.1` 资产未改动。
 - 已知发布前残余：`plugin-client/client-agent/README.md` 仍按 workspace/private/临时状态描述，
-  未在本次发布工程中改动（Release 的 `INSTALL.md` 是安装依据）；历史状态文档中的旧 `v*`
-  口径与全仓库脱敏不在本目录的自动变更范围。
+  未在本次发布工程中改动（当前 `0.1.0-beta.1` 仍保留 `INSTALL.md`；后续 Release 的安装命令放在
+  release notes 正文中）；历史状态文档中的旧 `v*` 口径与全仓库脱敏不在本目录的自动变更范围。
