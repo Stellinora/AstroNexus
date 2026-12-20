@@ -18,7 +18,7 @@ verification artifact，则它不是发布物，部署脚本会拒绝它；不�
 | `compose.prod.yml` | 云端生产/运维 compose 模板；只接受显式 `ASTRO_IMAGE`，不含 `build:` |
 | `.env.example` | 非敏感运行配置样例；release 包中 `ASTRO_IMAGE` 已固定到本版不可变引用 |
 | `dsh.env.example` | 云端模型 provider key 样例（复制为 `dsh.env`，`chmod 600`，不要提交） |
-| `cordis.patch.example.yml` | 部署级非凭据覆盖样例（复制为 `cordis.patch.yml`） |
+| `cordis.patch.example.yml` | 部署级非凭据覆盖样例（复制为 `cordis.patch.yml`；新部署通常保持 `[]`，设备路由由镜像入口托管） |
 | `backup.sh` / `restore.sh` | 停服一致性备份（WAL 安全的单文件 memory 快照）与空卷恢复（排除配置与凭据） |
 | `deploy.sh` | 本包内首次部署入口：只使用本包固定镜像，创建缺失配置骨架，预检后启动 |
 | `upgrade.sh` | 从新版本包升级已有部署目录：停服 → 备份 → 替换受管文件 → 重置镜像固定 → 启动 |
@@ -81,7 +81,10 @@ bash deploy.sh
 - `dsh.env`：只放云端自己的模型 provider key；`chmod 600`、仅运行 compose 的账号可读。
   不要在云端或设备脚本中混用旧的 `DEEPSEEK_API_KEY` 名称。
 - `cordis.patch.yml`：只读挂载进容器的部署级非凭据覆盖；新部署不要写静态设备 token。
-  设备身份走配对/轮换/吊销，配对码默认 `kind=dsh`。
+  设备身份走配对/轮换/吊销，配对码默认 `kind=dsh`。设备委派路由由镜像入口在
+  `DSH_HOME/device-routes.patch.yml` 维护并作为 `--patch` 挂载（旧的手工 `render` 行仍兼容，
+  但推荐删除后重启迁移）；只有 owner 显式 `route <agent-id> --enable` 的设备才会生成
+  provider/tool 行。
 - 模型 key 不下发：设备侧 agent 使用设备本地自己的 provider key。
 - 备份不含凭据：`backup.sh` 排除任意层级 `cordis.patch.yml`、卷根 `.env/.env.*`、
   `.credentials*`、`*.key`、`*.pem`；恢复前请从独立渠道放回部署配置与 key。
@@ -96,7 +99,17 @@ bash deploy.sh
 2. 按 DSH 0.3 的 owner 登录链接 / QR 配对完成首次引导；启动令牌只用于这次受控引导/调试，
    不要当作日常 URL 或写进代理配置。
 3. 确认 `docker compose -f compose.prod.yml ps` 为 healthy，并用设备 CLI 查看设备列表。
-4. 日志只截取与问题有关的行；不要打印 `dsh.env`、设备凭据、配对码或 owner 登录 URL。
+4. 设备配对后仍需 owner 显式启用它的委派路由（默认不广告，不会因配对自动放开）：
+   `docker compose -f compose.prod.yml exec -T dsh node /opt/astronexus/gateway/cli.mjs route <agent-id> --enable`
+   （必要时 `--primary`）。新镜像的入口/CLI 会自动维护并热加载
+   `$DSH_HOME/device-routes.patch.yml`，不需要手工改 `cordis.patch.yml` 或重启容器；
+   路由表改变后模型侧才会出现对应的 `device_delegate` 工具。
+5. 部署后自检（不读取/输出 token、配对码或 owner 凭据）：
+   `docker compose -f compose.prod.yml exec -T dsh node /opt/astronexus/gateway/cli.mjs doctor`。
+   `deploy.sh` 已自动运行一次；它会报告已启用工具、仍为 unconfigured 的已配对设备，以及
+   缺失/过期/与旧手工 overlay 冲突的部署配置。`sync` 可显式重写托管 overlay；`render` 仅保留
+   给旧手工/独立宿主用法。
+6. 日志只截取与问题有关的行；不要打印 `dsh.env`、设备凭据、配对码或 owner 登录 URL。
 
 ## 六、升级
 

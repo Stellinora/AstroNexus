@@ -1,8 +1,13 @@
 # 复制为 infra/docker/cordis.patch.yml，作为 $DSH_HOME/cordis.patch.yml 的只读部署覆盖。
-# 只放部署级、非凭据配置（例如 gateway 的 agents 与设备路由 overlay）。
+# 只放部署级、非凭据配置（例如 gateway 的 agents 等）。
 # 不要在这里保存静态设备 token：设备身份优先走 C1 配对/轮换/吊销；
 # 旧 tokens/agents 仅作为兼容导入路径，配对码默认 kind=dsh。
 #
-# 设备路由由 gateway CLI 的 render 生成后粘贴/应用到本文件，例如：
+# 新部署保持 [] 即可：官方镜像入口会按设备路由表维护
+# $DSH_HOME/device-routes.patch.yml 并作为 --patch 传入；默认每条路由未配置，
+# owner 显式 `route <agentId> --enable` 后自动更新并热加载。
+# 只有旧版手工部署才把 `render` 输出写进本文件；迁移时删除这些路由行（保留其他配置）
+# 并重启，`doctor` 会检查两种 overlay 是否冲突/过期。
+# 仍需要手工 overlay 时可运行：
 #   node /opt/astronexus/gateway/cli.mjs render
 []

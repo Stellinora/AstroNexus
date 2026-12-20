@@ -51,6 +51,7 @@ import {
 import { GATEWAY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
 
 import { methodOf, readJson, send } from "./http.js";
+import { syncManagedRouteOverlay } from "./route-overlay.js";
 
 /** Stable Loader identity. */
 const name = "astronexus-gateway";
@@ -101,6 +102,17 @@ function apply(ctx, config = {}) {
   const clock = typeof config.now === "function" ? config.now : () => Date.now();
   const log = (...args) => {
     if (config.debug === true) console.error("[astronexus-gateway]", ...args);
+  };
+  // Tests/embedded hosts can point the generated overlay at a temporary directory. The official
+  // image uses the `$DSH_HOME/device-routes.patch.yml` default created by its entrypoint.
+  const routeOverlayOptions = {
+    ...(typeof config.routeOverlayPath === "string" && config.routeOverlayPath !== ""
+      ? { overlayPath: config.routeOverlayPath }
+      : {}),
+    ...(typeof config.routeDeploymentPatchPath === "string" &&
+    config.routeDeploymentPatchPath !== ""
+      ? { deploymentPatchPath: config.routeDeploymentPatchPath }
+      : {}),
   };
 
   // 嵌入接缝：组合方（组合部署或测试）可以把自己的队列与注册表交进来，
@@ -393,6 +405,7 @@ function apply(ctx, config = {}) {
   };
   const routeFingerprints = new Map();
   let routeFingerprintsSeeded = false;
+  let routeOverlayDirty = true;
   const routeFingerprint = (route) =>
     JSON.stringify([
       route.status,
@@ -428,14 +441,34 @@ function apply(ctx, config = {}) {
       routeFingerprints.set(route.agentId, fingerprint);
       if (routeFingerprintsSeeded && previous !== fingerprint) {
         notifyDeviceWatchers(route.agentId, "changed");
+        routeOverlayDirty = true;
       }
     }
     for (const agentId of [...routeFingerprints.keys()]) {
       if (seen.has(agentId)) continue;
       routeFingerprints.delete(agentId);
-      if (routeFingerprintsSeeded) notifyDeviceWatchers(agentId, "changed");
+      if (routeFingerprintsSeeded) {
+        notifyDeviceWatchers(agentId, "changed");
+        routeOverlayDirty = true;
+      }
     }
     routeFingerprintsSeeded = true;
+    if (routeOverlayDirty) {
+      try {
+        const synced = syncManagedRouteOverlay(routes, {
+          env: process.env,
+          ...routeOverlayOptions,
+          onlyIfExists: true,
+        });
+        if (synced.written) log("device route overlay updated:", synced.overlayPath);
+        routeOverlayDirty = false;
+      } catch (error) {
+        log(
+          "device route overlay sync failed:",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
   };
   // Seed without notifying: no watcher may be registered before the service exists anyway.
   publishRouteChanges();

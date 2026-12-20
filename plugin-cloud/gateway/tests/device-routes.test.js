@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,6 +67,7 @@ function gatewayHarness(options = {}) {
     staleAfterMs: 5 * 60 * 1000,
     reapIntervalMs: 15_000,
     debug: false,
+    ...(options.gatewayConfig ?? {}),
   });
   return {
     dir,
@@ -308,5 +309,211 @@ test("local CLI renders provider/tool rows and route visibility without printing
     assert.match(renderAfter.stdout, /providerName: device\n/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function cliRouteFixture(dir) {
+  const dbPath = join(dir, "memory.db");
+  const token1 = "doctor-token-client1-must-not-print";
+  const token2 = "doctor-token-client2-must-not-print";
+  const setup = new SqliteDeviceStore(dbPath);
+  try {
+    setup.importStaticDevices(
+      {
+        tokens: { [token1]: "client1", [token2]: "client2" },
+        agents: [
+          {
+            agentId: "client1",
+            kind: "dsh",
+            label: "主设备",
+            declared: ["shell"],
+            allow: ["shell"],
+          },
+          {
+            agentId: "client2",
+            kind: "dsh",
+            label: "二号机",
+            declared: ["shell"],
+            allow: ["shell"],
+          },
+        ],
+      },
+      1_000,
+    );
+  } finally {
+    setup.close();
+  }
+  return { dbPath, token1, token2 };
+}
+
+test("route enable/disable maintains the managed overlay and doctor reports drift", () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-device-routes-managed-"));
+  const home = join(dir, "home");
+  mkdirSync(home, { recursive: true });
+  const overlayPath = join(home, "device-routes.patch.yml");
+  const { dbPath, token1, token2 } = cliRouteFixture(dir);
+  const run = (args) =>
+    spawnSync(process.execPath, [CLI, "--db", dbPath, ...args], {
+      encoding: "utf8",
+      env: { ...process.env, DSH_HOME: home },
+    });
+  try {
+    // Simulate the official entrypoint's first boot: an overlay exists, no route is enabled.
+    const initial = run(["render"]);
+    assert.equal(initial.status, 0, initial.stderr);
+    writeFileSync(overlayPath, initial.stdout);
+
+    const initialDoctor = run(["--json", "doctor"]);
+    assert.equal(initialDoctor.status, 0, initialDoctor.stdout);
+    const initialReport = JSON.parse(initialDoctor.stdout);
+    assert.equal(initialReport.ok, true);
+    assert.equal(initialReport.overlay.state, "ok");
+    assert.deepEqual(initialReport.advertised, []);
+    assert.equal(initialReport.devices.total, 2);
+    assert.equal(initialReport.devices.active, 2);
+    assert.match(initialDoctor.stdout, /without an enabled delegation route/);
+
+    // An explicit route enable updates the overlay without any hand-edited cordis.patch.yml.
+    const enabled = run(["route", "client1", "--enable", "--requires", "shell"]);
+    assert.equal(enabled.status, 0, enabled.stderr);
+    const enabledOverlay = readFileSync(overlayPath, "utf8");
+    assert.match(enabledOverlay, /- id: astronexus-device-provider-client1/);
+    assert.match(enabledOverlay, /toolName: device_delegate/);
+    assert.match(enabledOverlay, /requires: \[shell\]/);
+    assert.equal(enabledOverlay.includes(token1), false);
+    assert.equal(enabledOverlay.includes(token2), false);
+
+    const doctor = run(["--json", "doctor"]);
+    assert.equal(doctor.status, 0, doctor.stdout);
+    const report = JSON.parse(doctor.stdout);
+    assert.equal(report.ok, true);
+    assert.equal(report.overlay.state, "ok");
+    assert.deepEqual(report.advertised.map((route) => route.toolName), ["device_delegate"]);
+    assert.equal(doctor.stdout.includes(token1), false);
+    assert.equal(doctor.stdout.includes(token2), false);
+
+    // Disabling removes the provider row again; the model must not keep advertising the device.
+    const disabled = run(["route", "client1", "--disable"]);
+    assert.equal(disabled.status, 0, disabled.stderr);
+    assert.equal(readFileSync(overlayPath, "utf8").includes("astronexus-device-provider-client1"), false);
+    assert.equal(run(["--json", "doctor"]).status, 0);
+
+    // A previously generated overlay that still names a disabled route is stale and fails doctor.
+    writeFileSync(overlayPath, enabledOverlay);
+    const stale = run(["doctor"]);
+    assert.notEqual(stale.status, 0, "doctor must fail when the overlay still advertises a disabled route");
+    assert.match(stale.stdout, /does not match the current route table/);
+    const synced = run(["sync"]);
+    assert.equal(synced.status, 0, synced.stderr);
+    assert.equal(readFileSync(overlayPath, "utf8").includes("astronexus-device-provider-client1"), false);
+    assert.equal(run(["--json", "doctor"]).status, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("legacy manual route rows stay authoritative and doctor catches stale or conflicting overlays", () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-device-routes-legacy-"));
+  const home = join(dir, "home");
+  mkdirSync(home, { recursive: true });
+  const rootPatchPath = join(home, "cordis.patch.yml");
+  const overlayPath = join(home, "device-routes.patch.yml");
+  const { dbPath, token1, token2 } = cliRouteFixture(dir);
+  const run = (args) =>
+    spawnSync(process.execPath, [CLI, "--db", dbPath, ...args], {
+      encoding: "utf8",
+      env: { ...process.env, DSH_HOME: home },
+    });
+  try {
+    // Old deployments hand-applied the render output to cordis.patch.yml.
+    writeFileSync(rootPatchPath, "[]\n");
+    assert.equal(run(["route", "client1", "--enable"]).status, 0);
+    const legacyRender = run(["render"]);
+    assert.equal(legacyRender.status, 0, legacyRender.stderr);
+    writeFileSync(rootPatchPath, legacyRender.stdout);
+
+    const legacyDoctor = run(["--json", "doctor"]);
+    assert.equal(legacyDoctor.status, 0, legacyDoctor.stdout);
+    const legacyReport = JSON.parse(legacyDoctor.stdout);
+    assert.equal(legacyReport.ok, true);
+    assert.equal(legacyReport.overlay.state, "legacy-manual");
+    assert.equal(legacyReport.overlay.legacyManual, true);
+    assert.deepEqual(legacyReport.advertised.map((route) => route.toolName), ["device_delegate"]);
+    assert.equal(existsSync(overlayPath), false, "the managed overlay must not duplicate a legacy patch");
+    assert.match(legacyDoctor.stdout, /manual\/legacy route rows/);
+
+    // `sync` refuses to create a second source of provider/tool rows.
+    const sync = run(["sync"]);
+    assert.notEqual(sync.status, 0, "sync must refuse while cordis.patch.yml contains legacy route rows");
+    assert.match(sync.stderr, /legacy/);
+    assert.equal(existsSync(overlayPath), false);
+
+    // Disabling the route without updating the legacy patch leaves a stale advertised row.
+    assert.equal(run(["route", "client1", "--disable"]).status, 0);
+    const stale = run(["doctor"]);
+    assert.notEqual(stale.status, 0);
+    assert.match(stale.stdout, /still contains provider row astronexus-device-provider-client1/);
+
+    // Both overlays present at once is a hard conflict, not a silent double mount.
+    writeFileSync(overlayPath, "[]\n");
+    const conflict = run(["doctor"]);
+    assert.notEqual(conflict.status, 0);
+    assert.match(conflict.stdout, /both legacy route rows .* and managed overlay .* exist/);
+    assert.equal(run(["doctor"]).stdout.includes(token1), false);
+    assert.equal(run(["doctor"]).stdout.includes(token2), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gateway keeps an existing managed overlay in sync when a route changes in the store", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-device-routes-gateway-overlay-"));
+  const overlayPath = join(dir, "device-routes.patch.yml");
+  const deploymentPatchPath = join(dir, "cordis.patch.yml");
+  writeFileSync(overlayPath, "[]\n");
+  const h = gatewayHarness({
+    dir,
+    gatewayConfig: {
+      routeOverlayPath: overlayPath,
+      routeDeploymentPatchPath: deploymentPatchPath,
+      reapIntervalMs: 20,
+    },
+  });
+  const store = new SqliteDeviceStore(h.dbPath);
+  try {
+    const waitFor = async (predicate, label) => {
+      const deadline = Date.now() + 2_000;
+      while (Date.now() < deadline) {
+        if (predicate()) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.fail(`timed out waiting for ${label}`);
+    };
+    await waitFor(
+      () => readFileSync(overlayPath, "utf8").includes("tool-subagent-device"),
+      "the initial managed overlay",
+    );
+
+    store.setRouteOverride("client1", { enabled: true }, Date.now());
+    await waitFor(
+      () => readFileSync(overlayPath, "utf8").includes("astronexus-device-provider-client1"),
+      "the enabled route provider row",
+    );
+    assert.match(readFileSync(overlayPath, "utf8"), /toolName: device_delegate/);
+
+    store.setRouteOverride("client1", { enabled: false }, Date.now());
+    await waitFor(
+      () => !readFileSync(overlayPath, "utf8").includes("astronexus-device-provider-client1"),
+      "the disabled route removal",
+    );
+
+    // A legacy hand-edited deployment patch is respected: the managed overlay is not rewritten.
+    writeFileSync(deploymentPatchPath, "- id: tool-subagent-device\n  disabled: true\n");
+    store.setRouteOverride("client1", { enabled: true }, Date.now());
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(readFileSync(overlayPath, "utf8").includes("astronexus-device-provider-client1"), false);
+  } finally {
+    store.close();
+    h.close();
   }
 });

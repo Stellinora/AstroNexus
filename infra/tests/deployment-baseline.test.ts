@@ -631,3 +631,33 @@ test("the B6/B7 backup keeps the DSH-native session tree and shared memory DB", 
   const restore = docker("restore.sh");
   assert.equal(/\bDROP TABLE\b|DELETE FROM|session_head|session_turn/.test(restore), false);
 });
+
+test("the official entrypoint manages device routes as a patch overlay without enabling devices", () => {
+  const entrypoint = docker("docker-entrypoint.sh");
+  assert.match(entrypoint, /device-routes\.patch\.yml/);
+  assert.match(entrypoint, /gateway\/cli\.mjs render/);
+  assert.match(entrypoint, /args\+=\(--patch "\$route_overlay"\)/);
+  assert.match(
+    entrypoint,
+    /profile" != "worker"/,
+    "the worker profile must not load cloud device providers",
+  );
+  assert.match(
+    entrypoint,
+    /legacy_route_rows/,
+    "a hand-edited legacy route overlay must keep precedence instead of being duplicated",
+  );
+
+  // The default path is still explicit authorization: docs must not promise automatic enablement.
+  const readme = docker("README.md");
+  assert.match(readme, /device-routes\.patch\.yml/);
+  assert.match(readme, /route <agent-id> --enable/);
+  assert.match(readme, /cli\.mjs doctor/);
+  assert.match(readme, /C8/);
+
+  // Fresh deployments and upgrades verify the resulting route state after start.
+  for (const relative of ["../../release/cloud/deploy.sh", "../../release/cloud/upgrade.sh"]) {
+    const script = readFileSync(new URL(relative, import.meta.url), "utf8");
+    assert.match(script, /cli\.mjs doctor/, `${relative} must run the post-start device-route doctor`);
+  }
+});

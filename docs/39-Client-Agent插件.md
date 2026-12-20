@@ -100,7 +100,7 @@ Host `Config` 在 `lib/config-schema.js` 声明，字段全部是 `.volatile()`�
 
 - 本机 profile 的 Cordis 配置（或 settings/configEditor 通用 API）至少设置 `allowedRoots` 或 `workingDirectory`（绝对路径）。两者都为空时，执行器会以 `no allowedRoots or workingDirectory is configured` 失败，且不会创建目录；这是失败关闭的默认值，不是安装损坏。`workingDirectory` 必须存在且在允许的 root 内。
 - 按需设置 `declaredCapabilities` 与 `agentPreset`：云端按 declared ∩ allow 广告设备能力，空列表不会广告能力；`agentPreset` 为空时使用部署默认 preset，部署只有 preset 花名册而没有默认 preset 时任务失败。
-- 云端在设备配对后仍要启用该设备的委派路由/provider：按 [infra/docker/README.md 的 C8 步骤](../infra/docker/README.md) 执行 `route <agent-id> --enable`（必要时 `--primary`）、`render`，把标准输出写入部署 overlay 并重载。否则设备可以已配对、在线，但模型侧没有 `device_delegate` 工具，云端无法派发任务；这是云端部署配置，不是客户端安装步骤。
+- 云端 owner 在设备配对后仍要**显式**启用该设备的委派路由：按 [infra/docker/README.md 的 C8 步骤](../infra/docker/README.md) 执行 `route <agent-id> --enable`（必要时 `--primary`）。默认路由是 `unconfigured`，不会因配对/在线自动放开。当前官方镜像的入口会按路由表维护并热加载 `device-routes.patch.yml`，因此不需要手工执行 `render`、编辑部署 overlay 或重启；旧镜像和仍含旧手工路由行的 `cordis.patch.yml` 按 C8 文档迁移。否则设备可以已配对、在线，但模型侧没有 `device_delegate` 工具，云端无法派发任务；这是云端部署配置，不是客户端安装步骤。
 
 完整安装步骤和最小配置见用户入口 [README](../plugin-client/client-agent/README.md)。
 

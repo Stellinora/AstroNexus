@@ -42,6 +42,38 @@ else
   done
 fi
 
+# 设备委派路由由设备库的 route 表现决定，而 DSH 的 subagent provider/tool 行在组合时就固定。
+# 官方镜像因此为每个非 worker profile 维护一个生成的 --patch overlay：
+#   $DSH_HOME/device-routes.patch.yml
+# 启动时按当前 route 表生成；之后 gateway/CLI 在显式启用/停用/吊销设备路由时原子更新它，
+# DSH 的 --patch watcher 会热重载。路由仍默认未配置，只有显式 --enable 才会生成行。
+# 如果操作者的 cordis.patch.yml 还保留旧版手工 render 的路由行，则保持旧行为，不生成第二份
+# 以避免重复 provider/tool 行；doctor 会提示迁移。
+if [[ "$profile" != "worker" && -f /opt/astronexus/gateway/cli.mjs ]]; then
+  route_overlay="${DSH_HOME:-$HOME/.dsh}/device-routes.patch.yml"
+  deployment_patch="${DSH_HOME:-$HOME/.dsh}/cordis.patch.yml"
+  legacy_route_rows=0
+  if [[ -f "$deployment_patch" ]] \
+    && grep -Eq '^[[:space:]]*-[[:space:]]+id:[[:space:]]+(tool-subagent-device|astronexus-device-provider-)' "$deployment_patch"; then
+    legacy_route_rows=1
+  fi
+  if [[ "$legacy_route_rows" -eq 1 ]]; then
+    printf '[entrypoint] %s 含旧版手工设备路由行；保持旧 overlay，不生成托管 %s。迁移说明见 infra/docker/README.md（C8）。\n' \
+      "$deployment_patch" "$route_overlay" >&2
+  else
+    route_overlay_tmp="${route_overlay}.$$.tmp"
+    if node /opt/astronexus/gateway/cli.mjs render > "$route_overlay_tmp"; then
+      chmod 644 "$route_overlay_tmp"
+      mv -f "$route_overlay_tmp" "$route_overlay"
+      args+=(--patch "$route_overlay")
+    else
+      rm -f "$route_overlay_tmp"
+      printf '[entrypoint] 生成设备路由 overlay 失败；拒绝以缺少设备委派路由的配置启动。\n' >&2
+      exit 1
+    fi
+  fi
+fi
+
 if [[ "$profile" == *-web ]]; then
   args+=(--no-open --host "$(hostname -i | awk '{print $1}')")
   if [[ -n "${DSH_PUBLIC_URL:-}" ]]; then

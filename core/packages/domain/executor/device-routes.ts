@@ -410,7 +410,9 @@ export function planDeviceRouteRows(
 /**
  * Render a deployment cordis patch overlay. It disables the bundle's static primary tool row,
  * because the generated primary tool row would otherwise mount the same `device_delegate` name
- * twice. The output contains no tokens, hashes, or device runtime state.
+ * twice. The official image manages this output as `$DSH_HOME/device-routes.patch.yml` and
+ * passes it as a `--patch` overlay, but the text is also suitable for a hand-applied legacy
+ * overlay. The output contains no tokens, hashes, or device runtime state.
  * @param routes - resolved routes.
  * @param options - provider row defaults.
  * @returns YAML text, newline terminated.
@@ -421,8 +423,9 @@ export function renderDeviceRouteYaml(
 ): string {
   const rows = planDeviceRouteRows(routes, options);
   const lines: string[] = [
-    "# Generated from the device directory by the gateway CLI (render).",
-    "# Apply this as a deployment patch overlay; do not hand-edit provider/tool pairs.",
+    "# Generated from the device directory by the gateway CLI (render/sync).",
+    "# The official image manages this as $DSH_HOME/device-routes.patch.yml; do not hand-edit",
+    "# provider/tool pairs — change routes with the gateway CLI/owner API and let sync update it.",
     "# The bundle's static primary tool row is disabled so every device tool has one owner.",
     `- id: ${BUNDLE_PRIMARY_TOOL_ROW_ID}`,
     "  disabled: true",

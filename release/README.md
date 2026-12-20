@@ -184,9 +184,11 @@ DSH Desktop 的 **Plugins → Add plugin** 只能选本地目录：解压 tarbal
 `/enroll` 返回 401，需要云端 owner 重新生成。
 
 配对成功不等于任务可执行：本机还需在 profile 配置 `allowedRoots` 或 `workingDirectory`
-（两者都为空时执行器会失败），按需配置 `declaredCapabilities`/`agentPreset`；云端还需按
-[infra/docker/README.md](../infra/docker/README.md) 的 C8 步骤启用该设备的委派路由/provider，
-否则模型侧没有 `device_delegate`。完整说明见 `docs/39-Client-Agent插件.md`。
+（两者都为空时执行器会失败），按需配置 `declaredCapabilities`/`agentPreset`；云端 owner 还需
+按 [infra/docker/README.md](../infra/docker/README.md) 的 C8 步骤显式启用该设备的委派路由
+（`route <agent-id> --enable`，默认不会因配对自动启用）。当前官方镜像会自动维护并热加载
+路由 overlay，不需要手工 `render`；旧镜像/旧手工 overlay 按文档迁移。未启用时模型侧没有
+`device_delegate`。完整说明见 `docs/39-Client-Agent插件.md`。
 
 DSH 的 profile `package.json` 会把本地 tarball 记录为 `file:` 依赖。请把 tarball 保留在持久
 目录，**不要在安装后删除或移动**；移动后需要按新路径重新执行
