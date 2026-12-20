@@ -51,7 +51,7 @@ Release 上的 npm 风格插件 tarball 分发；包在 npm registry 上没有�
 3. 在 DSH Desktop 打开 **Plugins → Add plugin**，选择
    `C:\Users\<user>\astronexus-client\package`（内层 `package/`），启用该行，按 DSH 流程重启/启动
    profile。
-4. 打开该行 **Configure**，填写 `cloudBaseUrl` 与一次性 `pairingCode`（见“安装后”）。
+4. 打开该行 **Configure**，填写 `cloudBaseUrl`、一次性 `pairingCode`，并至少配置一个本地执行目录（见“安装后”）。
 
 ## 方式 B：DSH CLI（tarball）
 
@@ -93,7 +93,9 @@ bash @INSTALL_SCRIPT_ASSET@ --profile <profile>
 
 1. 按 DSH 流程重启或启动目标 profile，确认插件 Host 行已加载。
 2. 在 **Plugins** → 对应的 AstroNexus Client Agent 行打开 **Configure**。
-3. 填写 `cloudBaseUrl` 与一次性 `pairingCode`。`cloudBaseUrl` 必须是完整设备协议基址，以
+3. 填写 `cloudBaseUrl`、一次性 `pairingCode`，并在“本地执行目录”区至少配置 `allowedRoots`（每行
+   一个绝对路径）或 `workingDirectory`（绝对路径）；两者都为空时页面会明确警告，任务执行器也会
+   失败关闭，不会自动创建目录。`cloudBaseUrl` 必须是完整设备协议基址，以
    `/_astronexus/executor` 结尾，例如 `https://cloud.example/_astronexus/executor`；只填主机地址
    或根路径会在 `/enroll` 得到 405/404。页面提供完整示例、当前完整地址显示和“复制完整地址”
    按钮（只复制 `cloudBaseUrl`；HTTP/Tailscale 等非安全上下文下 Clipboard API 不可用时退回选区
@@ -101,10 +103,11 @@ bash @INSTALL_SCRIPT_ASSET@ --profile <profile>
 4. 配对码只用于匿名 enroll，成功后 Host 会尝试清除（页面也有清除按钮）。云端 gateway 默认
    配对码 TTL 约 10 分钟，生成后尽快填写；过期后 `/enroll` 返回 HTTP 401，请让云端 owner
    重新生成一次性码并保存，不是插件代码问题。
-5. 配对成功只表示设备在线。要执行云端任务，本机 profile 至少要设置 `allowedRoots` 或
-   `workingDirectory`（绝对路径；两者都为空时执行器会失败），按需设置 `declaredCapabilities`、
-   `agentPreset`、`approvalPolicy`（当前通过 profile Cordis 配置或 settings/configEditor 通用
-   API 修改，不在最小 Client 页内）。云端还需按仓库 `infra/docker/README.md` 的 C8 步骤为设备
+5. 配对成功只表示设备在线。要执行云端任务，Configure 页（或 profile Cordis 配置 /
+   settings/configEditor 通用 API）至少要设置 `allowedRoots` 或 `workingDirectory`（绝对路径；
+   两者都为空时执行器会失败），按需设置 `declaredCapabilities`、`agentPreset`、`approvalPolicy`
+   （`approvalPolicy` 目前仍通过 profile 配置修改，不在 Client 页内）。本地路径只保存在当前
+   profile，不上传云端，也不出现在状态接口或日志中。云端还需按仓库 `infra/docker/README.md` 的 C8 步骤为设备
    启用委派路由/provider；否则设备虽已配对、在线，模型侧仍没有 `device_delegate`。
 6. 客户端只应连接受控的云端环境；不要把配对码、device token 或 owner 启动日志贴到聊天、
    工单或 issue。
@@ -128,8 +131,9 @@ bash @INSTALL_SCRIPT_ASSET@ --profile <profile>
   行为）；真实云端和真实模型下的完整设备链路；Windows 下的宿主安装。不要把这项写成已验收。
   完整技术说明与验证记录见仓库 `docs/39-Client-Agent插件.md`。
 - 本包依赖 DSH 0.3.0-rc.2 的若干 Host/Client 接口；DSH 预发布版本升级时可能需要复核。D1 审批
-  桥尚未实现，默认 `approvalPolicy: "never"`（失败关闭）；Client 页当前只覆盖 `cloudBaseUrl`
-  与 `pairingCode` 两个字段。
+  桥尚未实现，默认 `approvalPolicy: "never"`（失败关闭）；Client 页覆盖云端地址、配对码、
+  `allowedRoots` / `workingDirectory`、`declaredCapabilities` 与 `agentPreset`；`approvalPolicy`
+  与云端工作区/目录选择器仍不在 UI 中。
 - Beta 只面向单租户受控环境。B6 决策：0.1.0-beta 阶段不修云端启动日志的 owner 引导 URL
   （可能带 process credential）；云端日志只能由 owner 访问，**禁止外发**、集中采集或粘贴到工单；
   本发布不实现日志脱敏/过滤。

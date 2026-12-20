@@ -324,6 +324,41 @@ test("uses the first allowed root when workingDirectory is empty", async () => {
   }
 });
 
+test("fails closed without creating anything when both allowedRoots and workingDirectory are empty", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      { objective: "say hello", cwd: null },
+      { settings: settingsFor(tree.root, { allowedRoots: [], workingDirectory: "" }) },
+    );
+    assert.equal(outcome.kind, "failed");
+    assert.equal(outcome.retryable, false);
+    assert.match(outcome.error, /no allowedRoots or workingDirectory is configured/);
+    assert.ok(!outcome.error.includes(tree.root));
+    assert.equal(host.created.length, 0);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("resolveExecutionCwd refuses relative allowed roots and workingDirectory", () => {
+  const relativeRoot = resolveExecutionCwd(null, {
+    allowedRoots: ["relative/root"],
+    workingDirectory: "",
+  });
+  assert.match(relativeRoot.error, /an allowed root is not an absolute path/);
+  assert.equal(relativeRoot.cwd, undefined);
+
+  const relativeWorking = resolveExecutionCwd(null, {
+    allowedRoots: [],
+    workingDirectory: "relative/work",
+  });
+  assert.match(relativeWorking.error, /workingDirectory must be an absolute path/);
+  assert.equal(relativeWorking.cwd, undefined);
+});
+
 test("allows an explicit task cwd when the default workingDirectory is missing", async () => {
   const tree = makeTempTree();
   try {

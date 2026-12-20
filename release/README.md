@@ -156,7 +156,7 @@ registry，包内 `private` 保持原样。
 **client**：在目标 DSH 主机上从 `client-v<版本>` Release 下载
 `astronexus-client-<版本>.tgz`（可用 manifest 中的 `package.sha256` 校验），放在持久目录。
 安装有两条路径，最终都在 **Plugins** → AstroNexus Client Agent → **Configure** 填写
-`cloudBaseUrl` 与一次性 `pairingCode`：
+`cloudBaseUrl`、一次性 `pairingCode`，并至少配置一个本地执行目录：
 
 ```bash
 # DSH CLI：直接装 tarball（显式指定 profile）
@@ -183,8 +183,10 @@ DSH Desktop 的 **Plugins → Add plugin** 只能选本地目录：解压 tarbal
 上下文的 HTTP/Tailscale 访问退回选区复制）。配对码是一次性的，默认约 10 分钟有效；过期后
 `/enroll` 返回 401，需要云端 owner 重新生成。
 
-配对成功不等于任务可执行：本机还需在 profile 配置 `allowedRoots` 或 `workingDirectory`
-（两者都为空时执行器会失败），按需配置 `declaredCapabilities`/`agentPreset`；云端还需按
+配对成功不等于任务可执行：本机还需在 Configure 页（或 profile 配置）至少设置
+`allowedRoots` 或 `workingDirectory`（绝对路径，两者都为空时页面会警告且执行器失败，不会
+自动创建目录），按需配置 `declaredCapabilities`/`agentPreset`；本地路径不进入状态接口或
+日志。云端还需按
 [infra/docker/README.md](../infra/docker/README.md) 的 C8 步骤启用该设备的委派路由/provider，
 否则模型侧没有 `device_delegate`。完整说明见 `docs/39-Client-Agent插件.md`。
 

@@ -9,7 +9,7 @@
 
 DSH NEXT（DSH 0.3 系列）的 Host 插件 + 最小 Client 配置页，把本机 DSH 宿主变成 AstroNexus 云端的一台设备：用一次性配对码匿名 `enroll` 换取 device token，长轮询拉取任务，在本地 DSH 宿主内为每个任务创建隔离的 Agent/session 执行，然后把结果 `report` 回云端。
 
-当前版本只实现：配对与身份、出站连接、拉任务、在本地宿主内执行、结果回传，以及只做 `cloudBaseUrl` / `pairingCode` / 状态展示的 Client 配置页。D1 审批桥、独立 runner 产品化、Windows 打包、云端发布工作流都不在这个包里。
+当前版本只实现：配对与身份、出站连接、拉任务、在本地宿主内执行、结果回传，以及可配置 `cloudBaseUrl` / `pairingCode` / `allowedRoots` / `workingDirectory` / `declaredCapabilities` / `agentPreset`、展示状态和本地执行诊断的 Client 配置页。D1 审批桥、独立 runner 产品化、Windows 打包、云端发布工作流都不在这个包里。
 
 ## 版本与兼容性
 
@@ -90,7 +90,7 @@ Host `Config` 在 `lib/config-schema.js` 声明，字段全部是 `.volatile()`�
 | `declaredCapabilities` | `[]` | enroll/hello 时向云端公告的能力名数组。 |
 | `approvalPolicy` | `"never"` | `ask` 或 `never`。默认 `never`：D1 审批桥落地前让需要审批的工具调用确定地失败关闭，避免云端任务等一个不存在的本地审批者。 |
 
-当前最小 Client 配置页只呈现 `cloudBaseUrl` 和 `pairingCode`。其余字段目前需要通过 profile 的 Cordis 配置（或 settings/configEditor 的通用 API）修改；把它们搬进 UI 是后续工作，不应在本次最小范围里扩大成完整设置页。
+当前 Client 配置页呈现 `cloudBaseUrl`、`pairingCode`、`allowedRoots`、`workingDirectory`、`declaredCapabilities` 与 `agentPreset`；`approvalPolicy` 仍通过 profile 的 Cordis 配置（或 settings/configEditor 的通用 API）修改。工作区/目录选择器 UI 后置，页面只提供本地路径文本入口、空目录诊断与明显的相对路径拦截，云端的目录选择器不在这版范围内。
 
 `cloudBaseUrl` 的完整示例是 `https://cloud.example/_astronexus/executor`（示例只用保留域名）；实际部署时换成自己的云端主机，但路径要到 `/_astronexus/executor` 为止。只填到主机或根路径是 405/404 的常见原因；设备协议层对 405/404 的错误文本会补充该路径提示。
 
@@ -98,21 +98,22 @@ Host `Config` 在 `lib/config-schema.js` 声明，字段全部是 `.volatile()`�
 
 只填 `cloudBaseUrl` 和 `pairingCode` 完成的是配对与在线；要让云端任务真正在本机执行，还需要：
 
-- 本机 profile 的 Cordis 配置（或 settings/configEditor 通用 API）至少设置 `allowedRoots` 或 `workingDirectory`（绝对路径）。两者都为空时，执行器会以 `no allowedRoots or workingDirectory is configured` 失败，且不会创建目录；这是失败关闭的默认值，不是安装损坏。`workingDirectory` 必须存在且在允许的 root 内。
-- 按需设置 `declaredCapabilities` 与 `agentPreset`：云端按 declared ∩ allow 广告设备能力，空列表不会广告能力；`agentPreset` 为空时使用部署默认 preset，部署只有 preset 花名册而没有默认 preset 时任务失败。
+- 在 **Configure** 页（或 profile 的 Cordis 配置 / settings/configEditor 通用 API）至少设置 `allowedRoots` 或 `workingDirectory`（绝对路径）。两者都为空时，页面会显示明确的本地执行目录未配置提示，执行器会以 `no allowedRoots or workingDirectory is configured` 失败，且不会创建目录；这是失败关闭的默认值，不是安装损坏。`workingDirectory` 必须存在且在允许的 root 内。
+- 按需设置 `declaredCapabilities` 与 `agentPreset`（Configure 页可选字段，或 profile 配置）：云端按 declared ∩ allow 广告设备能力，空列表不会广告能力；`agentPreset` 为空时使用部署默认 preset，部署只有 preset 花名册而没有默认 preset 时任务失败。
 - 云端在设备配对后仍要启用该设备的委派路由/provider：按 [infra/docker/README.md 的 C8 步骤](../infra/docker/README.md) 执行 `route <agent-id> --enable`（必要时 `--primary`）、`render`，把标准输出写入部署 overlay 并重载。否则设备可以已配对、在线，但模型侧没有 `device_delegate` 工具，云端无法派发任务；这是云端部署配置，不是客户端安装步骤。
 
 完整安装步骤和最小配置见用户入口 [README](../plugin-client/client-agent/README.md)。
 
 ## Client 配置页
 
-Client 半只做这一件事：注册 `plugins.row.config`，让用户在 **Plugins** → 本 bundle → 该行的 **Configure** 页面填写云端地址和配对码。它不注册侧栏、不注册独立页面、不 import 任何第三方 UI 依赖，也不 import `@deepseek-ai/dsh-client-ui-primitives`。
+Client 半只做这一件事：注册 `plugins.row.config`，让用户在 **Plugins** → 本 bundle → 该行的 **Configure** 页面填写云端地址、配对码和本地执行目录。它不注册侧栏、不注册独立页面、不 import 任何第三方 UI 依赖，也不 import `@deepseek-ai/dsh-client-ui-primitives`。
 
 - 位置：`client.js` 在 `plugins.row.config` 上注册 key `@astronexus/dsh-client-agent#astronexus-client-agent`，locale 命名空间是 `astronexusClientAgent`。
-- 字段：`cloudBaseUrl`（普通文本输入）和 `pairingCode`（密码输入，永远不回显已保存的值）。保存通过页面 owner 传入的 settings `form.mutate` 提交 `set` 操作。
+- 字段：`cloudBaseUrl`（普通文本输入）和 `pairingCode`（密码输入，永远不回显已保存的值）；`allowedRoots`、`declaredCapabilities` 是每行一项的 textarea，`workingDirectory`、`agentPreset` 是文本输入。保存通过页面 owner 传入的 settings `form.mutate` 提交 `set` 操作；数组按行拆分、去空白并去重。
+- 本地执行诊断与校验：保存的配置里 `allowedRoots` 与 `workingDirectory` 都为空时，页面显示 `role="alert"` 的明确警告，说明即使配对并连接成功，云端任务也会因 `no allowedRoots or workingDirectory is configured` 失败且不会创建目录。保存时页面会拦下明显不是绝对路径的条目（只接受以 `/`、`\` 或盘符加分隔符开头的写法），避免把相对路径写进配置；是否存在、是否为目录、符号链接是否越界仍由设备端执行器的 `realpath` 校验决定并保持失败关闭。页面不读取宿主文件系统，也不创建目录；当前 Client 模块没有宿主目录选择器接口，浏览器侧的目录选择器无法取得宿主绝对路径，所以采用文本输入/列表。
 - 地址显示与复制：`cloudBaseUrl` 输入框旁有“复制完整地址”按钮，字段下方以等宽文本显示完整示例和当前值（换行显示，能直接看到尾部的 `/_astronexus/executor`）。按钮只复制 `cloudBaseUrl`，不读取配对码或设备令牌。复制优先用 `navigator.clipboard.writeText`；在通过 HTTP/Tailscale 访问等非安全上下文里 Clipboard API 不可用或拒绝时，降级为临时 textarea + `document.execCommand("copy")`；两者都失败时提示用户手动选择输入框文本，并聚焦/选中输入框。
 - 清除：`pairingCode` 输入留空不会覆盖已有值；单独提供“清除配对码”按钮，通过 `unset` 操作移除该字段。Host 在配对成功后也会主动尝试清除。
-- 状态：页面以 5 秒间隔读取 `/api/astronexus-client-agent/status`，显示连接状态、配对码是否已填写、设备身份（云端的 label / agentId）和最近错误；还有一个手动“刷新状态”按钮。状态里不包含 token 或配对码。
+- 状态：页面以 5 秒间隔读取 `/api/astronexus-client-agent/status`，显示连接状态、配对码是否已填写、设备身份（云端的 label / agentId）和最近错误；还有一个手动“刷新状态”按钮。状态里不包含 token、配对码或 `allowedRoots` / `workingDirectory` 等本地路径。
 - 文案：所有可见文字都走 Client locale 服务，内置 `zh` 和 `en` 两份字典。
 - 样式：只用 `--dsw-alias-*` 主题 token 和原生控件，组件内联 `<style>`，卸载时随组件移除。
 
@@ -185,7 +186,7 @@ const outcome = await executor.execute(taskEnvelope, { signal, lease, settings }
 - `lib/device-protocol.js`：enroll/已认证调用的最小 HTTP 客户端。
 - `lib/device-credentials.js`：DSH credentials 记录存取。
 - `lib/config-values.js`、`lib/errors.js`、`lib/redact.js`、`lib/constants.js`：配置归一化、错误分类、秘密擦除和常量。
-- `tests/`：Node 单测与假云端/假 DSH 服务；其中 `client.test.js` 覆盖地址复制按钮、Clipboard API 降级与不回显配对码。
+- `tests/`：Node 单测与假云端/假 DSH 服务；其中 `client.test.js` 覆盖本地目录字段渲染/保存/相对路径拦截/空目录警告、地址复制按钮、Clipboard API 降级与不回显配对码。
 
 ## 测试
 
@@ -195,7 +196,7 @@ const outcome = await executor.execute(taskEnvelope, { signal, lease, settings }
 node --test plugin-client/client-agent/tests/*.test.js
 ```
 
-测试覆盖：配置字段元数据；协议客户端的 enroll/已认证调用/错误分类/405/404 路径提示/rotation 响应；运行时对假云端完整走一遍 enroll → hello → pull → 执行 → report、配对码清除与凭据落库、enroll 失败不泄漏配对码、token rotation、配置未变时不重复 enroll；状态路由的路径、方法和响应形状（owner-only 访问控制由 DSH connection 服务保证）；执行器的 cwd 白名单、preset mount、最终文本提取、失败与 dispose；Client 模块在 VM 里的加载、locale 注册、slot key、字段渲染、完整地址显示、一键复制与 Clipboard API 不可用时的降级、不回显配对码。它们使用假 DSH 宿主；真实宿主验证见下一节。
+测试覆盖：配置字段元数据；协议客户端的 enroll/已认证调用/错误分类/405/404 路径提示/rotation 响应；运行时对假云端完整走一遍 enroll → hello → pull → 执行 → report、配对码清除与凭据落库、enroll 失败不泄漏配对码、本地路径不进入状态/日志、token rotation、配置未变时不重复 enroll；状态路由的路径、方法和响应形状（owner-only 访问控制由 DSH connection 服务保证）；执行器的 cwd 白名单、realpath 符号链接校验、两者皆空/相对路径失败关闭、preset mount、最终文本提取、失败与 dispose；Client 模块在 VM 里的加载、locale 注册、slot key、字段渲染与保存、本地目录诊断与相对路径拦截、完整地址显示、一键复制与 Clipboard API 不可用时的降级、不回显配对码。它们使用假 DSH 宿主；真实宿主验证见下一节。
 
 ## 验证与限制
 
@@ -203,7 +204,7 @@ node --test plugin-client/client-agent/tests/*.test.js
 - **旧打包方式验证（2026-12-19，隔离临时 profile，`0.1.0-beta.1` 版本）**：用 `release/scripts/client-release.mjs build --mode release` 生成的 tarball 执行 `dsh plugin --profile web add <tarball>` 安装成功，依赖从 npm 解析为 `@deepseek-ai/schemastery` 3.20.1，`--dump-config` 可见 `astronexus-client-agent` 行。该版本 tarball 早于自带依赖打包，不包含上述包内 `node_modules/`；本记录保留作历史基线。
 - **自包含打包与目录安装验证（2026-12-20，隔离临时 DSH_HOME/profile）**：用 `release/scripts/client-release.mjs pack --mode verification` 生成的 tarball，在 DSH CLI 0.3.0-rc.2 的两个隔离 profile 中验证：(1) `dsh plugin --profile <profile> add <tgz>` 安装成功，profile 把 tarball 记为 `file:` 依赖，安装后的包内自带 `node_modules/@deepseek-ai/schemastery` 与 `node_modules/@deepseek-ai/cosmokit`；(2) 把 tarball 解压到临时目录后，`dsh plugin --profile <profile> add <解压后的内层 package/>` 安装为 `link:` 依赖，`--profile <profile> --dump-config-schema` 能识别 `cloudBaseUrl` 字段，说明原生 Schemastery schema 生效。临时环境已清理，未安装到长期使用的 profile。
 - **未验证**：真实浏览器中的 Plugins → Configure 页面渲染/点击/主题/布局，以及复制按钮在真实浏览器里的 Clipboard API / 选区降级行为；非 owner peer 的路由拒绝（仅有接口核对和 401 实测）；真实云端、真实模型和工具调用/审批路径；D1 审批桥；Windows 上 DSH Desktop 图形界面的 Add plugin 点击与 Windows 宿主安装。本包仍未安装到长期使用的 profile。
-- 已知限制：D1 审批桥未实现，默认 `approvalPolicy: "never"`；执行器不设置会话的 permission mode，云端任务使用宿主默认的权限预设与沙箱策略，`allowedRoots` 只校验任务 cwd；Client 页只覆盖两个字段；云端任务 `deadlineAt` 未转成本地定时器；没有独立 health 帧；没有 Windows 打包；当前版本为 `0.1.0-beta.1`，保持 `private: true`。
+- 已知限制：D1 审批桥未实现，默认 `approvalPolicy: "never"`；执行器不设置会话的 permission mode，云端任务使用宿主默认的权限预设与沙箱策略，`allowedRoots` 只校验任务 cwd；Client 页覆盖云端地址、配对码、本地执行目录、`declaredCapabilities` 与 `agentPreset`，`approvalPolicy` 与工作区/目录选择器仍不在 UI 中；云端任务 `deadlineAt` 未转成本地定时器；没有独立 health 帧；没有 Windows 打包；当前版本为 `0.1.0-beta.1`，保持 `private: true`。
 - 依赖的是 DSH 0.3.0-rc.2 的若干内部/半公开接口，DSH 预发布版本升级时可能需要复核；`engines.dsh` 声明为 `^0.3.0-rc.2`。
 
 ## 相关记录
