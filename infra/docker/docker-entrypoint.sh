@@ -36,7 +36,7 @@ else
     done
   fi
 
-  for bundle in /opt/astronexus/bundle /opt/astronexus/workspace /opt/astronexus/gateway /opt/astronexus/reflect /opt/astronexus/memory /opt/astronexus/orchestrate /opt/astronexus/device-provider /opt/astronexus/permission /opt/astronexus/session-ops; do
+  for bundle in /opt/astronexus/bundle /opt/astronexus/workspace /opt/astronexus/gateway /opt/astronexus/reflect /opt/astronexus/memory /opt/astronexus/orchestrate /opt/astronexus/device-provider /opt/astronexus/permission /opt/astronexus/session-ops /opt/astronexus/web-search; do
     [[ -d "$bundle" ]] || continue
     dsh plugin --profile "$profile" add "$bundle" >/dev/null 2>&1 || true
   done

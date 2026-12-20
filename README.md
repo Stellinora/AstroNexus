@@ -41,7 +41,7 @@
 | 目录 | 内容 |
 |---|---|
 | [`core/`](core/) | 云端 DSH 基座与共享 core 包（`core/packages/domain` / `protocol` / `schema`、profiles、brand、patches、tests）；见 [core/README.md](core/README.md) 与 [core/DSH.md](core/DSH.md) |
-| [`plugin-cloud/`](plugin-cloud/) | 云端插件（bundle、memory、reflect、gateway、orchestrate、workspace、permission、session-ops、device-provider），各自 package（bundle / workspace 带 README） |
+| [`plugin-cloud/`](plugin-cloud/) | 云端插件（bundle、memory、reflect、gateway、orchestrate、workspace、permission、session-ops、web-search、device-provider），各自 package（bundle / workspace / web-search 带 README） |
 | [`plugin-client/`](plugin-client/) | 客户端插件与设备侧（device-permission、device runner、device/linux、device/windows、profile-worker、tests）；旧本地客户端归档在 [`plugin-client/archive/dsh-client/`](plugin-client/archive/dsh-client/) |
 | [`docs/`](docs/) | 设计与交接文档，**接手先读 [`docs/00-交接-HANDOFF.md`](docs/00-交接-HANDOFF.md)**；目录迁移映射见 [docs/38](docs/38-仓库结构.md) |
 | [`infra/`](infra/) | Docker（Dockerfile / entrypoint / compose / 备份恢复）、vendor、scripts、tests、mcp；见 [infra/docker/README.md](infra/docker/README.md) |

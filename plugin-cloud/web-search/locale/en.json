@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Multi-engine web search",
+    "description": "Unmetered search backend for the built-in web_search tool: Bing and DuckDuckGo results with content-farm filtering and per-site limits."
+  }
+}
