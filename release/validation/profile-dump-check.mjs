@@ -34,6 +34,7 @@ const packages = [
   ["@astronexus/dsh-plugin-permission", "plugin-cloud/permission"],
   ["@astronexus/dsh-plugin-reflect", "plugin-cloud/reflect"],
   ["@astronexus/dsh-plugin-session-ops", "plugin-cloud/session-ops"],
+  ["@astronexus/dsh-plugin-web-search", "plugin-cloud/web-search"],
   ["@astronexus/dsh-plugin-workspace", "plugin-cloud/workspace"],
   ["@astronexus/dsh-plugin-device-permission", "plugin-client/device-permission"],
 ];

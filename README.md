@@ -11,13 +11,13 @@
 | AstroNexus Cloud | `0.1.0`（待发布，尚未打 `cloud-v0.1.0` tag） | 最新已发布 [`cloud-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.1.0-beta.1) |
 | AstroNexus Client Agent | `0.1.0`（待发布，尚未打 `client-v0.1.0` tag） | 最新已发布 [`client-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.0-beta.1) |
 
-> **当前状态（2026-12-20）**：仓库发布元数据已把两条线准备为 `0.1.0` 正式版（stable、非 prerelease），但**尚未打 tag、创建 Release 或部署**；是否切正式版以所有 P0 分支合并与验收结果为准。DSH 冻结基线已从 `0.3.0-rc.2` 升到 `0.3.0-rc.4`（rc.4 会拒绝加载精确 `engines.dsh` 不匹配的 bundle），云与 client 已分别做隔离 seam / 宿主冒烟，真实环境验收仍待完成。最新已发布仍是 `cloud-v0.1.0-beta.1` 与 `client-v0.1.0-beta.1` 两个预发布；云端镜像已推 GHCR，并已在一台仅 Tailscale 可达的私有主机上用官方镜像完成部署（复用既有 DSH 数据卷；旧公网生产未 cutover，旧 intranet 已停服并保留回滚），未发布 npm。两个 Release 由 GitHub Actions 的 `GITHUB_TOKEN` 创建，页面作者为 `github-actions[bot]`；后续待接入个人 GitHub 插件和单独 PAT 后再切换发布身份。
+> **当前状态（2026-12-20）**：P0 能力分支已合并到 `main`，本地检查通过（详见下方），DSH 冻结基线为 `0.3.0-rc.4`；仓库发布元数据已把两条线准备为 `0.1.0` 正式版（stable、非 prerelease），但**尚未打 tag、创建 Release 或部署 0.1.0**。最新已发布仍是 `cloud-v0.1.0-beta.1` 与 `client-v0.1.0-beta.1` 两个预发布；官方 beta.1 镜像已推 GHCR，并已在一台私有主机上用官方镜像部署（复用既有 DSH 数据卷）：Tailnet 入口保留，公网 `dsh` 入口已通过现有 SSO 切到该官方实例（旧生产容器与旧卷保留；0.1.0 尚未部署），未发布 npm。真实环境验收仍待完成，见 [release/0.1.0-acceptance.md](release/0.1.0-acceptance.md)。两个 Release 由 GitHub Actions 的 `GITHUB_TOKEN` 创建，页面作者为 `github-actions[bot]`；后续待接入个人 GitHub 插件和单独 PAT 后再切换发布身份。
 >
 > 后续 GitHub Release 资产收敛：cloud 只发布部署包、manifest 与 `cloud-deploy` 脚本；client-agent 只发布插件 tarball 与 manifest。release notes 仍保留在 Release 正文；已发布的 `0.1.0-beta.1` 资产暂不改动。见 [release/README.md](release/README.md)。
 >
 > 工作流按 **3×3** 拆分：`check/build/release` × `cloud/client-agent/client-ui`。当前实际运行 cloud 与 client-agent；`client-ui` 三条为占位，等 UI 目标开工时替换。build 只构建并上传构建物；release 由 build 成功结束触发（`workflow_run`），消费构建物后打包资产并创建 GitHub Release。cloud 与 client-agent 继续使用 `cloud-v*` / `client-v*` 标签线；client-ui 未来使用独立 `client-ui-v*` 标签线。
 >
-> 本地全量检查：**442 tests / 440 pass / 0 fail / 2 skipped**（Node 24.22.3）；client-agent 包内测试 46 pass。0.1.0 准备已在隔离环境补做：rc.4 真实云端 seam、client 真实宿主 enroll→hello→pull、真实 Chromium Configure 页与复制按钮、本地 rc.4 镜像构建/容器 401 冒烟、隔离 Docker 备份/恢复；详见 [release/0.1.0-acceptance.md](release/0.1.0-acceptance.md)。**未完成**：真实云端/真实模型 E2E、Windows 宿主安装、两项 opt-in 集成重跑、候选镜像 GHCR 隔离 staging 验收，以及旧生产 cutover 与真实主机部署/升级/回滚验收。下方旧状态块保留为历史记录，不再是当前状态。
+> 本地全量检查：**487 tests / 485 pass / 0 fail / 2 skipped**（Node 24.22.3）；client-agent 包内测试 **67 pass**，发布脚本测试 **20 / 20 pass**。合并后已用 DSH rc.4 复跑 `subagent-seam` 与 device-approval 两个 opt-in 集成（各 pass 1）、三个 profile 的 `--dump-config`、client 宿主 `enroll → hello → pull` 冒烟和本地镜像构建/容器 401 冒烟；6 个 P0 分支也已各自完成隔离验证，详见 [release/0.1.0-acceptance.md](release/0.1.0-acceptance.md)。**未完成**：真实云端/真实模型 E2E、真实主机上的 0.1.0 部署/升级/回滚、Windows 宿主安装、合并后真实浏览器 Configure 页复验（本次本地 Chromium 缺少 `libnspr4`）、候选镜像 GHCR 隔离 staging，以及真实 GitHub Actions 稳定版 tag 流程。下方旧状态块保留为历史记录，不再是当前状态。
 
 版本、资产与发布检查见 [release/README.md](release/README.md)；实际发布状态以对应 Release 页为准。
 
@@ -61,14 +61,14 @@ pnpm run check        # typecheck + 依赖规则 + 测试 + workspace 脚本测�
 
 云端 Web 是当前唯一优先的客户端入口（[docs/23](docs/23-各端安装.md)）；旧 `dsh-client` 只保留在 `plugin-client/archive/dsh-client/`，不参与主验收。
 
-部署与运维基线（B6/B7/B3，仓库侧材料；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），旧生产未动、无 cutover；`cloud-v0.1.0-beta.1` 预发布镜像已推 GHCR，尚未部署）：[infra/docker/README.md](infra/docker/README.md)。
+部署与运维基线（B6/B7/B3，仓库侧材料；0.1.0 候选已合并并通过本地检查，尚未打 tag/部署；`cloud-v0.1.0-beta.1` 预发布镜像已推 GHCR，并已部署为当前的官方 beta 实例；公网 `dsh` 入口复用现有 SSO）：[infra/docker/README.md](infra/docker/README.md)。
 
 ## 不在这个仓库里的东西
 
 反向代理与登录配置、机器地址与密钥**仍不进本仓库**；旧 0.2 的 `core/ops/` 也仍被
 `.gitignore` 忽略。当前 0.3 的部署模板、运维/备份/恢复脚本与说明已收进
 [infra/docker/README.md](infra/docker/README.md)（B6/B7）：正式镜像只能来自 GHCR 的 `cloud-v*` tag，
-`cloud-v0.1.0-beta.1` 预发布镜像已推 GHCR，真实恢复验收与生产部署未做；产品发行线分 cloud/client：分别使用 `cloud-v*` / `client-v*`
-tag + GitHub Release 版本化资产（产品版本与 DSH 基座分离，见 [release/README.md](release/README.md)）；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复；
-旧生产未动、无 cutover；私有目标主机未验）；需要机器相关配置时仍从
+`cloud-v0.1.0-beta.1` 预发布镜像已推 GHCR，真实恢复验收与 0.1.0 生产部署未做；产品发行线分 cloud/client：分别使用 `cloud-v*` / `client-v*`
+tag + GitHub Release 版本化资产（产品版本与 DSH 基座分离，见 [release/README.md](release/README.md)）；官方
+beta.1 已部署，公网 `dsh` 入口复用现有 SSO；0.1.0 尚未部署、私有目标主机未验。需要机器相关配置时仍从
 私有环境获取。

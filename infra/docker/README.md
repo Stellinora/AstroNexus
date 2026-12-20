@@ -2,19 +2,9 @@
 
 > 更新：2026-12-20（0.1.0 准备）。适用仓库基线 DSH `0.3.0-rc.4` / Node 24.22.3。生产目标主机是
 > 内网主机（Tailscale 地址与主机路径等工作机信息只放在私有环境，本文全部用占位符）。
-> **目前没有生产 cutover**；旧生产线上仍是 DSH `0.2.1-rc.2`；**内网 beta 预部署已运行**
-> （新容器、独立网络、新卷、仅 Tailnet 端口 3080；旧生产 `astronexus-cloud` 与旧卷/旧配置/
-> NPM 未动，无 cutover；使用本地 beta 镜像，**仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复）**）。本机 3080 的旧
-> D1 栈、生产容器、卷、`core/ops/` 私有脚本和本机 `~/.config/astronexus/` 都不由这份
-> 材料管理，验证时不要碰它们。
+> **当前状态（2026-12-20）**：0.1.0 正式版发布元数据与 DSH `0.3.0-rc.4` 已合并到 `main`，但**未打 `cloud-v0.1.0` tag、未创建 0.1.0 Release、未部署 0.1.0**。已发布最新为 `0.1.0-beta.1`；官方 beta.1 镜像已推 GHCR，并已在一台私有主机部署（Tailnet 入口保留）；公网 `dsh` 入口已通过现有 SSO 切到该官方实例（旧生产容器/旧卷保留）。公网入口的 NPM dsh host 为手工维护，修改前应确认不会覆盖自定义 auth 配置；旧 DSH 0.2 启动 token 注入和 `dsh-token-sync.timer` 已移除/停用。正式 GHCR 0.1.0 镜像、真实主机 0.1.0 部署/升级/回滚和真实环境验收仍未完成，见 [release/0.1.0-acceptance.md](../../release/0.1.0-acceptance.md)。
 >
-> **2026-12-19 云端发行线（工作流已支持，尚未打 tag/发布）**：云端发布改为 `cloud-v*` tag 触发的
-> `cloud-v<产品版本>` GHCR 不可变镜像（不生成 `latest`）；产品版本 `0.1.0`（正式版发布元数据已准备、尚未打 tag；最新已发布为 `0.1.0-beta.1`）与 DSH 基座 `0.3.0-rc.4` 分开记录在 `release/cloud.json` / Dockerfile。GitHub Release 将提供版本化部署包 与 `cloud-deploy-<version>.sh` 首次部署下载脚本；升级使用新部署包内的 `upgrade.sh`（见
-> [release/README.md](../../release/README.md)）。`workflow_dispatch` 仍只构建并生成
-> verification artifact，不推 GHCR、不建 Release、不登录。**目前仍无正式 GHCR 镜像与云端
-> GitHub Release**；下文“尚无正式产物”指这一状态。
->
-> 当前测试与残余：Node 24.22.3 下在仓库根 `pnpm run check` = **373 tests: 371 pass / 0 fail / 2 skipped**（相对 370 新增 3：M1/M2 deployment-baseline；370 时相对 369 新增 1：gateway capabilities race 回归；369 时相对 359 新增 10：D3/D4 5、D5/D6 5 见 docs/00 01:05 节）；B6/B7 仓库侧与隔离本地验证已完成（M1/M2 后 `deployment-baseline.test.ts` 9 tests，`bash -n` 通过）；H2 B3 真实 owner HTTP list/export 已验证（list 标题正确、export 200 `astronexus-session-export-v1` 21 events；未重建镜像、未做真实 archive/unarchive/delete 冒烟，delete 仍 409 fail-closed）；D3–D6 工程侧验证完成（已随 `84017e7` 提交/推送；残余见 docs/35 §5）；C6/C7 隔离本地真实演练通过（限定环境；真实 DSH 0.3 astronexus-web 主进程由 owner HTTP RPC 驱动 + C1 runner/真实 worker；假 SSE 模型、无真实 provider key/真实 LLM；同机隔离；C7 stock 停止通道与记忆简报噪声待决策）；C1 设备管理 UI 已实现，隔离本地 headless Chrome 真实 Web 验收已通过（非 owner 浏览器/真机/生产入口未验）；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复）；正式 GHCR 镜像、私有目标主机、真实 owner QR 登录/回滚仍未验收。B3/C1 UI 入口见下文；残余见 [docs/35](../../docs/35-完整实施计划.md) B3/B6/B7。
+> 合并后检查：Node 24.22.3 下仓库根 `pnpm run check` = **487 tests: 485 pass / 0 fail / 2 skipped**；两个 opt-in 集成、rc.4 profile dump、client 宿主冒烟、本地 rc.4 镜像构建与容器 401 冒烟已复跑。下方 2026-12-19 历史状态块保留。
 > **2026-12-19 10:45 post-push（Windows workflow 移除前，保留历史）**：已推送 `84017e7`→`8b4e522`（当时 HEAD=origin/main=`8b4e522`；推送时工作树干净；docs 同步随后与 workflow 删除一同提交）；当前默认 **373 tests / 371 pass / 0 fail / 2 skipped**。Actions 结果见 docs/00、docs/35：core tests 成功，cloud image dispatch 成功但 build-only、未推 GHCR，Windows portable 首次 dispatch 失败后由 `8b4e522` 修复重跑成功（产物仅 unsigned Actions artifact，无 GitHub Release）。仍无 `v*` tag、正式 GHCR 镜像与 Windows 正式 Release；GitHub 侧 `windows-release`/tag/main 保护与 cloud-image 策略未确认配置。当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），无 cutover。 **2026-12-19 10:55**：Windows portable workflow 已按用户决定撤销；当前 active workflows 仅 core tests 与 cloud image；Windows/client 暂停；本次 docs 与 workflow 删除一同提交推送。
 
 ## 一、镜像来源（先看清再部署）
@@ -316,7 +306,7 @@ WAL 只读打开问题的 `backup.sh`；停服前还会先确认本包受管文�
 2. `docker compose -f compose.prod.yml up -d`；数据卷保持不动；
 3. 如果回滚跨过 DSH 大版本（例如 0.3 → 0.2），先确认 profile/数据库兼容与 docs/15 的回滚
    约束，不能只在 compose 里改 tag；旧卷的 profile 同步由 entrypoint 覆盖，回滚前仍需按
-   `--dump-config` 和备份恢复演练验证。旧生产仍为 `0.2.1-rc.2`、无 cutover；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复）；0.3 生产 cutover 尚未进行，因此
+   `--dump-config` 和备份恢复演练验证。旧生产容器仍为 `0.2.1-rc.2`；公网 `dsh` 已切到官方 beta.1（旧容器/旧卷保留），但 0.1.0 生产 cutover 尚未进行，因此
    生产 rollback 还没有真实演练记录。
 
 ## 七、排障与验证
@@ -337,4 +327,4 @@ WAL 只读打开问题的 `backup.sh`；停服前还会先确认本包受管文�
 
 本仓库不包含真实机器地址、私钥、token 或生产部署记录。部署/升级/回滚/恢复在真实
 内网主机上的执行与验收仍需由有权限的人在维护窗口完成；在此之前，B6/B7 的真实环境
-验收保持未完成，隔离演练结论见 docs/35 的 B6/B7 条目。当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），旧生产未动、无 cutover。
+验收保持未完成，隔离演练结论见 docs/35 的 B6/B7 条目。公网 `dsh` 已切到官方 beta.1，旧生产容器/旧卷保留；0.1.0 正式版部署/升级/回滚仍未验收。
