@@ -9,7 +9,7 @@
 
 DSH NEXT（DSH 0.3 系列）的 Host 插件 + 最小 Client 配置页，把本机 DSH 宿主变成 AstroNexus 云端的一台设备：用一次性配对码匿名 `enroll` 换取 device token，长轮询拉取任务，在本地 DSH 宿主内为每个任务创建隔离的 Agent/session 执行，然后把结果 `report` 回云端。
 
-当前版本只实现：配对与身份、出站连接、拉任务、在本地宿主内执行、结果回传，以及可配置 `cloudBaseUrl` / `pairingCode` / `allowedRoots` / `workingDirectory` / `declaredCapabilities` / `agentPreset`、展示状态和本地执行诊断的 Client 配置页。D1 审批桥、独立 runner 产品化、Windows 打包、云端发布工作流都不在这个包里。
+当前版本实现：配对与身份、出站连接、拉任务、在本地宿主内执行、结果回传、把内置工具审批转成云端 owner 权限申请，以及可配置 `cloudBaseUrl` / `pairingCode` / `allowedRoots` / `workingDirectory` / `declaredCapabilities` / `agentPreset`、展示状态和本地执行诊断的 Client 配置页。独立 runner 产品化、Windows 打包、云端发布工作流不在这个包里。
 
 ## 版本与兼容性
 
@@ -88,7 +88,8 @@ Host `Config` 在 `lib/config-schema.js` 声明，字段全部是 `.volatile()`�
 | `workingDirectory` | `""` | 任务的默认工作目录，必须是绝对路径，且（设置了 `allowedRoots` 时）位于某个 root 内。任务没有给出 `cwd` 时目录必须已经存在。 |
 | `agentPreset` | `""` | 云端任务使用的 Agent preset id。为空时使用部署默认 preset；部署有 preset 花名册但没有默认 preset 时，任务失败，而不是悄悄运行一个没有工具/persona 的裸 Agent。 |
 | `declaredCapabilities` | `[]` | enroll/hello 时向云端公告的能力名数组。 |
-| `approvalPolicy` | `"never"` | `ask` 或 `never`。默认 `never`：D1 审批桥落地前让需要审批的工具调用确定地失败关闭，避免云端任务等一个不存在的本地审批者。 |
+| `approvalPolicy` | `"ask"` | `ask` 或 `never`。默认 `ask`：需要审批的云端任务工具调用通过 client-agent 审批桥向云端 owner 申请，云端没有批准时失败关闭；`never` 让需要审批的工具调用确定地拒绝，不询问云端。 |
+| `approvalWaitMs` | `60000` | 等待云端 owner 回答一条工具审批请求的最长时间（毫秒）。超时后本次工具调用失败关闭；等待上限不是云端取消，pending 由云端 TTL 收尾。 |
 
 当前 Client 配置页呈现 `cloudBaseUrl`、`pairingCode`、`allowedRoots`、`workingDirectory`、`declaredCapabilities` 与 `agentPreset`；`approvalPolicy` 仍通过 profile 的 Cordis 配置（或 settings/configEditor 的通用 API）修改。工作区/目录选择器 UI 后置，页面只提供本地路径文本入口、空目录诊断与明显的相对路径拦截，云端的目录选择器不在这版范围内。
 
@@ -136,7 +137,7 @@ Client 半只做这一件事：注册 `plugins.row.config`，让用户在 **Plug
 ```js
 const executor = createLocalAgentExecutor(ctx, {
   hooks: {
-    // 预留给 D1 审批桥：在 agent 的 setup 阶段注册 per-agent 行为。
+    // 可选的 per-agent setup 额外行为；云端审批答案者由执行器在 ask 策略下自行注册。
     // prepareAgent({ agentCtx, agent, task, context }) {}
   },
   logger,
@@ -150,13 +151,27 @@ const outcome = await executor.execute(taskEnvelope, { signal, lease, settings }
 - 每个任务调用 `ctx.agents.create({ sessionId, meta: { cwd, agentPreset? }, agentOptions, setup })` 创建一个新的 Agent/session；`setup` 里先调用 `agentPresets.mount(agentCtx, presetId)`（有 preset 服务时），再调用保留的 `hooks.prepareAgent`。不走外部 runner 进程。
 - `agentOptions` 是读取 `ctx.agentDefaultModel.currentSelection()` 的 live accessor，和 DSH Web 的 session controller 一致，未记录模型选择的会话会继续跟随默认模型。
 - 目标文本作为一条 user message 通过 `agent.followup` 提交；然后等待 `agent.whenIdle()`，并在 `ctx.subagents.waitForTreeWork(agent)` 仍有子代理树工作时继续等待。最后一条 `assistant/message` 中的文本块作为 `done.summary`，`turn/end` 的 reason 映射成 `done` / `failed` / `cancelled`。
-- 设置审批策略：有 `approval` 服务时调用 `approval.setPolicy(agent, approvalPolicy)`；默认 `never`。当前版本不安装 `dsh-agent` 的可选模型切换提示监听器（`installModelSelection`），模型选择本身仍生效。
+- 设置审批策略：有 `approval` 服务时调用 `approval.setPolicy(agent, approvalPolicy)`；默认 `ask`。当前版本不安装 `dsh-agent` 的可选模型切换提示监听器（`installModelSelection`），模型选择本身仍生效。
 - `cwd` 用本机 Node fs 的 `realpathSync` / `statSync` 校验：任务 cwd 必须存在、是目录、是绝对路径，并落在 `allowedRoots`（或唯一 `workingDirectory`）里；符号链接解析后判断。任务没有给出 `cwd` 时，如果默认目录不存在、没有配置 root 或路径越界，会返回失败的 outcome，不创建目录。错误文本不回显本机 root 路径。云端新增的 `workspaceTarget` / `taskGrant` 字段目前**不参与**本机校验；即使任务带有它们，最终仍只看 `cwd` 是否在本机 `allowedRoots` 内。
 - 任务开始后，Host 按 `leaseTtlMs` 发送 `heartbeat`（至少 1000ms，取 TTL/3）；heartbeat 被拒或失败会中止本地 Agent。任务结束后清掉 timer，尝试 `sessions.flush(agent.session)`，最后在 `finally` 中 dispose 该任务的 Agent handle。
 - 会话关闭或配置变化导致当前 session 被中止时，正在执行的任务收到 abort，Agent 以 `{ kind: "hook" }` 取消；这类被中止的任务不再发 report，交给云端租约回收。云端的 `deadlineAt` 字段目前没有在本地转成定时器。
-- `hooks.prepareAgent` 是 D1 审批桥的接缝：它拿到未发布的 `agentCtx`、`agent`、任务 envelope 和本次执行上下文，可以在 agent 作用域里注册未来的审批回答者或每任务桥接；当前不传任何审批实现，默认 `approvalPolicy: "never"` 保持失败关闭。
+- `hooks.prepareAgent` 仍保留：它拿到未发布的 `agentCtx`、`agent`、任务 envelope 和本次执行上下文，可做额外的 per-agent setup。`ask` 策略下执行器会在它之后，在 agent 作用域注册一个 `{ prepend: true }` 的终端 `approval/request` 答案者：有 `context.approvalBridge` 时转发给云端审批桥，没有时直接返回 `unavailable`；两者都不调用 `next()`，因此任务 Agent 及其子代理的审批不会被本地 Web/桌面 answerer 抢先回答。`never` 策略下不注册答案者（DSH 在分发前直接 `rejected`）。
 - 没有单独的 `health` 帧：空闲时靠 pull 长轮询刷新在线状态，执行中靠 lease heartbeat 刷新。
 - 插件不监听 `credentials/record-updated`；外部改写设备凭据后，需要一次配置变更或插件重启，运行时才会重新读取。
+
+## 云端审批桥
+
+`lib/approval-bridge.js` 把一条 DSH 0.3 `approval/request` 转成云端权限申请，不保存本地授予、不自行批准：
+
+1. 执行器在一个任务开始时拿到 runtime 准备的 `approvalBridge`。runtime 用当前设备 token 提供窄的 `call(method, body, { signal, timeoutMs })` 闭包，并注入当前 `taskId` / `leaseId`；执行器只拿到 `approvalBridge`，本地 Agent 不通过这个接口接触 token 或云端 URL（同进程工具的隔离边界见 [docs/37](37-D1安全审计记录.md)）。
+2. 审批请求到达时，桥调用云端 `permission.authorize`：`capability` 取 DSH 工具名（例如 `bash`），`scope` 为 `{ cwd: 已校验的本机任务目录 }`，`intent` 取工具名与 DSH 给出的 reason（无 reason 时用固定说明），`requested` 固定为 `single`，带 `callId`（没有时随机生成 `clientRequestId` 后缀）。云端从任务行解析来源会话与设备身份。
+3. 云端返回 `granted`（已有永久授予或幂等重试）可直接放行一次；返回 `pending` 时桥按块调用 `permission.wait`，直到拿到决定、本地等待上限或任务取消。单次授予由云端在 `wait` 领取时原子消费；`permission.wait` 不本地缓存决定。
+4. 只有 `status: "granted"` 且 `kind` 为 `single`/`permanent` 才返回 DSH `allowed-once`。`denied` 映射为 `rejected`；`cancelled`/`expired`/`consumed`/`revoked` 映射为 `cancelled`；`pending`、未知响应、网络/鉴权错误和等待超时映射为 `unavailable`。执行器的 answerer 再兜底捕获异常，任何失败都不会变成放行。
+5. 段落授予当前不可实现（没有设备侧义务注入与 `permission_end` 工具）：若 owner 仍选了段落，桥尽力调用 `permission.end` 撤销该授予并返回 `unavailable`。任务取消时桥尽力 `permission.cancel` pending 请求；等待上限不是取消，pending 留给云端 TTL。
+
+前置条件：云端需挂载包含 `permission.authorize/wait` 设备方法与 owner 权限面板的 permission 插件，且任务的来源云端会话存在；缺任一项时云端会拒绝设备方法，桥映射为 `unavailable` 并失败关闭。来源会话与设备身份只由云端从任务行和 token 解析，设备请求体不能指定。
+
+`approvalPolicy` 从旧默认 `never` 改为 `ask` 的影响：升级后，云端委派任务中需要审批的工具调用会真实向云端 owner 发起申请，可能让任务等待最多 `approvalWaitMs`；未配对、云端不可达、permission 插件未挂载或 owner 不回答时，这些调用都会失败关闭（不再确定地直接拒绝，但同样不允许执行）。需要恢复完全不询问的行为时显式设置 `approvalPolicy: "never"`。`ask` 只改变是否向云端询问，不改变宿主权限预设、工具沙箱或 `allowedRoots`。
 
 ## 设备协议
 
@@ -180,6 +195,7 @@ const outcome = await executor.execute(taskEnvelope, { signal, lease, settings }
 - `locale/en.json`、`locale/zh.json`：插件标题、描述等显示元数据。
 - `icon.svg`：插件图标；原始几何图形。
 - `lib/config-schema.js`：Config 字段与默认值。
+- `lib/approval-bridge.js`：DSH `approval/request` → 云端 `permission.authorize/wait` 的失败关闭桥接。
 - `lib/plugin.js`：Host 接线（运行时启动、volatile 配置监听、owner-only 状态路由、settings 页声明）。
 - `lib/runtime.js`：配对、凭据解析、hello、pull、任务串行、heartbeat、report、rotation 与重连。
 - `lib/local-agent-executor.js`：在本地 Agent/session 中执行任务与 cwd 校验。
@@ -196,15 +212,15 @@ const outcome = await executor.execute(taskEnvelope, { signal, lease, settings }
 node --test plugin-client/client-agent/tests/*.test.js
 ```
 
-测试覆盖：配置字段元数据；协议客户端的 enroll/已认证调用/错误分类/405/404 路径提示/rotation 响应；运行时对假云端完整走一遍 enroll → hello → pull → 执行 → report、配对码清除与凭据落库、enroll 失败不泄漏配对码、本地路径不进入状态/日志、token rotation、配置未变时不重复 enroll；状态路由的路径、方法和响应形状（owner-only 访问控制由 DSH connection 服务保证）；执行器的 cwd 白名单、realpath 符号链接校验、两者皆空/相对路径失败关闭、preset mount、最终文本提取、失败与 dispose；Client 模块在 VM 里的加载、locale 注册、slot key、字段渲染与保存、本地目录诊断与相对路径拦截、完整地址显示、一键复制与 Clipboard API 不可用时的降级、不回显配对码。它们使用假 DSH 宿主；真实宿主验证见下一节。
+测试覆盖：配置字段元数据；协议客户端的 enroll/已认证调用/错误分类/405/404 路径提示/rotation 响应；运行时对假云端完整走一遍 enroll → hello → pull → 执行 → report、配对码清除与凭据落库、enroll 失败不泄漏配对码、本地路径不进入状态/日志、token rotation、配置未变时不重复 enroll、把每任务审批桥传给执行器并按 `taskId`/`leaseId` 调用 `permission.authorize/wait`；状态路由的路径、方法和响应形状（owner-only 访问控制由 DSH connection 服务保证）；执行器的 cwd 白名单、realpath 符号链接校验、两者皆空/相对路径失败关闭、preset mount、最终文本提取、失败与 dispose、`ask` 下云端答案者优先于本地答案者且无桥时失败关闭；审批桥的单次/永久的放行、拒绝、expired/consumed/revoked/cancelled、等待超时、取消、网络失败、段落授予撤销与无 callId 的幂等键；Client 模块在 VM 里的加载、locale 注册、slot key、字段渲染与保存、本地目录诊断与相对路径拦截、完整地址显示、一键复制与 Clipboard API 不可用时的降级、不回显配对码。它们使用假 DSH 宿主；真实宿主验证见下一节。
 
 ## 验证与限制
 
 - **真实宿主验证（2026-12-19，隔离临时 DSH_HOME/profile）**：使用 DSH CLI 0.3.0-rc.2，官方 `dsh plugin add` 安装；Host 激活（`fiberPhase: active`），bundle patch、engines、locale/icon，Config schema 的 7 个字段/volatile/secret/枚举，settings 读写与非法值拒绝，credentials 写入/轮换，configEditor 清除配对码，owner-only 状态路由（无 cookie 401、owner cookie 200）均通过；在本地假云端 HTTP 与假 OpenAI-compatible 模型下，真实 Host 完成 enroll → hello → pull → 隔离 Agent 执行 → heartbeat → report，重启后复用凭据。临时环境已清理，未触碰当前使用的 profile。
 - **旧打包方式验证（2026-12-19，隔离临时 profile，`0.1.0-beta.1` 版本）**：用 `release/scripts/client-release.mjs build --mode release` 生成的 tarball 执行 `dsh plugin --profile web add <tarball>` 安装成功，依赖从 npm 解析为 `@deepseek-ai/schemastery` 3.20.1，`--dump-config` 可见 `astronexus-client-agent` 行。该版本 tarball 早于自带依赖打包，不包含上述包内 `node_modules/`；本记录保留作历史基线。
 - **自包含打包与目录安装验证（2026-12-20，隔离临时 DSH_HOME/profile）**：用 `release/scripts/client-release.mjs pack --mode verification` 生成的 tarball，在 DSH CLI 0.3.0-rc.2 的两个隔离 profile 中验证：(1) `dsh plugin --profile <profile> add <tgz>` 安装成功，profile 把 tarball 记为 `file:` 依赖，安装后的包内自带 `node_modules/@deepseek-ai/schemastery` 与 `node_modules/@deepseek-ai/cosmokit`；(2) 把 tarball 解压到临时目录后，`dsh plugin --profile <profile> add <解压后的内层 package/>` 安装为 `link:` 依赖，`--profile <profile> --dump-config-schema` 能识别 `cloudBaseUrl` 字段，说明原生 Schemastery schema 生效。临时环境已清理，未安装到长期使用的 profile。
-- **未验证**：真实浏览器中的 Plugins → Configure 页面渲染/点击/主题/布局，以及复制按钮在真实浏览器里的 Clipboard API / 选区降级行为；非 owner peer 的路由拒绝（仅有接口核对和 401 实测）；真实云端、真实模型和工具调用/审批路径；D1 审批桥；Windows 上 DSH Desktop 图形界面的 Add plugin 点击与 Windows 宿主安装。本包仍未安装到长期使用的 profile。
-- 已知限制：D1 审批桥未实现，默认 `approvalPolicy: "never"`，云端任务等待的本地审批者不存在；执行器不设置会话的 permission mode，云端任务使用宿主默认的权限预设与沙箱策略，`allowedRoots` 只校验任务 cwd（不限制工具在该设备其他可读路径上的操作）；设备侧 task-scoped grant 执行协议未实现，不声明 `x-astronexus-task-grant`，因此云端带额外权限的临时授权会在派发前失败关闭；`workspace.json` 的云端清单不是设备安全边界。Client 页覆盖云端地址、配对码、本地执行目录、`declaredCapabilities` 与 `agentPreset`，`approvalPolicy` 与工作区/目录选择器仍不在 UI 中；云端任务 `deadlineAt` 未转成本地定时器；没有独立 health 帧；没有 Windows 打包；当前版本为 `0.1.0-beta.1`，保持 `private: true`。
+- **未验证**：真实浏览器中的 Plugins → Configure 页面渲染/点击/主题/布局，以及复制按钮在真实浏览器里的 Clipboard API / 选区降级行为；非 owner peer 的路由拒绝（仅有接口核对和 401 实测）；真实云端、真实模型和完整工具审批路径（本次审批桥只有假云端/假宿主单测，没有连接过真实云端或真实 DSH 工具审批）；Windows 上 DSH Desktop 图形界面的 Add plugin 点击与 Windows 宿主安装。本包仍未安装到长期使用的 profile。
+- 已知限制：审批桥当前只支持单次与永久授予，owner 选段落会撤销并失败关闭；等待上限不是云端取消，超时后 pending 留到云端 TTL；DSH 0.3 的 `approval/request` 不携带工具参数，申请 subject 只能取工具名与任务 `cwd`，申请意图 `why` 取 DSH 提供的 reason，精确到某条命令/路径需要设备侧包装工具或显式申请（未实现）；执行器不设置会话的 permission mode，云端任务使用宿主默认的权限预设与沙箱策略，`allowedRoots` 只校验任务 cwd（不限制工具在该设备其他可读路径上的操作）；设备侧 task-scoped grant 执行协议未实现，不声明 `x-astronexus-task-grant`，因此云端带额外权限的临时授权会在派发前失败关闭；`workspace.json` 的云端清单不是设备安全边界。Client 页覆盖云端地址、配对码、本地执行目录、`declaredCapabilities` 与 `agentPreset`，`approvalPolicy` 与工作区/目录选择器仍不在 UI 中；云端任务 `deadlineAt` 未转成本地定时器；没有独立 health 帧；没有 Windows 打包；当前版本为 `0.1.0-beta.1`，保持 `private: true`。
 - 依赖的是 DSH 0.3.0-rc.2 的若干内部/半公开接口，DSH 预发布版本升级时可能需要复核；`engines.dsh` 声明为 `^0.3.0-rc.2`。
 
 ## 相关记录

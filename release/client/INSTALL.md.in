@@ -106,8 +106,10 @@ bash @INSTALL_SCRIPT_ASSET@ --profile <profile>
 5. 配对成功只表示设备在线。要执行云端任务，Configure 页（或 profile Cordis 配置 /
    settings/configEditor 通用 API）至少要设置 `allowedRoots` 或 `workingDirectory`（绝对路径；
    两者都为空时执行器会失败），按需设置 `declaredCapabilities`、`agentPreset`、`approvalPolicy`
-   （`approvalPolicy` 目前仍通过 profile 配置修改，不在 Client 页内）。本地路径只保存在当前
-   profile，不上传云端，也不出现在状态接口或日志中。云端 owner 还需按仓库
+   （默认 `ask`）与 `approvalWaitMs`（默认 60000；`approvalPolicy` 与 `approvalWaitMs` 仍通过
+   profile 配置修改，不在 Client 页内）。默认 `ask` 时，需要额外权限的工具审批会向云端 owner
+   申请，没有答案时失败关闭；本客户端不支持段落授予（owner 选择段落时撤销并失败关闭）。本地
+   路径只保存在当前 profile，不上传云端，也不出现在状态接口或日志中。云端 owner 还需按仓库
    `infra/docker/README.md` 的 C8 步骤为设备显式启用委派路由（`route <agent-id> --enable`，
    默认不会自动启用）；当前官方镜像会自动维护并热加载路由 overlay，旧镜像/旧手工 overlay
    按文档迁移。未启用时设备虽已配对、在线，模型侧仍没有 `device_delegate`。
@@ -132,8 +134,9 @@ bash @INSTALL_SCRIPT_ASSET@ --profile <profile>
 - **尚未验证**：真实浏览器中的 Configure 页面渲染、点击、主题与布局（含复制按钮的剪贴板
   行为）；真实云端和真实模型下的完整设备链路；Windows 下的宿主安装。不要把这项写成已验收。
   完整技术说明与验证记录见仓库 `docs/39-Client-Agent插件.md`。
-- 本包依赖 DSH 0.3.0-rc.2 的若干 Host/Client 接口；DSH 预发布版本升级时可能需要复核。D1 审批
-  桥尚未实现，默认 `approvalPolicy: "never"`（失败关闭）；Client 页覆盖云端地址、配对码、
+- 本包依赖 DSH 0.3.0-rc.2 的若干 Host/Client 接口；DSH 预发布版本升级时可能需要复核。云端
+  owner 审批桥已实现在包内，默认 `approvalPolicy: "ask"`，云端不可达/无答案/超时失败关闭；
+  真实云端、真实模型与真实工具审批路径尚未验证。Client 页覆盖云端地址、配对码、
   `allowedRoots` / `workingDirectory`、`declaredCapabilities` 与 `agentPreset`；`approvalPolicy`
   与云端工作区/目录选择器仍不在 UI 中。
 - Beta 只面向单租户受控环境。B6 决策：0.1.0-beta 阶段不修云端启动日志的 owner 引导 URL

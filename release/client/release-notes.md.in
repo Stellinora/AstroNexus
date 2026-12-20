@@ -87,12 +87,14 @@ dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
 - 本地执行目录：至少设置 `allowedRoots`（每行一个绝对路径）或 `workingDirectory`（绝对路径）；
   两者都为空时页面会明确警告，执行器会失败且不会创建目录。目录必须已存在，任务 `cwd` 经
   `realpath` 校验必须落在允许目录内。可选的 `declaredCapabilities` 与 `agentPreset` 也在
-  Configure 页；`approvalPolicy` 仍通过 profile 配置修改。
+  Configure 页；`approvalPolicy`（默认 `ask`）与 `approvalWaitMs`（默认 60000）仍通过 profile
+  配置修改。
 - 配对成功只表示设备在线。云端 owner 还需按仓库 `infra/docker/README.md` 的 C8 步骤为设备
   显式启用委派路由（`route <agent-id> --enable`，默认不会自动启用）；当前官方镜像会自动
   维护并热加载路由 overlay，旧镜像/旧手工 overlay 按文档迁移。未启用时模型侧没有
-  `device_delegate`。本地执行目录只保存在当前 profile，不上传云端，也不出现在状态接口或
-  日志中。
+  `device_delegate`。默认 `ask` 时，需要额外权限的工具审批会向云端 owner 申请；单次/永久以外
+  的段落授予不受本客户端支持，owner 选择段落时设备会撤销该授予并失败关闭。本地执行目录只
+  保存在当前 profile，不上传云端，也不出现在状态接口或日志中。
 - 不要将配对码、device token 或云端 owner 引导日志写到仓库、聊天或工单。
 
 ## 验证状态与已知边界（beta）
@@ -105,8 +107,9 @@ dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
   行为）；真实云端与真实模型下的完整设备链路；Windows 下的宿主安装。不要把这项写成已验收。
   完整技术说明与验证记录见仓库 `docs/39-Client-Agent插件.md`。
 - 包仍是 `private: true` 且不发布到 npm registry；本 Release 的 tarball 是唯一安装物。本包依赖
-  DSH 0.3.0-rc.2 的若干 Host/Client 接口；DSH 预发布版本升级时可能需要复核。D1 审批桥尚未实现，
-  默认 `approvalPolicy: "never"`（失败关闭）；Client 配置页覆盖云端地址、配对码、`allowedRoots` /
+  DSH 0.3.0-rc.2 的若干 Host/Client 接口；DSH 预发布版本升级时可能需要复核。云端 owner
+  审批桥已实现在包内，默认 `approvalPolicy: "ask"`，云端不可达/无答案/超时失败关闭；真实
+  云端、真实模型与真实工具审批路径尚未验证。Client 配置页覆盖云端地址、配对码、`allowedRoots` /
   `workingDirectory`、`declaredCapabilities` 与 `agentPreset`；`approvalPolicy` 与云端工作区/
   目录选择器仍不在 UI 中。
 - Beta 只应连接单租户受控云端。云端启动日志的 owner 引导 URL 可能带 process credential，

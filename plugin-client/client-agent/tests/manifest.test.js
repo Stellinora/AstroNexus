@@ -75,6 +75,7 @@ test("runtime files, locales and icon are present", () => {
     "icon.svg",
     "lib/config-schema.js",
     "lib/constants.js",
+    "lib/approval-bridge.js",
     "lib/config-values.js",
     "lib/device-credentials.js",
     "lib/device-protocol.js",

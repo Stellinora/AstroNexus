@@ -57,10 +57,22 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 
 配对成功只表示设备在线；要让云端任务真正在本机执行，还需要：
 
-- 在 **Configure** 页（或 profile 的 Cordis 配置 / settings/configEditor 通用 API）至少设置 `allowedRoots` 或 `workingDirectory` 的绝对路径。两者都为空时页面会显示本地执行目录未配置的提示；此时即使配对、连接成功，任务仍会在本机失败，且不会自动创建目录。`approvalPolicy` 目前仍不在 Configure 页中，需要时通过 profile 配置修改。
+- 在 **Configure** 页（或 profile 的 Cordis 配置 / settings/configEditor 通用 API）至少设置 `allowedRoots` 或 `workingDirectory` 的绝对路径。两者都为空时页面会显示本地执行目录未配置的提示；此时即使配对、连接成功，任务仍会在本机失败，且不会自动创建目录。`approvalPolicy`（默认 `ask`）与 `approvalWaitMs`（默认 60000）仍不在 Configure 页中，需要时通过 profile 配置修改。
 - 云端 owner 仍需按 [infra/docker/README.md 的 C8 步骤](https://github.com/Stellinora/AstroNexus/blob/main/infra/docker/README.md)为这台设备显式启用委派路由（`route <agent-id> --enable`，必要时 `--primary`；默认未配置、不会因配对自动启用）。当前官方镜像会自动维护并热加载设备路由 overlay，不需要手工 `render` 或改配置；旧镜像/旧手工 overlay 按文档迁移。未启用时模型侧没有 `device_delegate` 工具。
 
 Configure 页只提供本地文本入口，不提供云端工作区选择器，也不会在浏览器端选择或创建宿主目录（当前 Client 模块没有宿主目录选择器接口，浏览器目录选择器也拿不到宿主绝对路径）。`allowedRoots`、`workingDirectory` 等本地值只保存在当前 profile 的插件配置中，不上传云端，也不出现在状态接口或日志中；Host 执行器仍按 `realpath` 做允许目录校验并保持失败关闭。保存时页面会拦下不是以 `/`、`\` 或盘符加分隔符开头的明显相对路径；真正是否存在、是否为目录、符号链接是否越界仍由宿主校验。
+
+## 权限与审批
+
+默认 `approvalPolicy: "ask"`：云端委派任务中的内置工具需要额外权限时，本插件把这次工具审批作为一次云端权限申请发给云端 owner（云端 owner 在权限面板里选择单次、永久、段落或不予）。申请固定按单次（single）提出，不会由设备默认申请永久放行；owner 仍可选择永久授予，之后的同类申请由云端直接核对已有授予。设备侧不保存授予的本地缓存，每次审批都向云端核对。
+
+- 单次授予在设备取回决定时由云端原子消费；响应丢失后重试只能得到已消费，不会再次放行。
+- 永久授予绑定云端来源会话、本设备、工具名与任务 `cwd`；更换云端会话、设备或目录后不会沿用。
+- 等待超过 `approvalWaitMs`、任务取消、云端不可达或返回非 `granted` 的决定时，工具调用失败关闭。等待上限本身不是云端取消，pending 请求由云端 TTL 收尾。
+- 本插件目前不支持段落授予的义务注入与 `permission_end`：若 owner 选择段落，设备会尽力撤销该授予并让本次工具调用失败，而不是假装段落语义已生效。
+- 设为 `approvalPolicy: "never"` 时，需要审批的工具调用会被 DSH 直接拒绝，不向云端发起申请。本地 Web/桌面审批者不会代替云端 owner 回答由本插件创建的任务（每个任务注册的云端 answerer 是终端答案者并优先于普通监听器）。
+
+审批面板由云端部署的 permission 插件提供；设备 token 只用于设备协议请求，不会写进申请、日志或状态页。
 
 ## 故障排查
 

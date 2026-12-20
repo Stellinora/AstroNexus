@@ -8,9 +8,11 @@
 import { createDeviceProtocolClient, DEFAULT_REQUEST_TIMEOUT_MS } from "./device-protocol.js";
 import { readDeviceCredential, writeDeviceCredential } from "./device-credentials.js";
 import { createLocalAgentExecutor } from "./local-agent-executor.js";
+import { createCloudApprovalBridge } from "./approval-bridge.js";
 import {
   connectionSignature,
   normalizeApprovalPolicy,
+  normalizeApprovalWaitMs,
   normalizeCloudBaseUrl,
   readConfigField,
   toStringArray,
@@ -138,6 +140,7 @@ export function createClientAgentRuntime(options = {}) {
     const agentPreset = typeof rawAgentPreset === "string" ? rawAgentPreset.trim() : "";
     const declaredCapabilities = toStringArray(readConfigField(config, "declaredCapabilities"));
     const approvalPolicy = normalizeApprovalPolicy(readConfigField(config, "approvalPolicy"));
+    const approvalWaitMs = normalizeApprovalWaitMs(readConfigField(config, "approvalWaitMs"));
     return {
       cloudBaseUrl,
       pairingCode,
@@ -146,6 +149,7 @@ export function createClientAgentRuntime(options = {}) {
       agentPreset,
       declaredCapabilities,
       approvalPolicy,
+      approvalWaitMs,
     };
   }
 
@@ -547,7 +551,25 @@ export function createClientAgentRuntime(options = {}) {
     try {
       const observed = observeSettings();
       const taskSettings = observed.error === undefined ? observed.settings : session.settings;
-      outcome = await localExecutor.execute(envelope, { signal: combined, lease, settings: taskSettings });
+      // The bridge stays on the host side: the task's local agent receives only this narrow
+      // callable, never the device token or the cloud protocol client.
+      const approvalBridge = createCloudApprovalBridge({
+        taskId,
+        leaseId,
+        waitMs: taskSettings.approvalWaitMs,
+        signal: combined,
+        logger: log,
+        call: async (method, body, callOptions = {}) => {
+          const response = await authedCall(baseUrl, method, body, callOptions);
+          return response.result;
+        },
+      });
+      outcome = await localExecutor.execute(envelope, {
+        signal: combined,
+        lease,
+        settings: taskSettings,
+        approvalBridge,
+      });
     } catch (error) {
       outcome = { kind: "failed", error: messageOf(error), retryable: isRetryableError(error) };
     } finally {

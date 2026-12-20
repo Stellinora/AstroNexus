@@ -11,7 +11,8 @@ export const CONFIG_DEFAULTS = Object.freeze({
   workingDirectory: "",
   agentPreset: "",
   declaredCapabilities: [],
-  approvalPolicy: "never",
+  approvalPolicy: "ask",
+  approvalWaitMs: 60_000,
 });
 
 /**
@@ -57,8 +58,13 @@ export function createConfigSchema(z) {
       .volatile(),
     approvalPolicy: z
       .union(["ask", "never"])
-      .default("never")
-      .description("Approval policy for cloud-created agents. The default never fails closed until the D1 approval bridge exists.")
+      .default("ask")
+      .description("Approval policy for cloud-created agents. ask forwards tool approvals to the cloud owner through the client-agent bridge and fails closed without an answer; never rejects every approval without asking.")
+      .volatile(),
+    approvalWaitMs: z
+      .number()
+      .default(60_000)
+      .description("Maximum time in milliseconds a task waits for the cloud owner to answer one tool approval; after that the tool call fails closed and the pending request is left to its cloud TTL.")
       .volatile(),
   });
 }
