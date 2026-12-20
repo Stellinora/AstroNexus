@@ -64,6 +64,10 @@ tag 的 GitHub Release 提供 `astronexus-cloud-<版本>.tar.gz`（含本目录�
   README 都不读取或回显 DSH 启动日志里的 token。DSH 自己会在启动日志里打印首次 owner
   登录引导信息，这属于 0.3 的行为；把启动日志当作敏感数据，不要转贴到聊天/工单。首次
   owner 登录完成后不要再把 `?token=` 当日常入口，也不要配置反向代理定时抓取/注入它。
+- **直接验收入口**：compose 额外把 `DSH_BIND_ADDR` 作为可信 Host，因此可以在受控网络内
+  直接访问 `http://<DSH_BIND_ADDR>:<DSH_PORT>/` 验收业务容器，不需要 HTTPS/反代；它仍是
+  明文 HTTP，必须只监听在可信网卡并限制访问。公网/NPM 入口继续由 `DSH_PUBLIC_URL` 与
+  `DSH_TRUSTED_HOST` 提供；两条入口都会经过 DSH 自己的 Host 栅栏和 owner/设备鉴权。
 - **旧 OIDC / sync 旁路**：`/_astronexus/sync/*` 已随旧会话同步删除；OIDC 不接入当前
   日常登录。历史 OIDC 部署里为设备通道绕过登录、定时把启动 token 写进 nginx 的做法已经
   退役，不是本模板的一部分。`core/ops/oidc/`、`core/ops/npm/dsh-token-sync.sh` 等私有

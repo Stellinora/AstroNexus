@@ -11,6 +11,11 @@ name: ${COMPOSE_PROJECT_NAME:-astronexus-prod}
 services:
   dsh:
     image: ${ASTRO_IMAGE:?set ASTRO_IMAGE to a published immutable image tag; see .env.example}
+    # 直接访问业务容器的验收/内部入口：信任主机绑定地址的 Host（不需要 HTTPS）。
+    # 公网/NPM 入口的 Host 仍由 DSH_TRUSTED_HOST 单独信任。
+    command:
+      - --trusted-host
+      - ${DSH_BIND_ADDR:-127.0.0.1}
     environment:
       DSH_HOME: /home/dsh/.dsh
       DSH_PROFILE: astronexus-web
