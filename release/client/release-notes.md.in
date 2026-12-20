@@ -76,7 +76,7 @@ dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
 ## 配置
 
 安装后按 DSH 流程重启/启动目标 profile，在 **Plugins** → AstroNexus Client Agent → **Configure**
-填写 `cloudBaseUrl` 与一次性 `pairingCode`：
+填写 `cloudBaseUrl`、一次性 `pairingCode`，并至少配置一个本地执行目录：
 
 - `cloudBaseUrl` 必须是完整设备协议基址，以 `/_astronexus/executor` 结尾，例如
   `https://cloud.example/_astronexus/executor`；只填主机地址或根路径会在 `/enroll` 得到 405/404。
@@ -84,13 +84,15 @@ dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
   `cloudBaseUrl`；HTTP/Tailscale 等非安全上下文中 Clipboard API 不可用时退回选区复制。
 - `pairingCode` 是一次性的，默认约 10 分钟有效；过期后 `/enroll` 返回 401，需要让云端 owner
   重新生成并保存，不是代码问题。配对成功后 Host 会尝试清除该字段，页面也可手动清除。
-- 配对成功只表示设备在线。要执行云端任务，本机 profile 至少要设置 `allowedRoots` 或
-  `workingDirectory`（绝对路径；两者都为空时执行器会失败），按需设置 `declaredCapabilities`、
-  `agentPreset`、`approvalPolicy`（当前通过 profile Cordis 配置或 settings/configEditor 通用
-  API 修改，不在最小 Client 页内）。云端 owner 还需按仓库 `infra/docker/README.md` 的 C8 步骤
-  为设备显式启用委派路由（`route <agent-id> --enable`，默认不会自动启用）；当前官方镜像会
-  自动维护并热加载路由 overlay，旧镜像/旧手工 overlay 按文档迁移。未启用时模型侧没有
-  `device_delegate`。
+- 本地执行目录：至少设置 `allowedRoots`（每行一个绝对路径）或 `workingDirectory`（绝对路径）；
+  两者都为空时页面会明确警告，执行器会失败且不会创建目录。目录必须已存在，任务 `cwd` 经
+  `realpath` 校验必须落在允许目录内。可选的 `declaredCapabilities` 与 `agentPreset` 也在
+  Configure 页；`approvalPolicy` 仍通过 profile 配置修改。
+- 配对成功只表示设备在线。云端 owner 还需按仓库 `infra/docker/README.md` 的 C8 步骤为设备
+  显式启用委派路由（`route <agent-id> --enable`，默认不会自动启用）；当前官方镜像会自动
+  维护并热加载路由 overlay，旧镜像/旧手工 overlay 按文档迁移。未启用时模型侧没有
+  `device_delegate`。本地执行目录只保存在当前 profile，不上传云端，也不出现在状态接口或
+  日志中。
 - 不要将配对码、device token 或云端 owner 引导日志写到仓库、聊天或工单。
 
 ## 验证状态与已知边界（beta）
@@ -104,7 +106,8 @@ dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
   完整技术说明与验证记录见仓库 `docs/39-Client-Agent插件.md`。
 - 包仍是 `private: true` 且不发布到 npm registry；本 Release 的 tarball 是唯一安装物。本包依赖
   DSH 0.3.0-rc.2 的若干 Host/Client 接口；DSH 预发布版本升级时可能需要复核。D1 审批桥尚未实现，
-  默认 `approvalPolicy: "never"`（失败关闭）；Client 配置页目前只覆盖 `cloudBaseUrl` 与
-  `pairingCode` 两个字段。
+  默认 `approvalPolicy: "never"`（失败关闭）；Client 配置页覆盖云端地址、配对码、`allowedRoots` /
+  `workingDirectory`、`declaredCapabilities` 与 `agentPreset`；`approvalPolicy` 与云端工作区/
+  目录选择器仍不在 UI 中。
 - Beta 只应连接单租户受控云端。云端启动日志的 owner 引导 URL 可能带 process credential，
   只能由 owner 访问，禁止外发、集中采集或粘贴到工单；本发布不实现日志脱敏/过滤。

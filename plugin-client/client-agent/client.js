@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
       zh: {
         summary: "云代理配置",
         formHint:
-          "填写云端设备协议地址和一次性配对码。保存后插件会匿名 enroll；配对成功后配对码会被自动清除，设备令牌只保存在 DSH 凭据中。",
+          "填写云端设备协议地址和一次性配对码，并至少配置一个本地执行目录，配对后云端任务才能在本机执行。保存后插件会匿名 enroll；配对成功后配对码会被自动清除，设备令牌只保存在 DSH 凭据中。",
         cloudBaseUrlLabel: "云端设备协议地址",
         cloudBaseUrlPlaceholder: "https://cloud.example/_astronexus/executor",
         cloudBaseUrlHint:
@@ -30,6 +30,30 @@ window.__ModuleLoader__.load({
         pairingCodePlaceholder: "粘贴云端生成的配对码",
         pairingCodeSetPlaceholder: "已设置（不会回显）；输入新码可重新配对",
         pairingCodeHint: "配对码只在保存时发送给云端，不会回显，也不会出现在日志或设备令牌里。",
+        executionSectionTitle: "本地执行目录（至少配置一项）",
+        executionNotConfigured:
+          "尚未配置本地执行目录：即使配对并连接成功，云端任务也会在本机失败（no allowedRoots or workingDirectory is configured）。请在下方设置至少一个 allowedRoots 或 workingDirectory 的绝对路径；插件不会自动创建目录。",
+        allowedRootsLabel: "允许执行目录 allowedRoots（每行一个绝对路径）",
+        allowedRootsPlaceholder: "/home/you/project\nC:\\Users\\you\\project",
+        allowedRootsHint:
+          "本机任务只能在这些目录内执行；任务给出的 cwd 经 realpath 解析后必须落在其中（符号链接按真实路径判断）。目录必须已经存在，插件不会自动创建。",
+        workingDirectoryLabel: "默认工作目录 workingDirectory（绝对路径）",
+        workingDirectoryPlaceholder: "/home/you/project",
+        workingDirectoryHint:
+          "任务未指定 cwd 时使用；必须是已存在的目录。设置了 allowedRoots 时，它必须位于其中一个目录内；留空则使用第一个 allowedRoot；两者都为空时任务会失败。",
+        invalidLocalPaths:
+          "本地执行目录必须填写绝对路径（例如 /home/you/project 或 C:\\Users\\you\\project），不能填写相对路径。可以留空，但 allowedRoots 与 workingDirectory 至少配置一项。",
+        optionalSectionTitle: "可选：Agent preset 与向云端公告的能力",
+        declaredCapabilitiesLabel: "公告能力 declaredCapabilities（每行一个）",
+        declaredCapabilitiesPlaceholder: "例如 task.execute",
+        declaredCapabilitiesHint:
+          "enroll 和 hello 时把这些能力名公告给云端；云端再按允许列表取交集。留空则不公告能力。",
+        agentPresetLabel: "Agent preset agentPreset",
+        agentPresetPlaceholder: "留空使用部署默认 preset",
+        agentPresetHint:
+          "云端任务使用的 Agent preset id；留空使用部署默认 preset。部署只有 preset 花名册而没有默认 preset 时，任务会失败。",
+        localPathsHint:
+          "allowedRoots、workingDirectory 等本地配置只保存在当前 profile 的插件配置中，不会上传到云端，也不会出现在状态接口或日志中。这里只保存路径，不创建目录，也不提供云端工作区选择。",
         save: "保存",
         saving: "保存中…",
         clearPairingCode: "清除配对码",
@@ -41,7 +65,7 @@ window.__ModuleLoader__.load({
         configUnavailable: "当前配置不可用；请确认插件行已启用且配置服务已就绪。",
         readOnly: "当前配置为只读。",
         securityHint:
-          "云端地址等配置字段写入当前 profile 的插件配置；配对码保存后由 Host 在配对成功时清除；设备令牌只写入 DSH credentials。",
+          "云端地址等配置字段写入当前 profile 的插件配置；本地目录只在本机使用；配对码保存后由 Host 在配对成功时清除；设备令牌只写入 DSH credentials。",
         statusTitle: "配对与连接状态",
         refreshStatus: "刷新状态",
         statusLoading: "正在读取状态…",
@@ -64,7 +88,7 @@ window.__ModuleLoader__.load({
       en: {
         summary: "Cloud agent configuration",
         formHint:
-          "Enter the cloud device-protocol base URL and the one-time pairing code. Saving enrolls anonymously; after pairing the code is cleared and the device token stays in DSH credentials.",
+          "Enter the cloud device-protocol base URL and the one-time pairing code, and configure at least one local execution directory so cloud tasks can run on this host after pairing. Saving enrolls anonymously; after pairing the code is cleared and the device token stays in DSH credentials.",
         cloudBaseUrlLabel: "Cloud device-protocol URL",
         cloudBaseUrlPlaceholder: "https://cloud.example/_astronexus/executor",
         cloudBaseUrlHint:
@@ -80,6 +104,30 @@ window.__ModuleLoader__.load({
         pairingCodeSetPlaceholder: "Set (not shown); enter a new code to pair again",
         pairingCodeHint:
           "The code is sent only when saved, is never shown back, and does not appear in logs or the device token.",
+        executionSectionTitle: "Local execution directories (configure at least one)",
+        executionNotConfigured:
+          "No local execution directory is configured: even after pairing and connecting, cloud tasks will fail on this host (no allowedRoots or workingDirectory is configured). Set at least one absolute path for allowedRoots or workingDirectory below; the plugin does not create directories.",
+        allowedRootsLabel: "Allowed roots allowedRoots (one absolute path per line)",
+        allowedRootsPlaceholder: "/home/you/project\nC:\\Users\\you\\project",
+        allowedRootsHint:
+          "Tasks may run only inside these directories. A task cwd is resolved with realpath and must be inside one of them (symlinks are checked by their target). Directories must already exist; the plugin does not create them.",
+        workingDirectoryLabel: "Default working directory workingDirectory (absolute path)",
+        workingDirectoryPlaceholder: "/home/you/project",
+        workingDirectoryHint:
+          "Used when a task does not provide a cwd; it must be an existing directory. When allowedRoots is set it must be inside one of those roots; leave empty to use the first allowed root. Tasks fail when both are empty.",
+        invalidLocalPaths:
+          "Local execution paths must be absolute (for example /home/you/project or C:\\Users\\you\\project); relative paths are not accepted. You may leave them empty, but configure at least one of allowedRoots or workingDirectory.",
+        optionalSectionTitle: "Optional: agent preset and capabilities announced to the cloud",
+        declaredCapabilitiesLabel: "Declared capabilities declaredCapabilities (one per line)",
+        declaredCapabilitiesPlaceholder: "for example task.execute",
+        declaredCapabilitiesHint:
+          "These capability names are announced to the cloud at enroll and hello; the cloud then intersects them with its allow list. Leave empty to announce no capabilities.",
+        agentPresetLabel: "Agent preset agentPreset",
+        agentPresetPlaceholder: "Leave empty to use the deployment default preset",
+        agentPresetHint:
+          "Agent preset id used for cloud tasks. Leave empty to use the deployment default preset; if the deployment has a preset catalog but no default preset, tasks fail.",
+        localPathsHint:
+          "Local values such as allowedRoots and workingDirectory stay in this profile's plugin configuration; they are not uploaded to the cloud and do not appear in the status endpoint or logs. Saving only stores the paths: directories are not created, and there is no cloud workspace selector.",
         save: "Save",
         saving: "Saving…",
         clearPairingCode: "Clear pairing code",
@@ -92,7 +140,7 @@ window.__ModuleLoader__.load({
           "Configuration is unavailable. Check that this plugin row is on and the configuration service is ready.",
         readOnly: "This configuration is read-only.",
         securityHint:
-          "The cloud URL and other configuration fields are saved in this profile's plugin configuration; the pairing code is cleared by the Host after a successful pairing; the device token is stored only in DSH credentials.",
+          "The cloud URL and other configuration fields are saved in this profile's plugin configuration; local directories are used only on this host; the pairing code is cleared by the Host after a successful pairing; the device token is stored only in DSH credentials.",
         statusTitle: "Pairing and connection",
         refreshStatus: "Refresh status",
         statusLoading: "Reading status…",
@@ -122,6 +170,10 @@ window.__ModuleLoader__.load({
 .astnx-ca-input { box-sizing: border-box; width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; outline: none; }
 .astnx-ca-input:focus-visible { border-color: var(--dsw-alias-brand-primary); }
 .astnx-ca-input:disabled { opacity: 0.6; cursor: not-allowed; }
+.astnx-ca-textarea { box-sizing: border-box; width: 100%; min-height: 72px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; outline: none; resize: vertical; }
+.astnx-ca-textarea:focus-visible { border-color: var(--dsw-alias-brand-primary); }
+.astnx-ca-textarea:disabled { opacity: 0.6; cursor: not-allowed; }
+.astnx-ca-section-title { margin: 0; padding-top: 4px; border-top: 1px solid var(--dsw-alias-border-l1); font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
 .astnx-ca-url { display: flex; gap: 8px; align-items: center; }
 .astnx-ca-url .astnx-ca-input { flex: 1 1 auto; min-width: 0; }
 .astnx-ca-url .astnx-ca-button { flex: none; white-space: nowrap; }
@@ -141,6 +193,7 @@ window.__ModuleLoader__.load({
 .astnx-ca-ok { color: var(--dsw-alias-state-success-primary); }
 .astnx-ca-error { margin: 0; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
 .astnx-ca-warn { color: var(--dsw-alias-state-warn-primary); }
+.astnx-ca-warning { margin: 0; padding: 8px 10px; border: 1px solid var(--dsw-alias-state-warn-primary); border-radius: 8px; color: var(--dsw-alias-state-warn-primary); overflow-wrap: anywhere; }
 .astnx-ca-muted { margin: 0; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .astnx-ca-pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 `;
@@ -251,6 +304,46 @@ window.__ModuleLoader__.load({
       return "astnx-ca-muted";
     }
 
+    /** 与 Host 配置归一化一致：只保留非空字符串并去重，保持首次出现的顺序。 */
+    function normalizeStringList(value) {
+      if (!Array.isArray(value)) return [];
+      const seen = new Set();
+      const result = [];
+      for (const item of value) {
+        if (typeof item !== "string") continue;
+        const text = item.trim();
+        if (text === "" || seen.has(text)) continue;
+        seen.add(text);
+        result.push(text);
+      }
+      return result;
+    }
+
+    /** 每行一项；去掉空行、首尾空白和重复项。 */
+    function parseLineList(text) {
+      const result = [];
+      const seen = new Set();
+      for (const line of String(text ?? "").split(/\r?\n/)) {
+        const item = line.trim();
+        if (item === "" || seen.has(item)) continue;
+        seen.add(item);
+        result.push(item);
+      }
+      return result;
+    }
+
+    function sameStringList(left, right) {
+      return left.length === right.length && left.every((item, index) => item === right[index]);
+    }
+
+    /**
+     * 浏览器端无法访问宿主文件系统或 path 模块，这里只按常见平台形态拦住明显不是绝对路径的输入；
+     * 真正的 realpath/目录校验仍由设备端执行器完成并保持失败关闭。
+     */
+    function looksLikeAbsolutePath(text) {
+      return text.startsWith("/") || text.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(text);
+    }
+
     function ConfigSummary(props) {
       const t = typeof props.t === "function" ? props.t : (key) => key;
       return t("summary");
@@ -330,27 +423,75 @@ window.__ModuleLoader__.load({
       const ready = form !== undefined && form.state.status === "ready";
       const value = form?.state?.value !== null && typeof form?.state?.value === "object" ? form.state.value : {};
       const serverBase = ready && typeof value.cloudBaseUrl === "string" ? value.cloudBaseUrl : "";
+      const serverRoots = ready ? normalizeStringList(value.allowedRoots) : [];
+      const serverRootsText = serverRoots.join("\n");
+      const serverWorking =
+        ready && typeof value.workingDirectory === "string" ? value.workingDirectory.trim() : "";
+      const serverCapabilities = ready ? normalizeStringList(value.declaredCapabilities) : [];
+      const serverCapabilitiesText = serverCapabilities.join("\n");
+      const serverAgentPreset = ready && typeof value.agentPreset === "string" ? value.agentPreset.trim() : "";
+      const executionConfigured = serverRoots.length > 0 || serverWorking !== "";
       const writable = ready && form.state.writable === true;
 
       const [baseUrl, setBaseUrl] = React.useState(serverBase);
       const [pairingCode, setPairingCode] = React.useState("");
+      const [rootsText, setRootsText] = React.useState(serverRootsText);
+      const [workingDirectory, setWorkingDirectory] = React.useState(serverWorking);
+      const [capabilitiesText, setCapabilitiesText] = React.useState(serverCapabilitiesText);
+      const [agentPreset, setAgentPreset] = React.useState(serverAgentPreset);
       const [saving, setSaving] = React.useState(false);
       const [notice, setNotice] = React.useState(null);
       const [copyNotice, setCopyNotice] = React.useState(null);
       const [status, setStatus] = React.useState({ kind: "loading" });
       const [refreshNonce, setRefreshNonce] = React.useState(0);
       const lastBase = React.useRef(null);
+      const lastRoots = React.useRef(null);
+      const lastWorking = React.useRef(null);
+      const lastCapabilities = React.useRef(null);
+      const lastPreset = React.useRef(null);
       const baseInputRef = React.useRef(null);
       const baseId = React.useId();
       const codeId = React.useId();
+      const rootsId = React.useId();
+      const workingId = React.useId();
+      const capabilitiesId = React.useId();
+      const presetId = React.useId();
       const baseHintId = `${baseId}-hint`;
       const codeHintId = `${codeId}-hint`;
+      const rootsHintId = `${rootsId}-hint`;
+      const workingHintId = `${workingId}-hint`;
+      const capabilitiesHintId = `${capabilitiesId}-hint`;
+      const presetHintId = `${presetId}-hint`;
 
       React.useEffect(() => {
         if (lastBase.current === serverBase) return;
         lastBase.current = serverBase;
         setBaseUrl(serverBase);
       }, [serverBase]);
+
+      React.useEffect(() => {
+        if (lastRoots.current === serverRootsText) return;
+        lastRoots.current = serverRootsText;
+        setRootsText(serverRootsText);
+      }, [serverRootsText]);
+
+      React.useEffect(() => {
+        if (lastWorking.current === serverWorking) return;
+        lastWorking.current = serverWorking;
+        setWorkingDirectory(serverWorking);
+      }, [serverWorking]);
+
+      React.useEffect(() => {
+        if (lastCapabilities.current === serverCapabilitiesText) return;
+        lastCapabilities.current = serverCapabilitiesText;
+        setCapabilitiesText(serverCapabilitiesText);
+      }, [serverCapabilitiesText]);
+
+      React.useEffect(() => {
+        if (lastPreset.current === serverAgentPreset) return;
+        lastPreset.current = serverAgentPreset;
+        setAgentPreset(serverAgentPreset);
+      }, [serverAgentPreset]);
 
       React.useEffect(() => {
         setCopyNotice(null);
@@ -392,11 +533,40 @@ window.__ModuleLoader__.load({
         if (!ready || !writable || saving) return;
         const current = form.state.value !== null && typeof form.state.value === "object" ? form.state.value : {};
         const currentBase = typeof current.cloudBaseUrl === "string" ? current.cloudBaseUrl : "";
-        const ops = [];
         const nextBase = baseUrl.trim();
-        if (nextBase !== currentBase) ops.push({ op: "set", path: ["cloudBaseUrl"], value: nextBase });
         const nextCode = pairingCode.trim();
+        const nextRoots = parseLineList(rootsText);
+        const nextWorking =
+          typeof workingDirectory === "string" ? workingDirectory.trim() : "";
+        const nextCapabilities = parseLineList(capabilitiesText);
+        const nextPreset = typeof agentPreset === "string" ? agentPreset.trim() : "";
+        const currentRoots = normalizeStringList(current.allowedRoots);
+        const currentWorking =
+          typeof current.workingDirectory === "string" ? current.workingDirectory.trim() : "";
+        const currentCapabilities = normalizeStringList(current.declaredCapabilities);
+        const currentPreset = typeof current.agentPreset === "string" ? current.agentPreset.trim() : "";
+        if (
+          nextRoots.some((item) => !looksLikeAbsolutePath(item))
+          || (nextWorking !== "" && !looksLikeAbsolutePath(nextWorking))
+        ) {
+          setNotice({ tone: "error", key: "invalidLocalPaths" });
+          return;
+        }
+        const ops = [];
+        if (nextBase !== currentBase) ops.push({ op: "set", path: ["cloudBaseUrl"], value: nextBase });
         if (nextCode !== "") ops.push({ op: "set", path: ["pairingCode"], value: nextCode });
+        if (!sameStringList(nextRoots, currentRoots)) {
+          ops.push({ op: "set", path: ["allowedRoots"], value: nextRoots });
+        }
+        if (nextWorking !== currentWorking) {
+          ops.push({ op: "set", path: ["workingDirectory"], value: nextWorking });
+        }
+        if (!sameStringList(nextCapabilities, currentCapabilities)) {
+          ops.push({ op: "set", path: ["declaredCapabilities"], value: nextCapabilities });
+        }
+        if (nextPreset !== currentPreset) {
+          ops.push({ op: "set", path: ["agentPreset"], value: nextPreset });
+        }
         if (ops.length === 0) {
           setNotice({ tone: "info", key: "noChanges" });
           return;
@@ -544,6 +714,85 @@ window.__ModuleLoader__.load({
               }),
               h("p", { id: codeHintId, className: "astnx-ca-hint" }, t("pairingCodeHint")),
             ),
+            h("h4", { className: "astnx-ca-section-title" }, t("executionSectionTitle")),
+            h(
+              "div",
+              { className: "astnx-ca-field" },
+              h("label", { className: "astnx-ca-label", htmlFor: rootsId }, t("allowedRootsLabel")),
+              h("textarea", {
+                id: rootsId,
+                className: "astnx-ca-textarea",
+                rows: 3,
+                autoComplete: "off",
+                spellCheck: false,
+                placeholder: t("allowedRootsPlaceholder"),
+                "aria-describedby": rootsHintId,
+                value: rootsText,
+                disabled: !writable || saving,
+                onChange: (event) => setRootsText(event.target.value),
+              }),
+              h("p", { id: rootsHintId, className: "astnx-ca-hint" }, t("allowedRootsHint")),
+            ),
+            h(
+              "div",
+              { className: "astnx-ca-field" },
+              h("label", { className: "astnx-ca-label", htmlFor: workingId }, t("workingDirectoryLabel")),
+              h("input", {
+                id: workingId,
+                className: "astnx-ca-input",
+                type: "text",
+                autoComplete: "off",
+                spellCheck: false,
+                placeholder: t("workingDirectoryPlaceholder"),
+                "aria-describedby": workingHintId,
+                value: workingDirectory,
+                disabled: !writable || saving,
+                onChange: (event) => setWorkingDirectory(event.target.value),
+              }),
+              h("p", { id: workingHintId, className: "astnx-ca-hint" }, t("workingDirectoryHint")),
+            ),
+            h("h4", { className: "astnx-ca-section-title" }, t("optionalSectionTitle")),
+            h(
+              "div",
+              { className: "astnx-ca-field" },
+              h(
+                "label",
+                { className: "astnx-ca-label", htmlFor: capabilitiesId },
+                t("declaredCapabilitiesLabel"),
+              ),
+              h("textarea", {
+                id: capabilitiesId,
+                className: "astnx-ca-textarea",
+                rows: 2,
+                autoComplete: "off",
+                spellCheck: false,
+                placeholder: t("declaredCapabilitiesPlaceholder"),
+                "aria-describedby": capabilitiesHintId,
+                value: capabilitiesText,
+                disabled: !writable || saving,
+                onChange: (event) => setCapabilitiesText(event.target.value),
+              }),
+              h("p", { id: capabilitiesHintId, className: "astnx-ca-hint" }, t("declaredCapabilitiesHint")),
+            ),
+            h(
+              "div",
+              { className: "astnx-ca-field" },
+              h("label", { className: "astnx-ca-label", htmlFor: presetId }, t("agentPresetLabel")),
+              h("input", {
+                id: presetId,
+                className: "astnx-ca-input",
+                type: "text",
+                autoComplete: "off",
+                spellCheck: false,
+                placeholder: t("agentPresetPlaceholder"),
+                "aria-describedby": presetHintId,
+                value: agentPreset,
+                disabled: !writable || saving,
+                onChange: (event) => setAgentPreset(event.target.value),
+              }),
+              h("p", { id: presetHintId, className: "astnx-ca-hint" }, t("agentPresetHint")),
+            ),
+            h("p", { className: "astnx-ca-hint" }, t("localPathsHint")),
             h(
               "div",
               { className: "astnx-ca-actions" },
@@ -585,6 +834,9 @@ window.__ModuleLoader__.load({
         { className: "astnx-ca" },
         h("style", null, css),
         h("p", { className: "astnx-ca-hint" }, t("formHint")),
+        ready && !executionConfigured
+          ? h("p", { className: "astnx-ca-warning", role: "alert" }, t("executionNotConfigured"))
+          : null,
         formBody,
         notice !== null
           ? h("p", { className: noticeClass, role: "status" }, t(notice.key))

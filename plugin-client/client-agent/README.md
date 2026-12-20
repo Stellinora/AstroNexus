@@ -49,19 +49,25 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 
 - `cloudBaseUrl`：完整设备协议基址，必须以 `/_astronexus/executor` 结尾，例如 `https://cloud.example/_astronexus/executor`。只填主机或根路径会在 `/enroll` 得到 405/404。
 - `pairingCode`：云端 owner 生成的一次性配对码，默认约 10 分钟有效；配对成功后 Host 会尝试清除，页面也可手动清除。
+- `allowedRoots`：本机允许执行任务的绝对目录列表，每行一个。任务给出的 `cwd` 经 `realpath` 解析后必须落在其中；目录必须已存在，插件不会创建。
+- `workingDirectory`：任务的默认工作目录，必须是已存在的绝对路径；设置了 `allowedRoots` 时它必须位于其中一个目录内。`allowedRoots` 为空时，它也会被当作唯一允许目录。
+- 可选的 `declaredCapabilities`（每行一个能力名，enroll/hello 时公告给云端）与 `agentPreset`（云端任务使用的 Agent preset id，留空使用部署默认 preset）。
 
 页面会显示完整地址示例和当前完整地址，并提供“复制完整地址”按钮；按钮只复制 `cloudBaseUrl`（HTTP/Tailscale 等非安全上下文中 Clipboard API 不可用时退回选区复制）。
 
 配对成功只表示设备在线；要让云端任务真正在本机执行，还需要：
 
-- 在本机 profile 的 Cordis 配置中至少设置 `allowedRoots` 或 `workingDirectory`（绝对路径），否则任务执行会失败；按需设置 `declaredCapabilities`、`agentPreset`、`approvalPolicy`。这些字段目前不在最小 Configure 页中，也可用 settings/configEditor 通用 API 修改。
+- 在 **Configure** 页（或 profile 的 Cordis 配置 / settings/configEditor 通用 API）至少设置 `allowedRoots` 或 `workingDirectory` 的绝对路径。两者都为空时页面会显示本地执行目录未配置的提示；此时即使配对、连接成功，任务仍会在本机失败，且不会自动创建目录。`approvalPolicy` 目前仍不在 Configure 页中，需要时通过 profile 配置修改。
 - 云端 owner 仍需按 [infra/docker/README.md 的 C8 步骤](https://github.com/Stellinora/AstroNexus/blob/main/infra/docker/README.md)为这台设备显式启用委派路由（`route <agent-id> --enable`，必要时 `--primary`；默认未配置、不会因配对自动启用）。当前官方镜像会自动维护并热加载设备路由 overlay，不需要手工 `render` 或改配置；旧镜像/旧手工 overlay 按文档迁移。未启用时模型侧没有 `device_delegate` 工具。
+
+Configure 页只提供本地文本入口，不提供云端工作区选择器，也不会在浏览器端选择或创建宿主目录（当前 Client 模块没有宿主目录选择器接口，浏览器目录选择器也拿不到宿主绝对路径）。`allowedRoots`、`workingDirectory` 等本地值只保存在当前 profile 的插件配置中，不上传云端，也不出现在状态接口或日志中；Host 执行器仍按 `realpath` 做允许目录校验并保持失败关闭。保存时页面会拦下不是以 `/`、`\` 或盘符加分隔符开头的明显相对路径；真正是否存在、是否为目录、符号链接是否越界仍由宿主校验。
 
 ## 故障排查
 
 - **依赖缺失**：`ERR_MODULE_NOT_FOUND: Cannot find package '@deepseek-ai/schemastery'`。旧 `0.1.0-beta.1` tarball 的 GUI 目录安装不会安装依赖；改用 CLI 安装/手动依赖，或升级到包含自带依赖的新版本。
 - **405/404**：`cloudBaseUrl` 未填到 `/_astronexus/executor`。补全路径后重试。
 - **401**：配对码无效或已过期（默认约 10 分钟有效）。配对码是一次性的，请让云端 owner 重新生成并保存；不是插件代码问题。
+- **配对成功但任务失败：`no allowedRoots or workingDirectory is configured`**：Configure 页会提示本地执行目录未配置；至少设置一个已存在目录的绝对路径。相对路径或越界目录由设备端执行器拒绝，错误信息不会回显本机根目录。
 
 ## 相关文档
 

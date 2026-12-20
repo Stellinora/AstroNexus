@@ -150,7 +150,12 @@ test("pairs, runs one delegated task, reports it and clears the pairing code", {
     return { status: 404, body: { ok: false, error: { message: "unknown" } } };
   });
 
-  const { config, state } = makeConfig({ cloudBaseUrl: cloud.url, pairingCode: "pair-code" });
+  const { config, state } = makeConfig({
+    cloudBaseUrl: cloud.url,
+    pairingCode: "pair-code",
+    allowedRoots: ["/local/host/root"],
+    workingDirectory: "/local/host/root/work",
+  });
   const store = makeCredentialStore();
   const editor = makeConfigEditor(state);
   const logger = makeLogger();
@@ -219,10 +224,12 @@ test("pairs, runs one delegated task, reports it and clears the pairing code", {
     assert.equal(status.configured, true);
     assert.ok(!JSON.stringify(status).includes("token-1"));
     assert.ok(!JSON.stringify(status).includes("pair-code"));
+    assert.ok(!JSON.stringify(status).includes("/local/host/root"));
 
     const logText = logger.messages.map((message) => message.text).join("\n");
     assert.ok(!logText.includes("token-1"));
     assert.ok(!logText.includes("pair-code"));
+    assert.ok(!logText.includes("/local/host/root"));
   } finally {
     await runtime.stop();
     await cloud.close();

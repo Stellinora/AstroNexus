@@ -3,7 +3,8 @@
  *
  * 这个包是 DSH NEXT 的 Host 插件，并附带一个最小的 Client 配置文件入口：
  * - Host 用原生 Schemastery Config 声明全部可写字段（均 volatile）；
- * - Client 只注册 plugins.row.config，用来填写 cloudBaseUrl/pairingCode、清除配对码和看状态。
+ * - Client 只注册 plugins.row.config，用来填写云端地址、配对码与本地执行目录（allowedRoots/
+ *   workingDirectory）及可选的 declaredCapabilities/agentPreset、清除配对码和查看状态。
  */
 import z from "@deepseek-ai/schemastery";
 

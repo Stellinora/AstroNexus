@@ -34,12 +34,16 @@ export function createConfigSchema(z) {
     allowedRoots: z
       .array(z.string())
       .default([])
-      .description("Absolute directories this host may execute tasks in. A task cwd outside them is refused.")
+      .description(
+        "Absolute directories this host may execute tasks in. A task cwd outside them is refused. Directories must already exist; tasks fail closed when both allowedRoots and workingDirectory are empty.",
+      )
       .volatile(),
     workingDirectory: z
       .string()
       .default("")
-      .description("Absolute default task directory. It must be inside allowedRoots when those are set.")
+      .description(
+        "Absolute default task directory that already exists. It must be inside allowedRoots when those are set.",
+      )
       .volatile(),
     agentPreset: z
       .string()
