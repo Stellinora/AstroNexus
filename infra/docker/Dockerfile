@@ -6,7 +6,7 @@ FROM ${NODE_IMAGE}
 
 # 构建上下文是仓库根（compose：../..；CI：.），本文件在 infra/docker。
 # 镜像内的 /opt/astronexus/* 路径约定保持不变；这里只使用新布局下的源路径。
-ARG DSH_VERSION=0.3.0-rc.2
+ARG DSH_VERSION=0.3.0-rc.4
 
 ENV DSH_HOME=/home/dsh/.dsh \
     NODE_ENV=production \
@@ -94,7 +94,7 @@ RUN set -eux; \
     done
 
 # 两个 profile：headless（CLI 任务/校验）与 web（云端界面）。
-# 品牌静态资源：覆盖内置前端 dist（路径按 0.3.0-rc.2 固定，升级时复核）。
+# 品牌静态资源：覆盖内置前端 dist（路径按 0.3.0-rc.4 固定，升级时复核）。
 RUN set -eux; \
     dist="$(npm root -g)/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist"; \
     cp /opt/astronexus/brand/favicon.svg "$dist/favicon.svg"; \

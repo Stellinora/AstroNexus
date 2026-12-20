@@ -15,7 +15,7 @@ import { test } from "node:test";
  * The default `pnpm run check` only reports it as skipped.
  */
 const enabled = process.env.ASTRO_DSH03_INTEGRATION === "1";
-const image = process.env.ASTRO_DSH03_IMAGE ?? "astronexus/dsh:0.3.0-rc.2";
+const image = process.env.ASTRO_DSH03_IMAGE ?? "astronexus/dsh:0.3.0-rc.4";
 const repoRoot = new URL("../../", import.meta.url).pathname;
 const fixtures = new URL("./fixtures/device-approval/", import.meta.url).pathname;
 

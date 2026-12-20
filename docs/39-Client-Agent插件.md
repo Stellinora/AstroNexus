@@ -1,6 +1,6 @@
 # 39 · Client Agent 插件（DSH 客户端）
 
-> 状态：实现与验证记录更新至 2026-12-20。当前包版本 `0.1.0-beta.1`（beta 预发布）；后续版本需由负责人 bump 版本/标签。
+> 状态：实现与验证记录更新至 2026-12-20。当前包版本 `0.1.0`（正式版发布元数据已准备，尚未打 tag/发布）；后续版本需由负责人 bump 版本/标签。
 > 范围：`plugin-client/client-agent`（`@astronexus/dsh-client-agent`）的安装、依赖、配置、配对、任务执行与验证边界。
 > 用户入口：[plugin-client/client-agent/README.md](../plugin-client/client-agent/README.md)
 > 关联：[docs/23 各端安装](23-各端安装.md)、[docs/15 DSH 依赖策略](15-DSH依赖策略.md)、[release/README.md](../release/README.md)
@@ -13,9 +13,9 @@ DSH NEXT（DSH 0.3 系列）的 Host 插件 + 最小 Client 配置页，把本�
 
 ## 版本与兼容性
 
-- 当前版本 `0.1.0-beta.1`，包保持 `private: true`；由客户端发行线（`release/client.json`、`client-v*` 标签、GitHub Release tarball）分发，不发布到 npm。
-- `engines.dsh` 为 `^0.3.0-rc.2`，实际隔离验证宿主为 DSH CLI `0.3.0-rc.2`；`engines.node` 为 `>=24`。
-- 依赖 DSH 0.3.0-rc.2 的若干 Host/Client 内部或半公开接口；DSH 预发布版本升级时可能需要复核。
+- 当前版本 `0.1.0`，包保持 `private: true`；由客户端发行线（`release/client.json`、`client-v*` 标签、GitHub Release tarball）分发，不发布到 npm。
+- `engines.dsh` 为 `^0.3.0-rc.2`，实际隔离验证宿主为 DSH CLI `0.3.0-rc.4`（`0.3.0-rc.2` 也做过隔离兼容冒烟）；`engines.node` 为 `>=24`。
+- 依赖 DSH 0.3.0-rc.4 的若干 Host/Client 内部或半公开接口；DSH 预发布版本升级时可能需要复核。
 
 ## 安装
 
@@ -69,7 +69,7 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 
 - 已发布的 `client-v0.1.0-beta.1` tarball 早于自带依赖打包，不含 `package/node_modules/`，仍要求目标 profile 能从 npm registry 解析 `@deepseek-ai/schemastery`。**不要修改已发布资产，也不要把旧资产当作自带依赖修复的产物。**
 - 使用旧资产时需要：升级到后续包含自带依赖的版本；或旧 tarball 走 DSH CLI 安装（由 profile 的 pnpm 解析依赖）/手动提供依赖。旧 tarball 走 GUI 目录链接不会安装依赖，常见报错是 `ERR_MODULE_NOT_FOUND: Cannot find package '@deepseek-ai/schemastery'`。
-- 当前包版本仍是 `0.1.0-beta.1`；后续发布需由负责人 bump `release/client.json` 与 `plugin-client/client-agent/package.json` 的版本、标签等。已发布 tag/Release/资产不改。
+- 当前包版本已准备为 `0.1.0`（尚未打 `client-v0.1.0` tag）；后续发布需由负责人 bump `release/client.json` 与 `plugin-client/client-agent/package.json` 的版本、标签等。已发布 tag/Release/资产不改。
 
 ### 加载后的标识
 
@@ -116,7 +116,7 @@ Client 半只做这一件事：注册 `plugins.row.config`，让用户在 **Plug
 - 文案：所有可见文字都走 Client locale 服务，内置 `zh` 和 `en` 两份字典。
 - 样式：只用 `--dsw-alias-*` 主题 token 和原生控件，组件内联 `<style>`，卸载时随组件移除。
 
-状态接口是 Host 通过 `ctx.connection.fetch.register` 注册的精确 `GET` 路由。`dsh-client-connection` 的精确 Fetch 路由只允许 owner Peer 访问；Host 返回 JSON 并带 `Cache-Control: no-store`。Client 用 `new URL("api/astronexus-client-agent/status", document.baseURI)` 和同源凭据读取。真实浏览器里的 cookie 鉴权与 owner 限制尚未验证。
+状态接口是 Host 通过 `ctx.connection.fetch.register` 注册的精确 `GET` 路由。`dsh-client-connection` 的精确 Fetch 路由只允许 owner Peer 访问；Host 返回 JSON 并带 `Cache-Control: no-store`。Client 用 `new URL("api/astronexus-client-agent/status", document.baseURI)` 和同源凭据读取。真实浏览器中经 owner 登录后读取状态路由已验证（2026-12-20，隔离 Chromium）；非 owner peer 拒绝仍未在真实浏览器验证（接口有 401 实测，服务层由 DSH connection 保证）。
 
 ## 凭据与配对
 
@@ -202,9 +202,11 @@ node --test plugin-client/client-agent/tests/*.test.js
 - **真实宿主验证（2026-12-19，隔离临时 DSH_HOME/profile）**：使用 DSH CLI 0.3.0-rc.2，官方 `dsh plugin add` 安装；Host 激活（`fiberPhase: active`），bundle patch、engines、locale/icon，Config schema 的 7 个字段/volatile/secret/枚举，settings 读写与非法值拒绝，credentials 写入/轮换，configEditor 清除配对码，owner-only 状态路由（无 cookie 401、owner cookie 200）均通过；在本地假云端 HTTP 与假 OpenAI-compatible 模型下，真实 Host 完成 enroll → hello → pull → 隔离 Agent 执行 → heartbeat → report，重启后复用凭据。临时环境已清理，未触碰当前使用的 profile。
 - **旧打包方式验证（2026-12-19，隔离临时 profile，`0.1.0-beta.1` 版本）**：用 `release/scripts/client-release.mjs build --mode release` 生成的 tarball 执行 `dsh plugin --profile web add <tarball>` 安装成功，依赖从 npm 解析为 `@deepseek-ai/schemastery` 3.20.1，`--dump-config` 可见 `astronexus-client-agent` 行。该版本 tarball 早于自带依赖打包，不包含上述包内 `node_modules/`；本记录保留作历史基线。
 - **自包含打包与目录安装验证（2026-12-20，隔离临时 DSH_HOME/profile）**：用 `release/scripts/client-release.mjs pack --mode verification` 生成的 tarball，在 DSH CLI 0.3.0-rc.2 的两个隔离 profile 中验证：(1) `dsh plugin --profile <profile> add <tgz>` 安装成功，profile 把 tarball 记为 `file:` 依赖，安装后的包内自带 `node_modules/@deepseek-ai/schemastery` 与 `node_modules/@deepseek-ai/cosmokit`；(2) 把 tarball 解压到临时目录后，`dsh plugin --profile <profile> add <解压后的内层 package/>` 安装为 `link:` 依赖，`--profile <profile> --dump-config-schema` 能识别 `cloudBaseUrl` 字段，说明原生 Schemastery schema 生效。临时环境已清理，未安装到长期使用的 profile。
-- **未验证**：真实浏览器中的 Plugins → Configure 页面渲染/点击/主题/布局，以及复制按钮在真实浏览器里的 Clipboard API / 选区降级行为；非 owner peer 的路由拒绝（仅有接口核对和 401 实测）；真实云端、真实模型和工具调用/审批路径；D1 审批桥；Windows 上 DSH Desktop 图形界面的 Add plugin 点击与 Windows 宿主安装。本包仍未安装到长期使用的 profile。
-- 已知限制：D1 审批桥未实现，默认 `approvalPolicy: "never"`；执行器不设置会话的 permission mode，云端任务使用宿主默认的权限预设与沙箱策略，`allowedRoots` 只校验任务 cwd；Client 页只覆盖两个字段；云端任务 `deadlineAt` 未转成本地定时器；没有独立 health 帧；没有 Windows 打包；当前版本为 `0.1.0-beta.1`，保持 `private: true`。
-- 依赖的是 DSH 0.3.0-rc.2 的若干内部/半公开接口，DSH 预发布版本升级时可能需要复核；`engines.dsh` 声明为 `^0.3.0-rc.2`。
+- **0.1.0 与 DSH 0.3.0-rc.4 兼容验证（2026-12-20，隔离临时 DSH_HOME/profile）**：用 `client-release.mjs pack --mode verification` 生成的 0.1.0 tarball，在 DSH CLI 0.3.0-rc.4 中完成 `dsh plugin --profile web add`、`--dump-config`（可见 `astronexus-client-agent` 行）与隔离 `DSH_HOME` 下真实 Host 启动；以假云端 HTTP 观察真实 Host 发出 `enroll`（匿名、`kind: dsh`、`version: 0.1.0`、声明能力为数组）→ `hello`（Bearer token）→ `pull`（Bearer token）。同一 tarball 在 rc.2 上做了相同冒烟并均通过。临时环境已清理；**没有**触碰长期使用的 profile、真实云端或真实模型。可复现脚本见 `release/validation/client-host-smoke.mjs`。
+- **真实浏览器 Configure 页验证（2026-12-20，隔离临时 DSH_HOME/profile + 隔离 Chromium）**：在真实 DSH `0.3.0-rc.4` Web 页面中进入 Plugins → AstroNexus 云端代理 → 配置，验证字段标签、完整地址预览随输入更新、保存后值保持并显示“已保存”、点击“复制完整地址”后系统剪贴板内容等于 `cloudBaseUrl`（Clipboard API），正常路径 console errors=0；未连接真实云端。可复现脚本见 `release/validation/client-configure-ui.mjs`。
+- **仍未验证**：非 owner peer 的路由拒绝（仅有接口核对和 401 实测）；复制按钮在非安全上下文中的选区降级仅有单元测试；真实云端、真实模型和工具调用/审批路径；D1 审批桥；Windows 上 DSH Desktop 图形界面的 Add plugin 点击与 Windows 宿主安装。本包仍未安装到长期使用的 profile。
+- 已知限制：D1 审批桥未实现，默认 `approvalPolicy: "never"`；执行器不设置会话的 permission mode，云端任务使用宿主默认的权限预设与沙箱策略，`allowedRoots` 只校验任务 cwd；Client 页只覆盖两个字段；云端任务 `deadlineAt` 未转成本地定时器；没有独立 health 帧；没有 Windows 打包；当前版本为 `0.1.0`，保持 `private: true`。
+- 依赖的是 DSH 0.3.0-rc.4 的若干内部/半公开接口，DSH 预发布版本升级时可能需要复核；`engines.dsh` 声明为 `^0.3.0-rc.2`。
 
 ## 相关记录
 

@@ -46,13 +46,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 
 1. 从 nodejs.org 下载 `node-v24.22.3-win-x64.zip`（或复用缓存），用随包 `SHASUMS256.txt`
    校验 SHA256 后解压到构建目录。**不修改系统 PATH，不全局安装，不依赖本机 Node**。
-2. 校验 `infra/vendor/dsh/deepseek-ai-dsh-0.3.0-rc.2.tgz` 对 `infra/vendor/dsh/SHA256SUMS`，然后用
+2. 校验 `infra/vendor/dsh/deepseek-ai-dsh-0.3.0-rc.4.tgz` 对 `infra/vendor/dsh/SHA256SUMS`，然后用
    Windows 的便携 node/npm 在**构建目录内的 npm prefix**执行：
    ```
    npm install -g --prefix <work>\runtime --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,@google/genai,protobufjs <tgz> pnpm@12.15.0
    ```
    allow-scripts 与 `infra/docker/Dockerfile` 一致；随后断言 `dsh --version` 为
-   `0.3.0-rc.2`，并从 DSH 包上下文 `require` 一次 `node-pty` / `koffi`，确认 win32-x64
+   `0.3.0-rc.4`，并从 DSH 包上下文 `require` 一次 `node-pty` / `koffi`，确认 win32-x64
    native 依赖可加载。默认复用缓存 runtime，`-ForceRuntime` 强制干净重装。
 3. 组装 payload：`node/`（便携 Node）、`runtime/`（DSH 运行时）、`device/runner.mjs`、
    `device/profile-worker` 种子、`device/device-permission` 插件、`scripts/*.ps1`、
@@ -132,7 +132,7 @@ runtime 推导）；`DEVICE_MODEL_PATCH` 可指定一个 `dsh --patch` 覆盖文
 ```
 %LOCALAPPDATA%\AstroNexus\
   node\                     便携 Node 24.22.3（win-x64）
-  runtime\                  DSH 0.3.0-rc.2（npm prefix）+ 自带 pnpm 12.15.0
+  runtime\                  DSH 0.3.0-rc.4（npm prefix）+ 自带 pnpm 12.15.0
   device\runner.mjs         当前参考 runner（未改）
   device\profile-worker\    worker profile 种子
   device\device-permission\ 设备侧权限插件

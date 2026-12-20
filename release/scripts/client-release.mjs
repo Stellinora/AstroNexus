@@ -57,11 +57,11 @@ const USAGE = `client release metadata and asset builder
     --out <dir>                   Required; must be absent or empty
 
   Examples:
-    node release/scripts/client-release.mjs meta --mode release --check-tag client-v0.1.0-beta.1 --github-output
+    node release/scripts/client-release.mjs meta --mode release --check-tag client-v0.1.0 --github-output
     node release/scripts/client-release.mjs pack --mode release --out /tmp/client-pack
     node release/scripts/client-release.mjs build --mode release --out /tmp/client-assets \\
-      --commit <40-hex> --source-ref refs/tags/client-v0.1.0-beta.1 \\
-      --prebuilt-tarball /tmp/client-pack/astronexus-client-0.1.0-beta.1.tgz
+      --commit <40-hex> --source-ref refs/tags/client-v0.1.0 \\
+      --prebuilt-tarball /tmp/client-pack/astronexus-client-0.1.0.tgz
 
   Prerequisites: pnpm (unless build uses --prebuilt-tarball) and GNU tar on PATH.
   The workflow pins pnpm 12.15.0.`
@@ -226,7 +226,7 @@ function loadMetadata() {
   check(typeof meta.product === "string" && meta.product.length > 0, "product must be a non-empty string");
 
   const versionMatch = typeof meta.version === "string" ? meta.version.match(SEMVER) : null;
-  check(Boolean(versionMatch), "version must be a SemVer product version such as 0.1.0-beta.1");
+  check(Boolean(versionMatch), "version must be a SemVer product version such as 0.1.0");
   check(typeof meta.prerelease === "boolean", "prerelease must be true or false");
   if (versionMatch) {
     const prereleasePart = versionMatch[4] ?? null;
@@ -585,6 +585,8 @@ function runBuild(argv) {
         DSH_VALIDATED: meta.dsh.validated,
         NODE_ENGINE: meta.node,
         RELEASE_REPOSITORY: meta.repository,
+        CHANNEL: meta.channel,
+        RELEASE_CHANNEL_LABEL: meta.prerelease ? `预发布（${meta.channel}）` : `正式版（${meta.channel}）`,
         TARBALL_ASSET: tarballAsset,
         TARBALL_SHA256: tarballSha256,
         MANIFEST_ASSET: manifestAsset,

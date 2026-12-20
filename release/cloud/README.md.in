@@ -86,7 +86,7 @@ bash deploy.sh
 - 备份不含凭据：`backup.sh` 排除任意层级 `cordis.patch.yml`、卷根 `.env/.env.*`、
   `.credentials*`、`*.key`、`*.pem`；恢复前请从独立渠道放回部署配置与 key。
 - Docker 日志可能包含 DSH 0.3 的 owner 引导 URL（带 process credential），按敏感数据对待；
-  beta 仅面向单租户受控环境，日志只能由 owner 访问，禁止外发、集中采集或粘贴到工单/聊天/
+  当前仍仅面向单租户受控环境，日志只能由 owner 访问，禁止外发、集中采集或粘贴到工单/聊天/
   公开 issue。本版本不实现日志脱敏/过滤；更完整的凭据矩阵与运维细节见仓库
   `infra/docker/README.md`。
 
@@ -159,16 +159,16 @@ ASTRO_IMAGE="<当前记录的不可变镜像 @sha256:...>" DSH_HOME_VOLUME="<新
 - Release 不再单独发布 `SHA256SUMS` 文件；版本和镜像 digest 见 manifest 与 `release.json`。
 - 本包机器清单见 `release.json`；版本与来源字段应与 GitHub Release 标题/标签一致。
 
-## 九、已知边界（beta）
+## 九、已知边界（@CHANNEL@）
 
-- 本版本是 **beta 预发布**（`@RELEASE_TAG@`），不是生产 cutover 的声明。
+- 本版本是**@RELEASE_CHANNEL_LABEL@**（`@RELEASE_TAG@`）；@RELEASE_CUTOVER_NOTE@。
 - 只提供 `@IMAGE_PLATFORM@` 镜像；模板默认单租户，当前仓库方案暂不启用反代/TLS（人的
   登录/认证按仓库决策暂缓到多租户阶段）。
 - DSH 基座 `@DSH_VERSION@` 本身仍是预发布版本；升级/回滚脚本已做静态与本地行为验证，
   但**没有在真实生产主机上执行过**。真实升级/回滚、owner 登录与设备真机验收仍需按仓库
   `docs/35` / `docs/00` 的残余清单在维护窗口完成。
 - **B6 日志边界**：DSH 0.3 启动日志可能包含带 process credential 的 owner 引导 URL；
-  0.1.0-beta 仅面向单租户受控环境，日志只能由 owner 访问，禁止外发/集中采集/贴到工单。
+  当前版本仍仅面向单租户受控环境，日志只能由 owner 访问，禁止外发/集中采集/贴到工单。
   本版本不实现日志脱敏/过滤（用户决定留到多租户阶段），也不对日志是否含凭据作任何承诺。
 - 使用问题、残余项与决策以仓库 `docs/35-完整实施计划.md`、`docs/00-交接-HANDOFF.md` 为准；
   本包不承诺未经真实环境验证的结论。

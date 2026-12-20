@@ -9,7 +9,7 @@ AstroNexusDevicePortable/
   bin/AstroNexusDevice.exe          双击的后台入口（Windows GUI 子系统，无窗口）
   bin/start-portable.ps1            配置/环境/监督/日志/停止逻辑
   node/                             Node.js 24.22.3 win-x64
-  runtime/                          DSH 0.3.0-rc.2 + pnpm 12.15.0（来自构建缓存或 vendor tarball）
+  runtime/                          DSH 0.3.0-rc.4 + pnpm 12.15.0（来自构建缓存或 vendor tarball）
   app/runner.mjs                    当前 C1+C2 device runner（构建时从仓库取最新）
   app/profile-worker/               worker profile 种子
   app/device-permission/            device-permission 插件种子
@@ -52,7 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File `
 固定输入（脚本默认值；历史 `windows-portable.yml` 曾同步这些值，该 workflow 已于 2026-12-19 移除）：
 
 - Node.js `24.22.3`，zip SHA256 `e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f`
-- DSH `0.3.0-rc.2`，vendor tarball SHA256 `ea7632ce50de572d55abd24ca347287a04d11c8b3025140a3e65281ed2bcf439`
+- DSH `0.3.0-rc.4`，vendor tarball SHA256 `b4fb1d441a2249ad0fbfdadbe43962dc9361ec90186921b9c8e93d615ace8382`
 - pnpm `12.15.0`
 
 产物命名：

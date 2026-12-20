@@ -1,6 +1,7 @@
 name: release cloud
 
-# Cloud release stage: package the deployment kit and publish the GitHub prerelease.
+# Cloud release stage: package the deployment kit and publish the GitHub release.
+# Metadata decides whether it is a prerelease (--prerelease --latest=false) or a stable release (--latest).
 # It runs after the separate build cloud workflow completes successfully for a tag push.
 # No hosts are deployed by this workflow.
 on:
@@ -129,7 +130,7 @@ jobs:
           retention-days: 7
 
   release:
-    name: publish cloud GitHub prerelease
+    name: publish cloud GitHub release
     needs: package
     if: needs.package.result == 'success'
     runs-on: ubuntu-latest
@@ -147,7 +148,7 @@ jobs:
           name: cloud-release-assets
           path: ${{ runner.temp }}/cloud-release-assets
 
-      - name: Verify tag, manifest and checksums; publish GitHub prerelease
+      - name: Verify tag, manifest and checksums; publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

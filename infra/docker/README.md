@@ -1,6 +1,6 @@
 # infra/docker · 云端部署与运维基线（B6/B7；含 B3 会话运维入口与 C1 设备管理 UI）
 
-> 更新：2026-12-19 10:45。适用仓库基线 DSH `0.3.0-rc.2` / Node 24.22.3。生产目标主机是
+> 更新：2026-12-20（0.1.0 准备）。适用仓库基线 DSH `0.3.0-rc.4` / Node 24.22.3。生产目标主机是
 > 内网主机（Tailscale 地址与主机路径等工作机信息只放在私有环境，本文全部用占位符）。
 > **目前没有生产 cutover**；旧生产线上仍是 DSH `0.2.1-rc.2`；**内网 beta 预部署已运行**
 > （新容器、独立网络、新卷、仅 Tailnet 端口 3080；旧生产 `astronexus-cloud` 与旧卷/旧配置/
@@ -9,8 +9,8 @@
 > 材料管理，验证时不要碰它们。
 >
 > **2026-12-19 云端发行线（工作流已支持，尚未打 tag/发布）**：云端发布改为 `cloud-v*` tag 触发的
-> `cloud-v<产品版本>` GHCR 不可变镜像（不生成 `latest`）；产品版本 `0.1.0-beta.1` 与 DSH 基座
-> `0.3.0-rc.2` 分开记录在 `release/cloud.json` / Dockerfile。GitHub Release 将提供版本化部署包
+> `cloud-v<产品版本>` GHCR 不可变镜像（不生成 `latest`）；产品版本 `0.1.0`（正式版发布元数据已准备、尚未打 tag；最新已发布为 `0.1.0-beta.1`）与 DSH 基座
+> `0.3.0-rc.4` 分开记录在 `release/cloud.json` / Dockerfile。GitHub Release 将提供版本化部署包
 > 与 `cloud-deploy-<version>.sh` / `cloud-upgrade-<version>.sh`（见
 > [release/README.md](../../release/README.md)）。`workflow_dispatch` 仍只构建并生成
 > verification artifact，不推 GHCR、不建 Release、不登录。**目前仍无正式 GHCR 镜像与云端
@@ -24,7 +24,7 @@
 | 来源 | 用途 | 现状（2026-12-18） |
 |---|---|---|
 | GitHub Actions → GHCR `ghcr.io/stellinora/astronexus-dsh:<cloud-v产品版本>` | **唯一正式镜像来源**；`.github/workflows/cloud-image.yml` 只在推送 `cloud-v*` tag 时构建并推送（`workflow_dispatch` 只构建不推），tag 为不可变的产品版本标签、不生成 `latest`，Release 包再固定到 `tag@digest` | **尚无正式产物**。还没推过 `cloud-v*` tag，因此不能声称已有正式镜像 |
-| 本地构建镜像（如 `astronexus/dsh:0.3.0-rc.2`、`astronexus/dsh:beta-local-*`） | 开发、CI/本机冒烟、隔离演练 | 存在，但都是 beta/测试镜像，**不是正式部署物** |
+| 本地构建镜像（如 `astronexus/dsh:0.3.0-rc.4`、`astronexus/dsh:beta-local-*`） | 开发、CI/本机冒烟、隔离演练 | 存在，但都是 beta/测试镜像，**不是正式部署物** |
 
 `compose.prod.yml` 不写 `build:`，只接受 `ASTRO_IMAGE` 显式指定的镜像：
 

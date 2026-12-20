@@ -15,37 +15,43 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 `workflow_dispatch`，手工触发会明确报错，提醒该目标尚未实现。旧 `core-tests` / `cloud-image` /
 `client-release` 工作流已移除。
 
-当前 cloud 与 client-agent 的 `0.1.0-beta.1` 预发布均已发布（由当时旧 cloud/client 标签工作流
-产出）：
+仓库当前已把两条发行线的发布元数据准备为 **`0.1.0` 正式版**（`channel: stable`、
+`prerelease: false`、`cloud-v0.1.0` / `client-v0.1.0`），但**尚未打 tag、发布或部署**；
+是否切正式版、何时切由负责人在所有 P0 分支合并并通过验收后决定。最新已发布版本仍是
+`0.1.0-beta.1`（由当时旧 cloud/client 标签工作流产出）：
 [`cloud-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.1.0-beta.1)、
 [`client-v0.1.0-beta.1`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.0-beta.1)。
-两个 tag 对应的产品版本均为 `0.1.0-beta.1`（beta 预发布），不发布 `latest`，不发布 npm，不部署
-主机。两条线各自有产品版本、标签、DSH 基座/兼容范围和发布资产，互不绑定。
+两个已发布 tag 对应的产品版本均为 `0.1.0-beta.1`（beta 预发布）。正式版不生成 `latest` 镜像
+标签、不发布 npm；`0.1.0` 稳定版 GitHub Release 由工作流按元数据使用 `--latest`，不再标记
+prerelease。两条线各自有产品版本、标签、DSH 基座/兼容范围和发布资产，互不绑定。
 
 > **资产收敛（2026-12-20 起）**：后续 cloud Release 只发布部署包、manifest 和首次部署脚本；
 > client-agent Release 只发布插件 tarball 和 manifest。`0.1.0-beta.1` 仍保留其发布时的旧资产
 > 集合。具体见下方“Release 资产”。
 
+> **0.1.0 正式版验收**：本分支的实际验证、待真实环境验收项与合并前置条件见
+> [`0.1.0-acceptance.md`](0.1.0-acceptance.md)。该文件中的“已执行”仅指隔离环境，不代表线上/真机已通过。
+
 ## 版本口径（不要混在一起）
 
 | 概念 | 唯一来源 | 当前值 | 说明 |
 |---|---|---|---|
-| 云端产品版本 | `release/cloud.json` 的 `version` | `0.1.0-beta.1` | 只用于云端发行线、Release 标签、GHCR 标签与部署包 |
-| 云端 Release 标签 | `release/cloud.json` 的 `tag` | `cloud-v0.1.0-beta.1` | 必须等于 `cloud-v<version>`；由工作流校验 |
-| 云端 DSH 基座版本 | `infra/docker/Dockerfile` 的 `ARG DSH_VERSION` | `0.3.0-rc.2` | 独立记录、独立升级；不随产品版本改名 |
+| 云端产品版本 | `release/cloud.json` 的 `version` | `0.1.0`（待发布） | 只用于云端发行线、Release 标签、GHCR 标签与部署包 |
+| 云端 Release 标签 | `release/cloud.json` 的 `tag` | `cloud-v0.1.0`（待打 tag） | 必须等于 `cloud-v<version>`；由工作流校验 |
+| 云端 DSH 基座版本 | `infra/docker/Dockerfile` 的 `ARG DSH_VERSION` | `0.3.0-rc.4` | 独立记录、独立升级；不随产品版本改名；升级记录见 docs/15 §十 |
 | 云端基座 Node 版本 | `infra/docker/Dockerfile` 的 `ARG NODE_IMAGE` | `24.22.3` | 发布元数据必须与 Dockerfile 一致 |
-| 云端镜像 | `release/cloud.json` 的 `image.repository` + Release 标签 | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.1.0-beta.1` | 不生成 `latest`；发布包固定到 `tag@digest` |
-| 客户端产品版本 | `release/client.json` 的 `version` | `0.1.0-beta.1` | 只用于客户端发行线；必须与客户端包版本一致 |
-| 客户端 Release 标签 | `release/client.json` 的 `tag` | `client-v0.1.0-beta.1` | 必须等于 `client-v<version>`；由工作流校验 |
+| 云端镜像 | `release/cloud.json` 的 `image.repository` + Release 标签 | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.1.0`（待发布） | 不生成 `latest`；发布包固定到 `tag@digest` |
+| 客户端产品版本 | `release/client.json` 的 `version` | `0.1.0`（待发布） | 只用于客户端发行线；必须与客户端包版本一致 |
+| 客户端 Release 标签 | `release/client.json` 的 `tag` | `client-v0.1.0`（待打 tag） | 必须等于 `client-v<version>`；由工作流校验 |
 | 客户端 DSH 兼容范围 | `release/client.json` 的 `dsh.compatibility` | `^0.3.0-rc.2` | 必须与客户端包 `engines.dsh` 一致 |
-| 客户端已验证 DSH 版本 | `release/client.json` 的 `dsh.validated` | `0.3.0-rc.2` | 记录实际隔离宿主验证版本，不随产品版本改名 |
+| 客户端已验证 DSH 版本 | `release/client.json` 的 `dsh.validated` | `0.3.0-rc.4` | 记录实际隔离宿主验证版本，不随产品版本改名（`^0.3.0-rc.2` 范围也覆盖 rc.2） |
 | 客户端包 | `release/client.json` 的 `package.name` + `package.path` | `@astronexus/dsh-client-agent`（`plugin-client/client-agent`） | 版本与产品版本一致；npm 侧仍为 `private`，通过 GitHub Release tarball 分发 |
 | 客户端 Node 要求 | `release/client.json` 的 `node` | `>=24` | 必须与客户端包 `engines.node` 一致 |
 
 为什么**不改**根 `package.json`、`plugin-cloud/bundle/package.json` 或各插件的版本：
 
 - 根 `package.json` 是私有 monorepo 工具入口（`0.0.0`），同时覆盖云端与客户端。把它改成
-  `0.1.0-beta.1` 会把两条产品线和所有内部包绑在同一个版本上，与本目录的独立发行目标冲突。
+  `0.1.0` 会把两条产品线和所有内部包绑在同一个版本上，与本目录的独立发行目标冲突。
 - `plugin-cloud/bundle` 与各插件是 workspace 内部包。它们的版本变化应按各自包的生命周期管理，
   不等于产品发布版本；本目录没有批量修改它们，以免无说明地制造版本耦合。
 - 客户端发行线有自己的 `release/client.json`，其产品版本必须等于客户端包版本；这仍然不把
@@ -68,29 +74,32 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 
 ### cloud
 
-- 推送 `cloud-v*` 标签（例如 `cloud-v0.1.0-beta.1`）触发 `build-cloud`：校验标签等于
+- 推送 `cloud-v*` 标签（例如 `cloud-v0.1.0`）触发 `build-cloud`：校验标签等于
   `release/cloud.json` 的 `tag` 且标签提交是 `origin/main` 的历史祖先，构建并推送不可变 GHCR
   镜像（`cloud-v<产品版本>`，不生成 `latest`），并上传 `cloud-build` 元数据 artifact。
 - `build-cloud` 成功后，`release-cloud` 由 `workflow_run` 触发：下载 `cloud-build` 元数据与构建
   提交，验证标签/版本，打包部署包，上传 `cloud-release-assets`，再用 `gh release create` 创建
-  prerelease。GitHub Release 只上传部署包、manifest 与 `cloud-deploy` 脚本；部署包、升级脚本、
+  GitHub Release（按元数据决定 prerelease 或 stable）。GitHub Release 只上传部署包、manifest
+  与 `cloud-deploy` 脚本；部署包、升级脚本、
   release notes 和校验和保留在内部 `cloud-release-assets` artifact 中。发布前再次用 GitHub API
   复核远端标签仍指向本次构建提交；同名 Release 已存在时拒绝覆盖。dispatch 触发的 build 会被
   release workflow 的 job 条件跳过。
 - `build-cloud` 的 `workflow_dispatch` 是 **build-only 验证**：只构建镜像（不登录 GHCR、不推送、
   不生成部署验证包）；打包逻辑仍由 `release/cloud-release.mjs` 的本地测试覆盖。旧
   `workflow_dispatch` 的部署验证包已随 build/release 拆分移除。
-- 当前元数据为 prerelease，因此显式 `--prerelease --latest=false`；不引入第三方 release action。
+- 元数据为 prerelease 时显式 `--prerelease --latest=false`；稳定版元数据使用 `--latest`。不引入
+  第三方 release action。
 
 ### client-agent
 
-- 推送 `client-v*` 标签（例如 `client-v0.1.0-beta.1`）触发 `build-client-agent`：校验标签等于
+- 推送 `client-v*` 标签（例如 `client-v0.1.0`）触发 `build-client-agent`：校验标签等于
   `release/client.json` 的 `tag` 且标签提交是 `origin/main` 的历史祖先，用 `pnpm pack` 产出并校验
   tarball，上传 `client-agent-build`（tarball + 构建元数据）。当前 tag 线沿用 `client-v*`，以兼容
   已发布的 client-agent 0.1.0-beta.1；工作流与目标名称为 client-agent。
 - `build-client-agent` 成功后，`release-client-agent` 由 `workflow_run` 触发：下载构建产物，通过
   `--prebuilt-tarball` 生成 manifest、安装说明、安装脚本、发布说明与 `SHA256SUMS`，上传
-  `client-release-assets`，再用 `gh release create` 创建 prerelease。GitHub Release 只上传
+  `client-release-assets`，再用 `gh release create` 创建 GitHub Release（按元数据决定 prerelease 或
+  stable）。GitHub Release 只上传
   插件 tarball 与 manifest；安装说明、安装脚本、release notes 和校验和保留在内部 artifact 中。
   不会重新 `pnpm pack`。发布前用 GitHub API 复核远端标签仍指向构建提交；dispatch 触发的 build
   会被 release workflow 的 job 条件跳过。
@@ -123,7 +132,7 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 
 ## Release 资产
 
-从下一个 cloud Release 开始只发布：
+从 `0.1.0` 起的 cloud Release 只发布：
 
 - `astronexus-cloud-<版本>.tar.gz`：版本化部署包（compose、env 示例、backup/restore、
   deploy/upgrade 包内脚本、部署说明、`release.json`、`release.env`、包内 `SHA256SUMS`）。
@@ -135,7 +144,7 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 release notes 仍显示在 GitHub Release 页面；升级使用新部署包内的 `upgrade.sh`。部署包内部的
 `SHA256SUMS` 保留用于包内文件校验。
 
-从下一个 client-agent Release 开始只发布：
+从 `0.1.0` 起的 client-agent Release 只发布：
 
 - `astronexus-client-<版本>.tgz`：版本化 DSH NEXT 插件 tarball（由 `pnpm pack` 生成；包含
   Host 入口、Client 配置页、lib、locale、icon、README）。
@@ -169,7 +178,7 @@ DSH Desktop 的 **Plugins → Add plugin** 只能选本地目录：解压 tarbal
 <持久目录>`（或 7-Zip），再在 Add plugin 中选择 `<持久目录>\package`。
 
 前提：DSH CLI 0.3 满足 `release/client.json` 的 `dsh.compatibility`（当前 `^0.3.0-rc.2`，在
-`0.3.0-rc.2` 上验证）、Node 满足 `node`（当前 `>=24`）、`pnpm` 在 PATH 上。tarball 通过
+`0.3.0-rc.4` 上验证；rc.2 也做过隔离兼容冒烟）、Node 满足 `node`（当前 `>=24`）、`pnpm` 在 PATH 上。tarball 通过
 `bundledDependencies` 自带 `@deepseek-ai/schemastery`（`~3.20.0`）及其运行时依赖
 `@deepseek-ai/cosmokit`，位于包内 `node_modules/`；CLI 安装与解压后从 GUI 选择内层 `package/`
 都不再要求目标 profile 从 npm registry 解析它。本流程**不会**自动停止/重启宿主进程；安装后
@@ -208,7 +217,7 @@ DSH 的 profile `package.json` 会把本地 tarball 记录为 `file:` 依赖。�
    不推送镜像，也不上传部署验证包；打包资产由仓库检查与本地脚本测试覆盖）。
 4. 在 `main` 的目标提交上创建并推送 `cloud-v<版本>` 标签（不要移动已发布标签）。
 5. `build-cloud` 构建并推送 GHCR 镜像（`cloud-v<版本>`，无 `latest`）并上传 `cloud-build` 元数据；
-   成功后 `release-cloud` 消费元数据、打包资产并创建 prerelease GitHub Release。若镜像 tag 已存在
+   成功后 `release-cloud` 消费元数据、打包资产并创建 GitHub Release（元数据为 prerelease 时标预发布，稳定版按 `--latest` 发布）。若镜像 tag 已存在
    或 Release 已存在，工作流会失败而不是覆盖；需要提升产品版本后重新走流程，或由有权限的人在
    确认后清理残留 tag/Release。
 6. 发布后用 GitHub Release 资产在隔离环境执行 `cloud-deploy-<版本>.sh`，按包内说明验收；
@@ -229,8 +238,8 @@ DSH 的 profile `package.json` 会把本地 tarball 记录为 `file:` 依赖。�
    manifest 发布为 GitHub Release 资产。不执行 npm publish。若 Release 已存在，工作流会失败
    而不是覆盖。
 6. 发布后手动 `dsh plugin --profile <profile> add <tarball>` 在隔离的 DSH 0.3 profile 中安装并
-   验收；不要直接安装到长期使用的 live profile。真实浏览器 Configure 页与真实云端/模型链路
-   仍需按验证计划确认。
+   验收；不要直接安装到长期使用的 live profile。Configure 页已在隔离 Chromium 中验收，真实云端/模型
+   链路仍需按验证计划确认。
 
 如果 tag 已存在但 Release 未创建（例如推送后 Release 步骤失败），已推送的资产不可被同名
 静默重建；应先了解失败原因，再由负责人决定是否重跑失败的工作流、补建 Release（tarball 与
@@ -266,6 +275,16 @@ client：
 - `infra/tests/client-release.test.ts`：元数据/包一致性、YAML、tarball 内容、校验和、
   Schemastery 依赖说明、verification 区分的静态/行为测试，以及假 `dsh`/假下载源的安装脚本
   行为测试（不安装到真实 profile，不运行真实 DSH）。
+
+手动隔离验收脚本（不进入 CI；需要外部 DSH CLI，浏览器脚本还需要 Playwright/Chromium）：
+
+- `release/validation/profile-dump-check.mjs <dsh-bin>`：在临时 `HOME`/`DSH_HOME` 中链接仓库
+  插件包，检查三个 profile 的 `--dump-config` 是否 exit 0 且无 stderr 警告。
+- `release/validation/client-host-smoke.mjs <dsh-bin> <tarball>`：临时 profile 安装 client tarball，
+  启动真实 DSH 宿主并对接本机假云端，验证匿名 enroll → Bearer hello/pull。
+- `release/validation/client-configure-ui.mjs <dsh-bin> <tarball>`：真实 Chromium 中验证 Configure
+  页字段、完整地址预览、保存与“复制完整地址”的剪贴板行为（需要 `PLAYWRIGHT_MODULE` 与
+  `CHROME_PATH`）。用法与边界见 [`0.1.0-acceptance.md`](0.1.0-acceptance.md)。
 
 ## 本地验证记录（2026-12-19；新拆分 workflow 尚未在 Actions 触发）
 
@@ -309,3 +328,12 @@ client：
 - 已知发布前残余：当前 `INSTALL.md`/release notes 模板已按自包含 tarball 与 GUI/CLI 双路径
   更新；已发布的 `0.1.0-beta.1` 仍保留其旧 `INSTALL.md` 与旧依赖说明（资产不改）；历史状态
   文档中的旧 `v*` 口径与全仓库脱敏不在本目录的自动变更范围。
+- 2026-12-20（0.1.0 正式版准备，尚未 push/tag）：两条线发布元数据准备为 `0.1.0`（stable、
+  非 prerelease），云与 client 模板/工作流按元数据选择 `--latest` 或 `--prerelease --latest=false`；
+  DSH 冻结基线从 `0.3.0-rc.2` 升到 `0.3.0-rc.4`（rc.4 会跳过精确 `engines.dsh` 不匹配的 bundle，
+  导致 `device_delegate` 缺失），client 的 `dsh.validated` 更新为 `0.3.0-rc.4`。
+  隔离验证已通过：三个 profile 的 rc.4 `--dump-config`（stderr 0 行）、rc.4 真实云端 seam、
+  client 0.1.0 tarball 的 rc.4/rc.2 宿主 enroll→hello→pull、真实 Chromium Configure 页与复制按钮、
+  本地 rc.4 镜像构建/容器 401 冒烟、真实 Docker 隔离备份/恢复；`upgrade.sh` 仅通过脚本级行为测试。
+  真实主机部署/升级、真实云端/模型、Windows 宿主与非 owner 浏览器仍未验收；详见
+  [`0.1.0-acceptance.md`](0.1.0-acceptance.md)。已发布 `0.1.0-beta.1` 的 tag/Release/资产未改。

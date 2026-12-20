@@ -1,5 +1,7 @@
 # AstroNexus 文档
 
+> **2026-12-20 0.1.0 准备（尚未合并/发布）**：仓库 DSH 冻结基线已升级到 `0.3.0-rc.4`，cloud/client 发布元数据准备为 `0.1.0` stable 但尚未打 tag/发布；已发布最新仍是 `0.1.0-beta.1`。下方各自带日期的状态块保留为历史，当前基线与验证边界见 [docs/15 §十](15-DSH依赖策略.md) 与 [release/0.1.0-acceptance.md](../release/0.1.0-acceptance.md)。
+
 **接手先读：[00 · 交接说明](00-交接-HANDOFF.md)、[34 · 架构定稿与待办](34-云主交互架构与待办.md)、[35 · 完整实施计划](35-完整实施计划.md)**
 
 AstroNexus · 云端记忆与多 Agent 编排
@@ -50,7 +52,7 @@ AstroNexus 是一个**绑定 DSH 的云端记忆与多 Agent 编排系统**：�
 - [23-各端安装](23-各端安装.md)
 - [39-Client-Agent 插件](39-Client-Agent插件.md)（DSH 客户端插件：安装/依赖、配置与配对、协议、测试与验证记录；用户入口见 [plugin-client/client-agent/README.md](../plugin-client/client-agent/README.md)）
 - [infra/docker/README.md](../infra/docker/README.md)（B6/B7 部署/运维/备份恢复基线，含 B3 会话运维 API 与 C1 设备管理 UI 入口；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），正式镜像尚无产物、旧生产未动无 cutover）
-- [release/README.md](../release/README.md)（产品发行线：cloud/client 独立版本与标签，GitHub Release 版本化部署包与 client 插件 tarball；当前 `cloud-v0.1.0-beta.1` / `client-v0.1.0-beta.1`）
+- [release/README.md](../release/README.md)（产品发行线：cloud/client 独立版本与标签，GitHub Release 版本化部署包与 client 插件 tarball；仓库目标版本已准备为 `0.1.0`，尚未发布，最新已发布为 `cloud-v0.1.0-beta.1` / `client-v0.1.0-beta.1`）
 
 ### 设计依据与背景
 

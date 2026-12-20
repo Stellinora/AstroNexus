@@ -1,6 +1,6 @@
 # ADR 0005 · 冻结 DSH 版本并改为深度连动插件
 
-- 状态：已采纳（2026-11）；冻结版本于 2026-12-17 更新为 `0.3.0-rc.2`（见文末更新）
+- 状态：已采纳（2026-11）；冻结版本于 2026-12-17 更新为 `0.3.0-rc.2`，2026-12-20 更新为 `0.3.0-rc.4`（见文末更新）
 - 修订：ADR 0001 的 fork 立场、[15-DSH依赖策略](../15-DSH依赖策略.md) §2 原「不 fork、不 vendor」
 
 ## 背景
@@ -45,3 +45,17 @@ AstroNexus 已落地的 memory / reflect 插件直接使用 DSH 的 `ctx` 服务
 - **验证**：Node 24.22.3 下 `pnpm run check` = 200 pass / 0 fail（迁移验收时；后续 202 pass；2026-12-18 早间为 **227 pass / 1 skip**，总计 228；晚间较早为 **329/327/2**（B6/B7 前）；22:00 为 **338/336/2**；23:15 为 **353/351/2**；23:55 为 **359/357/2**；当前为 **373 tests: 371 pass / 0 fail / 2 skipped**（相对 370 新增 3：M1/M2 deployment-baseline））；三个 profile 在本地临时 `DSH_HOME` 的真实 0.3 `--dump-config` 均 exit 0、0 条 not found（镜像内只验证了 `astronexus` / `astronexus-web`）；临时 `DSH_HOME` 下真实启动 `astronexus-web` 打印 URL（无 stderr），未做浏览器交互/owner 登录全流程；4 个 install-script 包未在终端/沙箱路径验证；`core/ops/executor-install.sh` 仍为旧 0.2 约定。2026-12-18 晚：根 CI 工作流已随 `13267cd` 推送（core tests run `50281210139` 成功；cloud image 手动 dispatch run `50281366596` 成功，只构建不推 GHCR）；C6/C7/D2 代码与测试完成但未提交。2026-12-18 22:00：B6/B7 仓库侧与隔离本地验证已完成（内网 beta 预部署随后已运行，本地 beta 镜像，不含 B3 与 C1 UI 新代码；旧生产未动、无 cutover；真实设备未验）；正式 GHCR 镜像未产出、B6 启动日志 token 引导 URL 未字面闭合；C1/C8 隔离 staging 已过（本地 beta 镜像、3081 独立环境）；当前工作树 C6/C7/D2、配对默认修复、B6/B7 等均未提交。2026-12-18 23:15：B3 session-ops/唯一会话源已完成（代码未提交；真实 owner HTTP 冒烟、包含新包的镜像、真实卷 export/archive 未验）；当时测试为 353/351/0/2（22:00 时 338）；C6/C7/D2、配对默认修复、B6/B7、B3 等均未提交。2026-12-18 23:55：C1 设备管理 UI 已实现（Settings →「设备管理」，复用现有 `/_astronexus/devices`，无新增 HTTP 端点或模型工具），隔离本地 headless Chrome 真实 Web 验收已通过（非 owner 浏览器/真机/生产入口未验）；23:55 时测试为 359/357/0/2；当时内网 beta 仍为 C1 UI 与 B3 之前镜像；C1 UI 代码未提交。2026-12-19 01:05：D3–D6 工程侧验证完成（D3/D4 5、D5/D6 5 tests；当时测试 369/367/0/2，未提交）；D3 删除/导出/作用域残余、D4 清单未接线、D6 原生调度真实运行未验见 docs/35 §5；当时内网 beta 仍为 B3/C1 UI 与 D3–D6 之前镜像，未更新、无 cutover；不得写成生产/真机/真实调度验收。2026-12-19 02:45：C6/C7 隔离本地真实演练通过（限定环境；真实 DSH 0.3 astronexus-web 主进程由 owner HTTP RPC 驱动 + C1 runner/真实 worker；假 SSE 模型、无真实 provider key/真实 LLM；同机隔离、单等待者、未做真实断网；C6 waiter 全场景通过；gateway hello() capabilities race 已修并新增回归，gateway+waiter 定向 21 pass；C7 stock 停止通道与记忆简报噪声待决策）；当时测试 370/368/0/2，未提交；当时内网 beta 仍为 C6/C7 与 D3–D6 等更新之前旧镜像，未更新、无 cutover；详见 docs/35 C6/C7/F2。 **2026-12-19 10:45 post-push**：已推送 `84017e7`→`8b4e522`（HEAD=origin/main=`8b4e522`；推送时工作树干净；本轮 docs 同步改动未提交）；当前 373 tests: 371 pass / 0 fail / 2 skipped、真实 DSH seam 373/372 pass / 1 skip；H1/H2/M1/M2/M3 与 B3 真实 DSH 契约修复已提交；Actions core tests run `50429345751`（`84017e7`）与 `50429752817`（`8b4e522`）成功，cloud image dispatch `50429344953` 成功但 build-only、未推 GHCR，windows portable 首次 dispatch `50429347618` 失败（`-Release:$bool` 作为字符串传给外部 powershell.exe）、`8b4e522` 修复后 `50429772045` 成功（产物仅 unsigned Actions artifact，无 GitHub Release）；仍无 `v*` tag、正式 GHCR 镜像与 Windows 正式 Release；GitHub 保护/审批与 cloud-image 策略未确认配置。
 - **回滚**：旧 tarball 保留，但回滚未演练；生产切换前需确认会话卷/配置兼容性。生产线上尚未部署 0.3，不能把仓库迁移写成已上线。
 - 深耦合、`domain/` DSH-free、跨 harness 归一化移出范围与 fork 门槛不变（见上文决策、[docs/15](../15-DSH依赖策略.md) §6）。
+
+## 2026-12-20 更新：冻结基线迁到 `0.3.0-rc.4`
+
+- 0.1.0 正式版准备期间，真实云端 seam 在 DSH `0.3.0-rc.4` 上发现 bundle 的精确 `engines.dsh`
+  不匹配会被跳过，导致 `device_delegate` 未进入模型工具面；因此冻结对象更新为
+  `@deepseek-ai/dsh@0.3.0-rc.4`，并同步 Dockerfile/compose、bundle `engines.dsh`、
+  `release/cloud.json`、vendor tarball 与 `resolved-tree.txt`（2026-12-20，661 行）。
+- 客户端插件保持 `engines.dsh=^0.3.0-rc.2`（兼容范围涵盖 rc.2 与 rc.4），
+  `release/client.json` 的 `dsh.validated` 记录为 `0.3.0-rc.4`。
+- 验证：`pnpm run check` 441 tests / 439 pass / 0 fail / 2 skipped；rc.4 真实云端 seam pass 1；
+  三个 profile 隔离 `--dump-config` 均 exit 0、stderr 0 行；client 隔离宿主冒烟完成
+  enroll → hello → pull。真实主机部署、Windows 宿主、真实模型/云端与真实浏览器仍未验收。
+- 回滚需同时改回 Dockerfile/compose、bundle `engines.dsh`、`release/cloud.json`、
+  `resolved-tree.txt` 与 `release/client.json` 的 `dsh.validated`；rc.2 tarball 仍保留，但回滚未演练。

@@ -24,7 +24,7 @@
 
 2026-12-18 晚在已有 `lib/client.js` 原位注册 C1 设备管理 UI，没有新增包：
 
-- 注册 DSH 0.3.0-rc.2 正式 `settings.section`（id `astronexus-devices`，order 30，label「设备管理」），入口 Web **Settings →「设备管理」**；`package.json` 的 `dsh.client.inject` 增加 settings 相关 client-ui 包。
+- 注册 DSH 0.3.0-rc.4 正式 `settings.section`（id `astronexus-devices`，order 30，label「设备管理」），入口 Web **Settings →「设备管理」**；`package.json` 的 `dsh.client.inject` 增加 settings 相关 client-ui 包。
 - 设备列表显示 label/kind/status/online/health/version/source/allow/declared/token 计数/lastSeen/rotation 等安全摘要，含加载/空态/错误重试/403 无权/手动刷新。配对输入设备名生成一次性码，默认省略 `kind`（store 默认 `dsh`）；高级选项才显式旧 `device` 身份并标注非默认/当前 runner 不可配；代码只存在组件 state，不写 localStorage/日志/URL，错误信息不含代码；显示过期时间、一次性/不可恢复提示和清除按钮；**未实现二维码/复制按钮**（最小闭环）。重命名行内编辑、吊销/轮换二次确认并成功后刷新。
 - 复用现有 `/_astronexus/devices`（auth required + handler owner 校验），**无新增 HTTP 端点或模型工具**，不改 C1 store/revoke/rotate 语义；浏览器同源 fetch credentials same-origin；不展示 token 明文/hash/provider key。已知限制：DSH 客户端不向浏览器暴露 owner 角色，`settings.section` 导航项对能进入该 Web 会话的人静态可见；数据与写操作服务端强制 owner，非 owner 403；未硬改 DSH 核心；若要求隐藏导航项需上游 host 侧角色信号。
 - 测试：新增 `tests/client-devices-display.test.js`（5 tests）与 gateway owner list 安全摘要合约（1 test），测试清单已加入。**真实 Web 验收已通过**：隔离本地 staging + Windows 专用 headless Chrome 经 CDP；镜像 `astronexus/dsh:beta-c1ui-20261218`（push 前工作树，含 B3+C1 UI）；证据 `/tmp/astro-c1-ui-browser/20261218-232851/`（不提交；未写入 owner token/配对码，配对码截图已 mask）；专用容器/网络/卷/端口 3082 与 Chrome/profile 已清理，未触碰 3080 与用户 Chrome 9222；正常路径 console errors = 0，未发现 UI 缺陷、代码未改、测试计数不变。**边界**：真实 owner cookie；非 owner 浏览器路径未验（服务端 401/403 有既有测试）；未跑真实模型/设备任务（runner 用 `/bin/true` 只做 enroll/hello/health/poll）；未做可见窗口/移动端/生产入口；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复），未更新、无 cutover；C1 UI 代码已随 `84017e7` 提交并推送。

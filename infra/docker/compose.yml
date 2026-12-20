@@ -9,10 +9,10 @@ services:
       context: ../..
       dockerfile: infra/docker/Dockerfile
       args:
-        DSH_VERSION: 0.3.0-rc.2
+        DSH_VERSION: 0.3.0-rc.4
         NODE_IMAGE: ${NODE_IMAGE:-node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530}
-    # 回滚：把 DSH_VERSION 与 image tag 改回 0.2.1-rc.2（旧 tarball 仍在 infra/vendor/dsh）。
-    image: astronexus/dsh:0.3.0-rc.2
+    # 回滚：把 DSH_VERSION 与 image tag 改回 0.3.0-rc.2（旧 tarball 仍在 infra/vendor/dsh）。
+    image: astronexus/dsh:0.3.0-rc.4
     environment:
       DSH_HOME: /home/dsh/.dsh
       DSH_PROFILE: astronexus-web

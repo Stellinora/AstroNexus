@@ -1,12 +1,12 @@
 # @astronexus/dsh-client-agent
 
-DSH NEXT（DSH 0.3）的 Host 插件 + Client 配置页：把本机 DSH 宿主变成 AstroNexus 云端的一台设备，在本地用隔离 Agent/session 执行云端委派的任务并回报结果。当前版本 `0.1.0-beta.1`（beta 预发布）。
+DSH NEXT（DSH 0.3）的 Host 插件 + Client 配置页：把本机 DSH 宿主变成 AstroNexus 云端的一台设备，在本地用隔离 Agent/session 执行云端委派的任务并回报结果。当前包版本 `0.1.0`（正式版发布元数据已准备，尚未打 tag/发布）。
 
 安装与使用入口就是这份 README；完整配置字段、协议、内部实现、测试覆盖与验证记录见仓库文档 [docs/39-Client-Agent插件.md](https://github.com/Stellinora/AstroNexus/blob/main/docs/39-Client-Agent%E6%8F%92%E4%BB%B6.md)。
 
 ## 环境要求
 
-- DSH 0.3，满足 `engines.dsh`：`^0.3.0-rc.2`（在 `0.3.0-rc.2` 上验证）。
+- DSH 0.3，满足 `engines.dsh`：`^0.3.0-rc.2`（在 `0.3.0-rc.4` 上验证；`0.3.0-rc.2` 也做过隔离兼容冒烟）。
 - Node `>=24`。
 - `pnpm` 在 PATH 上（DSH 通过它管理 profile 的依赖）。
 
@@ -68,4 +68,4 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 - 技术说明、完整字段、协议、测试与验证记录：[docs/39-Client-Agent插件.md](https://github.com/Stellinora/AstroNexus/blob/main/docs/39-Client-Agent%E6%8F%92%E4%BB%B6.md)
 - 发行线与版本口径：[release/README.md](https://github.com/Stellinora/AstroNexus/blob/main/release/README.md)
 
-> Beta 阶段：真实浏览器中的 Configure 页尚未验收（包括复制按钮的浏览器剪贴板行为），已知边界见技术文档。
+> 验证状态（2026-12-20）：真实 Chromium 中已验收 Configure 页渲染、保存与“复制完整地址”的 Clipboard API 行为（隔离 DSH `0.3.0-rc.4` profile）；Windows 宿主安装、真实云端与真实模型链路仍未验收，已知边界见技术文档。
