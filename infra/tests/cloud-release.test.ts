@@ -635,6 +635,11 @@ test("cloud deploy bootstrap downloads the pinned release, prepares config, then
     const dockerCalls = readFileSync(dockerLog, "utf8");
     assert.match(dockerCalls, new RegExp(`pull ${IMAGE_REF.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
     assert.match(dockerCalls, /compose -f compose\.prod\.yml up -d --wait --wait-timeout 180/);
+    assert.match(
+      dockerCalls,
+      /compose -f compose\.prod\.yml exec -T dsh node \/opt\/astronexus\/gateway\/cli\.mjs doctor/,
+      "deploy must run the post-start device-route doctor",
+    );
     assert.equal(/gh /.test(readFileSync(setupLog, "utf8")), false, "the bootstrap must use the configured HTTPS source, not gh");
   } finally {
     rmSync(tmp, { recursive: true, force: true });

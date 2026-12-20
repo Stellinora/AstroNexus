@@ -134,4 +134,7 @@ docker run --rm --entrypoint dsh "$IMAGE_REF" --profile worker --dump-config >/d
 say "启动云端服务（不输出启动日志；日志可能含 owner 引导信息，按敏感数据处理）"
 docker compose -f compose.prod.yml up -d --wait --wait-timeout 180
 docker compose -f compose.prod.yml ps
+say "部署后自检设备委派路由（不读取/输出设备凭据或配对码）"
+docker compose -f compose.prod.yml exec -T dsh \
+  node /opt/astronexus/gateway/cli.mjs doctor
 say "完成。首次 owner 登录请按 README 使用 DSH 的登录链接/QR；不要把启动日志粘贴到聊天或工单。"

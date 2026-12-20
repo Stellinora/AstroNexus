@@ -43,7 +43,7 @@ ASTRO_IMAGE=ghcr.io/stellinora/astronexus-dsh:<已发布的不可变 tag>
 | `compose.prod.yml` | 面向长期主机的生产/运维 compose 模板：GHCR 镜像、tailnet 绑定、命名卷、只读覆盖、日志轮转、健康检查 |
 | `.env.example` | 非敏感运行配置样例（复制为 `.env`，替换占位符） |
 | `dsh.env.example` | 云端模型 provider key 样例（复制为 `dsh.env`，`chmod 600`；不要提交） |
-| `cordis.patch.example.yml` | 部署级覆盖样例（复制为 `cordis.patch.yml`；只放非凭据配置，如设备路由） |
+| `cordis.patch.example.yml` | 部署级覆盖样例（复制为 `cordis.patch.yml`；只放非凭据配置；设备路由默认由镜像内入口维护的托管 overlay 管理，见第四节 C8） |
 | `compose.yml`、`Caddyfile` | 本地构建/测试 compose 与可选的 Caddy 反代配置；不是本文件的正式部署入口。`proxy` profile 当前不启用（B4/B5 暂缓） |
 | `backup.sh` | 停服后备份 `DSH_HOME` 卷（会话、记忆/设备库与 B3 `session_ops_audit`）；活动容器占用卷时拒绝执行；排除配置与凭据 |
 | `restore.sh` | 把上述存档恢复到**空**卷；拒绝非空卷、携带凭据/`.env`/`cordis.patch.yml` 的存档 |
@@ -182,9 +182,33 @@ tag 的 GitHub Release 提供 `astronexus-cloud-<版本>.tar.gz`（含本目录�
    ```
 
    `rotate`/`revoke`/`list` 不打印 token；`pair` 的 code 显示一次，保存到私有文件后即可从
-   输出中丢弃。C8 的每设备路由默认未配置、不会广告：先 `route <agent-id> --enable`
-   （必要时 `--primary`），再把 `render` 的标准输出作为非凭据 overlay 写入宿主机
-   `cordis.patch.yml` 并 `up -d` 重载。`render` 只输出 provider/tool 行，不输出 token。
+   输出中丢弃。
+
+   **C8 委派路由（官方镜像默认托管）**：每设备路由仍默认未配置、不会广告，需 owner 显式
+   `route <agent-id> --enable`（必要时 `--primary`）——这一步是授权，不会因配对成功自动发生。
+   新官方镜像的非 worker 入口会为每个 profile 维护
+   `/home/dsh/.dsh/device-routes.patch.yml`（`$DSH_HOME/device-routes.patch.yml`）：启动时
+   按设备路由表生成，并作为 `--patch` overlay 传给 DSH；运行中的 gateway/CLI 在显式启用、
+   停用、吊销或调整主设备后原子更新该文件，DSH 的 overlay watcher 会热加载。因此新部署只需
+   配对 + `route ... --enable`，不需要手工改 `cordis.patch.yml`、运行 `render` 或重启容器。
+   overlay 只含 provider/tool 行，不含 token、hash 或配对码；默认未配置的授权语义不变。
+   如果宿主机 `cordis.patch.yml` 仍含旧版手工 `render` 行（`tool-subagent-device` /
+   `astronexus-device-provider-*`），入口会保持旧 overlay、不生成第二份（避免重复 provider/
+   tool 行），`doctor` 会提示迁移；迁移时删除这些路由行（保留其他非凭据配置，无其他配置可写
+   `[]`）并重启，之后由托管 overlay 接管。升级前运行的旧镜像没有托管机制，仍按旧办法
+   `route --enable`、`render` 写入 `cordis.patch.yml` 并重载。
+
+   部署后/运维自检（不读取或输出 token、配对码）：
+
+   ```bash
+   docker compose -f compose.prod.yml exec -T dsh \
+     node /opt/astronexus/gateway/cli.mjs doctor
+   ```
+
+   `doctor` 比较设备路由表与即将挂载的 overlay，列出模型可见的 device 工具、已配对但仍为
+   `unconfigured` 的活跃设备（需要 owner 显式启用）、缺失/过期/与旧手工 overlay 冲突的配置；
+   出现冲突或过期时以非 0 退出。`deploy.sh`/`upgrade.sh` 在启动后会自动运行一次。需要显式
+   重写托管 overlay 时用 `sync`；`render` 只输出 provider/tool 行，保留给旧手工/独立宿主用法。
 
    C2/C6/C7 不增加云端端口或环境变量：设备侧 runner 只出站访问
    `https://<cloud>/_astronexus/executor`（health、hello/pull、enroll 等同一前缀）；C6 的

@@ -87,8 +87,10 @@ dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
 - 配对成功只表示设备在线。要执行云端任务，本机 profile 至少要设置 `allowedRoots` 或
   `workingDirectory`（绝对路径；两者都为空时执行器会失败），按需设置 `declaredCapabilities`、
   `agentPreset`、`approvalPolicy`（当前通过 profile Cordis 配置或 settings/configEditor 通用
-  API 修改，不在最小 Client 页内）。云端还需按仓库 `infra/docker/README.md` 的 C8 步骤启用
-  该设备的委派路由/provider，否则模型侧没有 `device_delegate`。
+  API 修改，不在最小 Client 页内）。云端 owner 还需按仓库 `infra/docker/README.md` 的 C8 步骤
+  为设备显式启用委派路由（`route <agent-id> --enable`，默认不会自动启用）；当前官方镜像会
+  自动维护并热加载路由 overlay，旧镜像/旧手工 overlay 按文档迁移。未启用时模型侧没有
+  `device_delegate`。
 - 不要将配对码、device token 或云端 owner 引导日志写到仓库、聊天或工单。
 
 ## 验证状态与已知边界（beta）

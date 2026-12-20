@@ -169,6 +169,9 @@ if [ "$NO_START" -eq 0 ]; then
   say "启动升级后的云端服务（不输出启动日志）"
   ( cd "$TARGET" && docker compose -f compose.prod.yml up -d --wait --wait-timeout 180 )
   ( cd "$TARGET" && docker compose -f compose.prod.yml ps )
+  say "升级后自检设备委派路由（不读取/输出设备凭据或配对码）"
+  ( cd "$TARGET" && docker compose -f compose.prod.yml exec -T dsh \
+    node /opt/astronexus/gateway/cli.mjs doctor )
 else
   say "--no-start 生效：配置与镜像已准备好，服务保持停止。确认后运行：cd $TARGET && docker compose -f compose.prod.yml up -d"
 fi

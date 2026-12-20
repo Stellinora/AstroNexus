@@ -55,7 +55,7 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 配对成功只表示设备在线；要让云端任务真正在本机执行，还需要：
 
 - 在本机 profile 的 Cordis 配置中至少设置 `allowedRoots` 或 `workingDirectory`（绝对路径），否则任务执行会失败；按需设置 `declaredCapabilities`、`agentPreset`、`approvalPolicy`。这些字段目前不在最小 Configure 页中，也可用 settings/configEditor 通用 API 修改。
-- 在云端按 [infra/docker/README.md 的 C8 步骤](https://github.com/Stellinora/AstroNexus/blob/main/infra/docker/README.md)为这台设备启用委派路由/provider（`route <agent-id> --enable`、`render` 并重载）；否则模型侧没有 `device_delegate` 工具。
+- 云端 owner 仍需按 [infra/docker/README.md 的 C8 步骤](https://github.com/Stellinora/AstroNexus/blob/main/infra/docker/README.md)为这台设备显式启用委派路由（`route <agent-id> --enable`，必要时 `--primary`；默认未配置、不会因配对自动启用）。当前官方镜像会自动维护并热加载设备路由 overlay，不需要手工 `render` 或改配置；旧镜像/旧手工 overlay 按文档迁移。未启用时模型侧没有 `device_delegate` 工具。
 
 ## 故障排查
 

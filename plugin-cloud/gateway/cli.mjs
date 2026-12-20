@@ -10,9 +10,9 @@
  * Secrets:
  *   - `pair` prints the raw pairing code once, to stdout, because it can never be recovered from
  *     the store. Do not paste it into logs or config.
- *   - `list`, `routes`, `render`, `rename`, `revoke` and `rotate` never print raw tokens, token
- *     hashes, or code hashes; `render` emits only provider/tool deployment rows from the safe
- *     directory and route mapping.
+ *   - `list`, `routes`, `render`, `sync`, `doctor`, `rename`, `revoke` and `rotate` never print
+ *     raw tokens, token hashes, or code hashes; `render`/`sync` emit only provider/tool
+ *     deployment rows from the safe directory and route mapping.
  *   - `rotate` only sets the rotation marker; the gateway hands the new raw token to the device on
  *     its next successful authentication.
  *
@@ -30,8 +30,14 @@
  *                                            [--requires a,b] [--enable|--disable]
  *                                            [--primary|--no-primary] [--clear]
  *   node cli.mjs [--db PATH] render [--requires a,b] [--timeout-ms N] [--poll-ms N]
+ *   node cli.mjs [--db PATH] [--json] sync
+ *   node cli.mjs [--db PATH] [--json] doctor
  *
  * Without `--db`, the store is `$DSH_HOME/memory/memory.db` (or `~/.dsh/memory/memory.db`).
+ *
+ * The official cloud image mounts a managed device-route overlay at
+ * `$DSH_HOME/device-routes.patch.yml`. `route` updates that overlay atomically when it is
+ * present, `sync` writes it explicitly, and `doctor` checks the route table against it.
  *
  * @module @astronexus/dsh-plugin-gateway/cli
  */
@@ -42,6 +48,7 @@ import {
   renderDeviceRouteYaml,
   resolveDeviceRoutes,
 } from "@astronexus/dsh-domain/executor/device-routes.ts";
+import { deploymentRouteConfig, syncManagedRouteOverlay } from "./route-overlay.js";
 
 const USAGE = `Usage: node cli.mjs [--db PATH] [--json] <command> [args]
 
@@ -56,14 +63,18 @@ Commands:
   route  <agentId> [--provider NAME] [--tool NAME] [--requires a,b]
                    [--enable|--disable] [--primary|--no-primary] [--clear]
   render [--requires a,b] [--timeout-ms N] [--poll-ms N]
+  sync
+  doctor
 
 The store defaults to $DSH_HOME/memory/memory.db. \`pair\` prints the raw code once;
 the other commands never print tokens or hashes. \`rotate\` only sets the marker: the
 gateway returns the new token to the device on its next successful authentication.
 Routes start unconfigured and are not advertised or generated until explicitly enabled with
 \`route <agentId> --enable\`. \`render\` prints a deployment patch overlay: one provider/tool
-pair per active, explicitly enabled device; it never prints credentials. Apply it to the
-deployment config and restart.`;
+pair per active, explicitly enabled device; it never prints credentials. The official Docker
+entrypoint manages $DSH_HOME/device-routes.patch.yml and passes it to DSH as a --patch overlay:
+\`route\` updates it automatically, \`sync\` rewrites it on demand, and \`doctor\` verifies that
+the enabled routes and the applied overlay agree.`;
 
 const VALUE_FLAGS = new Set([
   "--db",
@@ -254,6 +265,144 @@ function routeOverrideView(record) {
   };
 }
 
+/**
+ * Keep a managed overlay current after an explicit route mutation. A missing overlay or a
+ * legacy hand-edited deployment patch is left alone; `doctor` reports both.
+ */
+function syncManagedRouteOverlayAfterMutation(store) {
+  try {
+    syncManagedRouteOverlay(storeRoutes(store), { env: process.env, onlyIfExists: true });
+  } catch (error) {
+    throw new Error(
+      `device route overlay sync failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/**
+ * Compare the durable route table with the deployment overlay DSH will actually mount.
+ * This is deliberately a deployment diagnostic, not an enablement shortcut: paired devices stay
+ * unconfigured until an operator explicitly enables their route.
+ */
+function runDoctor(store, json) {
+  const routes = storeRoutes(store);
+  const devices = store.listDevices(Date.now());
+  const config = deploymentRouteConfig(process.env);
+  const advertised = routes.filter((route) => route.advertised);
+  const expected = renderDeviceRouteYaml(routes);
+  const problems = [];
+  const warnings = [];
+  const hints = [];
+  let overlayState;
+
+  if (config.legacyManual && config.overlayText !== undefined) {
+    overlayState = "conflict";
+    problems.push(
+      `both legacy route rows in ${config.rootPatchPath} and managed overlay ${config.overlayPath} exist; ` +
+        "remove the route rows from cordis.patch.yml (keep other settings or use []) and restart",
+    );
+  } else if (config.legacyManual) {
+    overlayState = "legacy-manual";
+    warnings.push(
+      `manual/legacy route rows found in ${config.rootPatchPath}; keeping that overlay. ` +
+        "To move to the managed path, remove the route rows (keep other settings or use []) and restart",
+    );
+    const root = config.rootPatchText ?? "";
+    for (const route of routes) {
+      const present = root.includes(route.providerRowId);
+      if (route.advertised && !present) {
+        problems.push(
+          `enabled route ${route.agentId} is missing its legacy provider row ${route.providerRowId}; ` +
+            "run render and apply it to cordis.patch.yml",
+        );
+      }
+      if (!route.advertised && present) {
+        problems.push(
+          `legacy overlay still contains provider row ${route.providerRowId} for device ${route.agentId}; ` +
+            "re-render after disabling/revoking it so a disabled route is not advertised",
+        );
+      }
+    }
+  } else if (config.overlayText !== undefined) {
+    if (config.overlayText === expected) {
+      overlayState = "ok";
+    } else {
+      overlayState = "stale";
+      problems.push(
+        `managed overlay ${config.overlayPath} does not match the current route table; ` +
+          "run `node /opt/astronexus/gateway/cli.mjs sync` (online deployments normally sync automatically) or restart dsh",
+      );
+    }
+  } else {
+    overlayState = "missing";
+    if (advertised.length > 0) {
+      problems.push(
+        `managed overlay ${config.overlayPath} is missing while ${advertised.length} route(s) are enabled; ` +
+          "run sync or restart dsh (the official Docker entrypoint creates it)",
+      );
+    } else {
+      warnings.push(
+        `managed overlay ${config.overlayPath} is missing; the official Docker entrypoint creates it`,
+      );
+    }
+  }
+
+  const unconfigured = routes.filter(
+    (route) => route.status === "active" && route.enablement === "unconfigured",
+  );
+  if (devices.length === 0) {
+    hints.push(
+      "no paired devices yet; pair a device first (default kind=dsh), then explicitly enable its delegation route",
+    );
+  } else if (unconfigured.length > 0) {
+    hints.push(
+      `paired active devices without an enabled delegation route: ${unconfigured
+        .map((route) => `${route.agentId}${route.label === route.agentId ? "" : ` (${route.label})`}`)
+        .join(", ")}; routes stay unconfigured by default. Enable only the devices you authorize: route <agentId> --enable`,
+    );
+  }
+  if (advertised.length === 0) {
+    hints.push("no device tools are currently advertised to the model (device_delegate is absent)");
+  }
+
+  const ok = problems.length === 0;
+  const report = {
+    ok,
+    overlay: {
+      path: config.overlayPath,
+      state: overlayState,
+      rootPatchPath: config.rootPatchPath,
+      legacyManual: config.legacyManual,
+    },
+    devices: {
+      total: devices.length,
+      active: devices.filter((device) => device.status === "active").length,
+    },
+    advertised: advertised.map(cliRouteView),
+    routes: routes.map(cliRouteView),
+    problems,
+    warnings,
+    hints,
+  };
+  if (json) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    process.stdout.write(`device delegation doctor: ${ok ? "ok" : "failed"}\n`);
+    process.stdout.write(`managed overlay: ${config.overlayPath} (${overlayState})\n`);
+    process.stdout.write(
+      advertised.length === 0
+        ? "enabled device tools: (none)\n"
+        : `enabled device tools: ${advertised
+            .map((route) => `${route.toolName} -> ${route.agentId}`)
+            .join(", ")}\n`,
+    );
+    for (const warning of warnings) process.stdout.write(`warning: ${warning}\n`);
+    for (const problem of problems) process.stdout.write(`problem: ${problem}\n`);
+    for (const hint of hints) process.stdout.write(`hint: ${hint}\n`);
+  }
+  return ok ? 0 : 1;
+}
+
 function main(argv) {
   const { command, options, positional } = parseArgs(argv);
   if (options.help === true || command === undefined) {
@@ -330,6 +479,7 @@ function main(argv) {
             throw new UsageError("--clear cannot be combined with other route fields");
           }
           store.clearRouteOverride(agentId);
+          syncManagedRouteOverlayAfterMutation(store);
           const clearedRoute = storeRoutes(store).find((route) => route.agentId === agentId);
           if (json) {
             process.stdout.write(
@@ -368,6 +518,7 @@ function main(argv) {
           },
           Date.now(),
         );
+        syncManagedRouteOverlayAfterMutation(store);
         const updatedRoute = storeRoutes(store).find((route) => route.agentId === agentId);
         if (json) {
           process.stdout.write(
@@ -406,6 +557,41 @@ function main(argv) {
           }),
         );
         return 0;
+      }
+      case "sync": {
+        if (positional.length > 0) throw new UsageError("sync takes no positional arguments");
+        const result = syncManagedRouteOverlay(storeRoutes(store), {
+          env: process.env,
+          onlyIfExists: false,
+        });
+        if (result.reason === "legacy-manual") {
+          throw new Error(
+            `refusing to write ${result.overlayPath}: ${result.rootPatchPath} still contains legacy ` +
+              "device route rows; remove them first so the two overlays cannot both mount provider/tool rows",
+          );
+        }
+        if (json) {
+          process.stdout.write(
+            `${JSON.stringify(
+              {
+                path: result.overlayPath,
+                written: result.written,
+                routes: storeRoutes(store).map(cliRouteView),
+              },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
+          process.stdout.write(
+            `${result.written ? "wrote" : "already current"}: ${result.overlayPath}\n`,
+          );
+        }
+        return 0;
+      }
+      case "doctor": {
+        if (positional.length > 0) throw new UsageError("doctor takes no positional arguments");
+        return runDoctor(store, json);
       }
       case "pair": {
         if (positional.length > 0) throw new UsageError("pair takes flags, not positional arguments");
