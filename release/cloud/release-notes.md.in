@@ -49,6 +49,16 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 本 Release 只发布部署包、manifest 和首次部署脚本；不再单独发布升级启动脚本、release notes
 文件或独立 `SHA256SUMS` 资产。release notes 仍显示在 GitHub Release 页面。
 
+## 本版要点（@PRODUCT_VERSION@）
+
+- **设备目录授权**：owner 可以在聊天中通过 workspace 工具维护设备目录；`workspace_root_add` /
+  `workspace_root_remove` / `workspace_delete` 与临时 `workspace_task_grant` 都必须经过 owner
+  在审批框同意，模型不能自批。
+- **设备端不再预设本地目录**：新版 client-agent 对带 owner 批准的 `workspaceTarget` 或临时
+  `taskGrant` 的任务直接使用云端授权，不再要求本机填写 `allowedRoots` / `workingDirectory`；
+  设备仍校验路径存在性、目录属性和 realpath。临时 grant 还需校验过期时间与 `rw` mode；
+  `mode=ro` 继续失败关闭。
+
 ## 本版范围与已知限制（@CHANNEL@）
 
 - **发行边界**：本版本为@RELEASE_CHANNEL_LABEL@；发行本身@RELEASE_CUTOVER_NOTE@。
