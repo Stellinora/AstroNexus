@@ -84,9 +84,10 @@ dsh plugin --profile <profile> add <persistent-dir>/@TARBALL_ASSET@
   `cloudBaseUrl`；HTTP/Tailscale 等非安全上下文中 Clipboard API 不可用时退回选区复制。
 - `pairingCode` 是一次性的，默认约 10 分钟有效；过期后 `/enroll` 返回 401，需要让云端 owner
   重新生成并保存，不是代码问题。配对成功后 Host 会尝试清除该字段，页面也可手动清除。
-- 本地执行目录：至少设置 `allowedRoots`（每行一个绝对路径）或 `workingDirectory`（绝对路径）；
-  两者都为空时页面会明确警告，执行器会失败且不会创建目录。目录必须已存在，任务 `cwd` 经
-  `realpath` 校验必须落在允许目录内。可选的 `declaredCapabilities` 与 `agentPreset` 也在
+- 执行目录：云端 owner 批准的 workspace 目录经设备本地存在性/realpath 校验后可直接使用，
+  不需要在设备本机填写 `allowedRoots` / `workingDirectory`；这两项只是没有云端 target 的
+  任务的可选本地 fallback，两者都为空时这类任务会失败且不会创建目录。目录必须已存在，任务
+  `cwd` 经 `realpath` 校验必须落在本地 fallback 或云端 target 内。可选的 `declaredCapabilities` 与 `agentPreset` 也在
   Configure 页；`approvalPolicy`（默认 `ask`）与 `approvalWaitMs`（默认 60000）仍通过 profile
   配置修改。
 - 配对成功只表示设备在线。云端 owner 还需按仓库 `infra/docker/README.md` 的 C8 步骤为设备

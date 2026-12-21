@@ -15,8 +15,11 @@
  *
  * Those references are absolute paths only so DSH's subagent manager leaves them untouched; the
  * device provider parses them before queueing a task and never forwards the virtual path itself.
- * The resolved device directory is sent to the device, which validates it again against its own
- * allowedRoots/realpath boundary. The cloud reference is a lookup key, not a permission.
+ * The resolved device directory is sent with the owner-approved workspace target. A client-agent
+ * that supports cloud targets uses that target as the cloud directory authorization after local
+ * existence/realpath validation; other executors may still require their own allowedRoots. The
+ * virtual reference itself is only a lookup key; the approval happens when the workspace entry
+ * is selected or changed.
  *
  * @module @astronexus/dsh-domain/executor/workspace-target
  */

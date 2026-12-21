@@ -5,16 +5,36 @@ import { apply, resolveRoot } from "../index.js";
 
 const store = await mkdtemp(join(tmpdir(), "ws-"));
 const tools = {}, cmds = {}, provided = {};
+const hooks = {};
 apply({
   tools: { register: (t) => { tools[t.name] = t; return () => {}; } },
   commands: { register: (c) => { cmds[c.name] = c; return () => {}; } },
   effect: (fn) => fn() ?? (() => {}),
   provide: (name, value) => { provided[name] = value; },
+  on: (name, listener) => { (hooks[name] ||= []).push(listener); return () => {}; },
 }, { storeRoot: store, tenant: "acme", preset: "standard" });
 const exec = { signal: { throwIfAborted() {} } };
 const execWithAgent = { signal: { throwIfAborted() {} }, agent: { id: "session-test" } };
 let failures = 0;
 const check = (label, cond, detail = "") => { if (!cond) { failures++; console.log("✗", label, detail); } else console.log("✓", label); };
+
+const preExecute = hooks["tools/pre-execute"]?.[0];
+const allowNext = async () => ({ kind: "allow" });
+check("注册了目录改动的 owner 审批 hook", typeof preExecute === "function");
+const addApproval = await preExecute?.({
+  name: "workspace_root_add",
+  arguments: { workspace: "acme", device: "example-pc", path: "D:\\Projects", mode: "rw" },
+}, allowNext);
+check(
+  "加入目录需要 owner 审批",
+  addApproval?.kind === "ask" && /D:\\Projects/.test(String(addApproval?.reason ?? ""))
+    && /D:\\Projects/.test(String(addApproval?.displayReason?.zh ?? "")),
+  JSON.stringify(addApproval),
+);
+const listDecision = await preExecute?.({ name: "workspace_roots", arguments: { workspace: "acme" } }, allowNext);
+check("读取目录名单不被审批拦截", listDecision?.kind === "allow");
+const removeApproval = await preExecute?.({ name: "workspace_root_remove", arguments: { workspace: "acme", name: "api" } }, allowNext);
+check("移除目录需要 owner 审批", removeApproval?.kind === "ask" && /api/.test(String(removeApproval?.reason ?? "")));
 
 const w = await tools.workspace_create.execute({ name: "acme" }, exec);
 check("建工作区", w.created && w.roots.length === 0, JSON.stringify(w.trustRoot));

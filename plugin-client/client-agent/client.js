@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
       zh: {
         summary: "云代理配置",
         formHint:
-          "填写云端设备协议地址和一次性配对码，并至少配置一个本地执行目录，配对后云端任务才能在本机执行。保存后插件会匿名 enroll；配对成功后配对码会被自动清除，设备令牌只保存在 DSH 凭据中。",
+          "填写云端设备协议地址和一次性配对码。云端 owner 批准的 workspace 目录经本机校验后可直接执行任务，本地 allowedRoots / workingDirectory 只是可选的 fallback。保存后插件会匿名 enroll；配对成功后配对码会被自动清除，设备令牌只保存在 DSH 凭据中。",
         cloudBaseUrlLabel: "云端设备协议地址",
         cloudBaseUrlPlaceholder: "https://cloud.example/_astronexus/executor",
         cloudBaseUrlHint:
@@ -30,19 +30,19 @@ window.__ModuleLoader__.load({
         pairingCodePlaceholder: "粘贴云端生成的配对码",
         pairingCodeSetPlaceholder: "已设置（不会回显）；输入新码可重新配对",
         pairingCodeHint: "配对码只在保存时发送给云端，不会回显，也不会出现在日志或设备令牌里。",
-        executionSectionTitle: "本地执行目录（至少配置一项）",
+        executionSectionTitle: "本地 fallback 目录（可选）",
         executionNotConfigured:
-          "尚未配置本地执行目录：即使配对并连接成功，云端任务也会在本机失败（no allowedRoots or workingDirectory is configured）。请在下方设置至少一个 allowedRoots 或 workingDirectory 的绝对路径；插件不会自动创建目录。",
+          "未配置本地 fallback：带云端 workspace target 的任务仍可执行；没有云端 target 的任务会在本机失败（no allowedRoots or workingDirectory is configured）。如需让无 target 的任务执行，可在下方设置 allowedRoots / workingDirectory 的绝对路径；插件不会自动创建目录。",
         allowedRootsLabel: "允许执行目录 allowedRoots（每行一个绝对路径）",
         allowedRootsPlaceholder: "/home/you/project\nC:\\Users\\you\\project",
         allowedRootsHint:
-          "本机任务只能在这些目录内执行；任务给出的 cwd 经 realpath 解析后必须落在其中（符号链接按真实路径判断）。目录必须已经存在，插件不会自动创建。",
+          "可选 fallback：没有云端 workspace target 的任务只能在这些目录内执行；任务给出的 cwd 经 realpath 解析后必须落在其中。目录必须已经存在，插件不会自动创建。",
         workingDirectoryLabel: "默认工作目录 workingDirectory（绝对路径）",
         workingDirectoryPlaceholder: "/home/you/project",
         workingDirectoryHint:
-          "任务未指定 cwd 时使用；必须是已存在的目录。设置了 allowedRoots 时，它必须位于其中一个目录内；留空则使用第一个 allowedRoot；两者都为空时任务会失败。",
+          "可选 fallback：没有云端 workspace target 且任务未指定 cwd 时使用；必须是已存在的目录。设置了 allowedRoots 时它必须位于其中一个目录内；两者都为空时仅影响没有云端 target 的任务。",
         invalidLocalPaths:
-          "本地执行目录必须填写绝对路径（例如 /home/you/project 或 C:\\Users\\you\\project），不能填写相对路径。可以留空，但 allowedRoots 与 workingDirectory 至少配置一项。",
+          "本地 fallback 目录必须填写绝对路径（例如 /home/you/project 或 C:\\Users\\you\\project），不能填写相对路径。可以全部留空；使用云端 workspace target 的任务不需要它们。",
         optionalSectionTitle: "可选：Agent preset 与向云端公告的能力",
         declaredCapabilitiesLabel: "公告能力 declaredCapabilities（每行一个）",
         declaredCapabilitiesPlaceholder: "例如 task.execute",
@@ -88,7 +88,7 @@ window.__ModuleLoader__.load({
       en: {
         summary: "Cloud agent configuration",
         formHint:
-          "Enter the cloud device-protocol base URL and the one-time pairing code, and configure at least one local execution directory so cloud tasks can run on this host after pairing. Saving enrolls anonymously; after pairing the code is cleared and the device token stays in DSH credentials.",
+          "Enter the cloud device-protocol base URL and the one-time pairing code. Cloud workspace directories approved by the owner execute after local validation, so allowedRoots/workingDirectory are optional fallbacks. Saving enrolls anonymously; after pairing the code is cleared and the device token stays in DSH credentials.",
         cloudBaseUrlLabel: "Cloud device-protocol URL",
         cloudBaseUrlPlaceholder: "https://cloud.example/_astronexus/executor",
         cloudBaseUrlHint:
@@ -104,19 +104,19 @@ window.__ModuleLoader__.load({
         pairingCodeSetPlaceholder: "Set (not shown); enter a new code to pair again",
         pairingCodeHint:
           "The code is sent only when saved, is never shown back, and does not appear in logs or the device token.",
-        executionSectionTitle: "Local execution directories (configure at least one)",
+        executionSectionTitle: "Local fallback directories (optional)",
         executionNotConfigured:
-          "No local execution directory is configured: even after pairing and connecting, cloud tasks will fail on this host (no allowedRoots or workingDirectory is configured). Set at least one absolute path for allowedRoots or workingDirectory below; the plugin does not create directories.",
+          "No local fallback is configured: tasks carrying a cloud workspace target can still run, while tasks without one will fail on this host (no allowedRoots or workingDirectory is configured). Set allowedRoots/workingDirectory below only if plain tasks should also run; the plugin does not create directories.",
         allowedRootsLabel: "Allowed roots allowedRoots (one absolute path per line)",
         allowedRootsPlaceholder: "/home/you/project\nC:\\Users\\you\\project",
         allowedRootsHint:
-          "Tasks may run only inside these directories. A task cwd is resolved with realpath and must be inside one of them (symlinks are checked by their target). Directories must already exist; the plugin does not create them.",
+          "Optional fallback: tasks without a cloud workspace target may run only inside these directories. A task cwd is resolved with realpath and must be inside one of them (symlinks are checked by their target). Directories must already exist; the plugin does not create them.",
         workingDirectoryLabel: "Default working directory workingDirectory (absolute path)",
         workingDirectoryPlaceholder: "/home/you/project",
         workingDirectoryHint:
-          "Used when a task does not provide a cwd; it must be an existing directory. When allowedRoots is set it must be inside one of those roots; leave empty to use the first allowed root. Tasks fail when both are empty.",
+          "Optional fallback used when a task has no cloud workspace target and provides no cwd; it must be an existing directory. When allowedRoots is set it must be inside one of those roots. Empty values only affect tasks without a cloud target.",
         invalidLocalPaths:
-          "Local execution paths must be absolute (for example /home/you/project or C:\\Users\\you\\project); relative paths are not accepted. You may leave them empty, but configure at least one of allowedRoots or workingDirectory.",
+          "Local fallback paths must be absolute (for example /home/you/project or C:\\Users\\you\\project); relative paths are not accepted. You may leave them all empty; tasks using a cloud workspace target do not need them.",
         optionalSectionTitle: "Optional: agent preset and capabilities announced to the cloud",
         declaredCapabilitiesLabel: "Declared capabilities declaredCapabilities (one per line)",
         declaredCapabilitiesPlaceholder: "for example task.execute",

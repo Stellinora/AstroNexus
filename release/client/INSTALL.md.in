@@ -93,9 +93,9 @@ bash @INSTALL_SCRIPT_ASSET@ --profile <profile>
 
 1. 按 DSH 流程重启或启动目标 profile，确认插件 Host 行已加载。
 2. 在 **Plugins** → 对应的 AstroNexus Client Agent 行打开 **Configure**。
-3. 填写 `cloudBaseUrl`、一次性 `pairingCode`，并在“本地执行目录”区至少配置 `allowedRoots`（每行
-   一个绝对路径）或 `workingDirectory`（绝对路径）；两者都为空时页面会明确警告，任务执行器也会
-   失败关闭，不会自动创建目录。`cloudBaseUrl` 必须是完整设备协议基址，以
+3. 填写 `cloudBaseUrl`、一次性 `pairingCode`。云端 owner 批准的 workspace 目录可直接使用，本机
+   不需要填写 `allowedRoots` / `workingDirectory`；这两项只是没有云端 target 的任务的可选本地
+   fallback，留空时这类任务会失败关闭，插件不会自动创建目录。`cloudBaseUrl` 必须是完整设备协议基址，以
    `/_astronexus/executor` 结尾，例如 `https://cloud.example/_astronexus/executor`；只填主机地址
    或根路径会在 `/enroll` 得到 405/404。页面提供完整示例、当前完整地址显示和“复制完整地址”
    按钮（只复制 `cloudBaseUrl`；HTTP/Tailscale 等非安全上下文下 Clipboard API 不可用时退回选区
@@ -103,9 +103,9 @@ bash @INSTALL_SCRIPT_ASSET@ --profile <profile>
 4. 配对码只用于匿名 enroll，成功后 Host 会尝试清除（页面也有清除按钮）。云端 gateway 默认
    配对码 TTL 约 10 分钟，生成后尽快填写；过期后 `/enroll` 返回 HTTP 401，请让云端 owner
    重新生成一次性码并保存，不是插件代码问题。
-5. 配对成功只表示设备在线。要执行云端任务，Configure 页（或 profile Cordis 配置 /
-   settings/configEditor 通用 API）至少要设置 `allowedRoots` 或 `workingDirectory`（绝对路径；
-   两者都为空时执行器会失败），按需设置 `declaredCapabilities`、`agentPreset`、`approvalPolicy`
+5. 配对成功只表示设备在线。云端 owner 批准的 workspace 目录经本机校验后可直接执行任务，
+   本机不需要填写 `allowedRoots` / `workingDirectory`；这两项只是没有云端 target 的任务的
+   可选本地 fallback（两者都为空时这类任务会失败）。按需设置 `declaredCapabilities`、`agentPreset`、`approvalPolicy`
    （默认 `ask`）与 `approvalWaitMs`（默认 60000；`approvalPolicy` 与 `approvalWaitMs` 仍通过
    profile 配置修改，不在 Client 页内）。默认 `ask` 时，需要额外权限的工具审批会向云端 owner
    申请，没有答案时失败关闭；本客户端不支持段落授予（owner 选择段落时撤销并失败关闭）。本地

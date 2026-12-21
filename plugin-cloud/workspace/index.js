@@ -239,6 +239,63 @@ const ROOT_SCHEMA = {
 /** JSON Schema for an array of roots. */
 const ROOTS_SCHEMA = { type: "array", items: ROOT_SCHEMA };
 
+function approvalArg(value, fallback) {
+  return typeof value === "string" && value.trim() !== "" ? value.trim().slice(0, 500) : fallback;
+}
+
+/**
+ * Directory-list changes are owner decisions. The cloud agent may ask for a
+ * change, but the tool call only proceeds after the owner answers the
+ * approval box with allowed-once. Read-only listing tools are not gated.
+ * @param exec - tools/pre-execute input.
+ * @returns PreToolDecision ask request, or undefined when the call is not a
+ * directory-list mutation.
+ */
+function directoryWriteApproval(exec) {
+  const name = typeof exec?.name === "string" ? exec.name : "";
+  const args = exec?.arguments !== null && typeof exec?.arguments === "object" ? exec.arguments : {};
+  if (name === "workspace_root_add") {
+    const workspace = approvalArg(args.workspace, "(workspace)");
+    const device = approvalArg(args.device, "(device)");
+    const path = approvalArg(args.path, "(path)");
+    const mode = args.mode === "ro" ? "ro" : "rw";
+    return {
+      kind: "ask",
+      reason: `approve adding directory ${path} on device ${device} to workspace ${workspace} (${mode})`,
+      displayReason: {
+        en: `Allow ${device}:${path} in workspace ${workspace} (${mode})?`,
+        zh: `允许把 ${device} 的 ${path} 加入工作区 ${workspace}（${mode}）吗？`,
+      },
+    };
+  }
+  if (name === "workspace_root_remove") {
+    const workspace = approvalArg(args.workspace, "(workspace)");
+    const target = args.name !== undefined
+      ? approvalArg(args.name, "(name)")
+      : `${approvalArg(args.device, "(device)")}:${approvalArg(args.path, "(path)")}`;
+    return {
+      kind: "ask",
+      reason: `approve removing directory ${target} from workspace ${workspace}`,
+      displayReason: {
+        en: `Remove ${target} from workspace ${workspace}?`,
+        zh: `从工作区 ${workspace} 移除 ${target} 吗？`,
+      },
+    };
+  }
+  if (name === "workspace_delete") {
+    const workspace = approvalArg(args.workspace, "(workspace)");
+    return {
+      kind: "ask",
+      reason: `approve deleting workspace ${workspace}`,
+      displayReason: {
+        en: `Delete workspace ${workspace} and its directory list?`,
+        zh: `删除工作区 ${workspace} 及其目录名单吗？`,
+      },
+    };
+  }
+  return undefined;
+}
+
 /**
  * Register the tools and the commands.
  * @param ctx - context carrying tools and commands.
@@ -246,6 +303,15 @@ const ROOTS_SCHEMA = { type: "array", items: ROOT_SCHEMA };
  */
 function apply(ctx, rawConfig) {
   const config = readConfig(rawConfig);
+
+  // The approval pipeline turns this ask into the owner approval box. Without
+  // an answerer (headless/no owner), directory-list mutations fail closed.
+  if (typeof ctx.on === "function") {
+    ctx.on("tools/pre-execute", async (exec, next) => {
+      const decision = directoryWriteApproval(exec);
+      return decision === undefined ? next() : decision;
+    });
+  }
 
   /**
    * Ephemeral task-scoped grants. They are keyed by grant id, checked against the session that
@@ -441,7 +507,7 @@ function apply(ctx, rawConfig) {
   ctx.tools.register({
     name: "workspace_root_add",
     description:
-      "Permanently allow a directory for a workspace by writing it to workspace.json. Use this ONLY when the user explicitly asks to permanently allow this directory. A directory the user named for just this task is a task-scoped grant (workspace_task_grant) and must never be written here; a device-reported allowedRoots list is only a candidate and must not be copied here automatically. The directory stays where it is; the same directory added twice is a no-op; reusing a root name for a different directory is rejected.",
+      "Permanently allow a directory for a workspace by writing it to workspace.json. The owner must approve the change in the approval box. Use it when the user explicitly asks to allow this directory, or when you need access and must ask the owner; never claim the model itself has approved. A directory the user named for just this task is a task-scoped grant (workspace_task_grant) and must never be written here; a device-reported allowedRoots list is only a candidate and must not be copied here automatically. The directory stays where it is; the same directory added twice is a no-op; reusing a root name for a different directory is rejected.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -766,7 +832,7 @@ function apply(ctx, rawConfig) {
 
   ctx.tools.register({
     name: "workspace_root_remove",
-    description: "Remove one directory from a workspace's reachable list, by root name or by device and path.",
+    description: "Remove one directory from a workspace's reachable list, by root name or by device and path. The owner must approve the change in the approval box.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -870,7 +936,7 @@ function apply(ctx, rawConfig) {
   ctx.tools.register({
     name: "workspace_delete",
     description:
-      "Delete a workspace's trust root. This removes the record of which directories it may reach; it never touches the directories on the devices. Requires confirm: true.",
+      "Delete a workspace's trust root. This removes the record of which directories it may reach; it never touches the directories on the devices. Requires confirm: true and owner approval in the approval box.",
     parameters: {
       type: "object",
       additionalProperties: false,

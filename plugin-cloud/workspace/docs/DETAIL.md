@@ -73,6 +73,16 @@ workspace_task_grant { "device": "example-pc", "path": "/srv/one-off", "userAppr
 声明 `x-astronexus-task-grant` 才会派发这类任务，当前客户端不声明，因此会失败关闭。设备仍以
 自己的 `allowedRoots`/realpath 为最终边界。
 
+## Owner 审批与设备目录授权
+
+`workspace_root_add` / `workspace_root_remove` / `workspace_delete` 的每次工具调用都要经过
+`tools/pre-execute` 的 owner 审批框，模型不能自批；拒绝时工具不执行。审批通过后永久根写入
+`workspace.json`。聊天中用户指定目录后，AI 可用这些工具发起变更，owner 在审批框确认。
+
+新版 client-agent 对带 `workspaceTarget` 的任务使用该 target 作为云端目录授权，校验 target
+与任务 `cwd` 的绝对路径、存在性、目录属性和 realpath（以及 `mode: rw`），不再要求本机
+`allowedRoots`/`workingDirectory`；没有 target 的任务仍使用本地 fallback。
+
 ## 命令
 
 ```

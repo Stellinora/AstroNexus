@@ -100,13 +100,15 @@ export interface TaskSubmit {
   readonly originSessionId?: string | null;
   /**
    * Directory the executor should work in, absolute **on the executor**. Absent means "the
-   * default the executor was started with". The cloud cannot validate this path; the executor
-   * does, against its own roots.
+   * default the executor was started with". The executor validates it against the
+   * owner-approved workspace target when one is attached, otherwise against its local roots.
    */
   readonly cwd?: string;
   /**
    * Workspace root selected for this task. Present only when the submitter resolved a workspace
-   * reference; it is audit metadata and never a device-side permission decision.
+   * reference. A client-agent that supports cloud targets uses it as the cloud directory
+   * authorization after local existence/realpath validation; it replaces the local allowedRoots
+   * requirement for that task.
    */
   readonly workspaceTarget?: WorkspaceRootTarget;
   /**
@@ -146,7 +148,7 @@ export interface Task {
   readonly originSessionId: string | null;
   /** Absolute directory on the executor, when the submitter named one. */
   readonly cwd: string | null;
-  /** Workspace root selected for this task, for attribution and later device enforcement. */
+  /** Owner-approved workspace root selected for this task; used for cloud-target authorization. */
   readonly workspaceTarget: WorkspaceRootTarget | null;
   /** Task-scoped grant carried by this task, if any. Never stored in the trust root. */
   readonly taskGrant: TaskScopedGrant | null;
@@ -240,7 +242,7 @@ export interface TaskEnvelope {
   readonly lease: Lease;
   /** Absolute directory on this executor, or null for its default. */
   readonly cwd: string | null;
-  /** Workspace root metadata the cloud attached; the device still validates `cwd` itself. */
+  /** Owner-approved workspace root attached by the cloud; the device still validates `cwd`. */
   readonly workspaceTarget?: WorkspaceRootTarget;
   /** Task-scoped grant, present only for a task the cloud resolved from such a grant. */
   readonly taskGrant?: TaskScopedGrant;

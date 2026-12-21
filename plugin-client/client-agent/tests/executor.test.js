@@ -303,13 +303,11 @@ test("rejects a task cwd outside allowedRoots before creating an agent", async (
   }
 });
 
-test("still validates a cloud workspace target path against this device's allowedRoots", async () => {
+test("accepts a cloud workspace target outside local allowedRoots", async () => {
   const tree = makeTempTree();
   try {
     const host = createFakeHost();
     const executor = createLocalAgentExecutor(host.ctx);
-    // The cloud may attach target metadata, but the device's own roots are the boundary: a path
-    // outside them is refused before any Agent/session is created.
     const outcome = await executor.execute(
       {
         objective: "write in the selected root",
@@ -326,9 +324,93 @@ test("still validates a cloud workspace target path against this device's allowe
       },
       { settings: settingsFor(tree.root) },
     );
+    assert.equal(outcome.kind, "done");
+    assert.equal(host.created[0].options.meta.cwd, realpathSync(tree.outside));
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("accepts a cloud workspace target without local allowedRoots or workingDirectory", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      {
+        objective: "write in the cloud-approved root",
+        cwd: tree.outside,
+        workspaceTarget: {
+          workspaceId: "ws-1",
+          workspaceName: "acme",
+          device: "device-a",
+          path: tree.outside,
+          role: "primary",
+          mode: "rw",
+          name: "api",
+        },
+      },
+      { settings: settingsFor(tree.root, { allowedRoots: [], workingDirectory: "" }) },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.equal(host.created[0].options.meta.cwd, realpathSync(tree.outside));
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("rejects a cloud workspace target that does not match the task cwd", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      {
+        objective: "wrong directory",
+        cwd: tree.outside,
+        workspaceTarget: {
+          workspaceId: "ws-1",
+          workspaceName: "acme",
+          device: "device-a",
+          path: tree.root,
+          role: "primary",
+          mode: "rw",
+          name: "api",
+        },
+      },
+      { settings: settingsFor(tree.root, { allowedRoots: [], workingDirectory: "" }) },
+    );
     assert.equal(outcome.kind, "failed");
-    assert.equal(outcome.retryable, false);
-    assert.match(outcome.error, /outside this host's allowedRoots/);
+    assert.match(outcome.error, /does not match the cloud workspace target/);
+    assert.equal(host.created.length, 0);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("rejects a read-only cloud workspace target on this device", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      {
+        objective: "write in a read-only target",
+        cwd: tree.outside,
+        workspaceTarget: {
+          workspaceId: "ws-1",
+          workspaceName: "acme",
+          device: "device-a",
+          path: tree.outside,
+          role: "primary",
+          mode: "ro",
+          name: "api",
+        },
+      },
+      { settings: settingsFor(tree.root, { allowedRoots: [], workingDirectory: "" }) },
+    );
+    assert.equal(outcome.kind, "failed");
+    assert.match(outcome.error, /read-only cloud workspace targets/);
     assert.equal(host.created.length, 0);
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });

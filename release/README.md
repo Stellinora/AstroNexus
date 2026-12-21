@@ -192,10 +192,10 @@ DSH Desktop 的 **Plugins → Add plugin** 只能选本地目录：解压 tarbal
 上下文的 HTTP/Tailscale 访问退回选区复制）。配对码是一次性的，默认约 10 分钟有效；过期后
 `/enroll` 返回 401，需要云端 owner 重新生成。
 
-配对成功不等于任务可执行：本机还需在 Configure 页（或 profile 配置）至少设置
-`allowedRoots` 或 `workingDirectory`（绝对路径，两者都为空时页面会警告且执行器失败，不会
-自动创建目录），按需配置 `declaredCapabilities`/`agentPreset`；本地路径不进入状态接口或
-日志。云端 owner 还需按 [infra/docker/README.md](../infra/docker/README.md) 的 C8 步骤显式
+配对成功不等于任务可执行：云端 owner 批准的 workspace 目录经本机校验后可直接使用，本机
+不需要填写 `allowedRoots` / `workingDirectory`；这两项只是没有云端 target 的任务的可选本地
+fallback（两者都为空时这类任务会失败，不会自动创建目录）。按需配置
+`declaredCapabilities`/`agentPreset`；本地路径不进入状态接口或日志。云端 owner 还需按 [infra/docker/README.md](../infra/docker/README.md) 的 C8 步骤显式
 启用该设备的委派路由（`route <agent-id> --enable`，默认不会因配对自动启用）。当前官方镜像
 会自动维护并热加载路由 overlay，不需要手工 `render`；旧镜像/旧手工 overlay 按文档迁移。
 未启用时模型侧没有 `device_delegate`。完整说明见 `docs/39-Client-Agent插件.md`。

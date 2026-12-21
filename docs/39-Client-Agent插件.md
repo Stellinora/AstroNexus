@@ -84,14 +84,14 @@ Host `Config` 在 `lib/config-schema.js` 声明，字段全部是 `.volatile()`�
 |---|---|---|
 | `cloudBaseUrl` | `""` | 完整的设备协议基址，例如 `https://cloud.example/_astronexus/executor`；必须包含 `/_astronexus/executor` 路径。只填主机地址或根路径会在 `/enroll` 得到 405/404。运行时校验必须是 http(s) URL，且不带凭据、查询串或片段；末尾斜杠会被去掉。 |
 | `pairingCode` | `""` | 云端 owner 生成的一次性配对码，schema 标成 `role("secret")`。只用于匿名 enroll；成功后由 Host 尝试用 `configEditor` 删除，Client 页也有“清除配对码”按钮。 |
-| `allowedRoots` | `[]` | 本机允许执行任务的绝对目录列表。任务给出的 `cwd` 必须落在其中；为空且设置了 `workingDirectory` 时，只把该目录当作 root；两者都为空时任务直接失败。它只校验任务 cwd 的选择，不是 DSH 的工具沙箱策略。 |
-| `workingDirectory` | `""` | 任务的默认工作目录，必须是绝对路径，且（设置了 `allowedRoots` 时）位于某个 root 内。任务没有给出 `cwd` 时目录必须已经存在。 |
+| `allowedRoots` | `[]` | 可选 fallback：没有云端 `workspaceTarget` 的任务的本地允许目录。任务 `cwd` 经 realpath 后必须落在其中；为空且设置了 `workingDirectory` 时只把该目录当作 root。带 owner 批准的云端 `workspaceTarget` 的任务不以它为前提。它不是 DSH 的工具沙箱策略。 |
+| `workingDirectory` | `""` | 可选 fallback：没有云端 `workspaceTarget` 的任务的默认工作目录，必须是绝对路径；设置了 `allowedRoots` 时必须位于某个 root 内。带云端 target 的任务直接使用 target 路径。 |
 | `agentPreset` | `""` | 云端任务使用的 Agent preset id。为空时使用部署默认 preset；部署有 preset 花名册但没有默认 preset 时，任务失败，而不是悄悄运行一个没有工具/persona 的裸 Agent。 |
 | `declaredCapabilities` | `[]` | enroll/hello 时向云端公告的能力名数组。 |
 | `approvalPolicy` | `"ask"` | `ask` 或 `never`。默认 `ask`：需要审批的云端任务工具调用通过 client-agent 审批桥向云端 owner 申请，云端没有批准时失败关闭；`never` 让需要审批的工具调用确定地拒绝，不询问云端。 |
 | `approvalWaitMs` | `60000` | 等待云端 owner 回答一条工具审批请求的最长时间（毫秒）。超时后本次工具调用失败关闭；等待上限不是云端取消，pending 由云端 TTL 收尾。 |
 
-当前 Client 配置页呈现 `cloudBaseUrl`、`pairingCode`、`allowedRoots`、`workingDirectory`、`declaredCapabilities` 与 `agentPreset`；`approvalPolicy` 仍通过 profile 的 Cordis 配置（或 settings/configEditor 的通用 API）修改。工作区/目录选择器 UI 后置，页面只提供本地路径文本入口、空目录诊断与明显的相对路径拦截，云端的目录选择器不在这版范围内。
+当前 Client 配置页呈现 `cloudBaseUrl`、`pairingCode`、`allowedRoots`、`workingDirectory`、`declaredCapabilities` 与 `agentPreset`；`approvalPolicy` 仍通过 profile 的 Cordis 配置（或 settings/configEditor 的通用 API）修改。云端目录由云端 workspace 工具维护，不在本页输入；工作区/目录选择器 UI 后置，页面只提供本地 fallback 路径文本入口、空 fallback 诊断与明显的相对路径拦截。
 
 `cloudBaseUrl` 的完整示例是 `https://cloud.example/_astronexus/executor`（示例只用保留域名）；实际部署时换成自己的云端主机，但路径要到 `/_astronexus/executor` 为止。只填到主机或根路径是 405/404 的常见原因；设备协议层对 405/404 的错误文本会补充该路径提示。
 
@@ -99,7 +99,7 @@ Host `Config` 在 `lib/config-schema.js` 声明，字段全部是 `.volatile()`�
 
 只填 `cloudBaseUrl` 和 `pairingCode` 完成的是配对与在线；要让云端任务真正在本机执行，还需要：
 
-- 在 **Configure** 页（或 profile 的 Cordis 配置 / settings/configEditor 通用 API）至少设置 `allowedRoots` 或 `workingDirectory`（绝对路径）。两者都为空时，页面会显示明确的本地执行目录未配置提示，执行器会以 `no allowedRoots or workingDirectory is configured` 失败，且不会创建目录；这是失败关闭的默认值，不是安装损坏。`workingDirectory` 必须存在且在允许的 root 内。
+- 执行目录来源二选一：让任务带云端 owner 批准的 `workspaceTarget`（推荐；用户可在聊天里让云端 agent 用 `workspace_root_add` 添加目录，工具调用需要 owner 在审批框同意），本机不需要填写 `allowedRoots` / `workingDirectory`；或者在 **Configure** 页（或 profile 的 Cordis 配置 / settings/configEditor 通用 API）设置本地 fallback，供没有云端 target 的任务使用。两者都没有时，无 target 的任务会以 `no allowedRoots or workingDirectory is configured` 失败，且不会创建目录；这是失败关闭的默认值，不是安装损坏。
 - 按需设置 `declaredCapabilities` 与 `agentPreset`（Configure 页可选字段，或 profile 配置）：云端按 declared ∩ allow 广告设备能力，空列表不会广告能力；`agentPreset` 为空时使用部署默认 preset，部署只有 preset 花名册而没有默认 preset 时任务失败。
 - 云端 owner 在设备配对后仍要**显式**启用该设备的委派路由：按 [infra/docker/README.md 的 C8 步骤](../infra/docker/README.md) 执行 `route <agent-id> --enable`（必要时 `--primary`）。默认路由是 `unconfigured`，不会因配对/在线自动放开。当前官方镜像的入口会按路由表维护并热加载 `device-routes.patch.yml`，因此不需要手工执行 `render`、编辑部署 overlay 或重启；旧镜像和仍含旧手工路由行的 `cordis.patch.yml` 按 C8 文档迁移。否则设备可以已配对、在线，但模型侧没有 `device_delegate` 工具，云端无法派发任务；这是云端部署配置，不是客户端安装步骤。
 
@@ -111,7 +111,7 @@ Client 半只做这一件事：注册 `plugins.row.config`，让用户在 **Plug
 
 - 位置：`client.js` 在 `plugins.row.config` 上注册 key `@astronexus/dsh-client-agent#astronexus-client-agent`，locale 命名空间是 `astronexusClientAgent`。
 - 字段：`cloudBaseUrl`（普通文本输入）和 `pairingCode`（密码输入，永远不回显已保存的值）；`allowedRoots`、`declaredCapabilities` 是每行一项的 textarea，`workingDirectory`、`agentPreset` 是文本输入。保存通过页面 owner 传入的 settings `form.mutate` 提交 `set` 操作；数组按行拆分、去空白并去重。
-- 本地执行诊断与校验：保存的配置里 `allowedRoots` 与 `workingDirectory` 都为空时，页面显示 `role="alert"` 的明确警告，说明即使配对并连接成功，云端任务也会因 `no allowedRoots or workingDirectory is configured` 失败且不会创建目录。保存时页面会拦下明显不是绝对路径的条目（只接受以 `/`、`\` 或盘符加分隔符开头的写法），避免把相对路径写进配置；是否存在、是否为目录、符号链接是否越界仍由设备端执行器的 `realpath` 校验决定并保持失败关闭。页面不读取宿主文件系统，也不创建目录；当前 Client 模块没有宿主目录选择器接口，浏览器侧的目录选择器无法取得宿主绝对路径，所以采用文本输入/列表。
+- 本地 fallback 诊断与校验：保存的配置里 `allowedRoots` 与 `workingDirectory` 都为空时，页面显示 `role="alert"` 的明确提示，说明带云端 `workspaceTarget` 的任务仍可执行，但不带 target 的任务会因 `no allowedRoots or workingDirectory is configured` 失败且不会创建目录。保存时页面会拦下明显不是绝对路径的条目（只接受以 `/`、`\` 或盘符加分隔符开头的写法），避免把相对路径写进配置；是否存在、是否为目录、符号链接是否越界仍由设备端执行器的 `realpath` 校验决定并保持失败关闭。页面不读取宿主文件系统，也不创建目录；当前 Client 模块没有宿主目录选择器接口，浏览器侧的目录选择器无法取得宿主绝对路径，所以采用文本输入/列表；云端目录授权不在这里维护。
 - 地址显示与复制：`cloudBaseUrl` 输入框旁有“复制完整地址”按钮，字段下方以等宽文本显示完整示例和当前值（换行显示，能直接看到尾部的 `/_astronexus/executor`）。按钮只复制 `cloudBaseUrl`，不读取配对码或设备令牌。复制优先用 `navigator.clipboard.writeText`；在通过 HTTP/Tailscale 访问等非安全上下文里 Clipboard API 不可用或拒绝时，降级为临时 textarea + `document.execCommand("copy")`；两者都失败时提示用户手动选择输入框文本，并聚焦/选中输入框。
 - 清除：`pairingCode` 输入留空不会覆盖已有值；单独提供“清除配对码”按钮，通过 `unset` 操作移除该字段。Host 在配对成功后也会主动尝试清除。
 - 状态：页面以 5 秒间隔读取 `/api/astronexus-client-agent/status`，显示连接状态、配对码是否已填写、设备身份（云端的 label / agentId）和最近错误；还有一个手动“刷新状态”按钮。状态里不包含 token、配对码或 `allowedRoots` / `workingDirectory` 等本地路径。
@@ -152,7 +152,7 @@ const outcome = await executor.execute(taskEnvelope, { signal, lease, settings }
 - `agentOptions` 是读取 `ctx.agentDefaultModel.currentSelection()` 的 live accessor，和 DSH Web 的 session controller 一致，未记录模型选择的会话会继续跟随默认模型。
 - 目标文本作为一条 user message 通过 `agent.followup` 提交；然后等待 `agent.whenIdle()`，并在 `ctx.subagents.waitForTreeWork(agent)` 仍有子代理树工作时继续等待。最后一条 `assistant/message` 中的文本块作为 `done.summary`，`turn/end` 的 reason 映射成 `done` / `failed` / `cancelled`。
 - 设置审批策略：有 `approval` 服务时调用 `approval.setPolicy(agent, approvalPolicy)`；默认 `ask`。当前版本不安装 `dsh-agent` 的可选模型切换提示监听器（`installModelSelection`），模型选择本身仍生效。
-- `cwd` 用本机 Node fs 的 `realpathSync` / `statSync` 校验：任务 cwd 必须存在、是目录、是绝对路径，并落在 `allowedRoots`（或唯一 `workingDirectory`）里；符号链接解析后判断。任务没有给出 `cwd` 时，如果默认目录不存在、没有配置 root 或路径越界，会返回失败的 outcome，不创建目录。错误文本不回显本机 root 路径。云端新增的 `workspaceTarget` / `taskGrant` 字段目前**不参与**本机校验；即使任务带有它们，最终仍只看 `cwd` 是否在本机 `allowedRoots` 内。
+- `cwd` 用本机 Node fs 的 `realpathSync` / `statSync` 校验。任务带有 owner 批准的 `workspaceTarget` 时，以 target 为云端目录授权：target 和任务 `cwd` 都必须是绝对路径、存在且为目录，realpath 后必须相等，target 的 `mode` 必须是 `rw`；这条路径不使用本机 `allowedRoots`/`workingDirectory` 作为前置。没有 target 的任务仍要求 `cwd` 落在本地 fallback 的 `allowedRoots`（或唯一 `workingDirectory`）内；没有 `cwd` 时 fallback 默认目录必须存在。`taskGrant` 目前**不参与**本机校验，设备侧临时授权协议尚未实现。错误文本不回显本机 root 路径。
 - 任务开始后，Host 按 `leaseTtlMs` 发送 `heartbeat`（至少 1000ms，取 TTL/3）；heartbeat 被拒或失败会中止本地 Agent。任务结束后清掉 timer，尝试 `sessions.flush(agent.session)`，最后在 `finally` 中 dispose 该任务的 Agent handle。
 - 会话关闭或配置变化导致当前 session 被中止时，正在执行的任务收到 abort，Agent 以 `{ kind: "hook" }` 取消；这类被中止的任务不再发 report，交给云端租约回收。云端的 `deadlineAt` 字段目前没有在本地转成定时器。
 - `hooks.prepareAgent` 仍保留：它拿到未发布的 `agentCtx`、`agent`、任务 envelope 和本次执行上下文，可做额外的 per-agent setup。`ask` 策略下执行器会在它之后，在 agent 作用域注册一个 `{ prepend: true }` 的终端 `approval/request` 答案者：有 `context.approvalBridge` 时转发给云端审批桥，没有时直接返回 `unavailable`；两者都不调用 `next()`，因此任务 Agent 及其子代理的审批不会被本地 Web/桌面 answerer 抢先回答。`never` 策略下不注册答案者（DSH 在分发前直接 `rejected`）。

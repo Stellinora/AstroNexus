@@ -36,14 +36,14 @@ export function createConfigSchema(z) {
       .array(z.string())
       .default([])
       .description(
-        "Absolute directories this host may execute tasks in. A task cwd outside them is refused. Directories must already exist; tasks fail closed when both allowedRoots and workingDirectory are empty.",
+        "Optional fallback absolute directories for tasks without a cloud-approved workspace target. Tasks carrying an owner-approved workspace target use that target instead, after local existence/realpath/directory validation. Plain tasks still fail closed when both allowedRoots and workingDirectory are empty.",
       )
       .volatile(),
     workingDirectory: z
       .string()
       .default("")
       .description(
-        "Absolute default task directory that already exists. It must be inside allowedRoots when those are set.",
+        "Optional fallback default directory for tasks without a cloud-approved workspace target. It must already exist and, when allowedRoots is set, be inside one of those roots. Cloud workspace targets do not require this field.",
       )
       .volatile(),
     agentPreset: z

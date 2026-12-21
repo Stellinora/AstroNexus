@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "AstroNexus 云端代理",
-    "description": "将本机 DSH 宿主与 AstroNexus 云端配对，在隔离的本地 Agent 中执行委派任务。在本行的配置页填写 cloudBaseUrl、pairingCode，并至少配置 allowedRoots 或 workingDirectory；设备令牌保存在 DSH 凭据中。需要额外权限的工具审批会向云端 owner 申请，没有批准时默认失败关闭。"
+    "description": "将本机 DSH 宿主与 AstroNexus 云端配对，在隔离的本地 Agent 中执行委派任务。填写 cloudBaseUrl 和 pairingCode 即可；云端 owner 批准的 workspace 目录经本机 realpath 校验后直接使用，allowedRoots/workingDirectory 只是可选 fallback。设备令牌保存在 DSH 凭据中。需要额外权限的工具审批会向云端 owner 申请，没有批准时默认失败关闭。"
   }
 }

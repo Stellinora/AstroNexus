@@ -55,13 +55,55 @@ function insideOneOf(path, roots) {
 }
 
 /**
- * 把云端给出的 cwd 限制在本机允许的目录内，并返回已解析的绝对路径。
+ * A cloud workspace target is the cloud-side directory allowlist entry for this
+ * task. Once an owner has approved that root, it replaces the local allowedRoots
+ * requirement; the device still validates the filesystem path and lets the
+ * realpath-resolved target equal the task directory.
+ * @param requestedCwd - task cwd.
+ * @param workspaceTarget - cloud-approved WorkspaceRootTarget.
+ * @returns {{cwd: string}|{error: string}}
+ */
+function resolveCloudWorkspaceTarget(requestedCwd, workspaceTarget) {
+  if (typeof workspaceTarget !== "object" || workspaceTarget === null || Array.isArray(workspaceTarget)) {
+    return { error: "workspace target is invalid" };
+  }
+  if (workspaceTarget.mode !== "rw") {
+    return { error: "read-only cloud workspace targets are not supported by this device" };
+  }
+  const targetPath = typeof workspaceTarget.path === "string" ? workspaceTarget.path.trim() : "";
+  if (targetPath === "" || !isAbsolute(targetPath)) {
+    return { error: "workspace target path must be an absolute path" };
+  }
+  const targetReal = realpathIfPresent(targetPath);
+  if (targetReal === undefined) return { error: "workspace target does not exist" };
+  if (!isDirectory(targetReal)) return { error: "workspace target is not a directory" };
+
+  const requested = typeof requestedCwd === "string" ? requestedCwd.trim() : "";
+  if (requested === "") return { cwd: targetReal };
+  if (!isAbsolute(requested)) return { error: "task cwd must be an absolute path" };
+  const requestedReal = realpathIfPresent(requested);
+  if (requestedReal === undefined) return { error: "task cwd does not exist" };
+  if (!isDirectory(requestedReal)) return { error: "task cwd is not a directory" };
+  if (requestedReal !== targetReal) {
+    return { error: "task cwd does not match the cloud workspace target" };
+  }
+  return { cwd: requestedReal };
+}
+
+/**
+ * 任务带有云端 workspace target 时以云端授权表为准；否则把 cwd 限制在本机
+ * allowedRoots/workingDirectory 内。返回已解析的绝对路径。
  * 错误信息不包含本机根目录，避免把宿主目录结构交给云端。
  * @param requestedCwd - 任务 envelope 里的 cwd，null/空表示使用默认目录。
  * @param settings - allowedRoots 与 workingDirectory。
+ * @param workspaceTarget - 云端已批准的工作区根；存在时替代本机目录限制。
  * @returns {{cwd: string}|{error: string}}
  */
-export function resolveExecutionCwd(requestedCwd, settings) {
+export function resolveExecutionCwd(requestedCwd, settings, workspaceTarget) {
+  if (workspaceTarget !== undefined && workspaceTarget !== null) {
+    return resolveCloudWorkspaceTarget(requestedCwd, workspaceTarget);
+  }
+
   const configuredRoots = toStringArray(settings?.allowedRoots);
   const workingDirectory = typeof settings?.workingDirectory === "string" ? settings.workingDirectory.trim() : "";
 
@@ -222,7 +264,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     if (objective.trim() === "") return failed("task objective is empty", false);
     if (signal?.aborted) return cancelled("task aborted");
 
-    const cwdResult = resolveExecutionCwd(task?.cwd, settings);
+    const cwdResult = resolveExecutionCwd(task?.cwd, settings, task?.workspaceTarget);
     if (cwdResult.error !== undefined) return failed(cwdResult.error, false);
 
     const agents = ctx.get("agents");
