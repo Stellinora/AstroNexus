@@ -108,12 +108,12 @@ tag 的 GitHub Release 提供 `astronexus-cloud-<版本>.tar.gz`（含本目录�
 
    `cordis.patch.yml` 会被只读挂进容器，需对容器内 uid 10001 可读（默认 0644 即可）；
    `dsh.env` 只在宿主机上被 compose 读取，保持 0600、仅运行 compose 的账号可读。工作区
-   目录要预先建好，并让容器内 uid 10001 可写：
-
-   ```bash
-   mkdir -p <WORKSPACE_DIR>
-   chown 10001:10001 <WORKSPACE_DIR>    # 或者在私有 .env 里用别的、已授权的挂载路径
-   ```
+   目录会在部署/升级时自动创建和检查：`deploy.sh` / `upgrade.sh` 用固定镜像以 uid 10001
+   做写探测，根目录不可写时通过一次性 root 容器把该目录本身交给 `10001:10001`（不递归
+   修改已有内容；rootless Docker 无法 chown 时会失败并给出人工处理提示）。**workspace 是
+   临时/缓存目录，不是凭据位置**；DSH 凭据在独立数据卷，provider key 在 `dsh.env`，不要
+   把它们放进 workspace。如果复用已有目录且其中旧文件也需要设备写入，请在宿主机按需
+   `chown -R 10001:10001 <WORKSPACE_DIR>`。
 
 2. **确认正式镜像**：首个 `cloud-v*` tag 发布前没有正式镜像。发布后把 `ASTRO_IMAGE` 指向该
    不可变 `tag@digest`（以对应 Release 的 `release.json` / `release.env` 为准），

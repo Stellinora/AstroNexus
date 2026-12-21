@@ -1,4 +1,8 @@
 - insert:
     - id: astronexus-workspace
       name: '@astronexus/dsh-plugin-workspace'
-      config: {}
+      config:
+        # The cloud image runs as uid 10001 and cannot create /workspaces at
+        # the filesystem root. Keep the trust-store metadata in the mounted
+        # DSH_HOME volume so it survives container replacement.
+        storeRoot: /home/dsh/.dsh/workspaces

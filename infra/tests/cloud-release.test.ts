@@ -629,7 +629,19 @@ test("cloud deploy bootstrap downloads the pinned release, prepares config, then
         'cp "$FAKE_CURL_SOURCE" "$dest"',
       ].join("\n"),
     );
-    writeExecutable(join(bin, "docker"), `printf '%s\\n' "$*" >> "$FAKE_DOCKER_LOG"\nexit 0`);
+    writeExecutable(
+      join(bin, "docker"),
+      [
+        `printf '%s\\n' "$*" >> "$FAKE_DOCKER_LOG"`,
+        'case "$*" in',
+        '  *"--user 10001:10001"*)',
+        '    if [ -f "$FAKE_PROBE_STATE" ]; then exit 0; fi',
+        '    : > "$FAKE_PROBE_STATE"',
+        "    exit 1 ;;",
+        "esac",
+        "exit 0",
+      ].join("\n"),
+    );
     writeExecutable(join(bin, "gh"), `printf 'gh %s\\n' "$*" >> "$FAKE_SETUP_LOG"\nexit 1`);
     writeFileSync(setupLog, "");
 
@@ -639,6 +651,7 @@ test("cloud deploy bootstrap downloads the pinned release, prepares config, then
       ASTRO_RELEASE_BASE_URL: "https://releases.invalid/astronexus/",
       FAKE_CURL_SOURCE: join(outDir, `${FW}-${META.version}.tar.gz`),
       FAKE_DOCKER_LOG: dockerLog,
+      FAKE_PROBE_STATE: join(tmp, "workspace-probe.state"),
       FAKE_SETUP_LOG: setupLog,
     };
     const bootstrap = join(outDir, `cloud-deploy-${META.version}.sh`);
@@ -666,6 +679,12 @@ test("cloud deploy bootstrap downloads the pinned release, prepares config, then
       /compose -f compose\.prod\.yml exec -T dsh node \/opt\/astronexus\/gateway\/cli\.mjs doctor/,
       "deploy must run the post-start device-route doctor",
     );
+    assert.match(
+      dockerCalls,
+      /--user 0:0 .*--entrypoint chown .* 10001:10001 \/workspace/,
+      "deploy must repair a workspace root that container uid 10001 cannot write",
+    );
+    assert.match(deploy.stdout, /WORKSPACE_DIR 属主已修正为 10001:10001/);
     assert.equal(/gh /.test(readFileSync(setupLog, "utf8")), false, "the bootstrap must use the configured HTTPS source, not gh");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -741,6 +760,10 @@ test("upgrade stops, backs up, replaces managed files, repins the image and pres
     assert.ok(log[backupIndex]?.includes("source=bundle"), "upgrade must use the new bundle's backup.sh");
     assert.equal(log.some((line) => line.startsWith("stale-backup ")), false, "the target's stale backup.sh must not run");
     assert.equal(log.some((line) => line.includes(" up -d")), false, "--no-start must not start the service");
+    assert.ok(
+      log.some((line) => line.includes("--user 10001:10001") && line.includes(String(manifest.image.ref))),
+      "upgrade must probe workspace writability with the new image",
+    );
 
     const updatedEnv = readFileSync(join(install.target, ".env"), "utf8");
     assert.ok(updatedEnv.includes(`ASTRO_IMAGE=${manifest.image.ref}`));

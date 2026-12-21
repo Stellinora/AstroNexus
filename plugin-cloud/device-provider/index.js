@@ -323,6 +323,9 @@ function apply(ctx, config = {}) {
       // The cloud cannot enforce a preset or a backstop on a remote machine, and DSH is right to
       // refuse the pretence: an explicit tool filter has to travel in our own payload.
       agentOptions: false,
+      // A device task may carry a cloud workspace targetRef as its cwd; the provider resolves
+      // that virtual reference and the device re-validates the resulting path.
+      cwd: true,
       agentPreset: false,
       outputSchema: true,
       depthLimit: false,

@@ -19,7 +19,7 @@ pnpm patch-commit <临时目录>
 
 | patch | 目标冻结版本 | 原因 | 影响面 | 移除条件 | 验证方式 |
 |---|---|---|---|---|---|
-| （暂无） | | | | | |
+| `0001-tool-subagent-cwd.patch` | `0.3.0-rc.4` | 设备委派需要把工作区 `targetRef` 作为单次 `cwd` 传下；上游工具只暴露 `description/name/prompt` | 给声明 `capabilities.cwd` 的 provider 增加可选 `cwd` 工具参数并透传至 start 请求；`device-provider` 声明支持，其它 provider 不暴露 | 上游 `dsh-tool-subagent` 原生支持按 provider 能力暴露 `cwd` 后 | 冻结树 `patch --dry-run`；重建镜像后检查设备工具 schema 并把 `workspace_resolve` 的 `targetRef` 传入任务 |
 
 ## 冻结版本台账
 

@@ -53,6 +53,18 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 - `workingDirectory`：任务的默认工作目录，必须是已存在的绝对路径；设置了 `allowedRoots` 时它必须位于其中一个目录内。`allowedRoots` 为空时，它也会被当作唯一允许目录。
 - 可选的 `declaredCapabilities`（每行一个能力名，enroll/hello 时公告给云端）与 `agentPreset`（云端任务使用的 Agent preset id，留空使用部署默认 preset）。
 
+### 本机模型 provider（任务的另一个前置条件）
+
+配对成功只让设备在线，不会配置设备本地执行任务所用的模型。client-agent 在设备本地运行
+任务时会使用当前 DSH profile 的默认模型路由；若 profile 仍指向 `deepseek-official`
+且没有 `DEEPSEEK_API_KEY`，任务会报
+`MISSING_CREDENTIAL: llm-deepseek: no API key for provider route "deepseek-official"`。
+
+请在设备本地 profile 配置一个可用 provider 和它自己的凭据，例如云端当前使用的
+`opencode-go / deepseek-v4.1-flash`：设置 `agent-default-model`、注册 `llm-pi-ai`
+（`apiKeyEnv: OPENCODE_API_KEY`），并在启动环境中提供 `OPENCODE_API_KEY`。也可以使用
+设备本机已配置的其它 provider。**模型凭据只属于设备本地，云端不会下发 provider key。**
+
 页面会显示完整地址示例和当前完整地址，并提供“复制完整地址”按钮；按钮只复制 `cloudBaseUrl`（HTTP/Tailscale 等非安全上下文中 Clipboard API 不可用时退回选区复制）。
 
 配对成功只表示设备在线；要让云端任务真正在本机执行，还需要：

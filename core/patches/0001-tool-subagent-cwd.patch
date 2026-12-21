@@ -1,0 +1,79 @@
+--- a/node_modules/@deepseek-ai/dsh-subagent/src/types.ts
++++ b/node_modules/@deepseek-ai/dsh-subagent/src/types.ts
+@@ -139,6 +139,8 @@
+  */
+ export interface SubagentCapabilities {
+   readonly agentOptions: boolean
++  /** Supports an explicit per-start `cwd` (including virtual workspace targets for device providers). */
++  readonly cwd?: boolean
+   /** Supports selecting a preset independently of the parent's composition. */
+   readonly agentPreset: boolean
+   readonly outputSchema: boolean
+--- a/node_modules/@deepseek-ai/dsh-subagent/lib/types/types.d.ts
++++ b/node_modules/@deepseek-ai/dsh-subagent/lib/types/types.d.ts
+@@ -128,6 +128,8 @@
+  */
+ export interface SubagentCapabilities {
+     readonly agentOptions: boolean;
++    /** Supports an explicit per-start `cwd` (including virtual workspace targets for device providers). */
++    readonly cwd?: boolean;
+     /** Supports selecting a preset independently of the parent's composition. */
+     readonly agentPreset: boolean;
+     readonly outputSchema: boolean;
+--- a/node_modules/@deepseek-ai/dsh-tool-subagent/src/index.ts
++++ b/node_modules/@deepseek-ai/dsh-tool-subagent/src/index.ts
+@@ -249,6 +249,12 @@
+           required: true,
+           description: wording.promptDescription,
+         },
++        ...subagentProvider.capabilities.cwd === true ? {
++          cwd: {
++            type: 'string' as const,
++            description: 'Optional working directory for the child. For device delegation that uses a cloud workspace, pass the targetRef returned by workspace_resolve. Other cwd-capable providers accept an absolute path; relative paths resolve against the parent working directory.',
++          },
++        } : {},
+         ...presets.choices === undefined ? {} : {
+           agent_preset: {
+             type: 'string' as const,
+@@ -339,9 +345,12 @@
+         }
+         exec.signal.throwIfAborted()
+         const maxDepth = ctx.subagents.resolveMaxDepth(config.maxDepth)
++        const cwdArg = (args as { cwd?: unknown }).cwd
++        const cwd = typeof cwdArg === 'string' && cwdArg.trim() !== '' ? cwdArg : undefined
+         const request = {
+           prompt: [{ type: 'text', text: args.prompt }] as ContentBlock[],
+           parent,
++          ...cwd === undefined ? {} : { cwd },
+           ...agentPreset === undefined ? {} : { agentPreset },
+           ...requestedChildAgentOptions !== undefined ? { agentOptions: requestedChildAgentOptions } : {},
+           ...maxDepth !== undefined ? { maxDepth } : {},
+--- a/node_modules/@deepseek-ai/dsh-tool-subagent/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-tool-subagent/lib/index.js
+@@ -359,6 +359,10 @@
+ 					required: true,
+ 					description: wording.promptDescription
+ 				},
++				...subagentProvider.capabilities.cwd === true ? { cwd: {
++					type: "string",
++					description: "Optional working directory for the child. For device delegation that uses a cloud workspace, pass the targetRef returned by workspace_resolve. Other cwd-capable providers accept an absolute path; relative paths resolve against the parent working directory."
++				} } : {},
+ 				...presets.choices === void 0 ? {} : { agent_preset: {
+ 					type: "string",
+ 					enum: [...presets.choices],
+@@ -432,12 +436,15 @@
+ 				}
+ 				exec.signal.throwIfAborted();
+ 				const maxDepth = ctx.subagents.resolveMaxDepth(config.maxDepth);
++				const cwdArg = args.cwd;
++				const cwd = typeof cwdArg === "string" && cwdArg.trim() !== "" ? cwdArg : void 0;
+ 				const request = {
+ 					prompt: [{
+ 						type: "text",
+ 						text: args.prompt
+ 					}],
+ 					parent,
++					...cwd === void 0 ? {} : { cwd },
+ 					...agentPreset === void 0 ? {} : { agentPreset },
+ 					...requestedChildAgentOptions !== void 0 ? { agentOptions: requestedChildAgentOptions } : {},
+ 					...maxDepth !== void 0 ? { maxDepth } : {}

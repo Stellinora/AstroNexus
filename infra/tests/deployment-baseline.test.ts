@@ -54,6 +54,34 @@ test("the provider-key example is cloud-only and placeholder-only", () => {
   assert.match(dshEnv, /^OPENCODE_API_KEY=REPLACE_WITH_CLOUD_PROVIDER_KEY$/m);
 });
 
+test("the cloud workspace plugin stores trust metadata in the mounted DSH_HOME", () => {
+  const patch = readFileSync(
+    new URL("../../plugin-cloud/workspace/cordis.patch.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(patch, /storeRoot:\s*\/home\/dsh\/\.dsh\/workspaces/);
+  assert.equal(/storeRoot:\s*\/workspaces\s*$/m.test(patch), false);
+});
+
+test("the frozen DSH cwd pass-through patch is registered for device delegation", () => {
+  const patch = readFileSync(
+    new URL("../../core/patches/0001-tool-subagent-cwd.patch", import.meta.url),
+    "utf8",
+  );
+  const registry = readFileSync(
+    new URL("../../core/patches/README.md", import.meta.url),
+    "utf8",
+  );
+  assert.match(registry, /0001-tool-subagent-cwd\.patch/);
+  assert.match(patch, /capabilities\.cwd === true/);
+  assert.match(patch, /cwd === undefined \? \{\} : \{ cwd \}/);
+  const provider = readFileSync(
+    new URL("../../plugin-cloud/device-provider/index.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(provider, /capabilities:\s*\{[\s\S]*\bcwd:\s*true\b/);
+});
+
 test("private deployment files are ignored while examples stay visible", () => {
   const ignore = readFileSync(new URL("../../.gitignore", import.meta.url), "utf8");
   for (const path of ["infra/docker/dsh.env", "infra/docker/cordis.patch.yml", "infra/docker/backups/"]) {

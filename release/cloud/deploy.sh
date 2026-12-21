@@ -60,6 +60,33 @@ env_get() {
   printf '%s' "$value"
 }
 
+# The DSH process runs as uid 10001. Probe through the pinned image so this also
+# works when the deployment operator is not root; if the workspace root is not
+# writable, repair its ownership with a one-off privileged container. Do not
+# recursively chown arbitrary existing workspace contents.
+ensure_workspace_writable() {
+  local workspace_dir="$1" image="$2" workspace_abs
+  [ -d "$workspace_dir" ] || mkdir -p "$workspace_dir" || die "无法创建 WORKSPACE_DIR=$workspace_dir"
+  workspace_abs="$(cd "$workspace_dir" && pwd)" || die "无法解析 WORKSPACE_DIR=$workspace_dir"
+  [ "$workspace_abs" != "/" ] || die "WORKSPACE_DIR 不能是 /"
+  if docker run --rm --user 10001:10001 --volume "$workspace_abs:/workspace" \
+    --entrypoint sh "$image" \
+    -c 'f="$(mktemp /workspace/.astronexus-write-probe.XXXXXX)" && rm -f "$f"' >/dev/null 2>&1; then
+    say "WORKSPACE_DIR=$workspace_abs 对容器内 uid 10001 可写"
+    return 0
+  fi
+  warn "WORKSPACE_DIR=$workspace_abs 对容器内 uid 10001 不可写；尝试把目录属主修正为 10001:10001"
+  if docker run --rm --user 0:0 --volume "$workspace_abs:/workspace" \
+    --entrypoint chown "$image" 10001:10001 /workspace \
+    && docker run --rm --user 10001:10001 --volume "$workspace_abs:/workspace" \
+      --entrypoint sh "$image" \
+      -c 'f="$(mktemp /workspace/.astronexus-write-probe.XXXXXX)" && rm -f "$f"' >/dev/null 2>&1; then
+    say "WORKSPACE_DIR 属主已修正为 10001:10001"
+    return 0
+  fi
+  die "无法让 WORKSPACE_DIR=$workspace_abs 对容器内 uid 10001 可写；若 Docker 为 rootless，请在宿主机把该目录交给 uid 10001，或改用可写目录后重试"
+}
+
 # 只创建缺失的骨架；已有配置一律保留。
 if [ ! -f .env ]; then
   cp .env.example .env
@@ -82,19 +109,9 @@ current_image="$(env_get ASTRO_IMAGE .env)"
 
 workspace_dir="$(env_get WORKSPACE_DIR .env)"
 [ -n "$workspace_dir" ] || workspace_dir="./workspace"
-created_workspace=0
 if [ ! -d "$workspace_dir" ]; then
-  mkdir -p "$workspace_dir"
-  created_workspace=1
+  mkdir -p "$workspace_dir" || die "无法创建 WORKSPACE_DIR=$workspace_dir"
   say "已创建 WORKSPACE_DIR=$workspace_dir"
-fi
-if [ "$(id -u)" -eq 0 ]; then
-  if [ "$created_workspace" -eq 1 ]; then
-    chown 10001:10001 "$workspace_dir" || die "无法把 $workspace_dir 交给容器内 uid 10001"
-  else
-    workspace_uid="$(stat -c '%u' "$workspace_dir" 2>/dev/null || true)"
-    [ "$workspace_uid" = "10001" ] || warn "已有 WORKSPACE_DIR=$workspace_dir 的属主 uid=${workspace_uid:-unknown}；容器内 uid 10001 需要可写，否则请 chown 10001:10001"
-  fi
 fi
 
 config_file="$(env_get DSH_CONFIG_FILE .env)"
@@ -130,6 +147,9 @@ docker pull "$IMAGE_REF"
 docker compose -f compose.prod.yml config --quiet
 docker run --rm --entrypoint dsh "$IMAGE_REF" --profile astronexus-web --dump-config >/dev/null
 docker run --rm --entrypoint dsh "$IMAGE_REF" --profile worker --dump-config >/dev/null
+
+say "检查 WORKSPACE_DIR 对容器内 uid 10001 的可写性"
+ensure_workspace_writable "$workspace_dir" "$IMAGE_REF"
 
 say "启动云端服务（不输出启动日志；日志可能含 owner 引导信息，按敏感数据处理）"
 docker compose -f compose.prod.yml up -d --wait --wait-timeout 180
