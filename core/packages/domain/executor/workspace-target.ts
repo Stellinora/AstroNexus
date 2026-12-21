@@ -17,9 +17,11 @@
  * device provider parses them before queueing a task and never forwards the virtual path itself.
  * The resolved device directory is sent with the owner-approved workspace target. A client-agent
  * that supports cloud targets uses that target as the cloud directory authorization after local
- * existence/realpath validation; other executors may still require their own allowedRoots. The
- * virtual reference itself is only a lookup key; the approval happens when the workspace entry
- * is selected or changed.
+ * existence/realpath validation; other executors may still require their own allowedRoots. A
+ * task-scoped grant additionally requires the client to advertise `x-astronexus-task-grant`;
+ * that client validates the grant path, cwd, rw mode, and expiry. The virtual reference itself
+ * is only a lookup key; approval happens when the workspace entry is changed or the temporary
+ * grant call is approved.
  *
  * @module @astronexus/dsh-domain/executor/workspace-target
  */
@@ -39,9 +41,9 @@ export interface WorkspaceRootTarget {
 
 /**
  * An authorization the user gave for one task only. It is intentionally not a shape accepted
- * by the workspace trust-root writer. The device must still permit the directory under its own
- * allowedRoots; until the device-side grant protocol exists, the cloud fails closed when a grant
- * would require device support that was not advertised.
+ * by the workspace trust-root writer. The cloud fails closed unless the device advertises
+ * `x-astronexus-task-grant`; a supporting client-agent validates the grant path, cwd, rw mode,
+ * expiry, and realpath instead of requiring local allowedRoots.
  */
 export interface TaskScopedGrant {
   readonly kind: "task-scoped";

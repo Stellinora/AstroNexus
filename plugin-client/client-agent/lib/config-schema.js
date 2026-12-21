@@ -54,7 +54,9 @@ export function createConfigSchema(z) {
     declaredCapabilities: z
       .array(z.string())
       .default([])
-      .description("Capability names announced to the cloud at enroll and hello.")
+      .description(
+        "Additional capability names announced to the cloud at enroll and hello. The built-in x-astronexus-task-grant support flag is always announced automatically.",
+      )
       .volatile(),
     approvalPolicy: z
       .union(["ask", "never"])

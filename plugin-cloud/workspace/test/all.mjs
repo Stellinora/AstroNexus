@@ -35,6 +35,15 @@ const listDecision = await preExecute?.({ name: "workspace_roots", arguments: { 
 check("读取目录名单不被审批拦截", listDecision?.kind === "allow");
 const removeApproval = await preExecute?.({ name: "workspace_root_remove", arguments: { workspace: "acme", name: "api" } }, allowNext);
 check("移除目录需要 owner 审批", removeApproval?.kind === "ask" && /api/.test(String(removeApproval?.reason ?? "")));
+const grantApproval = await preExecute?.({
+  name: "workspace_task_grant",
+  arguments: { device: "example-pc", path: "/srv/one-off", mode: "rw" },
+}, allowNext);
+check(
+  "临时目录授权需要 owner 审批",
+  grantApproval?.kind === "ask" && /one-off/.test(String(grantApproval?.displayReason?.zh ?? "")),
+  JSON.stringify(grantApproval),
+);
 
 const w = await tools.workspace_create.execute({ name: "acme" }, exec);
 check("建工作区", w.created && w.roots.length === 0, JSON.stringify(w.trustRoot));

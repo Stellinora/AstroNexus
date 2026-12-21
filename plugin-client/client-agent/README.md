@@ -51,7 +51,8 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 - `pairingCode`：云端 owner 生成的一次性配对码，默认约 10 分钟有效；配对成功后 Host 会尝试清除，页面也可手动清除。
 - `allowedRoots`（可选 fallback）：没有云端 workspace target 的任务可用的本机绝对目录列表，每行一个。带 owner 批准的云端 workspace target 的任务直接使用该 target（仍做本机存在性、目录、realpath 校验），不以这里为前提。
 - `workingDirectory`（可选 fallback）：没有云端 workspace target 的任务的默认目录，必须是已存在的绝对路径；设置了 `allowedRoots` 时它必须位于其中一个目录内。带云端 target 的任务使用 target 路径。
-- 可选的 `declaredCapabilities`（每行一个能力名，enroll/hello 时公告给云端）与 `agentPreset`（云端任务使用的 Agent preset id，留空使用部署默认 preset）。
+- 可选的 `declaredCapabilities`（每行一个额外能力名，enroll/hello 时公告给云端）与 `agentPreset`（云端任务使用的 Agent preset id，留空使用部署默认 preset）。
+- 内置的 `x-astronexus-task-grant` 支持标记始终自动公告，用于 owner 审批的临时目录授权（`workspace_task_grant`）。如果云端 route 使用显式 allow 列表，需要把这项目加入 allow；allow 为空时会自动允许全部 declared 能力。
 
 ### 本机模型 provider（任务的另一个前置条件）
 

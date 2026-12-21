@@ -244,7 +244,7 @@ function approvalArg(value, fallback) {
 }
 
 /**
- * Directory-list changes are owner decisions. The cloud agent may ask for a
+ * Directory access changes are owner decisions. The cloud agent may ask for a
  * change, but the tool call only proceeds after the owner answers the
  * approval box with allowed-once. Read-only listing tools are not gated.
  * @param exec - tools/pre-execute input.
@@ -265,6 +265,19 @@ function directoryWriteApproval(exec) {
       displayReason: {
         en: `Allow ${device}:${path} in workspace ${workspace} (${mode})?`,
         zh: `允许把 ${device} 的 ${path} 加入工作区 ${workspace}（${mode}）吗？`,
+      },
+    };
+  }
+  if (name === "workspace_task_grant") {
+    const device = approvalArg(args.device, "(device)");
+    const path = approvalArg(args.path, "(path)");
+    const mode = args.mode === "ro" ? "ro" : "rw";
+    return {
+      kind: "ask",
+      reason: `approve temporary directory ${path} on device ${device} for this task (${mode})`,
+      displayReason: {
+        en: `Allow temporary access to ${device}:${path} for this task (${mode})?`,
+        zh: `允许本次任务临时访问 ${device} 的 ${path}（${mode}）吗？`,
       },
     };
   }
@@ -726,7 +739,7 @@ function apply(ctx, rawConfig) {
   ctx.tools.register({
     name: "workspace_task_grant",
     description:
-      "Create a temporary, task-scoped grant for one directory the user explicitly assigned in this conversation. This NEVER writes workspace.json and is not a permanent allow. Use workspace_root_add instead only when the user explicitly says to allow the directory permanently. A device-reported allowedRoots entry is a candidate, not a reason to call this tool. The returned targetRef can be passed as the cwd argument of a device delegate tool; the device still enforces its own allowedRoots/realpath boundary. The grant belongs to the current conversation, expires, and is consumed by one dispatch.",
+      "Create a temporary, task-scoped grant for one directory the user explicitly assigned in this conversation. This NEVER writes workspace.json and is not a permanent allow. The owner must approve the grant in the approval box; never claim the model itself has approved. Use workspace_root_add instead only when the user explicitly says to allow the directory permanently. A device-reported allowedRoots entry is a candidate, not a reason to call this tool. The returned targetRef can be passed as the cwd argument of a device delegate tool; the device still validates the directory's absolute path, existence, and realpath. The grant belongs to the current conversation, expires, and is consumed by one dispatch.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -768,7 +781,7 @@ function apply(ctx, rawConfig) {
           text:
             `Task-scoped grant ${value.grantId} for ${value.device}:${value.path} (${value.mode}); not written to workspace.json.\n` +
             `targetRef: ${value.targetRef}\n` +
-            "Pass this targetRef as the cwd argument of the device's delegate tool. The device still validates its own allowedRoots; this grant is not a device permission.",
+            "Pass this targetRef as the cwd argument of the device's delegate tool. The device validates the grant path and the task cwd.",
         },
       ],
     },

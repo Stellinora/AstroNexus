@@ -19,7 +19,7 @@ import {
 } from "./config-values.js";
 import { ClientAgentError, isRetryableError, messageOf } from "./errors.js";
 import { createRedactor } from "./redact.js";
-import { PLUGIN_VERSION } from "./constants.js";
+import { PLUGIN_VERSION, TASK_GRANT_SUPPORT_CAPABILITY } from "./constants.js";
 
 const DEFAULT_LEASE_TTL_MS = 90_000;
 const DEFAULT_RETRY_BASE_MS = 1_000;
@@ -28,6 +28,10 @@ const DEFAULT_POLL_IDLE_MS = 500;
 const DEFAULT_HEARTBEAT_MIN_MS = 1_000;
 const DEFAULT_PULL_TIMEOUT_MS = 60_000;
 const STATUS_ERROR_MAX_LENGTH = 500;
+
+function announcedCapabilities(declaredCapabilities) {
+  return [...new Set([TASK_GRANT_SUPPORT_CAPABILITY, ...declaredCapabilities])];
+}
 
 function positiveNumber(value, fallback) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
@@ -215,7 +219,7 @@ export function createClientAgentRuntime(options = {}) {
       {
         code,
         kind: "dsh",
-        declared: settings.declaredCapabilities,
+        declared: announcedCapabilities(settings.declaredCapabilities),
         maxConcurrency: 1,
         version: PLUGIN_VERSION,
       },
@@ -608,7 +612,7 @@ export function createClientAgentRuntime(options = {}) {
       "hello",
       {
         kind: "dsh",
-        declared: settings.declaredCapabilities,
+        declared: announcedCapabilities(settings.declaredCapabilities),
         maxConcurrency: 1,
         version: PLUGIN_VERSION,
       },

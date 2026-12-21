@@ -216,6 +216,36 @@ function settingsFor(root, overrides = {}) {
   };
 }
 
+function workspaceTargetFor(tree, overrides = {}) {
+  return {
+    workspaceId: "ws-1",
+    workspaceName: "acme",
+    device: "device-a",
+    path: tree.outside,
+    role: "primary",
+    mode: "rw",
+    name: "api",
+    ...overrides,
+  };
+}
+
+function taskGrantFor(tree, overrides = {}) {
+  const now = Date.now();
+  return {
+    kind: "task-scoped",
+    grantId: "grant-1",
+    authorization: "user-explicit",
+    device: "device-a",
+    path: tree.outside,
+    role: "scratch",
+    mode: "rw",
+    issuedAt: now,
+    expiresAt: now + 60_000,
+    issuedForSessionId: "session-1",
+    ...overrides,
+  };
+}
+
 test("executes the objective in an isolated agent and disposes it", async () => {
   const tree = makeTempTree();
   try {
@@ -411,6 +441,111 @@ test("rejects a read-only cloud workspace target on this device", async () => {
     );
     assert.equal(outcome.kind, "failed");
     assert.match(outcome.error, /read-only cloud workspace targets/);
+    assert.equal(host.created.length, 0);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("accepts an unexpired task grant with no local allowedRoots or workingDirectory", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const target = workspaceTargetFor(tree);
+    const outcome = await executor.execute(
+      {
+        objective: "work in the temporary root",
+        cwd: tree.outside,
+        workspaceTarget: target,
+        taskGrant: taskGrantFor(tree),
+      },
+      { settings: settingsFor(tree.root, { allowedRoots: [], workingDirectory: "" }) },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.equal(host.created[0].options.meta.cwd, realpathSync(tree.outside));
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("accepts a task grant even without a workspace target", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      {
+        objective: "work in the temporary root",
+        cwd: tree.outside,
+        taskGrant: taskGrantFor(tree),
+      },
+      { settings: settingsFor(tree.root, { allowedRoots: [], workingDirectory: "" }) },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.equal(host.created[0].options.meta.cwd, realpathSync(tree.outside));
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("rejects an expired task grant", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      {
+        objective: "use an expired grant",
+        cwd: tree.outside,
+        taskGrant: taskGrantFor(tree, { expiresAt: Date.now() - 1_000 }),
+      },
+      { settings: settingsFor(tree.root, { allowedRoots: [], workingDirectory: "" }) },
+    );
+    assert.equal(outcome.kind, "failed");
+    assert.match(outcome.error, /task grant has expired/);
+    assert.equal(host.created.length, 0);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("rejects a task grant whose path does not match the task cwd", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      {
+        objective: "use the wrong directory",
+        cwd: tree.outside,
+        taskGrant: taskGrantFor(tree, { path: tree.root }),
+      },
+      { settings: settingsFor(tree.root, { allowedRoots: [], workingDirectory: "" }) },
+    );
+    assert.equal(outcome.kind, "failed");
+    assert.match(outcome.error, /does not match the cloud task grant/);
+    assert.equal(host.created.length, 0);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("rejects a read-only task grant on this device", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      {
+        objective: "use a read-only grant",
+        cwd: tree.outside,
+        taskGrant: taskGrantFor(tree, { mode: "ro" }),
+      },
+      { settings: settingsFor(tree.root, { allowedRoots: [], workingDirectory: "" }) },
+    );
+    assert.equal(outcome.kind, "failed");
+    assert.match(outcome.error, /read-only cloud task grants/);
     assert.equal(host.created.length, 0);
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });

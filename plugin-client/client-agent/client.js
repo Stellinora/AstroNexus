@@ -47,7 +47,7 @@ window.__ModuleLoader__.load({
         declaredCapabilitiesLabel: "公告能力 declaredCapabilities（每行一个）",
         declaredCapabilitiesPlaceholder: "例如 task.execute",
         declaredCapabilitiesHint:
-          "enroll 和 hello 时把这些能力名公告给云端；云端再按允许列表取交集。留空则不公告能力。",
+          "enroll 和 hello 时把这些能力名公告给云端；云端再按允许列表取交集。内置的 x-astronexus-task-grant 支持标记始终自动公告。",
         agentPresetLabel: "Agent preset agentPreset",
         agentPresetPlaceholder: "留空使用部署默认 preset",
         agentPresetHint:
@@ -121,7 +121,7 @@ window.__ModuleLoader__.load({
         declaredCapabilitiesLabel: "Declared capabilities declaredCapabilities (one per line)",
         declaredCapabilitiesPlaceholder: "for example task.execute",
         declaredCapabilitiesHint:
-          "These capability names are announced to the cloud at enroll and hello; the cloud then intersects them with its allow list. Leave empty to announce no capabilities.",
+          "These capability names are announced to the cloud at enroll and hello; the cloud then intersects them with its allow list. The built-in x-astronexus-task-grant support flag is always announced automatically.",
         agentPresetLabel: "Agent preset agentPreset",
         agentPresetPlaceholder: "Leave empty to use the deployment default preset",
         agentPresetHint:

@@ -112,8 +112,9 @@ export interface TaskSubmit {
    */
   readonly workspaceTarget?: WorkspaceRootTarget;
   /**
-   * Temporary authorization the user gave for this task. It must never be copied into
-   * `workspace.json`; the device's own allowedRoots/realpath check remains the boundary.
+   * Temporary owner-approved authorization for this task. It must never be copied into
+   * `workspace.json`. A client-agent that advertises `x-astronexus-task-grant` validates the
+   * grant path, cwd, rw mode, and expiry and uses it instead of local allowedRoots.
    */
   readonly taskGrant?: TaskScopedGrant;
 }

@@ -25,3 +25,9 @@ export const DEFAULT_APPROVAL_POLICY = "ask";
 export const APPROVAL_POLICIES = ["ask", "never"];
 /** 等待云端 owner 回答一条工具审批请求的默认上限；超时后工具调用失败关闭，pending 留给云端 TTL。 */
 export const DEFAULT_APPROVAL_WAIT_MS = 60_000;
+/**
+ * Protocol support flag for task-scoped temporary directory grants. The client
+ * advertises it automatically after this version implements the grant path;
+ * the cloud still requires an owner approval for each grant.
+ */
+export const TASK_GRANT_SUPPORT_CAPABILITY = "x-astronexus-task-grant";

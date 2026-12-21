@@ -55,28 +55,27 @@ function insideOneOf(path, roots) {
 }
 
 /**
- * A cloud workspace target is the cloud-side directory allowlist entry for this
- * task. Once an owner has approved that root, it replaces the local allowedRoots
- * requirement; the device still validates the filesystem path and lets the
- * realpath-resolved target equal the task directory.
- * @param requestedCwd - task cwd.
- * @param workspaceTarget - cloud-approved WorkspaceRootTarget.
+ * Validate one cloud-approved directory target (a permanent workspace root or a
+ * task-scoped grant) and return its realpath-resolved task directory.
+ * @param requestedCwd - task cwd, or null/empty to use the target path.
+ * @param target - object carrying at least `path` and `mode`.
+ * @param label - "workspace target" or "task grant", for diagnostics.
  * @returns {{cwd: string}|{error: string}}
  */
-function resolveCloudWorkspaceTarget(requestedCwd, workspaceTarget) {
-  if (typeof workspaceTarget !== "object" || workspaceTarget === null || Array.isArray(workspaceTarget)) {
-    return { error: "workspace target is invalid" };
+function resolveCloudTarget(requestedCwd, target, label) {
+  if (typeof target !== "object" || target === null || Array.isArray(target)) {
+    return { error: `${label} is invalid` };
   }
-  if (workspaceTarget.mode !== "rw") {
-    return { error: "read-only cloud workspace targets are not supported by this device" };
+  if (target.mode !== "rw") {
+    return { error: `read-only cloud ${label}s are not supported by this device` };
   }
-  const targetPath = typeof workspaceTarget.path === "string" ? workspaceTarget.path.trim() : "";
+  const targetPath = typeof target.path === "string" ? target.path.trim() : "";
   if (targetPath === "" || !isAbsolute(targetPath)) {
-    return { error: "workspace target path must be an absolute path" };
+    return { error: `${label} path must be an absolute path` };
   }
   const targetReal = realpathIfPresent(targetPath);
-  if (targetReal === undefined) return { error: "workspace target does not exist" };
-  if (!isDirectory(targetReal)) return { error: "workspace target is not a directory" };
+  if (targetReal === undefined) return { error: `${label} does not exist` };
+  if (!isDirectory(targetReal)) return { error: `${label} is not a directory` };
 
   const requested = typeof requestedCwd === "string" ? requestedCwd.trim() : "";
   if (requested === "") return { cwd: targetReal };
@@ -85,23 +84,67 @@ function resolveCloudWorkspaceTarget(requestedCwd, workspaceTarget) {
   if (requestedReal === undefined) return { error: "task cwd does not exist" };
   if (!isDirectory(requestedReal)) return { error: "task cwd is not a directory" };
   if (requestedReal !== targetReal) {
-    return { error: "task cwd does not match the cloud workspace target" };
+    return { error: `task cwd does not match the cloud ${label}` };
   }
   return { cwd: requestedReal };
 }
 
 /**
- * 任务带有云端 workspace target 时以云端授权表为准；否则把 cwd 限制在本机
- * allowedRoots/workingDirectory 内。返回已解析的绝对路径。
+ * Validate all cloud directory authorizations attached to a task. A permanent
+ * workspace target or an owner-approved task-scoped grant replaces the local
+ * allowedRoots requirement; a grant additionally has to be unexpired.
+ * @param requestedCwd - task cwd.
+ * @param workspaceTarget - owner-approved WorkspaceRootTarget, if any.
+ * @param taskGrant - owner-approved TaskScopedGrant, if any.
+ * @returns {{cwd: string}|{error: string}|undefined} undefined when the task
+ * carries no cloud authorization and must use the local fallback.
+ */
+function resolveCloudAuthorization(requestedCwd, workspaceTarget, taskGrant) {
+  let authorized;
+  if (workspaceTarget !== undefined && workspaceTarget !== null) {
+    const result = resolveCloudTarget(requestedCwd, workspaceTarget, "workspace target");
+    if (result.error !== undefined) return result;
+    authorized = result;
+  }
+  if (taskGrant !== undefined && taskGrant !== null) {
+    if (typeof taskGrant !== "object" || Array.isArray(taskGrant)) {
+      return { error: "task grant is invalid" };
+    }
+    if (taskGrant.kind !== "task-scoped") return { error: "task grant is invalid" };
+    if (taskGrant.authorization !== "user-explicit") {
+      return { error: "task grant is not an accepted authorization" };
+    }
+    if (
+      typeof taskGrant.expiresAt !== "number"
+      || !Number.isFinite(taskGrant.expiresAt)
+      || taskGrant.expiresAt <= Date.now()
+    ) {
+      return { error: "task grant has expired" };
+    }
+    const result = resolveCloudTarget(requestedCwd, taskGrant, "task grant");
+    if (result.error !== undefined) return result;
+    if (authorized !== undefined && authorized.cwd !== result.cwd) {
+      return { error: "task cwd does not match both the cloud workspace target and task grant" };
+    }
+    authorized = result;
+  }
+  return authorized;
+}
+
+/**
+ * 任务带有云端 workspace target 或 task grant 时以云端授权为准；否则把 cwd
+ * 限制在本机 allowedRoots/workingDirectory 内。返回已解析的绝对路径。
  * 错误信息不包含本机根目录，避免把宿主目录结构交给云端。
  * @param requestedCwd - 任务 envelope 里的 cwd，null/空表示使用默认目录。
  * @param settings - allowedRoots 与 workingDirectory。
  * @param workspaceTarget - 云端已批准的工作区根；存在时替代本机目录限制。
+ * @param taskGrant - 云端 owner 批准的临时目录授权；存在时替代本机目录限制。
  * @returns {{cwd: string}|{error: string}}
  */
-export function resolveExecutionCwd(requestedCwd, settings, workspaceTarget) {
-  if (workspaceTarget !== undefined && workspaceTarget !== null) {
-    return resolveCloudWorkspaceTarget(requestedCwd, workspaceTarget);
+export function resolveExecutionCwd(requestedCwd, settings, workspaceTarget, taskGrant) {
+  const cloud = resolveCloudAuthorization(requestedCwd, workspaceTarget, taskGrant);
+  if (cloud !== undefined) {
+    return cloud;
   }
 
   const configuredRoots = toStringArray(settings?.allowedRoots);
@@ -264,7 +307,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     if (objective.trim() === "") return failed("task objective is empty", false);
     if (signal?.aborted) return cancelled("task aborted");
 
-    const cwdResult = resolveExecutionCwd(task?.cwd, settings, task?.workspaceTarget);
+    const cwdResult = resolveExecutionCwd(task?.cwd, settings, task?.workspaceTarget, task?.taskGrant);
     if (cwdResult.error !== undefined) return failed(cwdResult.error, false);
 
     const agents = ctx.get("agents");

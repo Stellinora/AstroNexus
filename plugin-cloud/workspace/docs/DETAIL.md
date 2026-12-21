@@ -68,10 +68,12 @@ workspace_resolve { "workspace": "acme", "name": "api", "intent": "write" }
 workspace_task_grant { "device": "example-pc", "path": "/srv/one-off", "userApproved": true }
 ```
 
-仅在用户明确为**这一次任务**指派目录时使用。它写入进程内 grant 表（绑定会话、30 分钟过期、
-一次消费），不写 `workspace.json`。设备侧目前没有执行额外授权的协议：`device-provider` 要求设备
-声明 `x-astronexus-task-grant` 才会派发这类任务，当前客户端不声明，因此会失败关闭。设备仍以
-自己的 `allowedRoots`/realpath 为最终边界。
+仅在用户明确为**这一次任务**指派目录时使用。`workspace_task_grant` 的工具调用需要 owner 在
+审批框同意；它写入进程内 grant 表（绑定会话、30 分钟过期、一次消费），不写 `workspace.json`。
+新版 client-agent 自动声明 `x-astronexus-task-grant` 并校验 grant 的路径、cwd、过期和
+`rw` mode，之后以 realpath 使用任务目录，不要求本地 `allowedRoots`。云端 route 的显式 allow
+列表必须包含该能力（allow 为空时自动允许全部 declared 能力）；旧客户端或未获允许的设备会在
+preflight 失败关闭。`ro` 临时 grant 仍被拒绝，因为设备目前没有写保护。
 
 ## Owner 审批与设备目录授权
 

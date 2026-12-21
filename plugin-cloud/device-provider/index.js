@@ -152,9 +152,9 @@ function apply(ctx, config = {}) {
       }
       resolvedTarget = resolution;
     }
-    // A task-scoped grant needs device support beyond its ordinary allowedRoots boundary. No
-    // current client advertises it, so an elevated temporary grant fails closed at preflight
-    // instead of being sent as an ignored envelope field.
+    // A task-scoped grant needs device support beyond its ordinary allowedRoots boundary. The
+    // client advertises x-astronexus-task-grant when it can enforce the grant; the device route's
+    // allow list must also include that capability, so an unsupported target still fails closed.
     const preflightRequires =
       grantId === undefined || requires.includes(WORKSPACE_TASK_GRANT_CAPABILITY)
         ? requires
@@ -211,8 +211,8 @@ function apply(ctx, config = {}) {
       ...(resolvedTarget === undefined
         ? {}
         : {
-            // The resolved device-side directory comes from the cloud trust root. It is not the
-            // spawning session's cloud cwd; the device re-validates it against allowedRoots.
+            // The resolved device-side directory comes from the cloud workspace/grant. It is not
+            // the spawning session's cloud cwd; the device validates the target and its realpath.
             cwd: resolvedTarget.target.path,
             workspaceTarget: resolvedTarget.target,
             ...(resolvedTarget.grant === undefined ? {} : { taskGrant: resolvedTarget.grant }),
