@@ -1,6 +1,6 @@
 # 00 · 交接说明（给接手的 AI / 开发者）
 
-> **2026-12-20 0.1.0 正式版准备（P0 已合并到 main，未发布）**：仓库两条发行线发布元数据已准备为 `0.1.0`（`channel: stable`、`prerelease: false`、`cloud-v0.1.0` / `client-v0.1.0`），但**未打 tag、未创建 Release、未部署 0.1.0**；已发布最新仍是 `0.1.0-beta.1`。DSH 冻结基线已从 `0.3.0-rc.2` 升到 `0.3.0-rc.4`（详见 [docs/15 §十](15-DSH依赖策略.md)）。用户计划的 P0 分支已全部合并（云端设备委派、客户端首次配置、跨机器工作区、权限向上申请、备份/升级、release-validation、web-search）；合并后 `pnpm run check` = **487 tests / 485 pass / 0 fail / 2 skipped**，两个 opt-in 集成、rc.4 profile dump、client 宿主冒烟与本地镜像/401 冒烟已复跑。真实环境验收与发布前置见 [release/0.1.0-acceptance.md](../release/0.1.0-acceptance.md)。下方 2026-12-20 发布状态块保留为当前已发布版本的记录。
+> **2026-12-21 0.1.0 正式版已发布**：`cloud-v0.1.0` 与 `client-v0.1.0` 两个 GitHub Release 已于 2026-12-21 创建（`channel: stable`、`prerelease: false`）；cloud 官方镜像、官方部署包与 client 官方 tarball 已发布，产物 SHA/digest 以各 Release manifest 为准。**3080 业务容器当前仍运行 `astronexus/dsh:0.1.0-candidate-5480ffc`，尚未切到官方 `cloud-v0.1.0` 镜像。** 发布前 P0 能力已全部合并且本地检查通过；下方 2026-12-20 与更早状态块保留为历史记录。
 >
 > **2026-12-20 最新状态**：官方 cloud `0.1.0-beta.1` 已在一台私有主机上部署（官方固定镜像、复用既有 DSH 数据卷、仅 Tailscale 端口）；Tailnet 入口保留，公网 `dsh` 入口已通过现有 SSO 切到该官方实例（旧生产容器与旧卷保留；0.1.0 尚未部署）。仓库全量检查 **487 tests / 485 pass / 0 fail / 2 skipped**，client-agent 包内测试 67 pass。后续 GitHub Release 资产收敛为：cloud 只发布部署包、manifest、`cloud-deploy` 脚本；client-agent 只发布插件 tarball、manifest；release notes 仍保留在 Release 正文；已发布的 `0.1.0-beta.1` 旧资产未改。下方 2026-12-19 状态块保留为历史记录。主机、IP、owner 登录链接与部署凭据不写入本仓库。
 
