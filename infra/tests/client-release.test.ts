@@ -325,6 +325,13 @@ test("client-agent build and release workflows are separate and keep dispatch ve
   const packStep = buildSteps.find((step) => step.name === "Pack client agent tarball");
   assert.ok(packStep);
   assert.match(packStep.run ?? "", /client-release\.mjs pack/);
+  const installStep = buildSteps.find((step) => step.name === "Install dependencies");
+  assert.ok(installStep, "the client release build must install workspace dependencies before packing");
+  assert.match(installStep.run ?? "", /pnpm install --frozen-lockfile/);
+  assert.ok(
+    buildSteps.indexOf(installStep) < buildSteps.indexOf(packStep),
+    "dependency installation must precede pnpm pack so bundledDependencies are present",
+  );
   assert.ok(buildSteps.find((step) => step.name === "Write client build metadata"));
   const uploadBuild = buildSteps.find((step) => step.name === "Upload client build artifact");
   assert.ok(uploadBuild);
