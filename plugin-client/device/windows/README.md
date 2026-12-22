@@ -3,7 +3,7 @@
 > 2026-12-18 后：当前 beta 交付走 [`portable/`](portable/README.md)（其 README 是 beta 交付说明）；
 > 本目录的 installer 原型及下文的 C1/C2/runner 缺口记录是原型时期历史，不代表当前 runner 能力。
 > C1 配对/吊销/轮换、C2 设备健康/日志等已由当前 runner 承载，见 `portable/README.md` 与
-> [docs/35](../../../docs/35-完整实施计划.md)；本目录的旧 installer 脚本未据此更新。
+> docs/35；本目录的旧 installer 脚本未据此更新。
 
 本目录只做 **Windows 设备端打包脚本与产物组装**，不改 runner / gateway / domain /
 permission / 客户端 / 现有文档，也不接云端 bundle 或 Web UI。产物是**未签名原型**，

@@ -12,3 +12,6 @@ Desktop.ini
 # Temporary
 *.tmp
 *.bak
+
+# 内部资料（不随仓库分发）
+internal/

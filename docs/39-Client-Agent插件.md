@@ -163,7 +163,7 @@ const outcome = await executor.execute(taskEnvelope, { signal, lease, settings }
 
 `lib/approval-bridge.js` 把一条 DSH 0.3 `approval/request` 转成云端权限申请，不保存本地授予、不自行批准：
 
-1. 执行器在一个任务开始时拿到 runtime 准备的 `approvalBridge`。runtime 用当前设备 token 提供窄的 `call(method, body, { signal, timeoutMs })` 闭包，并注入当前 `taskId` / `leaseId`；执行器只拿到 `approvalBridge`，本地 Agent 不通过这个接口接触 token 或云端 URL（同进程工具的隔离边界见 [docs/37](37-D1安全审计记录.md)）。
+1. 执行器在一个任务开始时拿到 runtime 准备的 `approvalBridge`。runtime 用当前设备 token 提供窄的 `call(method, body, { signal, timeoutMs })` 闭包，并注入当前 `taskId` / `leaseId`；执行器只拿到 `approvalBridge`，本地 Agent 不通过这个接口接触 token 或云端 URL（同进程工具的隔离边界见 docs/37）。
 2. 审批请求到达时，桥调用云端 `permission.authorize`：`capability` 取 DSH 工具名（例如 `bash`），`scope` 为 `{ cwd: 已校验的本机任务目录 }`，`intent` 取工具名与 DSH 给出的 reason（无 reason 时用固定说明），`requested` 固定为 `single`，带 `callId`（没有时随机生成 `clientRequestId` 后缀）。云端从任务行解析来源会话与设备身份。
 3. 云端返回 `granted`（已有永久授予或幂等重试）可直接放行一次；返回 `pending` 时桥按块调用 `permission.wait`，直到拿到决定、本地等待上限或任务取消。单次授予由云端在 `wait` 领取时原子消费；`permission.wait` 不本地缓存决定。
 4. 只有 `status: "granted"` 且 `kind` 为 `single`/`permanent` 才返回 DSH `allowed-once`。`denied` 映射为 `rejected`；`cancelled`/`expired`/`consumed`/`revoked` 映射为 `cancelled`；`pending`、未知响应、网络/鉴权错误和等待超时映射为 `unavailable`。执行器的 answerer 再兜底捕获异常，任何失败都不会变成放行。
