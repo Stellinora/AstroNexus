@@ -175,4 +175,47 @@ for (const storeCase of cases()) {
       await store.close();
     }
   });
+
+  test(`${storeCase.name}: forget soft-deletes with a reason and keeps history`, async () => {
+    const store = await storeCase.create();
+    try {
+      const { experience } = await store.remember({
+        situation: "部署后端口冲突",
+        lesson: "先确认旧实例已停止",
+        tags: ["ops"],
+      });
+      const forgotten = await store.transition(experience.experienceId, "soft_deleted", {
+        reason: "  该做法已不适用  ",
+      });
+      assert.equal(forgotten.lifecycle, "soft_deleted");
+      assert.equal(forgotten.reason, "该做法已不适用");
+      assert.notEqual(forgotten.eventId, experience.eventId);
+      assert.equal(forgotten.supersedesId, experience.eventId);
+
+      const again = await store.transition(experience.experienceId, "soft_deleted");
+      assert.equal(again.eventId, forgotten.eventId);
+      assert.equal(again.reason, "该做法已不适用");
+
+      assert.equal((await store.search({ situation: "部署后端口冲突" })).length, 0);
+      assert.equal((await store.list()).length, 0);
+      const deleted = await store.list({ lifecycle: ["soft_deleted"] });
+      assert.equal(deleted.length, 1);
+      assert.equal(deleted[0]?.reason, "该做法已不适用");
+
+      const records: unknown[] = [];
+      for await (const line of store.exportJsonl()) records.push(JSON.parse(line));
+      assert.equal(records.length, 2);
+      assert.deepEqual(
+        records.map((record) => (record as { lifecycle: string }).lifecycle),
+        ["active", "soft_deleted"],
+      );
+      assert.equal((records[0] as { reason: string | null }).reason, null);
+      assert.equal(
+        (records[1] as { reason: string | null }).reason,
+        "该做法已不适用",
+      );
+    } finally {
+      await store.close();
+    }
+  });
 }

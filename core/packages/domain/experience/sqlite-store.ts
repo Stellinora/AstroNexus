@@ -18,6 +18,7 @@ import type {
   ExperienceMaintenanceResult,
   ExperienceSearchQuery,
   ExperienceStore,
+  ExperienceTransitionOptions,
   ExperienceVisibility,
 } from "./contracts.ts";
 import { EXPERIENCE_SCHEMA_SQL, experienceHeadClause } from "./schema.ts";
@@ -37,6 +38,7 @@ interface ExperienceRow {
   search_text: string;
   base_confidence: number;
   lifecycle: string;
+  reason: string | null;
   project_id: string | null;
   visibility: string;
   source_refs_json: string;
@@ -62,6 +64,12 @@ export class SqliteExperienceStore implements ExperienceStore {
     this.#db.exec("PRAGMA journal_mode = WAL;");
     this.#db.exec("PRAGMA busy_timeout = 5000;");
     this.#db.exec(EXPERIENCE_SCHEMA_SQL);
+    const columns = this.#db
+      .prepare("PRAGMA table_info(experience_event)")
+      .all() as unknown as { name: string }[];
+    if (!columns.some((column) => column.name === "reason")) {
+      this.#db.exec("ALTER TABLE experience_event ADD COLUMN reason TEXT");
+    }
     this.#now = options.now ?? (() => Date.now());
   }
 
@@ -90,6 +98,7 @@ export class SqliteExperienceStore implements ExperienceStore {
       tags: normalizeList(draft.tags),
       baseConfidence: clamp(draft.baseConfidence ?? 0.6),
       lifecycle: "active",
+      reason: null,
       projectId: draft.projectId ?? null,
       visibility: draft.visibility ?? "private",
       sourceRefs: [...(draft.sourceRefs ?? [])],
@@ -194,7 +203,11 @@ export class SqliteExperienceStore implements ExperienceStore {
     };
   }
 
-  async transition(experienceId: string, to: ExperienceLifecycle): Promise<ExperienceEvent> {
+  async transition(
+    experienceId: string,
+    to: ExperienceLifecycle,
+    options: ExperienceTransitionOptions = {},
+  ): Promise<ExperienceEvent> {
     const head = this.#head(experienceId);
     if (!head) throw new Error(`experience not found: ${experienceId}`);
     if (head.lifecycle === to) return this.#view(head);
@@ -209,6 +222,7 @@ export class SqliteExperienceStore implements ExperienceStore {
       tags: parseList(head.tags_json),
       baseConfidence: Number(head.base_confidence),
       lifecycle: to,
+      reason: normalizeReason(options.reason),
       projectId: head.project_id,
       visibility: head.visibility as ExperienceVisibility,
       sourceRefs: parseList(head.source_refs_json),
@@ -290,6 +304,7 @@ export class SqliteExperienceStore implements ExperienceStore {
       successCount,
       failureCount,
       lifecycle: row.lifecycle as ExperienceLifecycle,
+      reason: row.reason ?? null,
       projectId: row.project_id,
       visibility: row.visibility as ExperienceVisibility,
       sourceRefs: parseList(row.source_refs_json),
@@ -310,6 +325,7 @@ export class SqliteExperienceStore implements ExperienceStore {
     tags: string[];
     baseConfidence: number;
     lifecycle: ExperienceLifecycle;
+    reason: string | null;
     projectId: string | null;
     visibility: ExperienceVisibility;
     sourceRefs: string[];
@@ -324,9 +340,9 @@ export class SqliteExperienceStore implements ExperienceStore {
         .prepare(
           `INSERT INTO experience_event
              (experience_id, supersedes_id, situation, action, outcome, lesson,
-              conditions_json, tags_json, search_text, base_confidence, lifecycle,
+              conditions_json, tags_json, search_text, base_confidence, lifecycle, reason,
               project_id, visibility, source_refs_json, event_time, ingested_at, external_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           input.experienceId,
@@ -340,6 +356,7 @@ export class SqliteExperienceStore implements ExperienceStore {
           searchText,
           input.baseConfidence,
           input.lifecycle,
+          input.reason,
           input.projectId,
           input.visibility,
           JSON.stringify(input.sourceRefs),
@@ -365,6 +382,7 @@ export class SqliteExperienceStore implements ExperienceStore {
         search_text: searchText,
         base_confidence: input.baseConfidence,
         lifecycle: input.lifecycle,
+        reason: input.reason,
         project_id: input.projectId,
         visibility: input.visibility,
         source_refs_json: JSON.stringify(input.sourceRefs),
@@ -431,6 +449,12 @@ function normalizeList(values: readonly string[] | undefined): string[] {
     result.push(trimmed);
   }
   return result;
+}
+
+function normalizeReason(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
 }
 
 function parseList(json: string | null | undefined): string[] {

@@ -20,6 +20,7 @@ function event(overrides: Partial<ExperienceEvent> = {}): ExperienceEvent {
     successCount: 1,
     failureCount: 0,
     lifecycle: "active",
+    reason: null,
     projectId: null,
     visibility: "private",
     sourceRefs: [],

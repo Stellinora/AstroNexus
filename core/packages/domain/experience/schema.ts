@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS experience_event (
   search_text TEXT NOT NULL,
   base_confidence REAL NOT NULL DEFAULT 0.6,
   lifecycle TEXT NOT NULL,
+  reason TEXT,
   project_id TEXT,
   visibility TEXT NOT NULL DEFAULT 'private',
   source_refs_json TEXT NOT NULL DEFAULT '[]',

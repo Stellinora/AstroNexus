@@ -22,6 +22,7 @@ function experience(id: string, lesson: string): ExperienceEvent {
     successCount: 0,
     failureCount: 0,
     lifecycle: "active",
+    reason: null,
     projectId: null,
     visibility: "global",
     sourceRefs: [],

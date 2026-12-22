@@ -134,6 +134,7 @@ test("memory plugin registers knowledge and experience tools", async () => {
     const expRemember = ctx.tools.defs.get("experience_remember");
     const expSearch = ctx.tools.defs.get("experience_search");
     const expFeedback = ctx.tools.defs.get("experience_feedback");
+    const expForget = ctx.tools.defs.get("experience_forget");
     const expList = ctx.tools.defs.get("experience_list");
     const expExport = ctx.tools.defs.get("experience_export");
     for (const tool of [
@@ -147,6 +148,7 @@ test("memory plugin registers knowledge and experience tools", async () => {
       expRemember,
       expSearch,
       expFeedback,
+      expForget,
       expList,
       expExport,
     ]) {
@@ -599,6 +601,69 @@ test("memory_forget is a soft delete and memory_export keeps the full sourced hi
     }
     assert.match(exported.jsonl, /3080/);
     assert.match(exported.jsonl, /8080/);
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("experience_forget is a soft delete and experience_export keeps the full history", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-experience-forget-"));
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath: join(dir, "memory.db"), bootTokenBudget: 200, projectId: "p1" });
+    const exec = { signal: new AbortController().signal };
+    const remember = ctx.tools.defs.get("experience_remember");
+    const forget = ctx.tools.defs.get("experience_forget");
+    const search = ctx.tools.defs.get("experience_search");
+    const list = ctx.tools.defs.get("experience_list");
+    const exportTool = ctx.tools.defs.get("experience_export");
+
+    const stored = await remember.execute(
+      {
+        situation: "部署后端口冲突",
+        action: "查占用端口的进程",
+        outcome: "旧实例未退出",
+        lesson: "部署前先停旧实例",
+        tags: ["ops"],
+      },
+      exec,
+    );
+    const forgotten = await forget.execute(
+      { experienceId: stored.experienceId, reason: "该做法已不适用" },
+      exec,
+    );
+    assert.equal(forgotten.lifecycle, "soft_deleted");
+    assert.equal(forgotten.reason, "该做法已不适用");
+    assert.equal(forgotten.experienceId, stored.experienceId);
+    assert.notEqual(forgotten.eventId, stored.eventId);
+    assert.equal((await search.execute({ situation: "端口冲突" }, exec)).items.length, 0);
+    assert.equal((await list.execute({}, exec)).items.length, 0);
+
+    const deleted = await list.execute({ lifecycle: ["soft_deleted"] }, exec);
+    assert.equal(deleted.items.length, 1);
+    assert.equal(deleted.items[0]?.reason, "该做法已不适用");
+
+    const exported = await exportTool.execute({}, exec);
+    assert.equal(exported.lines, 2);
+    const records = exported.jsonl
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(
+      records.map((record) => record.lifecycle),
+      ["active", "soft_deleted"],
+    );
+    assert.equal(records[1].reason, "该做法已不适用");
+    assert.match(exported.jsonl, /部署后端口冲突/);
+
+    const plain = await remember.execute(
+      { situation: "另一条经验", lesson: "没有原因也要能遗忘" },
+      exec,
+    );
+    const plainForgotten = await forget.execute({ experienceId: plain.experienceId }, exec);
+    assert.equal(plainForgotten.lifecycle, "soft_deleted");
+    assert.equal(plainForgotten.reason, "");
   } finally {
     ctx.dispose();
     rmSync(dir, { recursive: true, force: true });

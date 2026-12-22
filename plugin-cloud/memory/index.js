@@ -15,7 +15,7 @@ const TEXT_BLOCK = "text";
 const identityProject = (value, fallback) =>
   value === undefined || value === null || value === "" ? fallback : String(value);
 const KINDS = ["fact", "preference", "decision", "workflow", "blocker", "reflection"];
-const EXPERIENCE_LIFECYCLES = ["active", "deprecated", "archived"];
+const EXPERIENCE_LIFECYCLES = ["active", "deprecated", "archived", "soft_deleted"];
 
 /**
  * DSH 0.3 labels every user-role message with its source. Only `kind: "user"` is a direct human
@@ -198,6 +198,7 @@ export function apply(ctx, config = {}) {
     ),
   );
   ctx.effect(() => ctx.tools.register(experienceFeedbackTool(experience)));
+  ctx.effect(() => ctx.tools.register(experienceForgetTool(experience)));
   ctx.effect(() => ctx.tools.register(experienceListTool(experience, projectId, resolveProjectId)));
   ctx.effect(() => ctx.tools.register(experienceExportTool(experience)));
 
@@ -674,6 +675,51 @@ function experienceFeedbackTool(store) {
   };
 }
 
+function experienceForgetTool(store) {
+  return {
+    name: "experience_forget",
+    description: "Soft-delete an experience. History is retained.",
+    parameters: {
+      type: "object",
+      properties: {
+        experienceId: { type: "string" },
+        reason: { type: "string", description: "Optional reason for forgetting." },
+      },
+      required: ["experienceId"],
+      additionalProperties: false,
+    },
+    output: {
+      schema: objectSchema(
+        {
+          experienceId: { type: "string" },
+          eventId: { type: "number" },
+          lifecycle: { type: "string" },
+          reason: { type: "string" },
+        },
+        ["experienceId", "eventId", "lifecycle", "reason"],
+      ),
+      render: (_args, value) => renderText(value),
+    },
+    execute: async (args) => {
+      const reason =
+        args.reason === undefined || args.reason === null
+          ? undefined
+          : String(args.reason);
+      const event = await store.transition(
+        String(args.experienceId),
+        "soft_deleted",
+        reason === undefined ? {} : { reason },
+      );
+      return {
+        experienceId: event.experienceId,
+        eventId: event.eventId,
+        lifecycle: event.lifecycle,
+        reason: event.reason ?? "",
+      };
+    },
+  };
+}
+
 function experienceListTool(store, defaultProjectId = null, resolveProject = identityProject) {
   return {
     name: "experience_list",
@@ -746,6 +792,7 @@ function experienceFields() {
     successCount: { type: "number" },
     failureCount: { type: "number" },
     lifecycle: { type: "string" },
+    reason: { type: "string" },
     score: { type: "number" },
   };
 }
@@ -763,6 +810,7 @@ function experienceRequired() {
     "successCount",
     "failureCount",
     "lifecycle",
+    "reason",
     "score",
   ];
 }
@@ -780,6 +828,7 @@ function experienceView(event, score) {
     successCount: event.successCount,
     failureCount: event.failureCount,
     lifecycle: event.lifecycle,
+    reason: event.reason ?? "",
     score,
   };
 }

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
+import { SqliteExperienceStore } from "../experience/sqlite-store.ts";
 import { SqliteTaskStore } from "../executor/sqlite-store.ts";
 import type { TaskScopedGrant, WorkspaceRootTarget } from "../executor/workspace-target.ts";
 
@@ -126,6 +127,48 @@ test("a task target and task-scoped grant round-trip through the queue, separate
     const plain = await store.submit({ agentId: "laptop", objective: "plain" });
     assert.equal(plain.workspaceTarget, null);
     assert.equal(plain.taskGrant, null);
+  } finally {
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("opening a pre-reason experience table adds the reason column", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-experience-reason-"));
+  const path = join(dir, "memory.db");
+  const old = new DatabaseSync(path);
+  old.exec(`CREATE TABLE experience_event (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    experience_id TEXT NOT NULL,
+    supersedes_id INTEGER,
+    situation TEXT NOT NULL,
+    action TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL DEFAULT '',
+    lesson TEXT NOT NULL,
+    conditions_json TEXT NOT NULL DEFAULT '[]',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    search_text TEXT NOT NULL,
+    base_confidence REAL NOT NULL DEFAULT 0.6,
+    lifecycle TEXT NOT NULL,
+    project_id TEXT,
+    visibility TEXT NOT NULL DEFAULT 'private',
+    source_refs_json TEXT NOT NULL DEFAULT '[]',
+    event_time INTEGER NOT NULL,
+    ingested_at INTEGER NOT NULL,
+    external_id TEXT
+  )`);
+  old.close();
+  const store = new SqliteExperienceStore(path);
+  try {
+    const { experience } = await store.remember({
+      situation: "旧库经验",
+      lesson: "迁移后仍可遗忘",
+    });
+    const forgotten = await store.transition(experience.experienceId, "soft_deleted", {
+      reason: "旧库迁移验证",
+    });
+    assert.equal(forgotten.reason, "旧库迁移验证");
+    assert.equal((await store.list({ lifecycle: ["soft_deleted"] })).length, 1);
   } finally {
     await store.close();
     rmSync(dir, { recursive: true, force: true });

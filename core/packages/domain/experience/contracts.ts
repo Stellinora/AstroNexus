@@ -1,4 +1,4 @@
-export type ExperienceLifecycle = "active" | "deprecated" | "archived";
+export type ExperienceLifecycle = "active" | "deprecated" | "archived" | "soft_deleted";
 export type ExperienceVisibility = "private" | "project" | "global";
 
 export interface ExperienceEvent {
@@ -16,6 +16,8 @@ export interface ExperienceEvent {
   readonly successCount: number;
   readonly failureCount: number;
   readonly lifecycle: ExperienceLifecycle;
+  /** Why this version was written; set when an experience is forgotten. */
+  readonly reason: string | null;
   readonly projectId: string | null;
   readonly visibility: ExperienceVisibility;
   readonly sourceRefs: readonly string[];
@@ -74,6 +76,10 @@ export interface ExperienceFeedbackResult {
   readonly lifecycle: ExperienceLifecycle;
 }
 
+export interface ExperienceTransitionOptions {
+  readonly reason?: string | null;
+}
+
 export interface ExperienceMaintenanceOptions {
   readonly now?: number;
   readonly minFeedback?: number;
@@ -91,7 +97,11 @@ export interface ExperienceStore {
   search(query: ExperienceSearchQuery): Promise<readonly ExperienceHit[]>;
   list(query?: ExperienceListQuery): Promise<readonly ExperienceEvent[]>;
   feedback(input: ExperienceFeedbackInput): Promise<ExperienceFeedbackResult>;
-  transition(experienceId: string, to: ExperienceLifecycle): Promise<ExperienceEvent>;
+  transition(
+    experienceId: string,
+    to: ExperienceLifecycle,
+    options?: ExperienceTransitionOptions,
+  ): Promise<ExperienceEvent>;
   maintenance(options?: ExperienceMaintenanceOptions): Promise<ExperienceMaintenanceResult>;
   exportJsonl(): AsyncIterable<string>;
   close(): Promise<void>;

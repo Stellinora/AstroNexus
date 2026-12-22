@@ -15,6 +15,7 @@ import type {
   ExperienceMaintenanceResult,
   ExperienceSearchQuery,
   ExperienceStore,
+  ExperienceTransitionOptions,
   ExperienceVisibility,
 } from "./contracts.ts";
 
@@ -32,6 +33,7 @@ interface StoredExperience {
   tags: string[];
   baseConfidence: number;
   lifecycle: ExperienceLifecycle;
+  reason: string | null;
   projectId: string | null;
   visibility: ExperienceVisibility;
   sourceRefs: string[];
@@ -79,6 +81,7 @@ export class FakeExperienceStore implements ExperienceStore {
       tags: normalizeList(draft.tags),
       baseConfidence: clamp(draft.baseConfidence ?? 0.6),
       lifecycle: "active",
+      reason: null,
       projectId: draft.projectId ?? null,
       visibility: draft.visibility ?? "private",
       sourceRefs: [...(draft.sourceRefs ?? [])],
@@ -149,11 +152,20 @@ export class FakeExperienceStore implements ExperienceStore {
     };
   }
 
-  async transition(experienceId: string, to: ExperienceLifecycle): Promise<ExperienceEvent> {
+  async transition(
+    experienceId: string,
+    to: ExperienceLifecycle,
+    options: ExperienceTransitionOptions = {},
+  ): Promise<ExperienceEvent> {
     const head = this.#head(experienceId);
     if (!head) throw new Error(`experience not found: ${experienceId}`);
     if (head.lifecycle === to) return this.#view(head);
-    const event = this.#append({ ...head, supersedesId: head.eventId, lifecycle: to });
+    const event = this.#append({
+      ...head,
+      supersedesId: head.eventId,
+      lifecycle: to,
+      reason: normalizeReason(options.reason),
+    });
     return this.#view(event);
   }
 
@@ -248,6 +260,12 @@ function normalizeList(values: readonly string[] | undefined): string[] {
     result.push(trimmed);
   }
   return result;
+}
+
+function normalizeReason(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
 }
 
 function clamp(value: number): number {
