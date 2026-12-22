@@ -68,6 +68,7 @@ COPY plugin-client/device-permission ./device-permission
 COPY plugin-cloud/workspace ./workspace
 COPY core/brand ./brand
 COPY core/patches ./patches
+COPY infra/docker/log-redactor.mjs /opt/astronexus/log-redactor.mjs
 COPY infra/docker/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
 

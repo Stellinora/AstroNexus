@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const docker = (name: string) => readFileSync(new URL(`../docker/${name}`, import.meta.url), "utf8");
 
@@ -687,5 +687,54 @@ test("the official entrypoint manages device routes as a patch overlay without e
   for (const relative of ["../../release/cloud/deploy.sh", "../../release/cloud/upgrade.sh"]) {
     const script = readFileSync(new URL(relative, import.meta.url), "utf8");
     assert.match(script, /cli\.mjs doctor/, `${relative} must run the post-start device-route doctor`);
+  }
+});
+
+test("B6: the entrypoint preloads the log redactor for the official DSH process", () => {
+  const entrypoint = docker("docker-entrypoint.sh");
+  assert.match(entrypoint, /log-redactor\.mjs/);
+  assert.match(entrypoint, /--import=file:\/\/\/opt\/astronexus\/log-redactor\.mjs/);
+  assert.match(entrypoint, /exec dsh "\$\{args\[@\]\}" "\$@"/);
+  const dockerfile = readFileSync(new URL("../docker/Dockerfile", import.meta.url), "utf8");
+  assert.match(dockerfile, /COPY infra\/docker\/log-redactor\.mjs \/opt\/astronexus\/log-redactor\.mjs/);
+});
+
+test("B6: the log redactor hides owner bootstrap tokens from logs and keeps them in a 0600 file", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-log-redactor-"));
+  try {
+    const redactor = fileURLToPath(new URL("../docker/log-redactor.mjs", import.meta.url));
+    const bootstrapFile = join(tmp, "owner-bootstrap-url");
+    writeFileSync(bootstrapFile, "stale-token-from-previous-start\n", { mode: 0o644 });
+    const token = "owner-secret-token-123";
+    const nodeOptions = `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(redactor).href}`.trim();
+    const run = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        `console.log("starting server"); console.log("owner login: http://127.0.0.1:3080/?token=${token}&mode=login"); console.error("stderr token=https://example.test/?token=${token}");`,
+      ],
+      {
+        env: {
+          ...process.env,
+          DSH_OWNER_BOOTSTRAP_FILE: bootstrapFile,
+          NODE_OPTIONS: nodeOptions,
+          DSH_LOG_REDACTOR_READY: "",
+        },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.includes(token), false, "the bootstrap token must not reach stdout logs");
+    assert.equal(run.stderr.includes(token), false, "the bootstrap token must not reach stderr logs");
+    assert.match(run.stdout, /token=<redacted>&mode=login/);
+    assert.match(run.stderr, /token=<redacted>/);
+    assert.match(run.stderr, /owner-bootstrap-url/);
+    assert.match(run.stdout, /starting server/);
+    assert.equal(statSync(bootstrapFile).mode & 0o777, 0o600, "only the container user may read the full URL");
+    const captured = readFileSync(bootstrapFile, "utf8");
+    assert.equal(captured.includes("stale-token-from-previous-start"), false, "a restart replaces the old token");
+    assert.match(captured, new RegExp(`\\?token=${token}&mode=login`));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -47,7 +47,8 @@ services:
     stdin_open: true
     tty: true
     restart: unless-stopped
-    # 日志可能包含启动时的 owner 登录引导信息，按敏感数据对待；限制磁盘占用并轮转。
+    # 启动日志中的 owner 引导 token 已由 entrypoint 脱敏（完整链接仅在容器内 0600 文件）；
+    # 日志仍按敏感数据对待，并限制磁盘占用与轮转。
     logging:
       driver: json-file
       options:

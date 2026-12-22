@@ -84,4 +84,13 @@ if [[ "$profile" == *-web ]]; then
   fi
 fi
 
+# B6：DSH 启动时会把带一次性 token 的 owner 引导 URL 写进日志。通过 Node 预加载脱敏器
+# 在进程内改写 stdout/stderr（保留 TTY、退出码与信号语义），日志只出现 token=<redacted>；
+# 完整引导行保存在容器内 0600 文件，由受控主机上的 owner 用 docker exec 读取。
+if [[ ! -r /opt/astronexus/log-redactor.mjs ]]; then
+  printf '[entrypoint] 缺少 /opt/astronexus/log-redactor.mjs；拒绝在启动令牌可能进入日志的情况下启动。\n' >&2
+  exit 1
+fi
+unset DSH_LOG_REDACTOR_READY
+export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=file:///opt/astronexus/log-redactor.mjs"
 exec dsh "${args[@]}" "$@"

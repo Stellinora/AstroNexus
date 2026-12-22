@@ -61,9 +61,13 @@ tag 的 GitHub Release 提供 `astronexus-cloud-<版本>.tar.gz`（含本目录�
 细则：
 
 - **启动令牌不打印进我们的脚本输出。** 本仓库的 `backup.sh`/`restore.sh`、compose 模板与
-  README 都不读取或回显 DSH 启动日志里的 token。DSH 自己会在启动日志里打印首次 owner
-  登录引导信息，这属于 0.3 的行为；把启动日志当作敏感数据，不要转贴到聊天/工单。首次
-  owner 登录完成后不要再把 `?token=` 当日常入口，也不要配置反向代理定时抓取/注入它。
+  README 都不读取或回显 DSH 启动日志里的 token。DSH 0.3 启动时会打印带一次性 `?token=`
+  的 owner 登录引导链接；容器 entrypoint 经 `log-redactor.mjs` 预加载，把日志里的 token
+  值脱敏为 `token=<redacted>`，完整引导行只保存在容器内 0600 文件
+  `/tmp/astronexus-owner-bootstrap-url`（不进入卷/备份），由受控主机上的 owner 用
+  `docker exec <容器名> cat /tmp/astronexus-owner-bootstrap-url` 读取。日志仍按敏感数据
+  对待，不要转贴到聊天/工单。首次 owner 登录完成后不要再把 `?token=` 当日常入口，也不要
+  配置反向代理定时抓取/注入它。
 - **直接验收入口**：compose 额外把 `DSH_BIND_ADDR` 作为可信 Host，因此可以在受控网络内
   直接访问 `http://<DSH_BIND_ADDR>:<DSH_PORT>/` 验收业务容器，不需要 HTTPS/反代；它仍是
   明文 HTTP，必须只监听在可信网卡并限制访问。公网/NPM 入口继续由 `DSH_PUBLIC_URL` 与
@@ -143,13 +147,15 @@ tag 的 GitHub Release 提供 `astronexus-cloud-<版本>.tar.gz`（含本目录�
 
    compose 自带 HTTP 健康检查（容器内访问自己的监听地址，根路径返回 <500 即健康）；
    `ps` 里应为 `healthy`。`curl` 会跟随私有 `.env` 里的绑定地址：默认回环时用
-   `127.0.0.1`，生产绑 tailnet 地址时用该地址。日志里若出现启动时的 owner 登录引导，
-   按敏感信息处理，不要复制到聊天/工单；日志已按 `DSH_LOG_MAX_SIZE`/`DSH_LOG_MAX_FILE`
+   `127.0.0.1`，生产绑 tailnet 地址时用该地址。启动时的 owner 登录引导 token 已从日志
+   脱敏，完整引导链接只保存在容器内 `/tmp/astronexus-owner-bootstrap-url`（0600）；日志
+   仍按敏感信息处理，不要复制到聊天/工单；日志已按 `DSH_LOG_MAX_SIZE`/`DSH_LOG_MAX_FILE`
    做 json-file 轮转。
 
 5. **首次 owner 登录**：用 0.3 的登录链接 / QR 配对完成首次引导，之后由浏览器里的 owner
    cookie 承载日常访问。启动令牌只用于这一受控引导/调试，不进入日常 URL，也不写进任何
-   代理注入配置；不需要为了日常登录重读启动日志里的 token。
+   代理注入配置；完整引导链接从容器内 `/tmp/astronexus-owner-bootstrap-url` 读取（日志里
+   已脱敏），日常登录不需要重读它。
 
 6. **（C1/C8）设备配对与委派路由**（`kind` 默认 `dsh`）：
 
@@ -325,8 +331,9 @@ WAL 只读打开问题的 `backup.sh`；停服前还会先确认本包受管文�
   状态文件和 systemd 日志。
 - **模型报缺 key**：云端检查 `dsh.env` 的 `OPENCODE_API_KEY` 是否进入容器；设备侧检查
   设备本地 provider key；两边的 key 不互通，云端不会下发 key。
-- **日志/工单检查**：不要打印 `dsh.env`、`device.env`、状态文件、配对码、owner 登录 URL；
-  使用 `docker compose ... logs` 时只截取与问题相关的行。任何输出都不得包含
+- **日志/工单检查**：不要打印 `dsh.env`、`device.env`、状态文件、配对码、owner 登录 URL
+  （entrypoint 会把日志里的启动 token 脱敏，但容器内 0600 文件仍需受控读取）；使用
+  `docker compose ... logs` 时只截取与问题相关的行。任何输出都不得包含
   `Authorization`、`token`、`api_key` 等真实值。
 
 本仓库不包含真实机器地址、私钥、token 或生产部署记录。部署/升级/回滚/恢复在真实
