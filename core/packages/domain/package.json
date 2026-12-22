@@ -7,5 +7,14 @@
   "exports": {
     "./*": "./*"
   },
-  "files": ["*.ts", "memory", "experience", "episode", "executor", "search", "session-ops"]
+  "files": [
+    "*.ts",
+    "memory",
+    "experience",
+    "episode",
+    "executor",
+    "search",
+    "session-ops",
+    "credentials"
+  ]
 }

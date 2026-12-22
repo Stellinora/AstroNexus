@@ -32,5 +32,8 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@astronexus/dsh-domain": "workspace:*"
   }
 }

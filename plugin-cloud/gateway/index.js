@@ -52,6 +52,7 @@ import { GATEWAY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
 
 import { methodOf, readJson, send } from "./http.js";
 import { syncManagedRouteOverlay } from "./route-overlay.js";
+import { SqliteTemporaryApiKeyStore } from "@astronexus/dsh-domain/credentials/temporary-api-key-store.ts";
 
 /** Stable Loader identity. */
 const name = "astronexus-gateway";
@@ -123,6 +124,47 @@ function apply(ctx, config = {}) {
   const dbPath = config.dbPath || (embedded === undefined ? join(home, "memory", "memory.db") : ":memory:");
   const tasks = embedded?.tasks ?? new SqliteTaskStore(dbPath, { leaseTtlMs });
   const agents = embedded?.agents ?? new AgentRegistry([], { leaseTtlMs });
+
+  // Conversation-scoped temporary credentials and their append-only audit. The gateway owns
+  // the store and re-validates the model whitelist from its own config; a missing/empty
+  // whitelist refuses every request. Delivery/revocation transport comes in a later step.
+  const temporaryKeys = new SqliteTemporaryApiKeyStore(dbPath, {
+    now: clock,
+    providerConfig: config.temporaryApiKey,
+    ...(config.temporaryApiKey?.ttlMs === undefined ? {} : { ttlMs: config.temporaryApiKey.ttlMs }),
+  });
+  ctx.effect(() => () => {
+    try {
+      temporaryKeys.close();
+    } catch {
+      // Closing an already-closed store is not worth failing shutdown for.
+    }
+  });
+  const handleTemporaryKeyRequest = (request) => {
+    if (disposed || request?.kind !== "temporary-api-key/issue-request") return;
+    try {
+      const scenario = request.scenario === "subagent" ? "subagent" : "user";
+      temporaryKeys.issue({
+        conversationId: request.sessionId,
+        provider: request.provider,
+        model: request.model,
+        actor: typeof request.actor === "string" && request.actor.trim() !== ""
+          ? request.actor
+          : "astronexus-runtime",
+        actorRole: "system",
+        scenario,
+        reason: request.reason === "no-usable-key" ? "NO_LOCAL_KEY" : String(request.reason ?? ""),
+      });
+      // The raw token is intentionally not logged or emitted; delivery is a later step.
+    } catch (error) {
+      log("temporary key issuance failed:", error?.code ?? "error");
+    }
+  };
+  if (typeof ctx.on === "function") {
+    const register = () => ctx.on("temporary-api-key/issue-request", handleTemporaryKeyRequest);
+    if (typeof ctx.effect === "function") ctx.effect(register);
+    else register();
+  }
 
   // Device identity always has a store, even when the task queue is embedded. A composition that
   // owns its own device store may inject it; otherwise this plugin owns and closes it.
@@ -554,6 +596,15 @@ function apply(ctx, config = {}) {
       return () => {
         revocationListeners.delete(listener);
       };
+    },
+    /** Conversation-scoped temporary credentials (cloud-managed store; delivery later). */
+    temporaryKeys: {
+      issue: (input) => temporaryKeys.issue(input),
+      getKey: (keyId) => temporaryKeys.getKey(keyId),
+      listKeys: (conversationId) => temporaryKeys.listKeys(conversationId),
+      listAudit: (conversationId) => temporaryKeys.listAudit(conversationId),
+      allowedModels: () => temporaryKeys.allowedModels(),
+      ttlMs: temporaryKeys.activeTtlMs,
     },
   };
 
