@@ -16,6 +16,7 @@ function harness() {
   const listeners = new Map();
   const disposers = [];
   let gateway;
+  let now = 1_700_000_000_000;
   const ctx = {
     on(name, listener) {
       listeners.set(name, listener);
@@ -32,13 +33,19 @@ function harness() {
   };
   applyGateway(ctx, {
     dbPath: ":memory:",
-    now: () => 1_700_000_000_000,
+    now: () => now,
     temporaryApiKey: providerConfig,
   });
   return {
     gateway,
     emit(request) {
       listeners.get("temporary-api-key/issue-request")?.(request);
+    },
+    emitDisposed(session) {
+      listeners.get("session/disposed")?.(session);
+    },
+    setNow(value) {
+      now = value;
     },
     close() {
       for (const disposer of disposers.reverse()) {
@@ -129,4 +136,110 @@ test("gateway ignores unrelated requests", () => {
   } finally {
     h.close();
   }
+});
+
+function withProviderKey(value, fn) {
+  const previous = process.env.OPENCODE_API_KEY;
+  if (value === undefined) delete process.env.OPENCODE_API_KEY;
+  else process.env.OPENCODE_API_KEY = value;
+  try {
+    return fn();
+  } finally {
+    if (previous === undefined) delete process.env.OPENCODE_API_KEY;
+    else process.env.OPENCODE_API_KEY = previous;
+  }
+}
+
+test("resolveForSession returns the upstream key only for a matching live temporary key", () => {
+  const secret = "sk-test-upstream-secret";
+  withProviderKey(secret, () => {
+    const h = harness();
+    try {
+      h.emit(request);
+      const key = h.gateway.temporaryKeys.listKeys("session-1")[0];
+      assert.ok(key);
+      assert.deepEqual(
+        h.gateway.temporaryKeys.resolveForSession("session-1", "opencode-go", "deepseek-v4.1-flash"),
+        { apiKey: secret, keyId: key.keyId, expiresAt: key.expiresAt },
+      );
+      assert.deepEqual(h.gateway.temporaryKeys.resolveForSession("session-1"), {
+        apiKey: secret,
+        keyId: key.keyId,
+        expiresAt: key.expiresAt,
+      });
+      // A different provider or a model outside the issued whitelist is refused.
+      assert.equal(
+        h.gateway.temporaryKeys.resolveForSession("session-1", "other-provider"),
+        undefined,
+      );
+      assert.equal(
+        h.gateway.temporaryKeys.resolveForSession("session-1", "opencode-go", "not-a-cloud-model"),
+        undefined,
+      );
+      assert.equal(h.gateway.temporaryKeys.resolveForSession("session-other"), undefined);
+
+      // Neither stored metadata nor audit rows may contain the upstream secret.
+      assert.equal(JSON.stringify(h.gateway.temporaryKeys.listKeys()).includes(secret), false);
+      assert.equal(JSON.stringify(h.gateway.temporaryKeys.listAudit()).includes(secret), false);
+    } finally {
+      h.close();
+    }
+  });
+});
+
+test("resolveForSession fails closed after expiry or a missing upstream key", () => {
+  withProviderKey("sk-test-upstream-secret", () => {
+    const h = harness();
+    try {
+      h.emit(request);
+      assert.ok(h.gateway.temporaryKeys.resolveForSession("session-1"));
+      h.setNow(1_700_000_000_000 + 30 * 60 * 1000 + 1);
+      assert.equal(h.gateway.temporaryKeys.resolveForSession("session-1"), undefined);
+    } finally {
+      h.close();
+    }
+  });
+  withProviderKey(undefined, () => {
+    const h = harness();
+    try {
+      h.emit(request);
+      assert.equal(h.gateway.temporaryKeys.resolveForSession("session-1"), undefined);
+    } finally {
+      h.close();
+    }
+  });
+});
+
+test("session/disposed revokes the conversation key and audits the revocation", () => {
+  withProviderKey("sk-test-upstream-secret", () => {
+    const h = harness();
+    try {
+      h.emit(request);
+      assert.ok(h.gateway.temporaryKeys.resolveForSession("session-1"));
+      h.emitDisposed({ id: "session-1" });
+      assert.equal(h.gateway.temporaryKeys.resolveForSession("session-1"), undefined);
+      const keys = h.gateway.temporaryKeys.listKeys("session-1");
+      assert.equal(keys.length, 1);
+      assert.equal(keys[0].revokedAt, 1_700_000_000_000);
+      assert.equal(keys[0].revokeReason, "session-disposed");
+      const audit = h.gateway.temporaryKeys.listAudit("session-1");
+      assert.deepEqual(
+        audit.map((row) => row.event),
+        ["issue", "revoke"],
+      );
+      assert.equal(audit[1].keyId, keys[0].keyId);
+      assert.equal(audit[1].reason, "session-disposed");
+      // An unrelated session disposal must not revoke this conversation's key.
+      const h2 = harness();
+      try {
+        h2.emit(request);
+        h2.emitDisposed({ id: "session-other" });
+        assert.ok(h2.gateway.temporaryKeys.resolveForSession("session-1"));
+      } finally {
+        h2.close();
+      }
+    } finally {
+      h.close();
+    }
+  });
 });

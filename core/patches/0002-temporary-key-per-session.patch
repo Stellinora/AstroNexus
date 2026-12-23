@@ -1,0 +1,72 @@
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/src/index.ts
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/src/index.ts
+@@ -254,7 +254,21 @@
+   const resolveApiKey = async (
+     provider: string,
+     profile: ResolvedPiAiProviderProfile,
++    sessionId?: string,
+   ): Promise<string | undefined> => {
++    // Per-session temporary keys take precedence over the profile's configured
++    // credential reference; an absent/unavailable lookup falls back unchanged.
++    if (sessionId !== undefined) {
++      try {
++        const temporaryKey = ctx.get('astronexusGateway')?.temporaryKeys
++          ?.resolveForSession?.(sessionId, provider)
++        if (typeof temporaryKey?.apiKey === 'string' && temporaryKey.apiKey.length > 0) {
++          return temporaryKey.apiKey
++        }
++      } catch {
++        // Best-effort lookup; fall back to the configured credential path.
++      }
++    }
+     const ref = profile.apiKeyEnv
+     // Only a profile that names no credential at all defers to pi-ai's
+     // provider-native discovery. Once one is named, a miss must fail loud:
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/src/adapter.ts
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/src/adapter.ts
+@@ -104,7 +104,7 @@
+    * credential at all, because a named reference that misses throws `LlmError`
+    * `MISSING_CREDENTIAL` rather than falling back.
+    */
+-  resolveApiKey: (provider: string, profile: ResolvedPiAiProviderProfile) => Promise<string | undefined>
++  resolveApiKey: (provider: string, profile: ResolvedPiAiProviderProfile, sessionId?: string) => Promise<string | undefined>
+   /**
+    * How every collection this adapter builds resolves auth the request-level
+    * `apiKey` override does not cover. Required rather than optional: a
+@@ -478,7 +478,7 @@
+       model,
+       options.reasoningEffort ?? profile.reasoning,
+     )
+-    const apiKey = await this.config.resolveApiKey(options.provider, profile)
++    const apiKey = await this.config.resolveApiKey(options.provider, profile, options.sessionId)
+ 
+     const consumer = new AbortController()
+     const upstream = options.signal === undefined
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
+@@ -2282,7 +2282,7 @@
+ 				tools: [ANTHROPIC_TOOL_UPDATE_PLACEHOLDER, ...tools]
+ 			} : options;
+ 			const reasoning = resolveReasoningLevel(model, options.reasoningEffort ?? profile.reasoning);
+-			const apiKey = await this.config.resolveApiKey(options.provider, profile);
++			const apiKey = await this.config.resolveApiKey(options.provider, profile, options.sessionId);
+ 			const consumer = new AbortController();
+ 			const upstream = options.signal === void 0 ? consumer.signal : AbortSignal.any([options.signal, consumer.signal]);
+ 			const streamIdleTimeoutMs = profile.streamIdleTimeoutMs;
+@@ -3471,7 +3471,15 @@
+ 		assertServiceable({ providers: structuredClone(candidate.providers.get()) }, { providers: structuredClone(config.providers.get()) });
+ 		return raw;
+ 	});
+-	const resolveApiKey = async (provider, profile) => {
++	const resolveApiKey = async (provider, profile, sessionId) => {
++		if (sessionId !== void 0) {
++			try {
++				const temporaryKey = ctx.get("astronexusGateway")?.temporaryKeys?.resolveForSession?.(sessionId, provider);
++				if (typeof temporaryKey?.apiKey === "string" && temporaryKey.apiKey.length > 0) return temporaryKey.apiKey;
++			} catch {
++				// Best-effort lookup; fall back to the configured credential path.
++			}
++		}
+ 		const ref = profile.apiKeyEnv;
+ 		if (ref === void 0) return void 0;
+ 		const credentials = ctx.get("credentials");

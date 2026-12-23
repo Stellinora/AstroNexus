@@ -474,6 +474,90 @@ export class SqliteTemporaryApiKeyStore {
     return row === undefined ? undefined : recordFromRow(row as Record<string, unknown>);
   }
 
+  /**
+   * The single live (not revoked, not yet expired) key for a conversation, if any.
+   * Returns safe metadata only; the raw token is never stored and cannot be recovered.
+   */
+  findActive(conversationId: string, now = this.#now()): TemporaryApiKeyRecord | undefined {
+    const conversation = nonEmptyString(conversationId);
+    if (conversation === undefined) return undefined;
+    const row = this.#db
+      .prepare(
+        `SELECT * FROM temporary_api_key
+         WHERE conversation_id = ? AND revoked_at IS NULL AND expires_at > ?
+         ORDER BY issued_at DESC, key_id DESC
+         LIMIT 1`,
+      )
+      .get(conversation, now);
+    return row === undefined ? undefined : recordFromRow(row as Record<string, unknown>);
+  }
+
+  /**
+   * Revoke every still-unrevoked key for a conversation and audit each revocation.
+   * Idempotent: already-revoked keys are skipped and the count of newly revoked keys is returned.
+   */
+  revoke(conversationId: string, reason = "session-disposed"): number {
+    const conversation = nonEmptyString(conversationId);
+    if (conversation === undefined) return 0;
+    const why = nonEmptyString(reason) ?? "session-disposed";
+    const now = this.#now();
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM temporary_api_key
+         WHERE conversation_id = ? AND revoked_at IS NULL
+         ORDER BY issued_at, key_id`,
+      )
+      .all(conversation);
+    if (rows.length === 0) return 0;
+
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      let revoked = 0;
+      for (const raw of rows) {
+        const key = recordFromRow(raw as Record<string, unknown>);
+        const updated = this.#db
+          .prepare(
+            `UPDATE temporary_api_key
+             SET revoked_at = ?, revoke_reason = ?
+             WHERE key_id = ? AND revoked_at IS NULL`,
+          )
+          .run(now, why, key.keyId);
+        if (Number(updated.changes) === 0) continue;
+        this.audit({
+          at: now,
+          event: "revoke",
+          actor: "astronexus-runtime",
+          actorRole: "system",
+          deviceId: key.deviceId,
+          parentConversationId: key.parentConversationId,
+          scenario: key.scenario,
+          reason: why,
+          provider: key.provider,
+          model: key.model,
+          allowedModels: key.allowedModels,
+          conversationId: key.conversationId,
+          keyId: key.keyId,
+          ttlMs: key.ttlMs,
+          issuedAt: key.issuedAt,
+          expiresAt: key.expiresAt,
+          absoluteExpiresAt: key.absoluteExpiresAt,
+          decision: "allow",
+          errorCode: null,
+        });
+        revoked += 1;
+      }
+      this.#db.exec("COMMIT");
+      return revoked;
+    } catch (error) {
+      try {
+        this.#db.exec("ROLLBACK");
+      } catch {
+        // The transaction may already be closed by SQLite.
+      }
+      throw error;
+    }
+  }
+
   listKeys(conversationId?: string): TemporaryApiKeyRecord[] {
     const rows =
       conversationId === undefined

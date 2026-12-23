@@ -160,8 +160,73 @@ function apply(ctx, config = {}) {
       log("temporary key issuance failed:", error?.code ?? "error");
     }
   };
+  // The upstream provider key follows the same `apiKeyEnv` route as llm-pi-ai. The credentials
+  // service exposes only an async `resolve`, while this synchronous resolver cannot await it;
+  // read the configured environment variable instead and fail closed when it is absent/blank.
+  const upstreamApiKeyFor = (provider) => {
+    try {
+      const providerConfig = config.temporaryApiKey;
+      const providers =
+        providerConfig && typeof providerConfig === "object" ? providerConfig.providers : undefined;
+      const route =
+        providers && typeof providers === "object" ? providers[provider] : undefined;
+      const envName =
+        route && typeof route.apiKeyEnv === "string" ? route.apiKeyEnv.trim() : "";
+      if (envName === "") return undefined;
+      const value = process.env[envName];
+      return typeof value === "string" && value.trim() !== "" ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const resolveTemporaryKeyForSession = (sessionId, provider, model) => {
+    if (disposed) return undefined;
+    if (typeof sessionId !== "string" || sessionId.trim() === "") return undefined;
+    try {
+      const record = temporaryKeys.findActive(sessionId);
+      if (record === undefined) return undefined;
+      if (
+        typeof provider === "string" &&
+        provider.trim() !== "" &&
+        record.provider !== provider
+      ) {
+        return undefined;
+      }
+      if (
+        typeof model === "string" &&
+        model.trim() !== "" &&
+        !record.allowedModels.includes(model)
+      ) {
+        return undefined;
+      }
+      const apiKey = upstreamApiKeyFor(record.provider);
+      if (apiKey === undefined) return undefined;
+      // Never log or audit the resolved secret; it is returned to the caller only.
+      return { apiKey, keyId: record.keyId, expiresAt: record.expiresAt };
+    } catch (error) {
+      log("temporary key resolution failed:", error?.code ?? "error");
+      return undefined;
+    }
+  };
+  const handleSessionDisposed = (session) => {
+    if (disposed) return;
+    try {
+      const id = typeof session === "string" ? session : session?.id;
+      if (typeof id !== "string" || id.trim() === "") return;
+      temporaryKeys.revoke(id, "session-disposed");
+    } catch (error) {
+      log("temporary key revocation failed:", error?.code ?? "error");
+    }
+  };
   if (typeof ctx.on === "function") {
-    const register = () => ctx.on("temporary-api-key/issue-request", handleTemporaryKeyRequest);
+    const register = () => {
+      const offIssue = ctx.on("temporary-api-key/issue-request", handleTemporaryKeyRequest);
+      const offDisposed = ctx.on("session/disposed", handleSessionDisposed);
+      return () => {
+        if (typeof offIssue === "function") offIssue();
+        if (typeof offDisposed === "function") offDisposed();
+      };
+    };
     if (typeof ctx.effect === "function") ctx.effect(register);
     else register();
   }
@@ -604,6 +669,13 @@ function apply(ctx, config = {}) {
       listKeys: (conversationId) => temporaryKeys.listKeys(conversationId),
       listAudit: (conversationId) => temporaryKeys.listAudit(conversationId),
       allowedModels: () => temporaryKeys.allowedModels(),
+      /**
+       * Resolve the live temporary key for a conversation to its upstream provider key.
+       * Fails closed (undefined) when no live key matches, the provider/model does not match
+       * the issued scope, or the upstream key is not configured. Never logs the secret.
+       */
+      resolveForSession: (sessionId, provider, model) =>
+        resolveTemporaryKeyForSession(sessionId, provider, model),
       ttlMs: temporaryKeys.activeTtlMs,
     },
   };
