@@ -9,6 +9,7 @@ import type {
   EpisodeScope,
   EpisodeSource,
   EpisodeStore,
+  EpisodeToolOutcome,
 } from "./contracts.ts";
 import {
   DEFAULT_EPISODE_VISIBILITY,
@@ -30,7 +31,9 @@ CREATE TABLE IF NOT EXISTS episode (
   source TEXT NOT NULL DEFAULT 'unknown',
   project_id TEXT,
   visibility TEXT NOT NULL DEFAULT 'project',
-  external_id TEXT
+  external_id TEXT,
+  end_reason TEXT,
+  tool_outcomes_json TEXT NOT NULL DEFAULT '[]' 
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS episode_external
@@ -52,6 +55,8 @@ interface EpisodeRow {
   source: string | null;
   project_id: string | null;
   visibility: string | null;
+  end_reason: string | null;
+  tool_outcomes_json: string | null;
 }
 
 export interface SqliteEpisodeStoreOptions {
@@ -82,8 +87,8 @@ export class SqliteEpisodeStore implements EpisodeStore {
     const result = this.#db
       .prepare(
         `INSERT INTO episode
-           (session_id, turn, transcript_json, started_at, ended_at, reflected_at, attempts, source, project_id, visibility, external_id)
-         VALUES (?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?)`,
+           (session_id, turn, transcript_json, started_at, ended_at, reflected_at, attempts, source, project_id, visibility, external_id, end_reason, tool_outcomes_json)
+         VALUES (?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.sessionId,
@@ -95,6 +100,8 @@ export class SqliteEpisodeStore implements EpisodeStore {
         normalizeEpisodeProjectId(input.projectId),
         normalizeEpisodeVisibility(input.visibility),
         externalId,
+        normalizeEndReason(input.endReason),
+        JSON.stringify(normalizeToolOutcomes(input.toolOutcomes)),
       );
     const row = this.#db
       .prepare("SELECT * FROM episode WHERE id = ?")
@@ -179,6 +186,13 @@ export class SqliteEpisodeStore implements EpisodeStore {
         `ALTER TABLE episode ADD COLUMN visibility TEXT NOT NULL DEFAULT '${DEFAULT_EPISODE_VISIBILITY}'`,
       );
     }
+    // Legacy rows predate turn-end reasons and mechanical tool outcomes.
+    if (!columns.includes("end_reason")) {
+      this.#db.exec("ALTER TABLE episode ADD COLUMN end_reason TEXT");
+    }
+    if (!columns.includes("tool_outcomes_json")) {
+      this.#db.exec("ALTER TABLE episode ADD COLUMN tool_outcomes_json TEXT NOT NULL DEFAULT '[]'");
+    }
   }
 }
 
@@ -195,7 +209,45 @@ function toEpisode(row: EpisodeRow): Episode {
     endedAt: Number(row.ended_at),
     reflectedAt: row.reflected_at === null ? null : Number(row.reflected_at),
     attempts: Number(row.attempts ?? 0),
+    endReason: normalizeEndReason(row.end_reason),
+    toolOutcomes: parseToolOutcomes(row.tool_outcomes_json),
   };
+}
+
+function normalizeEndReason(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/\s+/g, " ").trim();
+  return text === "" ? null : text.slice(0, 500);
+}
+
+function normalizeToolOutcomes(value: unknown): EpisodeToolOutcome[] {
+  if (!Array.isArray(value)) return [];
+  const outcomes: EpisodeToolOutcome[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    if (typeof item.tool !== "string" || item.tool === "") continue;
+    if (typeof item.ok !== "boolean") continue;
+    const outcome: { tool: string; ok: boolean; error?: string; code?: string; exitCode?: number } = {
+      tool: item.tool,
+      ok: item.ok,
+    };
+    if (typeof item.error === "string" && item.error !== "") outcome.error = item.error.slice(0, 500);
+    if (typeof item.code === "string" && item.code !== "") outcome.code = item.code.slice(0, 100);
+    if (typeof item.exitCode === "number" && Number.isFinite(item.exitCode)) {
+      outcome.exitCode = item.exitCode;
+    }
+    outcomes.push(outcome);
+  }
+  return outcomes;
+}
+
+function parseToolOutcomes(json: string | null): EpisodeToolOutcome[] {
+  if (typeof json !== "string" || json === "") return [];
+  try {
+    return normalizeToolOutcomes(JSON.parse(json));
+  } catch {
+    return [];
+  }
 }
 
 function parseTranscript(json: string): EpisodeMessage[] {

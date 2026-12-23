@@ -37,6 +37,26 @@ test("episode records true provenance and treats legacy rows as unknown", async 
       ],
     });
     assert.equal(human.source, "human");
+    assert.equal(human.endReason, null);
+    assert.deepEqual(human.toolOutcomes, []);
+
+    const withMechanics = await store.record({
+      sessionId: "s-mechanics",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      transcript: [{ role: "assistant", text: "done", seq: 1 }],
+      endReason: "aborted: user interrupt",
+      toolOutcomes: [
+        { tool: "shell", ok: true },
+        { tool: "file_read", ok: false, code: "ENOENT", exitCode: 2, error: "missing" },
+      ],
+    });
+    assert.equal(withMechanics.endReason, "aborted: user interrupt");
+    assert.deepEqual(withMechanics.toolOutcomes, [
+      { tool: "shell", ok: true },
+      { tool: "file_read", ok: false, code: "ENOENT", exitCode: 2, error: "missing" },
+    ]);
     assert.deepEqual(
       human.transcript.map((message) => message.source),
       ["human", "goal", undefined],
@@ -84,6 +104,8 @@ test("episode records true provenance and treats legacy rows as unknown", async 
     assert.equal(pending[0]?.projectId, null);
     assert.equal(pending[0]?.visibility, "project");
     assert.equal(pending[0]?.transcript[0]?.source, undefined);
+    assert.equal(pending[0]?.endReason, null);
+    assert.deepEqual(pending[0]?.toolOutcomes, []);
   } finally {
     await migrated.close();
     rmSync(dir, { recursive: true, force: true });

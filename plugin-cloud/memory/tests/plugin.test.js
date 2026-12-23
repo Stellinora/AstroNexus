@@ -1054,3 +1054,144 @@ test("memory and experience exports filter by projectId and stay compatible when
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("memory episode records tool outcomes and turn end reason", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-tools-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 200, minMessageChars: 1 });
+    const listener = ctx.listeners.get("session/event");
+    const session = { id: "session-tools" };
+
+    listener(session, { type: "turn/start", seq: 1, time: 10, data: { turn: 1 } });
+    listener(session, {
+      type: "user/message",
+      seq: 2,
+      time: 11,
+      data: { ...userMessage([{ type: "text", text: "检查端口占用情况" }]), source: { kind: "user" } },
+    });
+    listener(session, {
+      type: "assistant/message",
+      seq: 3,
+      time: 12,
+      data: { message: { content: [{ type: "text", text: "我来查一下" }] } },
+    });
+    listener(session, {
+      type: "tool/call",
+      seq: 4,
+      time: 13,
+      data: { turn: 1, step: 1, callId: "call-1", name: "shell", arguments: "{}" },
+    });
+    listener(session, {
+      type: "tool/result",
+      seq: 5,
+      time: 14,
+      data: {
+        turn: 1,
+        step: 1,
+        message: { role: "tool", toolCallId: "call-1", content: [{ type: "text", text: "ok" }] },
+      },
+    });
+    listener(session, {
+      type: "tool/call",
+      seq: 6,
+      time: 15,
+      data: { turn: 1, step: 2, callId: "call-2", name: "file_read", arguments: "{}" },
+    });
+    listener(session, {
+      type: "tool/result",
+      seq: 7,
+      time: 16,
+      data: {
+        turn: 1,
+        step: 2,
+        message: {
+          role: "tool",
+          toolCallId: "call-2",
+          content: [{ type: "text", text: "RAW_TOOL_OUTPUT" }],
+          isError: true,
+        },
+        error: { name: "ToolError", code: "ENOENT", reason: "no such file" },
+      },
+    });
+    listener(session, {
+      type: "turn/end",
+      seq: 8,
+      time: 17,
+      data: { turn: 1, reason: { kind: "error", error: { message: "step failed", code: "E_TOOL" } } },
+    });
+
+    listener(session, { type: "turn/start", seq: 9, time: 20, data: { turn: 2 } });
+    listener(session, {
+      type: "user/message",
+      seq: 10,
+      time: 21,
+      data: { ...userMessage([{ type: "text", text: "看看文件列表" }]), source: { kind: "user" } },
+    });
+    listener(session, {
+      type: "assistant/message",
+      seq: 11,
+      time: 22,
+      data: { message: { content: [{ type: "text", text: "好的" }] } },
+    });
+    listener(session, {
+      type: "tool/call",
+      seq: 12,
+      time: 23,
+      data: { turn: 2, step: 1, callId: "call-3", name: "shell", arguments: "{}" },
+    });
+    listener(session, {
+      type: "tool/result",
+      seq: 13,
+      time: 24,
+      data: {
+        turn: 2,
+        step: 1,
+        message: { role: "tool", toolCallId: "call-3", content: [{ type: "text", text: "fail" }] },
+        meta: { exitCode: 2 },
+      },
+    });
+    listener(session, {
+      type: "turn/end",
+      seq: 14,
+      time: 25,
+      data: { turn: 2, reason: { kind: "aborted", reason: "user interrupt" } },
+    });
+
+    const episodes = new SqliteEpisodeStore(dbPath);
+    try {
+      const deadline = Date.now() + 2000;
+      let pending = [];
+      while (Date.now() < deadline) {
+        pending = await episodes.recentUnreflected();
+        if (pending.length === 2) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(pending.length, 2);
+      assert.equal(pending[0]?.endReason, "error: step failed (E_TOOL)");
+      assert.deepEqual(pending[0]?.toolOutcomes, [
+        { tool: "shell", ok: true },
+        {
+          tool: "file_read",
+          ok: false,
+          code: "ENOENT",
+          error: "no such file",
+        },
+      ]);
+      assert.equal(pending[1]?.endReason, "aborted: user interrupt");
+      assert.deepEqual(pending[1]?.toolOutcomes, [
+        { tool: "shell", ok: false, exitCode: 2 },
+      ]);
+      assert.equal(
+        pending[0]?.transcript.some((message) => message.text.includes("RAW_TOOL_OUTPUT")),
+        false,
+      );
+    } finally {
+      await episodes.close();
+    }
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

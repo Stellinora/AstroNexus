@@ -52,6 +52,14 @@ export interface EpisodeMessage {
   readonly source?: EpisodeSource;
 }
 
+export interface EpisodeToolOutcome {
+  readonly tool: string;
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly code?: string;
+  readonly exitCode?: number;
+}
+
 export interface Episode {
   readonly episodeId: number;
   readonly sessionId: string;
@@ -68,6 +76,10 @@ export interface Episode {
   readonly reflectedAt: number | null;
   /** Reflexion attempts already spent on this episode; unreflected episodes stop being retried at the cap. */
   readonly attempts: number;
+  /** Why the turn ended (completed/aborted/error with compact detail); null for legacy rows. */
+  readonly endReason?: string | null;
+  /** Mechanical tool call outcomes for the turn; empty for legacy rows. */
+  readonly toolOutcomes?: readonly EpisodeToolOutcome[];
 }
 
 export interface EpisodeInput {
@@ -82,6 +94,8 @@ export interface EpisodeInput {
   readonly visibility?: Visibility;
   readonly startedAt: number;
   readonly endedAt: number;
+  readonly endReason?: string | null;
+  readonly toolOutcomes?: readonly EpisodeToolOutcome[];
 }
 
 /** Reader scope for `recentUnreflected`; omitted scope means no filtering. */

@@ -198,6 +198,19 @@ export function apply(ctx, config = {}) {
 
 export const DEFAULT_MAX_ATTEMPTS = 5;
 
+/** Compact mechanical marker for reflection input; raw tool output is never included. */
+function formatToolOutcome(outcome) {
+  const tool = typeof outcome?.tool === "string" && outcome.tool !== "" ? outcome.tool : "tool";
+  if (outcome?.ok === true) return `${tool} ok`;
+  const details = [];
+  if (outcome?.code) details.push(`code=${outcome.code}`);
+  if (outcome?.exitCode !== undefined) details.push(`exit=${outcome.exitCode}`);
+  if (outcome?.error) {
+    details.push(`error=${String(outcome.error).replace(/\s+/g, " ").slice(0, 120)}`);
+  }
+  return `${tool} failed${details.length > 0 ? `(${details.join(", ")})` : ""}`;
+}
+
 export async function reflectOnce(ctx, stores, options = {}) {
   const batchSize = options.batchSize ?? 5;
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
@@ -229,7 +242,19 @@ export async function reflectOnce(ctx, stores, options = {}) {
             message.role !== "user" || includeNonHumanSources || message.source === "human",
         )
         .map((message) => `${message.role}: ${message.text}`);
-      return `--- episode ${episode.episodeId} (turn ${episode.turn})\n${lines.join("\n")}`;
+      const meta = [];
+      if (episode.endReason) meta.push(`end: ${episode.endReason}`);
+      if (Array.isArray(episode.toolOutcomes) && episode.toolOutcomes.length > 0) {
+        const tools = episode.toolOutcomes
+          .slice(0, 50)
+          .map(formatToolOutcome)
+          .join("; ")
+          .slice(0, 1000);
+        meta.push(`tools: ${tools}`);
+      }
+      const header = `--- episode ${episode.episodeId} (turn ${episode.turn})`;
+      const prefix = meta.length > 0 ? `${header}\n${meta.join("\n")}` : header;
+      return `${prefix}\n${lines.join("\n")}`;
     })
     .join("\n\n")
     .slice(0, options.maxInputChars ?? 8000);

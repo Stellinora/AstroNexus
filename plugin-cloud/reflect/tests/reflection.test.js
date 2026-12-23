@@ -804,3 +804,52 @@ async function waitForEpisodes(dbPath, expected, timeoutMs = 2000) {
   }
   return rows;
 }
+
+test("reflectOnce includes mechanical end reason and tool outcomes in the prompt", async () => {
+  const memory = new SqliteMemoryStore(":memory:");
+  const experience = new SqliteExperienceStore(":memory:");
+  const episodes = new SqliteEpisodeStore(":memory:");
+  const prompts = [];
+  const ctx = {
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: "mock", model: "mock-model" }),
+    },
+    llm: {
+      stream(options) {
+        prompts.push(options.messages[0].content[0].text);
+        return (async function* () {
+          yield {
+            type: "text-delta",
+            text: JSON.stringify({ knowledge: [], experience: [] }),
+          };
+          yield { type: "finish", reason: "stop" };
+        })();
+      },
+    },
+  };
+  try {
+    await episodes.record({
+      sessionId: "s-meta",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      source: "human",
+      transcript: [
+        { role: "user", text: "检查配置", seq: 1, source: "human" },
+        { role: "assistant", text: "工具报错了", seq: 2 },
+      ],
+      endReason: "error: step failed (E_TOOL)",
+      toolOutcomes: [
+        { tool: "shell", ok: true },
+        { tool: "file_read", ok: false, code: "ENOENT", exitCode: 2, error: "no such file" },
+      ],
+    });
+    const result = await reflectOnce(ctx, { memory, experience, episodes }, {});
+    assert.equal(result.episodes, 1);
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /end: error: step failed \(E_TOOL\)/);
+    assert.match(prompts[0], /tools: shell ok; file_read failed\(code=ENOENT, exit=2, error=no such file\)/);
+  } finally {
+    await Promise.all([memory.close(), experience.close(), episodes.close()]);
+  }
+});

@@ -42,6 +42,55 @@ function episodeSource(message) {
   return "unknown";
 }
 
+/** Compact description of turn/end reason; legacy turns without a reason stay null. */
+function endReasonOf(data) {
+  const reason = data && typeof data === "object" ? data.reason : undefined;
+  if (!reason || typeof reason !== "object") return null;
+  const kind = typeof reason.kind === "string" ? reason.kind : "";
+  if (kind === "") return null;
+  if (kind === "aborted") {
+    const detail = typeof reason.reason === "string" ? reason.reason.replace(/\s+/g, " ").trim() : "";
+    return detail ? `aborted: ${detail}`.slice(0, 300) : "aborted";
+  }
+  if (kind === "error") {
+    const error = reason.error && typeof reason.error === "object" ? reason.error : {};
+    const message = typeof error.message === "string" ? error.message.replace(/\s+/g, " ").trim() : "";
+    const code = typeof error.code === "string" && error.code !== "" ? `(${error.code})` : "";
+    const text = `${message}${message && code ? " " : ""}${code}`.trim();
+    return (text ? `error: ${text}` : "error").slice(0, 300);
+  }
+  return kind.slice(0, 100);
+}
+
+/** Reduce one tool/result event to a mechanical success/failure marker (never raw output). */
+function toolOutcomeOf(tool, data, message) {
+  const error = data && data.error && typeof data.error === "object" ? data.error : null;
+  const meta = data && data.meta && typeof data.meta === "object" ? data.meta : null;
+  const exitCodeRaw =
+    (error && (error.exitCode ?? error.exit_code)) ?? (meta && (meta.exitCode ?? meta.exit_code));
+  const exitCode =
+    typeof exitCodeRaw === "number" && Number.isFinite(exitCodeRaw) ? exitCodeRaw : undefined;
+  const okFlag =
+    data && Object.hasOwn(data, "ok") ? data.ok : meta && Object.hasOwn(meta, "ok") ? meta.ok : undefined;
+  const failed =
+    Boolean(error) ||
+    Boolean(message && message.isError === true) ||
+    okFlag === false ||
+    (exitCode !== undefined && exitCode !== 0);
+  const outcome = { tool: String(tool || "tool").slice(0, 100), ok: !failed };
+  const code =
+    (error && typeof error.code === "string" && error.code) ||
+    (meta && typeof meta.code === "string" && meta.code) ||
+    undefined;
+  if (code) outcome.code = code.slice(0, 100);
+  const errorText = error ? error.reason ?? error.message ?? error.name : undefined;
+  if (typeof errorText === "string" && errorText.trim() !== "") {
+    outcome.error = errorText.replace(/\s+/g, " ").trim().slice(0, 200);
+  }
+  if (exitCode !== undefined) outcome.exitCode = exitCode;
+  return outcome;
+}
+
 export function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME || join(homedir(), ".dsh");
   const dbPath = config.dbPath || join(home, "memory", "memory.db");
@@ -230,6 +279,8 @@ export function apply(ctx, config = {}) {
         startedAt: Number(event.time ?? Date.now()),
         messages: [],
         source: "unknown",
+        toolCalls: new Map(),
+        toolOutcomes: [],
       });
       return;
     }
@@ -249,8 +300,36 @@ export function apply(ctx, config = {}) {
           visibility: defaultVisibility,
           startedAt: buffer.startedAt,
           endedAt: Number(event.time ?? Date.now()),
+          endReason: endReasonOf(event.data),
+          toolOutcomes: buffer.toolOutcomes,
         })
         .catch(() => {});
+      return;
+    }
+
+    if (event.type === "tool/call") {
+      const buffer = buffers.get(session.id);
+      if (!buffer) return;
+      const data = event.data || {};
+      const name = typeof data.name === "string" && data.name !== "" ? data.name : "tool";
+      if (data.callId !== undefined && data.callId !== null) {
+        buffer.toolCalls.set(String(data.callId), name);
+      }
+      return;
+    }
+
+    if (event.type === "tool/result") {
+      const buffer = buffers.get(session.id);
+      if (!buffer) return;
+      const data = event.data || {};
+      const message = data.message && typeof data.message === "object" ? data.message : {};
+      const callId = message.toolCallId ?? data.callId;
+      const tool =
+        (callId !== undefined && callId !== null && buffer.toolCalls.get(String(callId))) ||
+        (typeof data.name === "string" && data.name !== "" ? data.name : undefined) ||
+        "tool";
+      if (callId !== undefined && callId !== null) buffer.toolCalls.delete(String(callId));
+      buffer.toolOutcomes.push(toolOutcomeOf(tool, data, message));
       return;
     }
 
