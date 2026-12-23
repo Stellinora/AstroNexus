@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { ExperienceEvent, ExperienceHit, ExperienceSearchQuery } from "@astronexus/dsh-domain/experience/contracts.ts";
+import { selectExperienceForInjection } from "@astronexus/dsh-domain/experience/inject.ts";
 import { buildDelegationBrief, type DelegationMemory } from "@astronexus/dsh-domain/executor/delegation-brief.ts";
 import type { BootRequest } from "@astronexus/dsh-domain/memory/contracts.ts";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
@@ -185,4 +186,68 @@ test("the brief respects memory project visibility and never includes another pr
   } finally {
     await store.close();
   }
+});
+
+test("duplicate, blank and whitespace-varied memory entries are collapsed in the brief", () => {
+  const experienceLine = "- When 部署服务 → 先确认旧实例已停止; action: 检查旧实例 (confidence 0.80)";
+  const memory: DelegationMemory = {
+    projectId: "p1",
+    boot: () => ({
+      items: [],
+      text: [
+        "Known long-term memory:",
+        "",
+        "   ",
+        "- [fact]\t部署端口   是 3080",
+        "- [fact] 部署端口 是 3080",
+        experienceLine,
+      ].join("\n"),
+      tokenEstimate: 20,
+    }),
+    searchSync: () => [hit("e1", "先确认旧实例已停止")],
+  };
+
+  const brief = buildDelegationBrief(memory, "重新部署服务", "p1");
+
+  assert.match(brief, /- \[fact\] 部署端口 是 3080/);
+  assert.equal(brief.split("- [fact] 部署端口 是 3080").length - 1, 1);
+  // The experience line is already in memory, so the experience block has no body left.
+  assert.equal(brief.includes(experienceLine), true);
+  assert.equal(brief.includes("Known experience"), false);
+});
+
+test("knowledge and experience text is bounded and empty entries are discarded", () => {
+  const knowledge = Array.from(
+    { length: 20 },
+    (_, index) => `- [fact] K${index} ${"x".repeat(80)}`,
+  ).join("\n");
+  const memory: DelegationMemory = {
+    projectId: "p1",
+    boot: () => ({ items: [], text: knowledge, tokenEstimate: 100 }),
+    searchSync: () => [],
+  };
+
+  const brief = buildDelegationBrief(memory, "任务", "p1");
+
+  assert.match(brief, /- \[fact\] K0 /);
+  assert.equal(brief.includes("- [fact] K19 "), false);
+  // Knowledge is capped well below the 20-line input; no empty or duplicated lines remain.
+  assert.equal(brief.includes("\n\n\n"), false);
+  assert.ok(brief.length < 900, `brief should be bounded, got ${brief.length} chars`);
+});
+
+test("experience selection supports a minimum score and deduplicates repeated entries", () => {
+  const hits: ExperienceHit[] = [
+    { experience: experience("e1", "先确认旧实例已停止"), score: 2 },
+    { experience: experience("e2", "再检查端口占用"), score: 0.5 },
+    { experience: experience("e1", "先确认旧实例已停止"), score: 2 },
+  ];
+
+  const defaultPicked = selectExperienceForInjection(hits);
+  assert.equal(defaultPicked.items.length, 2);
+
+  const scored = selectExperienceForInjection(hits, { minScore: 1 });
+  assert.equal(scored.items.length, 1);
+  assert.equal(scored.items[0]?.experienceId, "e1");
+  assert.equal(scored.text.split("先确认旧实例已停止").length - 1, 1);
 });

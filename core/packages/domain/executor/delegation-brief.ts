@@ -10,7 +10,7 @@
  *
  * @module @astronexus/dsh-domain/executor/delegation-brief
  */
-import { selectExperienceForInjection } from "../experience/inject.ts";
+import { EXPERIENCE_HEADER, selectExperienceForInjection } from "../experience/inject.ts";
 import type { ExperienceHit, ExperienceSearchQuery } from "../experience/contracts.ts";
 import type { BootRequest, BootSnapshot } from "../memory/contracts.ts";
 
@@ -26,6 +26,7 @@ export interface DelegationMemory {
 }
 
 const MEMORY_TOKEN_BUDGET = 300;
+const KNOWLEDGE_MAX_CHARS = 600;
 const MEMORY_SEARCH_LIMIT = 10;
 const EXPERIENCE_MAX_ITEMS = 2;
 const EXPERIENCE_MAX_CHARS = 300;
@@ -59,6 +60,31 @@ function redactCredentialText(text: string): string {
 }
 
 /**
+ * Normalise memory text into at most `maxChars` unique, non-empty lines.
+ *
+ * Boot returns recent active memory rather than objective-relevant memory, so blank lines,
+ * repeated facts and stray whitespace are noise in a brief. A shared `seen` set also lets the
+ * caller avoid repeating the same line in both the knowledge and experience blocks.
+ */
+function normalizeMemoryLines(text: string, maxChars: number, seen: Set<string>): string[] {
+  const lines: string[] = [];
+  let total = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\s+/g, " ").trim();
+    if (line === "" || seen.has(line)) continue;
+    const separator = lines.length === 0 ? 0 : 1;
+    const remaining = maxChars - total - separator;
+    if (remaining <= 0) break;
+    const clipped = line.length > remaining ? line.slice(0, remaining).trimEnd() : line;
+    if (clipped === "" || seen.has(clipped)) continue;
+    seen.add(clipped);
+    lines.push(clipped);
+    total += separator + clipped.length;
+  }
+  return lines;
+}
+
+/**
  * Prefix a delegation objective with the memory the executor cannot reach on its own.
  *
  * The model's objective is always kept verbatim first; memory is a floor, never a replacement.
@@ -79,10 +105,16 @@ export function buildDelegationBrief(
   // The memory service applies its own project/visibility filter to both reads below.
   const scope = projectId ?? memory.projectId ?? null;
   const parts: string[] = [];
+  const seen = new Set<string>();
   try {
     const knowledge = memory.boot({ tokenBudget: MEMORY_TOKEN_BUDGET, projectId: scope });
     if (knowledge && typeof knowledge.text === "string" && knowledge.text.trim() !== "") {
-      parts.push(redactCredentialText(knowledge.text.trim()));
+      const lines = normalizeMemoryLines(
+        redactCredentialText(knowledge.text),
+        KNOWLEDGE_MAX_CHARS,
+        seen,
+      );
+      if (lines.length > 0) parts.push(lines.join("\n"));
     }
   } catch {
     // A brief is an optimisation: never fail a delegation because memory is unhappy.
@@ -100,7 +132,14 @@ export function buildDelegationBrief(
       maxItems: EXPERIENCE_MAX_ITEMS,
       maxChars: EXPERIENCE_MAX_CHARS,
     });
-    if (picked.text.trim() !== "") parts.push(redactCredentialText(picked.text.trim()));
+    if (picked.text.trim() !== "") {
+      const lines = normalizeMemoryLines(
+        redactCredentialText(picked.text),
+        EXPERIENCE_MAX_CHARS,
+        seen,
+      ).filter((line) => line !== EXPERIENCE_HEADER);
+      if (lines.length > 0) parts.push([EXPERIENCE_HEADER, ...lines].join("\n"));
+    }
   } catch {
     // Same: degrade to no experience rather than no task.
   }
