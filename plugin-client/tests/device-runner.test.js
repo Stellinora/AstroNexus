@@ -1316,6 +1316,42 @@ test("one failed pull does not end the process", async () => {
   }
 });
 
+test("a pull that hangs on a dropped network times out, logs, and retries", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
+  const fake = fakeDsh(dir, `printf 'ok\\n'\n`);
+  const cloud = await fakeCloud({
+    queue: [
+      envelope({ taskId: "t-hung-pull", objective: "断网后重连继续干活", requires: ["shell"] }),
+    ],
+    // Hold the first pull open forever, like a fetch whose TCP connection was blackholed.
+    answer: (method, _payload, calls) =>
+      method === "pull" && calls.filter((call) => call.method === "pull").length === 1
+        ? new Promise(() => {})
+        : undefined,
+  });
+  const { child, stderr } = cloud.spawnRunner({
+    ASTRO_DSH_COMMAND: fake,
+    ASTRO_PULL_TIMEOUT_MS: "150",
+  });
+
+  try {
+    const reported = await waitFor(
+      async () => cloud.reports.find((entry) => entry.taskId === "t-hung-pull"),
+      12_000,
+    );
+    assert.ok(reported, `task never finished after the hung pull; runner stderr:\n${stderr()}`);
+    assert.equal(reported.outcome.kind, "done");
+    assert.match(
+      stderr(),
+      /pull 失败（[^）]*(?:timeout|abort)[^）]*），1000ms 后重试（第 1 次）/i,
+    );
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a cloud-supplied cwd inside the device roots is used for the worker", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
   const fake = fakeDsh(dir, `printf 'ok\\n'\n`);

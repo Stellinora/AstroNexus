@@ -51,6 +51,10 @@
  *                       independent device health interval, default 30000 (minimum 100). Health
  *                       runs in the runner process, never inside a task, and is not a lease
  *                       heartbeat: idle devices and long tasks keep reporting the same way.
+ *   ASTRO_PULL_TIMEOUT_MS
+ *                       pull request timeout, default 30000 (minimum 100). The gateway long-polls
+ *                       up to its own pullTimeoutMs; a hung pull (network blackhole) must abort
+ *                       and feed withRetry instead of wedging the runner forever.
  *   ASTRO_LOG_FILE      optional file log path. stderr stays the primary stream; when set, every
  *                       sanitized runner line is also appended to this file (0600 on POSIX).
  *   ASTRO_LOG_MAX_BYTES size rotation threshold for ASTRO_LOG_FILE, default 5242880
@@ -101,6 +105,15 @@ const url = required("ASTRO_EXECUTOR_URL").replace(/\/+$/, "");
 const RUNNER_VERSION = (process.env.ASTRO_RUNNER_VERSION ?? "").trim() || "0.1.0";
 /** The runner has one execution path and always announces the worker kind. */
 const RUNNER_KIND = "dsh";
+/**
+ * Per-request ceilings. Pull is a long-poll bounded by the gateway's pullTimeoutMs (15s default,
+ * 3s in the device test config), so 30s gives the server room to answer normally while cutting
+ * a blackholed fetch off in bounded time; withRetry then logs and retries. hello/report are
+ * short request/response calls; heartbeat is on the lease clock and must fail fast.
+ */
+const PULL_TIMEOUT_MS = positiveIntFromEnv("ASTRO_PULL_TIMEOUT_MS", 30_000, 100);
+const REQUEST_TIMEOUT_MS = 30_000;
+const HEARTBEAT_TIMEOUT_MS = 15_000;
 const pairCode = (process.env.ASTRO_PAIR_CODE ?? "").trim();
 const stateFile = (process.env.ASTRO_STATE_FILE ?? "").trim() || defaultStateFile();
 const caps = (process.env.ASTRO_CAPS ?? "notify")
@@ -575,10 +588,14 @@ async function main() {
     while (running) {
       // A pull that fails is a cloud hiccup, not a reason to stop being a device: a runner that
       // exits on one bad response only comes back through systemd. 4xx still fails fast.
-      const pulled = await withRetry("pull", () => call("pull", { capacity }), {
-        maxAttempts: Number.POSITIVE_INFINITY,
-        stopWhen: () => !running,
-      });
+      const pulled = await withRetry(
+        "pull",
+        () => call("pull", { capacity }, { timeoutMs: PULL_TIMEOUT_MS }),
+        {
+          maxAttempts: Number.POSITIVE_INFINITY,
+          stopWhen: () => !running,
+        },
+      );
       for (const envelope of pulled.tasks ?? []) {
         if (!running) break;
         await runDshTask(envelope);
@@ -659,13 +676,17 @@ function insideRoot(path) {
  */
 async function helloWithRetry() {
   return withRetry("hello", () =>
-    call("hello", {
-      agentId: credential.agentId,
-      kind: RUNNER_KIND,
-      declared: caps,
-      maxConcurrency: capacity,
-      version: RUNNER_VERSION,
-    }),
+    call(
+      "hello",
+      {
+        agentId: credential.agentId,
+        kind: RUNNER_KIND,
+        declared: caps,
+        maxConcurrency: capacity,
+        version: RUNNER_VERSION,
+      },
+      { timeoutMs: REQUEST_TIMEOUT_MS },
+    ),
   );
 }
 
@@ -969,10 +990,12 @@ function sendBridgeJson(res, status, payload) {
 
 function startHeartbeat(lease) {
   const beat = setInterval(() => {
-    void call("heartbeat", { leaseId: lease.leaseId }).catch((error) => {
-      log(`lease lost: ${error.message}`);
-      if (currentChild) terminateChild(currentChild);
-    });
+    void call("heartbeat", { leaseId: lease.leaseId }, { timeoutMs: HEARTBEAT_TIMEOUT_MS }).catch(
+      (error) => {
+        log(`lease lost: ${error.message}`);
+        if (currentChild) terminateChild(currentChild);
+      },
+    );
   }, Math.max(1000, Math.floor(leaseTtlMs / 3)));
   beat.unref?.();
   return beat;
@@ -1010,7 +1033,11 @@ function redactSecret(text, secret) {
 }
 
 async function report(leaseId, taskId, outcome) {
-  const result = await call("report", { leaseId, taskId, outcome });
+  const result = await call(
+    "report",
+    { leaseId, taskId, outcome },
+    { timeoutMs: REQUEST_TIMEOUT_MS },
+  );
   if (!result.accepted) log(`report refused for ${taskId}: ${result.reason ?? "unknown"}`);
   return result;
 }
