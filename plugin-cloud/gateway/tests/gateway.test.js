@@ -385,7 +385,7 @@ test("the inbound route is registered when the web server shows up later", async
     deferred();
     // 任务路由 + owner 设备管理路由；旧的会话同步路由已经移除。
     const paths = routes.map((candidate) => candidate.path).sort();
-    assert.deepEqual(paths, ["/_astronexus/devices", "/_late"]);
+    assert.deepEqual(paths, ["/_astronexus/devices", "/_astronexus/tasks", "/_late"]);
     // 0.3 路由默认要求 live Peer；设备只有 bearer token、没有浏览器 cookie，必须显式匿名。
     assert.equal(routes.find((route) => route.path === "/_late")?.auth, "anonymous");
     assert.equal(routes.find((route) => route.path === "/_astronexus/devices")?.auth, "required");

@@ -74,6 +74,8 @@ const BUILTIN_DEVICE_METHODS = new Set([
 
 /** Owner device-management API. Registered with the web server's default required auth. */
 const OWNER_DEVICES_PATH = "/_astronexus/devices";
+/** Owner task-management API: explicit stop for a queued or running delegation. */
+const OWNER_TASKS_PATH = "/_astronexus/tasks";
 const MAX_OWNER_BODY_BYTES = 16 * 1024;
 const DEFAULT_ROTATION_GRACE_MS = 10 * 60 * 1000;
 
@@ -824,6 +826,15 @@ function apply(ctx, config = {}) {
         }),
       }),
     );
+    host.effect(() =>
+      webServer.register({
+        kind: "prefix",
+        path: OWNER_TASKS_PATH,
+        // Same owner-only contract as the device API: no device bearer token may stop tasks.
+        auth: "required",
+        handler: ownerTasks({ tasks, clock, log }),
+      }),
+    );
   };
   if (typeof ctx.inject === "function") {
     ctx.inject(["webServer"], registerInbound);
@@ -1482,6 +1493,63 @@ function ownerDevices({
         return;
       }
       log("owner devices route failed");
+      send(res, 500, { ok: false, error: { message: "internal error" } });
+    }
+  };
+}
+
+/**
+ * The owner-only task API. `POST cancel` is the explicit stop entry for queued or running
+ * delegations: it calls `tasks.cancel`, which marks the task cancelled and releases its lease,
+ * so a late device report is refused and the device's next heartbeat receives the cancel notice.
+ *
+ * When the caller scopes the request with `sessionId`, a task that records an
+ * `originSessionId` may only be stopped by that same session; the owner may still cancel any
+ * task when no session scope is supplied. Tasks without an origin session (pre-field legacy
+ * tasks) are owner-cancellable. Unknown and already-terminal tasks fail explicitly.
+ */
+function ownerTasks({ tasks, clock, log }) {
+  const terminal = new Set(["done", "failed", "cancelled"]);
+  return async (req, res, peer) => {
+    try {
+      if (peer?.principal?.kind !== "owner") {
+        send(res, 403, { ok: false, error: { message: "owner access required" } });
+        return;
+      }
+      const route = methodOf(req.url, OWNER_TASKS_PATH);
+      if (route === undefined || route !== "cancel") {
+        send(res, 404, { ok: false, error: { message: "unknown route" } });
+        return;
+      }
+      const verb = String(req.method ?? "GET").toUpperCase();
+      if (verb !== "POST") return methodNotAllowed(res, "POST");
+      const input = await readOwnerBody(req);
+      rejectUnknownFields(input, ["taskId", "reason", "sessionId"]);
+      const taskId = requiredTextField(input, "taskId");
+      const reason = optionalReason(input, "owner cancelled task");
+      let sessionId;
+      if (input.sessionId !== undefined && input.sessionId !== null) {
+        if (typeof input.sessionId !== "string" || input.sessionId.trim() === "") {
+          throw new OwnerHttpError(400, "sessionId must be a non-empty string");
+        }
+        sessionId = input.sessionId;
+      }
+      const task = await tasks.get(taskId);
+      if (task === undefined) throw new OwnerHttpError(404, `task not found: ${taskId}`);
+      if (task.originSessionId !== null && sessionId !== undefined && task.originSessionId !== sessionId) {
+        throw new OwnerHttpError(403, "task belongs to another session");
+      }
+      if (terminal.has(task.state)) {
+        throw new OwnerHttpError(409, `task is already terminal: ${task.state}`);
+      }
+      const cancelled = await tasks.cancel(taskId, reason, clock());
+      send(res, 200, { ok: true, task: cancelled });
+    } catch (error) {
+      if (error instanceof OwnerHttpError) {
+        send(res, error.status, { ok: false, error: { message: error.message } });
+        return;
+      }
+      log("owner tasks route failed");
       send(res, 500, { ok: false, error: { message: "internal error" } });
     }
   };

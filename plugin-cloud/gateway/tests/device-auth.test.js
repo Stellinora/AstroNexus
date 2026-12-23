@@ -1315,6 +1315,78 @@ test("device directory watchers observe owner route changes and revocation", asy
   }
 });
 
+test("owner task cancel stops a running delegation, enforces session scope, and refuses unknown/terminal tasks", async () => {
+  const h = await harness({
+    tokens: { "client1-token": "client1" },
+    agents: [staticDevice("client1")],
+  });
+  const cancel = async (body, peer = OWNER) => {
+    h.setPeer(peer);
+    const response = await fetch(`${h.origin}/_astronexus/tasks/cancel`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text === "" ? undefined : JSON.parse(text), text };
+  };
+  try {
+    assert.equal(h.routes.find((route) => route.path === "/_astronexus/tasks")?.auth, "required");
+
+    const task = await h.gateway.tasks.submit({
+      agentId: "client1",
+      objective: "long running work",
+      origin: "agent",
+      originSessionId: "session-a",
+    });
+    const [envelope] = await h.gateway.tasks.claim({
+      agentId: "client1",
+      capacity: 1,
+      now: Date.now(),
+      leaseTtlMs: 60_000,
+    });
+    assert.equal(envelope.taskId, task.taskId);
+
+    // A non-owner and a different session cannot stop the task.
+    assert.equal((await cancel({ taskId: task.taskId }, { principal: { kind: "guest" } })).status, 403);
+    const foreign = await cancel({ taskId: task.taskId, sessionId: "session-b" });
+    assert.equal(foreign.status, 403);
+    assert.match(foreign.body.error.message, /another session/);
+    assert.equal((await h.gateway.tasks.get(task.taskId))?.state, "running");
+
+    // Its own session stops it; the lease is released and a late report is refused.
+    const stopped = await cancel({ taskId: task.taskId, reason: "user pressed stop", sessionId: "session-a" });
+    assert.equal(stopped.status, 200);
+    assert.equal(stopped.body.ok, true);
+    assert.equal(stopped.body.task.state, "cancelled");
+    assert.deepEqual(stopped.body.task.outcome, { kind: "cancelled", reason: "user pressed stop" });
+    assert.equal((await h.gateway.tasks.get(task.taskId))?.state, "cancelled");
+    await assert.rejects(
+      () => h.gateway.tasks.report(envelope.lease.leaseId, { kind: "done", summary: "late" }, Date.now()),
+      /lease is not live/,
+    );
+
+    // Already-terminal and unknown tasks return explicit errors.
+    const again = await cancel({ taskId: task.taskId });
+    assert.equal(again.status, 409);
+    assert.match(again.body.error.message, /already terminal: cancelled/);
+    const unknown = await cancel({ taskId: "task-that-does-not-exist" });
+    assert.equal(unknown.status, 404);
+    assert.match(unknown.body.error.message, /task not found/);
+
+    // A legacy task without an origin session is owner-cancellable without a session scope.
+    const legacy = await h.gateway.tasks.submit({ agentId: "client1", objective: "legacy", origin: "agent" });
+    const legacyStopped = await cancel({ taskId: legacy.taskId });
+    assert.equal(legacyStopped.status, 200);
+    assert.equal(legacyStopped.body.task.state, "cancelled");
+
+    assert.equal((await cancel({})).status, 400);
+    assert.equal((await cancel({ taskId: legacy.taskId, extra: true })).status, 400);
+  } finally {
+    await h.close();
+  }
+});
+
 /** Pick the longest registered prefix, as the web server does. */
 function matchRoute(routes, url) {
   const path = String(url ?? "").split("?")[0];
