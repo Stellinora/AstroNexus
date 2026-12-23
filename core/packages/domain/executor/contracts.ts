@@ -305,7 +305,7 @@ export interface TaskStore {
 }
 
 /**
- * Transport-agnostic executor protocol. Both backends implement these five calls; only the
+ * Transport-agnostic executor protocol. Both backends implement these six calls; only the
  * framing differs (a spawned `dsh` per task for `dsh`, JSON frames over a reverse socket for `device`).
  */
 export interface ExecutorClient {
@@ -313,6 +313,11 @@ export interface ExecutorClient {
   /** Acquire work; an empty array means keep polling or wait for the next heartbeat window. */
   pull(leaseIdFreeDemand: ExecutorPullRequest): Promise<ExecutorPullResult>;
   heartbeat(leaseId: string): Promise<ExecutorHeartbeatResult>;
+  /**
+   * Independent device liveness report. Not tied to a lease: a runner sends it while idle,
+   * during long tasks, and while its lease is being retried.
+   */
+  health(report: ExecutorHealthReport): Promise<ExecutorHealthResult>;
   report(report: ExecutorReport): Promise<{ readonly accepted: boolean }>;
   event(event: TaskEvent): Promise<void>;
 }
@@ -374,7 +379,7 @@ export interface ExecutorWelcome {
  * It carries only a small runtime summary; it never changes declared capabilities, limits, or
  * deployment policy.
  */
-export interface ExecutorHealth {
+export interface ExecutorHealthReport {
   readonly version?: string;
   readonly status: "idle" | "busy";
   /** The task the runner is currently executing, when `status` is `busy`. */
@@ -382,6 +387,19 @@ export interface ExecutorHealth {
   /** When that task started, on the device clock. */
   readonly taskStartedAt?: number;
   readonly uptimeMs?: number;
+}
+
+/** Kept as an alias for existing protocol code; new callers should use {@link ExecutorHealthReport}. */
+export type ExecutorHealth = ExecutorHealthReport;
+
+/**
+ * Health acknowledgement. `accepted` is `true` from the current cloud; `now` is the cloud clock
+ * when recorded. An older or stricter cloud may answer `accepted: false` with a `reason`.
+ */
+export interface ExecutorHealthResult {
+  readonly accepted?: boolean;
+  readonly now?: number;
+  readonly reason?: string;
 }
 
 export interface ExecutorPullRequest {
