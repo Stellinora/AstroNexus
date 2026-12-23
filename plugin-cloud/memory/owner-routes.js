@@ -1,0 +1,259 @@
+/**
+ * Owner-only HTTP routes for memory/experience/episode export and soft delete.
+ *
+ * Routes are registered on the cloud web server with required authentication; the handler
+ * additionally requires the owner principal. Device tokens and anonymous callers are refused.
+ *
+ * @module @astronexus/dsh-plugin-memory/owner-routes
+ */
+import { MAX_BODY_BYTES } from "@astronexus/dsh-domain/executor/protocol.ts";
+
+export const MEMORY_OWNER_PATH = "/_astronexus/memory";
+const DEFAULT_EXPORT_LIMIT = 50;
+const MAX_EXPORT_LIMIT = 500;
+
+class RouteError extends Error {
+  constructor(status, message, code) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function sendJson(res, status, payload) {
+  if (res.writableEnded) return;
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function splitRoute(url) {
+  const raw = typeof url === "string" ? url : "";
+  const queryAt = raw.indexOf("?");
+  const pathname = queryAt === -1 ? raw : raw.slice(0, queryAt);
+  const search = queryAt === -1 ? "" : raw.slice(queryAt + 1);
+  if (pathname === MEMORY_OWNER_PATH) return { tail: "", query: new URLSearchParams(search) };
+  if (!pathname.startsWith(`${MEMORY_OWNER_PATH}/`)) return undefined;
+  return { tail: pathname.slice(MEMORY_OWNER_PATH.length + 1), query: new URLSearchParams(search) };
+}
+
+function queryLimit(query) {
+  const raw = query.get("limit");
+  if (raw === null) return DEFAULT_EXPORT_LIMIT;
+  const value = raw.trim();
+  if (!/^[0-9]+$/.test(value)) {
+    throw new RouteError(400, `limit must be an integer between 1 and ${MAX_EXPORT_LIMIT}`, "INVALID_QUERY");
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_EXPORT_LIMIT) {
+    throw new RouteError(400, `limit must be an integer between 1 and ${MAX_EXPORT_LIMIT}`, "INVALID_QUERY");
+  }
+  return parsed;
+}
+
+function queryProjectId(query) {
+  const raw = query.get("projectId");
+  if (raw === null) return undefined;
+  const value = raw.trim();
+  return value === "" ? undefined : value;
+}
+
+async function readJson(req, maxBytes = MAX_BODY_BYTES) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > maxBytes) throw new RouteError(413, "payload too large", "PAYLOAD_TOO_LARGE");
+    chunks.push(buffer);
+  }
+  if (size === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new RouteError(400, "invalid json", "INVALID_JSON");
+  }
+}
+
+function recordOf(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new RouteError(400, "body must be a JSON object", "INVALID_BODY");
+  }
+  return value;
+}
+
+function requiredText(input, field) {
+  const value = input[field];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new RouteError(400, `${field} is required`, "INVALID_BODY");
+  }
+  return value.trim();
+}
+
+function optionalText(input, field) {
+  const value = input[field];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new RouteError(400, `${field} must be a non-empty string`, "INVALID_BODY");
+  }
+  return value.trim();
+}
+
+async function collectJsonl(iterable, limit) {
+  const lines = [];
+  for await (const line of iterable) {
+    const text = String(line).trim();
+    if (text === "") continue;
+    lines.push(text);
+    if (lines.length >= limit) break;
+  }
+  return lines;
+}
+
+export function createOwnerHandler({ store, experience, episodes }) {
+  async function exportRoute(res, kind, iterable, projectId, limit) {
+    const lines = await collectJsonl(iterable, limit);
+    sendJson(res, 200, {
+      ok: true,
+      kind,
+      ...(projectId === undefined ? {} : { projectId }),
+      lines: lines.length,
+      jsonl: lines.join("\n"),
+    });
+  }
+
+  async function forgetMemory(req, res) {
+    const input = recordOf(await readJson(req));
+    const memoryId = requiredText(input, "memoryId");
+    // Memory events have no reason column; accept and validate the optional field for API symmetry.
+    optionalText(input, "reason");
+    const current = await store.get(memoryId);
+    if (current === undefined) {
+      throw new RouteError(404, `memory not found: ${memoryId}`, "MEMORY_NOT_FOUND");
+    }
+    if (current.lifecycle === "soft_deleted") {
+      throw new RouteError(409, `memory already deleted: ${memoryId}`, "MEMORY_ALREADY_DELETED");
+    }
+    const event = await store.transition(memoryId, "soft_deleted");
+    sendJson(res, 200, {
+      ok: true,
+      memoryId: event.memoryId,
+      eventId: event.eventId,
+      lifecycle: event.lifecycle,
+    });
+  }
+
+  async function forgetExperience(req, res) {
+    const input = recordOf(await readJson(req));
+    const experienceId = requiredText(input, "experienceId");
+    const reason = optionalText(input, "reason");
+    const current = await experience.get(experienceId);
+    if (current === undefined) {
+      throw new RouteError(404, `experience not found: ${experienceId}`, "EXPERIENCE_NOT_FOUND");
+    }
+    if (current.lifecycle === "soft_deleted") {
+      throw new RouteError(409, `experience already deleted: ${experienceId}`, "EXPERIENCE_ALREADY_DELETED");
+    }
+    const event = await experience.transition(
+      experienceId,
+      "soft_deleted",
+      reason === undefined ? {} : { reason },
+    );
+    sendJson(res, 200, {
+      ok: true,
+      experienceId: event.experienceId,
+      eventId: event.eventId,
+      lifecycle: event.lifecycle,
+      ...(event.reason === null || event.reason === undefined ? {} : { reason: event.reason }),
+    });
+  }
+
+  return async (req, res, peer) => {
+    try {
+      if (peer?.principal?.kind !== "owner") {
+        sendJson(res, 403, { ok: false, error: { message: "owner access required", code: "FORBIDDEN" } });
+        return;
+      }
+      const route = splitRoute(req.url);
+      if (route === undefined || route.tail === "") {
+        sendJson(res, 404, { ok: false, error: { message: "unknown route", code: "NOT_FOUND" } });
+        return;
+      }
+      const method = String(req.method ?? "GET").toUpperCase();
+      switch (route.tail) {
+        case "export":
+        case "experience/export":
+        case "episode/export": {
+          if (method !== "GET") {
+            res.setHeader?.("allow", "GET");
+            sendJson(res, 405, { ok: false, error: { message: "method not allowed", code: "METHOD_NOT_ALLOWED" } });
+            return;
+          }
+          const limit = queryLimit(route.query);
+          const projectId = queryProjectId(route.query);
+          const query = projectId === undefined ? undefined : { projectId };
+          if (route.tail === "export") {
+            await exportRoute(res, "memory", store.exportJsonl(query), projectId, limit);
+          } else if (route.tail === "experience/export") {
+            await exportRoute(res, "experience", experience.exportJsonl(query), projectId, limit);
+          } else {
+            await exportRoute(res, "episode", episodes.exportJsonl(query), projectId, limit);
+          }
+          return;
+        }
+        case "forget": {
+          if (method !== "POST") {
+            res.setHeader?.("allow", "POST");
+            sendJson(res, 405, { ok: false, error: { message: "method not allowed", code: "METHOD_NOT_ALLOWED" } });
+            return;
+          }
+          await forgetMemory(req, res);
+          return;
+        }
+        case "experience/forget": {
+          if (method !== "POST") {
+            res.setHeader?.("allow", "POST");
+            sendJson(res, 405, { ok: false, error: { message: "method not allowed", code: "METHOD_NOT_ALLOWED" } });
+            return;
+          }
+          await forgetExperience(req, res);
+          return;
+        }
+        default:
+          sendJson(res, 404, { ok: false, error: { message: "unknown route", code: "NOT_FOUND" } });
+      }
+    } catch (error) {
+      if (error instanceof RouteError) {
+        sendJson(res, error.status, { ok: false, error: { message: error.message, code: error.code } });
+        return;
+      }
+      sendJson(res, 500, { ok: false, error: { message: "internal error", code: "INTERNAL_ERROR" } });
+    }
+  };
+}
+
+export function installMemoryOwnerRoutes(ctx, { store, experience, episodes }) {
+  const install = (host) => {
+    const webServer =
+      host?.webServer ??
+      (typeof ctx.get === "function" ? ctx.get("webServer") : undefined);
+    if (!webServer || typeof webServer.register !== "function") return;
+    const handler = createOwnerHandler({ store, experience, episodes });
+    const dispose = webServer.register({
+      kind: "prefix",
+      path: MEMORY_OWNER_PATH,
+      auth: "required",
+      handler,
+    });
+    if (typeof dispose === "function") {
+      if (typeof host?.effect === "function") host.effect(() => dispose);
+      else if (typeof ctx.effect === "function") ctx.effect(() => dispose);
+      else dispose();
+    }
+  };
+  if (typeof ctx.inject === "function") ctx.inject(["webServer"], install);
+  else install(ctx);
+}

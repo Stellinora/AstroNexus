@@ -122,6 +122,11 @@ export class SqliteMemoryStore implements MemoryStore {
     });
   }
 
+  /** Current head event for one memory id, or undefined when it does not exist. */
+  async get(memoryId: string): Promise<MemoryEvent | undefined> {
+    return this.#head(memoryId);
+  }
+
   async retrieve(query: RetrieveQuery): Promise<readonly RetrievalHit[]> {
     const plan = planQuery(query.text);
     if (plan.kind === "none") return [];

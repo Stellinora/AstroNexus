@@ -232,6 +232,12 @@ export class SqliteExperienceStore implements ExperienceStore {
     return this.#view(row);
   }
 
+  /** Current head event for one experience id, or undefined when it does not exist. */
+  async get(experienceId: string): Promise<ExperienceEvent | undefined> {
+    const head = this.#head(experienceId);
+    return head ? this.#view(head) : undefined;
+  }
+
   async maintenance(
     options: ExperienceMaintenanceOptions = {},
   ): Promise<ExperienceMaintenanceResult> {

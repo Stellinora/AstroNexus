@@ -7,6 +7,8 @@ import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 import { MEMORY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
 
+import { installMemoryOwnerRoutes } from "./owner-routes.js";
+
 export const name = "astronexus-memory";
 export const inject = ["systemPrompt", "tools"];
 
@@ -139,6 +141,8 @@ export function apply(ctx, config = {}) {
     searchSync: (query) => experience.searchSync(query),
   };
   ctx.effect(() => ctx.provide(MEMORY_SERVICE, memoryService));
+  // Optional owner-only HTTP surface; absent webServer leaves the plugin unchanged.
+  installMemoryOwnerRoutes(ctx, { store, experience, episodes });
   let snapshot = store.boot({ tokenBudget, projectId });
   const refresh = () => {
     snapshot = store.boot({ tokenBudget, projectId });

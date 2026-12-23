@@ -161,6 +161,18 @@ export class SqliteEpisodeStore implements EpisodeStore {
     return Number(result.changes);
   }
 
+  async *exportJsonl(query?: { readonly projectId?: string | null }): AsyncIterable<string> {
+    const projectId = query?.projectId;
+    const rows = (
+      projectId === undefined || projectId === null
+        ? this.#db.prepare("SELECT * FROM episode ORDER BY id ASC").all()
+        : this.#db
+            .prepare("SELECT * FROM episode WHERE project_id = ? ORDER BY id ASC")
+            .all(projectId)
+    ) as unknown as EpisodeRow[];
+    for (const row of rows) yield `${JSON.stringify(toEpisode(row))}\n`;
+  }
+
   async close(): Promise<void> {
     this.#db.close();
   }

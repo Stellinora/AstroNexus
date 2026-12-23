@@ -130,5 +130,7 @@ export interface EpisodeStore {
    * @returns how many rows were removed.
    */
   pruneReflected(olderThanMs: number, now?: number): Promise<number>;
+  /** Export every episode (optionally scoped to one project) as JSONL, oldest first. */
+  exportJsonl(query?: { readonly projectId?: string | null }): AsyncIterable<string>;
   close(): Promise<void>;
 }

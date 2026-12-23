@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,6 +8,9 @@ import { test } from "node:test";
 import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.ts";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 import { apply } from "@astronexus/dsh-plugin-memory";
+
+const OWNER_PATH = "/_astronexus/memory";
+const OWNER_PEER = { principal: { kind: "owner" } };
 
 function createContext() {
   const listeners = new Map();
@@ -1193,5 +1197,289 @@ test("memory episode records tool outcomes and turn end reason", async () => {
   } finally {
     ctx.dispose();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function createMemoryHttpHarness(config = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-http-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  const routes = [];
+  ctx.services.set("webServer", {
+    register(registration) {
+      routes.push(registration);
+      return () => {
+        const index = routes.indexOf(registration);
+        if (index >= 0) routes.splice(index, 1);
+      };
+    },
+  });
+  apply(ctx, {
+    dbPath,
+    bootTokenBudget: 200,
+    projectId: "p1",
+    allowedProjects: ["p2"],
+    ...config,
+  });
+
+  let currentPeer = OWNER_PEER;
+  const server = createServer((req, res) => {
+    const path = String(req.url ?? "").split("?")[0];
+    const route = routes.find(
+      (candidate) => path === candidate.path || path.startsWith(`${candidate.path}/`),
+    );
+    if (route === undefined) {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: { message: "no route" } }));
+      return;
+    }
+    void Promise.resolve(route.handler(req, res, currentPeer)).catch(() => {
+      if (!res.writableEnded) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: { message: "internal error" } }));
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const origin = `http://127.0.0.1:${address.port}`;
+
+  async function call(method, route, body) {
+    const headers = {};
+    if (body !== undefined) headers["content-type"] = "application/json";
+    const response = await fetch(`${origin}${OWNER_PATH}${route}`, {
+      method,
+      headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    let parsed;
+    try {
+      parsed = text === "" ? undefined : JSON.parse(text);
+    } catch {
+      parsed = undefined;
+    }
+    return { status: response.status, body: parsed };
+  }
+
+  const tool = (toolName) => ctx.tools.defs.get(toolName);
+  async function seedMemory(text, projectId) {
+    return tool("memory_remember").execute({ text, projectId }, {});
+  }
+  async function seedExperience(situation, projectId) {
+    return tool("experience_remember").execute(
+      { situation, lesson: `lesson for ${situation}`, projectId },
+      {},
+    );
+  }
+  async function seedEpisode(sessionId, turn, projectId) {
+    const episodes = new SqliteEpisodeStore(dbPath);
+    try {
+      await episodes.record({
+        sessionId,
+        turn,
+        transcript: [{ role: "user", text: `episode ${sessionId}`, seq: 1, source: "human" }],
+        source: "human",
+        projectId,
+        visibility: "project",
+        startedAt: 1,
+        endedAt: 2,
+      });
+    } finally {
+      await episodes.close();
+    }
+  }
+
+  return {
+    ctx,
+    routes,
+    call,
+    seedMemory,
+    seedExperience,
+    seedEpisode,
+    setPeer(peer) {
+      currentPeer = peer;
+    },
+    async close() {
+      await new Promise((resolve) => server.close(resolve));
+      ctx.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+function parseJsonl(jsonl) {
+  return jsonl
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line));
+}
+
+test("memory owner HTTP route is registered with required auth and rejects non-owners", async () => {
+  const h = await createMemoryHttpHarness();
+  try {
+    assert.equal(h.routes.length, 1);
+    assert.equal(h.routes[0].kind, "prefix");
+    assert.equal(h.routes[0].path, OWNER_PATH);
+    assert.equal(h.routes[0].auth, "required");
+
+    for (const peer of [
+      undefined,
+      { principal: { kind: "device" } },
+      { principal: { kind: "user" } },
+    ]) {
+      h.setPeer(peer);
+      for (const [method, route, body] of [
+        ["GET", "/export"],
+        ["GET", "/experience/export"],
+        ["GET", "/episode/export"],
+        ["POST", "/forget", { memoryId: "m1" }],
+        ["POST", "/experience/forget", { experienceId: "e1" }],
+      ]) {
+        const result = await h.call(method, route, body);
+        assert.equal(result.status, 403, `${method} ${route}`);
+        assert.equal(result.body.ok, false);
+      }
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("memory owner HTTP exports filter by projectId and enforce limit bounds", async () => {
+  const h = await createMemoryHttpHarness();
+  try {
+    h.setPeer(OWNER_PEER);
+    await h.seedMemory("alpha memory", undefined);
+    await h.seedMemory("beta memory", "p2");
+    await h.seedExperience("alpha situation", undefined);
+    await h.seedExperience("beta situation", "p2");
+    await h.seedEpisode("session-a", 1, "p1");
+    await h.seedEpisode("session-b", 1, "p2");
+
+    const memoryP1 = await h.call("GET", "/export?projectId=p1");
+    assert.equal(memoryP1.status, 200);
+    assert.equal(memoryP1.body.ok, true);
+    const memoryRows = parseJsonl(memoryP1.body.jsonl);
+    assert.equal(memoryRows.length, 1);
+    assert.equal(memoryRows[0].projectId, "p1");
+    assert.equal(memoryRows[0].searchText, "alpha memory");
+
+    const memoryAll = await h.call("GET", "/export");
+    assert.equal(memoryAll.status, 200);
+    assert.equal(parseJsonl(memoryAll.body.jsonl).length, 2);
+
+    const experienceP1 = await h.call("GET", "/experience/export?projectId=p1");
+    assert.equal(experienceP1.status, 200);
+    const experienceRows = parseJsonl(experienceP1.body.jsonl);
+    assert.equal(experienceRows.length, 1);
+    assert.equal(experienceRows[0].projectId, "p1");
+    assert.equal(experienceRows[0].situation, "alpha situation");
+
+    const episodeP1 = await h.call("GET", "/episode/export?projectId=p1");
+    assert.equal(episodeP1.status, 200);
+    const episodeRows = parseJsonl(episodeP1.body.jsonl);
+    assert.equal(episodeRows.length, 1);
+    assert.equal(episodeRows[0].projectId, "p1");
+    assert.equal(episodeRows[0].sessionId, "session-a");
+
+    const limited = await h.call("GET", "/export?limit=1");
+    assert.equal(limited.status, 200);
+    assert.equal(limited.body.lines, 1);
+    assert.equal(parseJsonl(limited.body.jsonl).length, 1);
+
+    for (const bad of ["0", "501", "abc", "-1"]) {
+      const result = await h.call("GET", `/export?limit=${bad}`);
+      assert.equal(result.status, 400, `limit=${bad}`);
+      assert.equal(result.body.error.code, "INVALID_QUERY");
+    }
+    const badMethod = await h.call("POST", "/export", {});
+    assert.equal(badMethod.status, 405);
+  } finally {
+    await h.close();
+  }
+});
+
+test("memory owner HTTP soft-deletes memory and experience with explicit errors", async () => {
+  const h = await createMemoryHttpHarness();
+  try {
+    h.setPeer(OWNER_PEER);
+    const memory = await h.seedMemory("to forget", undefined);
+    const experience = await h.seedExperience("to forget experience", undefined);
+
+    const forgotMemory = await h.call("POST", "/forget", {
+      memoryId: memory.memoryId,
+      reason: "owner cleanup",
+    });
+    assert.equal(forgotMemory.status, 200);
+    assert.equal(forgotMemory.body.ok, true);
+    assert.equal(forgotMemory.body.memoryId, memory.memoryId);
+    assert.equal(forgotMemory.body.lifecycle, "soft_deleted");
+
+    const memoryExport = await h.call("GET", "/export?projectId=p1");
+    const memoryRows = parseJsonl(memoryExport.body.jsonl);
+    assert.equal(
+      memoryRows.some(
+        (row) => row.memoryId === memory.memoryId && row.lifecycle === "soft_deleted",
+      ),
+      true,
+    );
+    const activeList = await h
+      .ctx.tools.defs.get("memory_list")
+      .execute({ projectId: "p1" }, {});
+    assert.equal(
+      activeList.items.some((item) => item.memoryId === memory.memoryId),
+      false,
+    );
+
+    const repeatedMemory = await h.call("POST", "/forget", { memoryId: memory.memoryId });
+    assert.equal(repeatedMemory.status, 409);
+    assert.equal(repeatedMemory.body.error.code, "MEMORY_ALREADY_DELETED");
+    const unknownMemory = await h.call("POST", "/forget", { memoryId: "no-such-memory" });
+    assert.equal(unknownMemory.status, 404);
+    assert.equal(unknownMemory.body.error.code, "MEMORY_NOT_FOUND");
+    const missingMemoryId = await h.call("POST", "/forget", {});
+    assert.equal(missingMemoryId.status, 400);
+
+    const forgotExperience = await h.call("POST", "/experience/forget", {
+      experienceId: experience.experienceId,
+      reason: "owner cleanup",
+    });
+    assert.equal(forgotExperience.status, 200);
+    assert.equal(forgotExperience.body.ok, true);
+    assert.equal(forgotExperience.body.lifecycle, "soft_deleted");
+    assert.equal(forgotExperience.body.reason, "owner cleanup");
+
+    const experienceExport = await h.call("GET", "/experience/export?projectId=p1");
+    const experienceRows = parseJsonl(experienceExport.body.jsonl);
+    assert.equal(
+      experienceRows.some(
+        (row) =>
+          row.experienceId === experience.experienceId &&
+          row.lifecycle === "soft_deleted" &&
+          row.reason === "owner cleanup",
+      ),
+      true,
+    );
+
+    const repeatedExperience = await h.call("POST", "/experience/forget", {
+      experienceId: experience.experienceId,
+    });
+    assert.equal(repeatedExperience.status, 409);
+    assert.equal(repeatedExperience.body.error.code, "EXPERIENCE_ALREADY_DELETED");
+    const unknownExperience = await h.call("POST", "/experience/forget", {
+      experienceId: "no-such-experience",
+    });
+    assert.equal(unknownExperience.status, 404);
+    assert.equal(unknownExperience.body.error.code, "EXPERIENCE_NOT_FOUND");
+    const missingExperienceId = await h.call("POST", "/experience/forget", {});
+    assert.equal(missingExperienceId.status, 400);
+    const badExperienceReason = await h.call("POST", "/experience/forget", {
+      experienceId: experience.experienceId,
+      reason: "",
+    });
+    assert.equal(badExperienceReason.status, 400);
+  } finally {
+    await h.close();
   }
 });
