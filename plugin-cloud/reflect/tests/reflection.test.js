@@ -439,7 +439,11 @@ test("memory session/event feeds episodes and reflectOnce distills them", async 
       type: "user/message",
       seq: 2,
       time: 11,
-      data: { role: "user", content: [{ type: "text", text: "部署后端口冲突，记住先查占用" }] },
+      data: {
+        role: "user",
+        content: [{ type: "text", text: "部署后端口冲突，记住先查占用" }],
+        source: { kind: "user" },
+      },
     });
     listener(session, {
       type: "assistant/message",
@@ -629,6 +633,82 @@ test("memory session/event chain records aborted and errored turns and ignores t
   } finally {
     harness.dispose();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reflectOnce excludes non-human user messages by default and can opt in", async () => {
+  const memory = new SqliteMemoryStore(":memory:");
+  const experience = new SqliteExperienceStore(":memory:");
+  const episodes = new SqliteEpisodeStore(":memory:");
+  const prompts = [];
+  const ctx = {
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: "mock", model: "mock-model" }),
+    },
+    llm: {
+      stream(options) {
+        prompts.push(options.messages[0].content[0].text);
+        return (async function* () {
+          yield {
+            type: "text-delta",
+            text: JSON.stringify({ knowledge: [], experience: [] }),
+          };
+          yield { type: "finish", reason: "stop" };
+        })();
+      },
+    },
+  };
+  try {
+    await episodes.record({
+      sessionId: "s-mixed",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      source: "human",
+      transcript: [
+        { role: "user", text: "SYNTHETIC_GOAL_TEXT", seq: 1, source: "goal" },
+        { role: "user", text: "HUMAN_PROMPT_TEXT", seq: 2, source: "human" },
+        { role: "assistant", text: "ASSISTANT_REPLY_TEXT", seq: 3 },
+      ],
+    });
+    const first = await reflectOnce(ctx, { memory, experience, episodes }, {});
+    assert.equal(first.episodes, 1);
+    assert.equal(prompts.length, 1);
+    assert.doesNotMatch(prompts[0], /SYNTHETIC_GOAL_TEXT/);
+    assert.match(prompts[0], /HUMAN_PROMPT_TEXT/);
+    assert.match(prompts[0], /ASSISTANT_REPLY_TEXT/);
+
+    await episodes.record({
+      sessionId: "s-goal-only",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      source: "goal",
+      transcript: [
+        { role: "user", text: "GOAL_ONLY_TEXT", seq: 1, source: "goal" },
+        { role: "assistant", text: "GOAL_REPLY_TEXT", seq: 2 },
+      ],
+    });
+    await reflectOnce(
+      ctx,
+      { memory, experience, episodes },
+      { includeNonHumanSources: true },
+    );
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /GOAL_ONLY_TEXT/);
+
+    await episodes.record({
+      sessionId: "s-legacy",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      transcript: [{ role: "user", text: "UNSOURCED_LEGACY_TEXT", seq: 1 }],
+    });
+    await reflectOnce(ctx, { memory, experience, episodes }, {});
+    assert.equal(prompts.length, 3);
+    assert.doesNotMatch(prompts[2], /UNSOURCED_LEGACY_TEXT/);
+  } finally {
+    await Promise.all([memory.close(), experience.close(), episodes.close()]);
   }
 });
 

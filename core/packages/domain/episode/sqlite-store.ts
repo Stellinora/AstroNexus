@@ -6,8 +6,10 @@ import type {
   Episode,
   EpisodeInput,
   EpisodeMessage,
+  EpisodeSource,
   EpisodeStore,
 } from "./contracts.ts";
+import { normalizeEpisodeSource } from "./contracts.ts";
 
 const EPISODE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS episode (
@@ -19,6 +21,7 @@ CREATE TABLE IF NOT EXISTS episode (
   ended_at INTEGER NOT NULL,
   reflected_at INTEGER,
   attempts INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'unknown',
   external_id TEXT
 );
 
@@ -38,6 +41,7 @@ interface EpisodeRow {
   ended_at: number;
   reflected_at: number | null;
   attempts: number;
+  source: string | null;
 }
 
 export interface SqliteEpisodeStoreOptions {
@@ -68,8 +72,8 @@ export class SqliteEpisodeStore implements EpisodeStore {
     const result = this.#db
       .prepare(
         `INSERT INTO episode
-           (session_id, turn, transcript_json, started_at, ended_at, reflected_at, attempts, external_id)
-         VALUES (?, ?, ?, ?, ?, NULL, 0, ?)`,
+           (session_id, turn, transcript_json, started_at, ended_at, reflected_at, attempts, source, external_id)
+         VALUES (?, ?, ?, ?, ?, NULL, 0, ?, ?)`,
       )
       .run(
         input.sessionId,
@@ -77,6 +81,7 @@ export class SqliteEpisodeStore implements EpisodeStore {
         JSON.stringify(input.transcript),
         input.startedAt,
         input.endedAt,
+        normalizeEpisodeSource(input.source),
         externalId,
       );
     const row = this.#db
@@ -136,6 +141,10 @@ export class SqliteEpisodeStore implements EpisodeStore {
     if (!columns.includes("attempts")) {
       this.#db.exec("ALTER TABLE episode ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
     }
+    // Legacy rows predate provenance: they are `unknown`, never assumed to be human.
+    if (!columns.includes("source")) {
+      this.#db.exec("ALTER TABLE episode ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'");
+    }
   }
 }
 
@@ -145,6 +154,7 @@ function toEpisode(row: EpisodeRow): Episode {
     sessionId: row.session_id,
     turn: Number(row.turn),
     transcript: parseTranscript(row.transcript_json),
+    source: normalizeEpisodeSource(row.source),
     startedAt: Number(row.started_at),
     endedAt: Number(row.ended_at),
     reflectedAt: row.reflected_at === null ? null : Number(row.reflected_at),
@@ -165,7 +175,12 @@ function parseTranscript(json: string): EpisodeMessage[] {
           typeof item.text === "string" &&
           typeof item.seq === "number",
       )
-      .map((item) => ({ role: item.role, text: item.text, seq: item.seq }));
+      .map((item) => {
+        const message: EpisodeMessage = { role: item.role, text: item.text, seq: item.seq };
+        return item.source === undefined || item.source === null
+          ? message
+          : { ...message, source: normalizeEpisodeSource(item.source) as EpisodeSource };
+      });
   } catch {
     return [];
   }

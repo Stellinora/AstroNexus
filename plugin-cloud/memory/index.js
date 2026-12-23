@@ -18,15 +18,28 @@ const KINDS = ["fact", "preference", "decision", "workflow", "blocker", "reflect
 const EXPERIENCE_LIFECYCLES = ["active", "deprecated", "archived", "soft_deleted"];
 
 /**
- * DSH 0.3 labels every user-role message with its source. Only `kind: "user"` is a direct human
+ * DSH labels every user-role message with its source. Only `kind: "user"` is a direct human
  * prompt; injected rows (runtime-context, skill-catalog, time-context, goal, schedule, ...) each
  * declare their own kind and must not be captured as facts about the user. Messages without a
- * source (older persisted logs, minimal harnesses) keep the previous capture behavior.
+ * source are `unknown`, never assumed to be human.
  */
 function isHumanUserMessage(message) {
   const source = message && message.source;
-  if (!source || !source.kind) return true;
-  return source.kind === "user";
+  return Boolean(source && source.kind === "user");
+}
+
+/**
+ * Map a DSH message source onto the durable episode provenance vocabulary. Missing/empty source
+ * is `unknown`; any other declared synthetic kind is non-human.
+ */
+function episodeSource(message) {
+  const kind = message && message.source && message.source.kind;
+  if (kind === "user") return "human";
+  if (kind === "goal") return "goal";
+  if (kind === "schedule") return "schedule";
+  if (kind === "tool" || kind === "tool-result") return "tool-result";
+  if (typeof kind === "string" && kind !== "") return "system";
+  return "unknown";
 }
 
 export function apply(ctx, config = {}) {
@@ -216,6 +229,7 @@ export function apply(ctx, config = {}) {
         turn,
         startedAt: Number(event.time ?? Date.now()),
         messages: [],
+        source: "unknown",
       });
       return;
     }
@@ -230,6 +244,7 @@ export function apply(ctx, config = {}) {
           sessionId: session.id,
           turn: buffer.turn,
           transcript: buffer.messages,
+          source: buffer.source,
           startedAt: buffer.startedAt,
           endedAt: Number(event.time ?? Date.now()),
         })
@@ -240,8 +255,7 @@ export function apply(ctx, config = {}) {
     if (event.type !== "user/message" && event.type !== "assistant/message") return;
     const message =
       event.type === "user/message" ? event.data : event.data && event.data.message;
-    if (message && message.source && message.source.kind === "runtime-context") return;
-    if (event.type === "user/message" && !isHumanUserMessage(message)) return;
+    const source = event.type === "user/message" ? episodeSource(message) : undefined;
     const text = extractText(message)
       .replace(/\s+/g, " ")
       .trim()
@@ -255,10 +269,15 @@ export function apply(ctx, config = {}) {
         role: event.type === "user/message" ? "user" : "assistant",
         text,
         seq: Number(event.seq),
+        ...(source === undefined ? {} : { source }),
       });
+      if (event.type === "user/message") buffer.source = source;
     }
 
     if (event.type !== "user/message") return;
+    // Synthetic / unknown-provenance user messages stay in the episode transcript (with their
+    // source) but never become durable facts about the user.
+    if (source !== "human") return;
     store
       .ingest({
         kind: "fact",
@@ -879,7 +898,6 @@ function lastUserText(messages) {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (!message || message.role !== "user") continue;
-    if (message.source && message.source.kind === "runtime-context") continue;
     if (!isHumanUserMessage(message)) continue;
     const text = extractText(message)
       .replace(/\s+/g, " ")

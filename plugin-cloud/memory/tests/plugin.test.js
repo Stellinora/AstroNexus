@@ -81,7 +81,10 @@ test("memory plugin ingests user messages and records turn episodes", async () =
       type: "user/message",
       seq: 2,
       time: 11,
-      data: userMessage([{ type: "text", text: "记住：端口是 3080" }]),
+      data: {
+        ...userMessage([{ type: "text", text: "记住：端口是 3080" }]),
+        source: { kind: "user" },
+      },
     });
     await waitFor(() => bootSpec(ctx).text().includes("3080"));
 
@@ -235,7 +238,12 @@ test("memory plugin injects matching experience for the current turn", async () 
     const preStep = ctx.listeners.get("agent/pre-step");
     const session = { id: "agent-1" };
     const agent = { id: session.id };
-    const messages = [userMessage([{ type: "text", text: "部署后端口冲突了，怎么处理？" }])];
+    const messages = [
+      {
+        ...userMessage([{ type: "text", text: "部署后端口冲突了，怎么处理？" }]),
+        source: { kind: "user" },
+      },
+    ];
     await preStep(
       { agent, messages, turn: 1, step: 1, signal: new AbortController().signal },
       async () => ({ kind: "enter", messages }),
@@ -254,7 +262,12 @@ test("memory plugin injects matching experience for the current turn", async () 
     );
     assert.equal(provider.text({ session }), "");
 
-    const unrelated = [userMessage([{ type: "text", text: "今天天气怎么样" }])];
+    const unrelated = [
+      {
+        ...userMessage([{ type: "text", text: "今天天气怎么样" }]),
+        source: { kind: "user" },
+      },
+    ];
     await preStep(
       { agent, messages: unrelated, turn: 3, step: 1, signal: new AbortController().signal },
       async () => ({ kind: "enter", messages: unrelated }),
@@ -304,7 +317,8 @@ test("memory plugin keeps human prompt provenance and skips runtime-context user
 
     listener(session, { type: "turn/start", seq: 1, time: 10, data: { turn: 1 } });
     // 0.3 user/message data is the message itself. Synthetic runtime context must not become a
-    // durable fact or an episode line; the human prompt after it must keep its source sequence.
+    // durable fact, but stays in the episode transcript with its true provenance; the human
+    // prompt after it must keep its source sequence.
     listener(session, {
       type: "user/message",
       seq: 2,
@@ -361,12 +375,17 @@ test("memory plugin keeps human prompt provenance and skips runtime-context user
       assert.equal(pending.length, 1);
       assert.deepEqual(
         pending[0]?.transcript.map((message) => message.text),
-        ["记住：数据库端口是 5432", "好的，数据库端口 5432"],
+        ["运行期上下文：当前草稿目录 /tmp/draft", "记住：数据库端口是 5432", "好的，数据库端口 5432"],
       );
       assert.deepEqual(
         pending[0]?.transcript.map((message) => message.seq),
-        [3, 4],
+        [2, 3, 4],
       );
+      assert.deepEqual(
+        pending[0]?.transcript.map((message) => message.source),
+        ["system", "human", undefined],
+      );
+      assert.equal(pending[0]?.source, "human");
     } finally {
       await episodes.close();
     }
@@ -488,8 +507,20 @@ test("memory plugin ignores synthetic user sources and still captures human prom
       assert.equal(pending.length, 1);
       assert.deepEqual(
         pending[0]?.transcript.map((message) => message.text),
-        ["记住：部署前先停旧实例", "好的，已记住部署前先停旧实例"],
+        [
+          "<system-reminder>SYNTHETIC_SKILL_CATALOG_MARKER available skills</system-reminder>",
+          "<system-reminder>SYNTHETIC_TIME_CONTEXT_MARKER 2026-12-19</system-reminder>",
+          "SYNTHETIC_GOAL_CONTEXT_MARKER continue the goal",
+          "SYNTHETIC_RUNTIME_CONTEXT_MARKER draft /tmp/draft",
+          "记住：部署前先停旧实例",
+          "好的，已记住部署前先停旧实例",
+        ],
       );
+      assert.deepEqual(
+        pending[0]?.transcript.map((message) => message.source),
+        ["system", "system", "goal", "system", "human", undefined],
+      );
+      assert.equal(pending[0]?.source, "human");
     } finally {
       await episodes.close();
     }
@@ -501,6 +532,78 @@ test("memory plugin ignores synthetic user sources and still captures human prom
       assert.equal(events.length, 1);
       assert.equal(events[0]?.sourceRef, "session-synthetic:6");
       assert.equal(events[0]?.kind, "fact");
+    } finally {
+      await memory.close();
+    }
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("goal, schedule, tool and unsourced user messages keep their provenance and never count as human", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-provenance-kinds-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 200 });
+    const listener = ctx.listeners.get("session/event");
+    const session = { id: "session-kinds" };
+    const cases = [
+      { turn: 1, kind: "goal", source: "goal", text: "目标：继续完成部署检查" },
+      { turn: 2, kind: "schedule", source: "schedule", text: "定时任务：生成每周总结" },
+      { turn: 3, kind: "tool", source: "tool-result", text: "工具输出：端口 3080 被占用" },
+      { turn: 4, kind: null, source: "unknown", text: "没有来源的用户输入" },
+    ];
+
+    let seq = 1;
+    for (const entry of cases) {
+      listener(session, { type: "turn/start", seq: seq++, time: 10, data: { turn: entry.turn } });
+      listener(session, {
+        type: "user/message",
+        seq: seq++,
+        time: 11,
+        data: {
+          ...userMessage([{ type: "text", text: entry.text }]),
+          ...(entry.kind ? { source: { kind: entry.kind } } : {}),
+        },
+      });
+      listener(session, {
+        type: "assistant/message",
+        seq: seq++,
+        time: 12,
+        data: { message: { content: [{ type: "text", text: "收到" }] } },
+      });
+      listener(session, { type: "turn/end", seq: seq++, time: 13, data: { turn: entry.turn } });
+    }
+
+    const episodes = new SqliteEpisodeStore(dbPath);
+    try {
+      const deadline = Date.now() + 2000;
+      let pending = [];
+      while (Date.now() < deadline) {
+        pending = await episodes.recentUnreflected();
+        if (pending.length === cases.length) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(pending.length, cases.length);
+      assert.deepEqual(
+        pending.map((episode) => episode.source),
+        cases.map((entry) => entry.source),
+      );
+      assert.deepEqual(
+        pending.map((episode) => episode.transcript[0]?.source),
+        cases.map((entry) => entry.source),
+      );
+    } finally {
+      await episodes.close();
+    }
+
+    // None of these synthetic/unknown messages may be captured as facts about the user.
+    assert.equal(bootSpec(ctx).text(), "");
+    const memory = new SqliteMemoryStore(dbPath);
+    try {
+      assert.equal((await memory.list()).length, 0);
     } finally {
       await memory.close();
     }
@@ -692,7 +795,12 @@ test("memory plugin can re-inject experience after configured turns", async () =
     const preStep = ctx.listeners.get("agent/pre-step");
     const session = { id: "agent-r" };
     const agent = { id: session.id };
-    const messages = [userMessage([{ type: "text", text: "部署后端口冲突了" }])];
+    const messages = [
+      {
+        ...userMessage([{ type: "text", text: "部署后端口冲突了" }]),
+        source: { kind: "user" },
+      },
+    ];
     const provider = experienceSpec(ctx);
 
     await preStep(

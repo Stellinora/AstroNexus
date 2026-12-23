@@ -72,6 +72,7 @@ export function apply(ctx, config = {}) {
       : {}),
     ...(config.projectId ? { projectId: config.projectId } : {}),
     ...(config.visibility ? { visibility: config.visibility } : {}),
+    ...(config.includeNonHumanSources === true ? { includeNonHumanSources: true } : {}),
     ...(debug ? { debug } : {}),
   };
 
@@ -213,9 +214,18 @@ export async function reflectOnce(ctx, stores, options = {}) {
     return { episodes: batch.length, knowledge: 0, experience: 0, skipped: "no-model" };
   }
 
+  // Preference/knowledge extraction only trusts direct human prompts by default. Synthetic user
+  // messages (goal, schedule, context) remain in the episode table with their provenance, but
+  // are left out of the reflection transcript unless explicitly opted in.
+  const includeNonHumanSources = options.includeNonHumanSources === true;
   const transcript = batch
     .map((episode) => {
-      const lines = episode.transcript.map((message) => `${message.role}: ${message.text}`);
+      const lines = episode.transcript
+        .filter(
+          (message) =>
+            message.role !== "user" || includeNonHumanSources || message.source === "human",
+        )
+        .map((message) => `${message.role}: ${message.text}`);
       return `--- episode ${episode.episodeId} (turn ${episode.turn})\n${lines.join("\n")}`;
     })
     .join("\n\n")

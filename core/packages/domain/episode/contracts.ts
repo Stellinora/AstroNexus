@@ -1,7 +1,40 @@
+/**
+ * Provenance of a user-role message / episode. Synthetic user messages (goal, schedule, injected
+ * system context, tool results) are recorded with their real source instead of being mistaken for
+ * direct human input. Missing provenance from older logs is `unknown`, never `human`.
+ */
+export type EpisodeSource =
+  | "human"
+  | "goal"
+  | "schedule"
+  | "system"
+  | "tool-result"
+  | "unknown";
+
+export const EPISODE_SOURCES: readonly EpisodeSource[] = [
+  "human",
+  "goal",
+  "schedule",
+  "system",
+  "tool-result",
+  "unknown",
+];
+
+const EPISODE_SOURCE_SET = new Set<string>(EPISODE_SOURCES);
+
+/** Normalize a stored or caller-supplied value; absent/unrecognized values become `unknown`. */
+export function normalizeEpisodeSource(value: unknown): EpisodeSource {
+  return typeof value === "string" && EPISODE_SOURCE_SET.has(value)
+    ? (value as EpisodeSource)
+    : "unknown";
+}
+
 export interface EpisodeMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly seq: number;
+  /** Provenance for user-role messages; omitted on legacy rows (read as `unknown`). */
+  readonly source?: EpisodeSource;
 }
 
 export interface Episode {
@@ -9,6 +42,8 @@ export interface Episode {
   readonly sessionId: string;
   readonly turn: number;
   readonly transcript: readonly EpisodeMessage[];
+  /** Provenance of the user message that drove this turn; legacy rows are `unknown`. */
+  readonly source: EpisodeSource;
   readonly startedAt: number;
   readonly endedAt: number;
   readonly reflectedAt: number | null;
@@ -20,6 +55,8 @@ export interface EpisodeInput {
   readonly sessionId: string;
   readonly turn: number;
   readonly transcript: readonly EpisodeMessage[];
+  /** Defaults to `unknown` when the caller cannot establish provenance. */
+  readonly source?: EpisodeSource;
   readonly startedAt: number;
   readonly endedAt: number;
 }
