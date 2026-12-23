@@ -521,7 +521,13 @@ function memoryExportTool(store) {
     description: "Export the complete memory history as JSONL.",
     parameters: {
       type: "object",
-      properties: { limit: { type: "number" } },
+      properties: {
+        limit: { type: "number" },
+        projectId: {
+          type: "string",
+          description: "Only export records belonging to this project.",
+        },
+      },
       additionalProperties: false,
     },
     output: {
@@ -533,8 +539,14 @@ function memoryExportTool(store) {
     },
     execute: async (args) => {
       const limit = Math.min(Math.max(Number(args.limit ?? 50), 1), 500);
+      const projectId =
+        typeof args.projectId === "string" && args.projectId.trim() !== ""
+          ? args.projectId
+          : undefined;
       const lines = [];
-      for await (const line of store.exportJsonl()) {
+      for await (const line of store.exportJsonl(
+        projectId === undefined ? undefined : { projectId },
+      )) {
         lines.push(line.trim());
         if (lines.length >= limit) break;
       }
@@ -617,6 +629,12 @@ function experienceRememberTool(store, defaults = {}, resolveProject = identityP
         baseConfidence: { type: "number" },
         projectId: { type: "string", description: "Project scope; must be one this deployment serves. Defaults to the deployment project." },
         visibility: { type: "string", enum: ["private", "project", "global"] },
+        sourceRefs: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 20,
+          description: "Optional provenance references; at most 20 non-empty strings.",
+        },
       },
       required: ["situation", "lesson"],
       additionalProperties: false,
@@ -631,9 +649,14 @@ function experienceRememberTool(store, defaults = {}, resolveProject = identityP
     execute: async (args, exec) => {
       const projectId = resolveProject(args.projectId, defaults.projectId ?? null);
       const visibility = args.visibility ?? defaults.visibility ?? "private";
-      // No explicit sourceRef parameter on this tool: attribute the write to the calling cloud
-      // conversation and tool call (see toolWriteSourceRef), never to the device worker.
+      const explicitRefs = parseSourceRefs(args.sourceRefs);
       const sourceRef = toolWriteSourceRef(exec);
+      const sourceRefs =
+        explicitRefs !== undefined && explicitRefs.length > 0
+          ? explicitRefs
+          : sourceRef === undefined
+            ? undefined
+            : [sourceRef];
       const result = await store.remember({
         situation: String(args.situation ?? ""),
         lesson: String(args.lesson ?? ""),
@@ -645,7 +668,7 @@ function experienceRememberTool(store, defaults = {}, resolveProject = identityP
         ...(typeof args.baseConfidence === "number" ? { baseConfidence: args.baseConfidence } : {}),
         projectId,
         visibility,
-        ...(sourceRef === undefined ? {} : { sourceRefs: [sourceRef] }),
+        ...(sourceRefs === undefined ? {} : { sourceRefs }),
       });
       return {
         experienceId: result.experience.experienceId,
@@ -776,7 +799,13 @@ function experienceExportTool(store) {
     description: "Export the complete experience history as JSONL.",
     parameters: {
       type: "object",
-      properties: { limit: { type: "number" } },
+      properties: {
+        limit: { type: "number" },
+        projectId: {
+          type: "string",
+          description: "Only export records belonging to this project.",
+        },
+      },
       additionalProperties: false,
     },
     output: {
@@ -788,8 +817,14 @@ function experienceExportTool(store) {
     },
     execute: async (args) => {
       const limit = Math.min(Math.max(Number(args.limit ?? 50), 1), 500);
+      const projectId =
+        typeof args.projectId === "string" && args.projectId.trim() !== ""
+          ? args.projectId
+          : undefined;
       const lines = [];
-      for await (const line of store.exportJsonl()) {
+      for await (const line of store.exportJsonl(
+        projectId === undefined ? undefined : { projectId },
+      )) {
         lines.push(line.trim());
         if (lines.length >= limit) break;
       }
@@ -812,6 +847,7 @@ function experienceFields() {
     failureCount: { type: "number" },
     lifecycle: { type: "string" },
     reason: { type: "string" },
+    sourceRefs: { type: "array", items: { type: "string" } },
     score: { type: "number" },
   };
 }
@@ -830,6 +866,7 @@ function experienceRequired() {
     "failureCount",
     "lifecycle",
     "reason",
+    "sourceRefs",
     "score",
   ];
 }
@@ -848,6 +885,7 @@ function experienceView(event, score) {
     failureCount: event.failureCount,
     lifecycle: event.lifecycle,
     reason: event.reason ?? "",
+    sourceRefs: [...(event.sourceRefs ?? [])],
     score,
   };
 }
@@ -867,6 +905,18 @@ function renderText(value) {
  * An explicit source is preserved. Worker profiles do not mount this plugin, so these refs never
  * name a device execution session.
  */
+function parseSourceRefs(input) {
+  if (input === undefined) return undefined;
+  if (!Array.isArray(input)) throw new Error("sourceRefs must be an array of strings");
+  if (input.length > 20) throw new Error("sourceRefs accepts at most 20 entries");
+  return input.map((item) => {
+    if (typeof item !== "string" || item.trim() === "") {
+      throw new Error("sourceRefs entries must be non-empty strings");
+    }
+    return item;
+  });
+}
+
 function toolWriteSourceRef(exec) {
   const sessionId = typeof exec?.agent?.id === "string" ? exec.agent.id.trim() : "";
   if (sessionId === "") return undefined;

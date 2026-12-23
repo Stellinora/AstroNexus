@@ -110,7 +110,7 @@ export interface MemoryStore {
   maintenance(options?: MaintenanceOptions): Promise<MaintenanceResult>;
   stats(): Promise<MemoryStats>;
   boot(request?: BootRequest): BootSnapshot;
-  exportJsonl(): AsyncIterable<string>;
+  exportJsonl(query?: { readonly projectId?: string | null }): AsyncIterable<string>;
   close(): Promise<void>;
 }
 

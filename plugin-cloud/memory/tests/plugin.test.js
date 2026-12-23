@@ -921,3 +921,95 @@ test("explicit tool writes attribute provenance to the calling cloud session and
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("experience_remember stores, validates, and returns explicit sourceRefs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-experience-sourcerefs-"));
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath: join(dir, "memory.db"), bootTokenBudget: 200 });
+    const exec = { signal: new AbortController().signal, agent: { id: "s1" }, callId: "c1" };
+    const remember = ctx.tools.defs.get("experience_remember");
+    const search = ctx.tools.defs.get("experience_search");
+    const list = ctx.tools.defs.get("experience_list");
+    const exportTool = ctx.tools.defs.get("experience_export");
+
+    const stored = await remember.execute(
+      {
+        situation: "来源追踪测试",
+        lesson: "保留显式来源",
+        sourceRefs: ["doc:runbook", "issue:42"],
+      },
+      exec,
+    );
+    const found = await search.execute({ situation: "来源追踪测试" }, exec);
+    assert.deepEqual(found.items[0]?.sourceRefs, ["doc:runbook", "issue:42"]);
+    const listed = await list.execute({}, exec);
+    assert.deepEqual(listed.items[0]?.sourceRefs, ["doc:runbook", "issue:42"]);
+    const exported = await exportTool.execute({}, exec);
+    const records = exported.jsonl
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(records[0].sourceRefs, ["doc:runbook", "issue:42"]);
+
+    await assert.rejects(
+      () => remember.execute({ situation: "x", lesson: "y", sourceRefs: "doc:a" }, exec),
+      /array/,
+    );
+    await assert.rejects(
+      () => remember.execute({ situation: "x", lesson: "y", sourceRefs: ["ok", "  "] }, exec),
+      /non-empty/,
+    );
+    await assert.rejects(
+      () =>
+        remember.execute(
+          { situation: "x", lesson: "y", sourceRefs: Array.from({ length: 21 }, (_, i) => `r${i}`) },
+          exec,
+        ),
+      /at most 20/,
+    );
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("memory and experience exports filter by projectId and stay compatible when omitted", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-export-project-"));
+  const ctx = createContext();
+  try {
+    apply(ctx, {
+      dbPath: join(dir, "memory.db"),
+      bootTokenBudget: 200,
+      projectId: "p1",
+      allowedProjects: ["p2"],
+    });
+    const exec = { signal: new AbortController().signal };
+    const remember = ctx.tools.defs.get("memory_remember");
+    const expRemember = ctx.tools.defs.get("experience_remember");
+    const memoryExport = ctx.tools.defs.get("memory_export");
+    const experienceExport = ctx.tools.defs.get("experience_export");
+
+    await remember.execute({ text: "p1 记忆", kind: "fact" }, exec);
+    await remember.execute({ text: "p2 记忆", kind: "fact", projectId: "p2" }, exec);
+    await expRemember.execute({ situation: "p1 经验", lesson: "l1" }, exec);
+    await expRemember.execute({ situation: "p2 经验", lesson: "l2", projectId: "p2" }, exec);
+
+    const allMemory = await memoryExport.execute({}, exec);
+    assert.equal(allMemory.lines, 2);
+    const p1Memory = await memoryExport.execute({ projectId: "p1" }, exec);
+    assert.equal(p1Memory.lines, 1);
+    assert.match(p1Memory.jsonl, /p1 记忆/);
+    assert.doesNotMatch(p1Memory.jsonl, /p2 记忆/);
+
+    const allExperience = await experienceExport.execute({}, exec);
+    assert.equal(allExperience.lines, 2);
+    const p2Experience = await experienceExport.execute({ projectId: "p2" }, exec);
+    assert.equal(p2Experience.lines, 1);
+    assert.match(p2Experience.jsonl, /p2 经验/);
+    assert.doesNotMatch(p2Experience.jsonl, /p1 经验/);
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

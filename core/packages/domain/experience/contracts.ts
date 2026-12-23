@@ -103,6 +103,6 @@ export interface ExperienceStore {
     options?: ExperienceTransitionOptions,
   ): Promise<ExperienceEvent>;
   maintenance(options?: ExperienceMaintenanceOptions): Promise<ExperienceMaintenanceResult>;
-  exportJsonl(): AsyncIterable<string>;
+  exportJsonl(query?: { readonly projectId?: string | null }): AsyncIterable<string>;
   close(): Promise<void>;
 }

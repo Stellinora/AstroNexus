@@ -274,14 +274,26 @@ export class SqliteExperienceStore implements ExperienceStore {
     this.#db.close();
   }
 
-  async *exportJsonl(): AsyncIterable<string> {
-    const rows = this.#db
-      .prepare(
-        `SELECT e.*, ${COUNT_COLUMNS}
-         FROM experience_event e
-         ORDER BY e.id ASC`,
-      )
-      .all() as unknown as ExperienceRow[];
+  async *exportJsonl(query?: { readonly projectId?: string | null }): AsyncIterable<string> {
+    const projectId = query?.projectId;
+    const rows = (
+      projectId === undefined || projectId === null
+        ? this.#db
+            .prepare(
+              `SELECT e.*, ${COUNT_COLUMNS}
+               FROM experience_event e
+               ORDER BY e.id ASC`,
+            )
+            .all()
+        : this.#db
+            .prepare(
+              `SELECT e.*, ${COUNT_COLUMNS}
+               FROM experience_event e
+               WHERE e.project_id = ?
+               ORDER BY e.id ASC`,
+            )
+            .all(projectId)
+    ) as unknown as ExperienceRow[];
     for (const row of rows) yield `${JSON.stringify(this.#view(row))}\n`;
   }
 

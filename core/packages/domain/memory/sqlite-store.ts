@@ -295,10 +295,15 @@ export class SqliteMemoryStore implements MemoryStore {
     };
   }
 
-  async *exportJsonl(): AsyncIterable<string> {
-    const rows = this.#db
-      .prepare("SELECT * FROM memory_event ORDER BY id ASC")
-      .all() as unknown as EventRow[];
+  async *exportJsonl(query?: { readonly projectId?: string | null }): AsyncIterable<string> {
+    const projectId = query?.projectId;
+    const rows = (
+      projectId === undefined || projectId === null
+        ? this.#db.prepare("SELECT * FROM memory_event ORDER BY id ASC").all()
+        : this.#db
+            .prepare("SELECT * FROM memory_event WHERE project_id = ? ORDER BY id ASC")
+            .all(projectId)
+    ) as unknown as EventRow[];
     for (const row of rows) yield `${JSON.stringify(toEvent(row))}\n`;
   }
 
