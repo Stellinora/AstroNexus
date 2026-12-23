@@ -120,6 +120,47 @@ test("memory plugin ingests user messages and records turn episodes", async () =
   }
 });
 
+test("memory plugin records episode project scope from config", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-episode-scope-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 200, projectId: "proj-a", visibility: "global" });
+    const listener = ctx.listeners.get("session/event");
+    const session = { id: "session-scope" };
+
+    listener(session, { type: "turn/start", seq: 1, time: 10, data: { turn: 1 } });
+    listener(session, {
+      type: "user/message",
+      seq: 2,
+      time: 11,
+      data: {
+        ...userMessage([{ type: "text", text: "记住：作用域测试内容" }]),
+        source: { kind: "user" },
+      },
+    });
+    listener(session, { type: "turn/end", seq: 3, time: 12, data: { turn: 1 } });
+    ctx.dispose();
+
+    const episodes = new SqliteEpisodeStore(dbPath);
+    try {
+      let pending = [];
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        pending = await episodes.recentUnreflected();
+        if (pending.length > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(pending.length, 1);
+      assert.equal(pending[0]?.projectId, "proj-a");
+      assert.equal(pending[0]?.visibility, "global");
+    } finally {
+      await episodes.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("memory plugin registers knowledge and experience tools", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-tools-"));
   const ctx = createContext();

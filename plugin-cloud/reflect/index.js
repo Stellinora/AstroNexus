@@ -41,6 +41,8 @@ export function apply(ctx, config = {}) {
   // Retention for already-distilled transcripts. Off by default: the retention policy for raw
   // conversations is still an open question (docs/11 #3), so keeping everything is the safe side.
   const episodeRetentionMs = Number(config.episodeRetentionMs ?? 0);
+  // Scope episode reads to this deployment's project; absent config keeps the old unscoped queue.
+  const episodeScope = config.projectId ? { projectId: config.projectId } : undefined;
   const debug = config.debug === true;
   const log = (...args) => {
     if (debug) console.error("[astronexus-reflect]", ...args);
@@ -132,14 +134,14 @@ export function apply(ctx, config = {}) {
   const waitForPending = async (budgetMs) => {
     const deadline = Date.now() + budgetMs;
     while (Date.now() < deadline) {
-      const pending = await episodes.recentUnreflected(1, 1).catch(() => []);
+      const pending = await episodes.recentUnreflected(1, 1, episodeScope).catch(() => []);
       if (pending.length > 0) return true;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     return false;
   };
   const hasPending = async () =>
-    (await episodes.recentUnreflected(1, 1).catch(() => [])).length > 0;
+    (await episodes.recentUnreflected(1, 1, episodeScope).catch(() => [])).length > 0;
   const flush = () => {
     if (flushing) return flushing;
     keepAlive = setInterval(() => {}, 1000);
@@ -199,7 +201,8 @@ export const DEFAULT_MAX_ATTEMPTS = 5;
 export async function reflectOnce(ctx, stores, options = {}) {
   const batchSize = options.batchSize ?? 5;
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
-  const batch = await stores.episodes.recentUnreflected(batchSize, maxAttempts);
+  const episodeScope = options.projectId ? { projectId: options.projectId } : undefined;
+  const batch = await stores.episodes.recentUnreflected(batchSize, maxAttempts, episodeScope);
   if (batch.length === 0) {
     return { episodes: 0, knowledge: 0, experience: 0 };
   }

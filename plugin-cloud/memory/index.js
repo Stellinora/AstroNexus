@@ -245,6 +245,8 @@ export function apply(ctx, config = {}) {
           turn: buffer.turn,
           transcript: buffer.messages,
           source: buffer.source,
+          projectId,
+          visibility: defaultVisibility,
           startedAt: buffer.startedAt,
           endedAt: Number(event.time ?? Date.now()),
         })

@@ -81,9 +81,55 @@ test("episode records true provenance and treats legacy rows as unknown", async 
     const pending = await migrated.recentUnreflected();
     assert.equal(pending.length, 1);
     assert.equal(pending[0]?.source, "unknown");
+    assert.equal(pending[0]?.projectId, null);
+    assert.equal(pending[0]?.visibility, "project");
     assert.equal(pending[0]?.transcript[0]?.source, undefined);
   } finally {
     await migrated.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("episode scope filters recentUnreflected like isVisible", async () => {
+  const store = new SqliteEpisodeStore(":memory:");
+  try {
+    const make = (sessionId: string, scope: { projectId?: string | null; visibility?: "private" | "project" | "global" }) =>
+      store.record({
+        sessionId,
+        turn: 1,
+        startedAt: 1,
+        endedAt: 2,
+        transcript: [{ role: "user", text: sessionId, seq: 1 }],
+        ...scope,
+      });
+
+    const same = await make("s-same", { projectId: "p1", visibility: "project" });
+    const other = await make("s-other", { projectId: "p2", visibility: "project" });
+    const global = await make("s-global", { projectId: "p2", visibility: "global" });
+    const unscoped = await make("s-unscoped", {});
+    const defaults = await make("s-default", { projectId: "p1" });
+    assert.equal(same.projectId, "p1");
+    assert.equal(same.visibility, "project");
+    assert.equal(unscoped.projectId, null);
+    assert.equal(unscoped.visibility, "project");
+
+    const scoped = await store.recentUnreflected(20, 5, { projectId: "p1" });
+    assert.deepEqual(
+      scoped.map((episode) => episode.sessionId),
+      ["s-same", "s-global", "s-unscoped", "s-default"],
+    );
+    assert.equal(scoped.some((episode) => episode.episodeId === other.episodeId), false);
+    assert.equal(defaults.visibility, "project");
+
+    const noProject = await store.recentUnreflected(20, 5, { projectId: null });
+    assert.deepEqual(
+      noProject.map((episode) => episode.sessionId).sort(),
+      ["s-global", "s-unscoped"],
+    );
+
+    // No scope keeps the pre-scope behavior: every unreflected row is returned.
+    assert.equal((await store.recentUnreflected()).length, 5);
+  } finally {
+    await store.close();
   }
 });

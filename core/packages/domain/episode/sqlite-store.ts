@@ -6,10 +6,16 @@ import type {
   Episode,
   EpisodeInput,
   EpisodeMessage,
+  EpisodeScope,
   EpisodeSource,
   EpisodeStore,
 } from "./contracts.ts";
-import { normalizeEpisodeSource } from "./contracts.ts";
+import {
+  DEFAULT_EPISODE_VISIBILITY,
+  normalizeEpisodeProjectId,
+  normalizeEpisodeSource,
+  normalizeEpisodeVisibility,
+} from "./contracts.ts";
 
 const EPISODE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS episode (
@@ -22,6 +28,8 @@ CREATE TABLE IF NOT EXISTS episode (
   reflected_at INTEGER,
   attempts INTEGER NOT NULL DEFAULT 0,
   source TEXT NOT NULL DEFAULT 'unknown',
+  project_id TEXT,
+  visibility TEXT NOT NULL DEFAULT 'project',
   external_id TEXT
 );
 
@@ -42,6 +50,8 @@ interface EpisodeRow {
   reflected_at: number | null;
   attempts: number;
   source: string | null;
+  project_id: string | null;
+  visibility: string | null;
 }
 
 export interface SqliteEpisodeStoreOptions {
@@ -72,8 +82,8 @@ export class SqliteEpisodeStore implements EpisodeStore {
     const result = this.#db
       .prepare(
         `INSERT INTO episode
-           (session_id, turn, transcript_json, started_at, ended_at, reflected_at, attempts, source, external_id)
-         VALUES (?, ?, ?, ?, ?, NULL, 0, ?, ?)`,
+           (session_id, turn, transcript_json, started_at, ended_at, reflected_at, attempts, source, project_id, visibility, external_id)
+         VALUES (?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?)`,
       )
       .run(
         input.sessionId,
@@ -82,6 +92,8 @@ export class SqliteEpisodeStore implements EpisodeStore {
         input.startedAt,
         input.endedAt,
         normalizeEpisodeSource(input.source),
+        normalizeEpisodeProjectId(input.projectId),
+        normalizeEpisodeVisibility(input.visibility),
         externalId,
       );
     const row = this.#db
@@ -90,15 +102,28 @@ export class SqliteEpisodeStore implements EpisodeStore {
     return toEpisode(row);
   }
 
-  async recentUnreflected(limit = 20, maxAttempts = 5): Promise<readonly Episode[]> {
+  async recentUnreflected(
+    limit = 20,
+    maxAttempts = 5,
+    scope?: EpisodeScope,
+  ): Promise<readonly Episode[]> {
+    // Mirrors domain/scope.ts isVisible(): global, unscoped, or same-project rows are readable.
+    const scopeClause =
+      scope === undefined
+        ? ""
+        : "AND (visibility = 'global' OR project_id IS NULL OR project_id = ?)";
+    const parameters: (number | string | null)[] = [maxAttempts];
+    if (scope !== undefined) parameters.push(normalizeEpisodeProjectId(scope.projectId));
+    parameters.push(limit);
     const rows = this.#db
       .prepare(
         `SELECT * FROM episode
          WHERE reflected_at IS NULL AND attempts < ?
+         ${scopeClause}
          ORDER BY id ASC
          LIMIT ?`,
       )
-      .all(maxAttempts, limit) as unknown as EpisodeRow[];
+      .all(...parameters) as unknown as EpisodeRow[];
     return rows.map(toEpisode);
   }
 
@@ -145,6 +170,15 @@ export class SqliteEpisodeStore implements EpisodeStore {
     if (!columns.includes("source")) {
       this.#db.exec("ALTER TABLE episode ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'");
     }
+    // Legacy rows predate scope: unscoped (NULL) with default `project`, visible to every reader.
+    if (!columns.includes("project_id")) {
+      this.#db.exec("ALTER TABLE episode ADD COLUMN project_id TEXT");
+    }
+    if (!columns.includes("visibility")) {
+      this.#db.exec(
+        `ALTER TABLE episode ADD COLUMN visibility TEXT NOT NULL DEFAULT '${DEFAULT_EPISODE_VISIBILITY}'`,
+      );
+    }
   }
 }
 
@@ -155,6 +189,8 @@ function toEpisode(row: EpisodeRow): Episode {
     turn: Number(row.turn),
     transcript: parseTranscript(row.transcript_json),
     source: normalizeEpisodeSource(row.source),
+    projectId: normalizeEpisodeProjectId(row.project_id),
+    visibility: normalizeEpisodeVisibility(row.visibility),
     startedAt: Number(row.started_at),
     endedAt: Number(row.ended_at),
     reflectedAt: row.reflected_at === null ? null : Number(row.reflected_at),

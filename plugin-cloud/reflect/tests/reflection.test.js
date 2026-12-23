@@ -132,6 +132,43 @@ test("reflectOnce attributes knowledge and experience to source episodes and pro
   }
 });
 
+test("reflectOnce only reads episodes visible to its project scope", async () => {
+  const stores = await createStores();
+  try {
+    const scopeFor = (sessionId, scope) =>
+      stores.episodes.record({
+        sessionId,
+        turn: 1,
+        startedAt: 1,
+        endedAt: 2,
+        source: "human",
+        transcript: [
+          { role: "user", text: `scope test ${sessionId}`, seq: 1, source: "human" },
+          { role: "assistant", text: "ok", seq: 2 },
+        ],
+        ...scope,
+      });
+    await scopeFor("s-p1", { projectId: "p1", visibility: "project" });
+    const other = await scopeFor("s-p2", { projectId: "p2", visibility: "project" });
+    await scopeFor("s-global", { projectId: "p2", visibility: "global" });
+    await scopeFor("s-unscoped", {});
+
+    const result = await reflectOnce(fakeContext(chunked(OUTPUT)), stores, { projectId: "p1" });
+    assert.equal(result.episodes, 3);
+    assert.equal((await stores.episodes.recentUnreflected()).length, 1);
+    const remaining = await stores.episodes.recentUnreflected();
+    assert.equal(remaining[0]?.episodeId, other.episodeId);
+    assert.equal(remaining[0]?.projectId, "p2");
+
+    // Unscoped readers still see every unreflected episode (backward compatible).
+    const unscoped = await reflectOnce(fakeContext(chunked(OUTPUT)), stores, {});
+    assert.equal(unscoped.episodes, 1);
+    assert.equal((await stores.episodes.recentUnreflected()).length, 0);
+  } finally {
+    await Promise.all([stores.memory.close(), stores.experience.close(), stores.episodes.close()]);
+  }
+});
+
 test("reflectOnce leaves episodes unreflected when the model call fails", async () => {
   const stores = await createStores();
   try {
