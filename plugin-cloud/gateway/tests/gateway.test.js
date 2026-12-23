@@ -169,6 +169,7 @@ test("report and heartbeat close the lease, and a replay is refused without a se
     const beat = await h.call("heartbeat", { leaseId: lease.leaseId });
     assert.equal(beat.body.result.accepted, true);
     assert.equal(beat.body.result.expiresAt > lease.expiresAt, true);
+    assert.equal(beat.body.result.cancel, undefined);
 
     const reported = await h.call("report", {
       taskId,
@@ -188,6 +189,34 @@ test("report and heartbeat close the lease, and a replay is refused without a se
     assert.match(replay.body.result.reason, /lease is not live/);
 
     assert.equal((await h.store.get(taskId))?.state, "done");
+  } finally {
+    await h.close();
+  }
+});
+
+test("heartbeat on a cancelled task returns an explicit cancel notice instead of a lost lease", async () => {
+  const h = await harness();
+  try {
+    const task = await h.store.submit({ agentId: "phone", objective: "做事" });
+    const pulled = await h.call("pull", { capacity: 1 });
+    const { lease, taskId } = pulled.body.result.tasks[0];
+
+    await h.store.cancel(taskId, "owner stopped it", Date.now());
+    const beat = await h.call("heartbeat", { leaseId: lease.leaseId });
+    assert.equal(beat.status, 200);
+    assert.equal(beat.body.result.accepted, false);
+    assert.equal(beat.body.result.reason, "task cancelled");
+    assert.deepEqual(beat.body.result.cancel, { taskId, reason: "owner stopped it" });
+
+    // The runner still reports its cancelled outcome; the released lease is refused gracefully.
+    const reported = await h.call("report", {
+      taskId,
+      leaseId: lease.leaseId,
+      outcome: { kind: "cancelled", reason: "owner stopped it" },
+    });
+    assert.equal(reported.status, 200);
+    assert.equal(reported.body.result.accepted, false);
+    assert.equal((await h.store.get(taskId))?.state, "cancelled");
   } finally {
     await h.close();
   }

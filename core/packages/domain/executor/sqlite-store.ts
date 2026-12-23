@@ -363,6 +363,14 @@ export class SqliteTaskStore implements TaskStore {
     return row === undefined ? undefined : toLease(row);
   }
 
+  /** Read a lease row regardless of release state, without extending or validating it. */
+  async getLeaseRecord(leaseId: string): Promise<Lease | undefined> {
+    const row = this.#db
+      .prepare("SELECT * FROM task_lease WHERE lease_id = ? LIMIT 1")
+      .get(leaseId) as unknown as LeaseRow | undefined;
+    return row === undefined ? undefined : toLease(row);
+  }
+
   async report(leaseId: string, outcome: TaskOutcome, now: number): Promise<Task> {
     return this.#transaction(() => {
       const lease = this.#liveLease(leaseId);

@@ -286,6 +286,12 @@ export interface TaskStore {
    * the device that is asking.
    */
   getLease(leaseId: string): Promise<Lease | undefined>;
+  /**
+   * Read a lease row even after it has been released (for example by a cancellation).
+   * Heartbeats use this to turn the owner's cancel into an explicit notice instead of a
+   * generic "lease is not live" rejection.
+   */
+  getLeaseRecord(leaseId: string): Promise<Lease | undefined>;
   report(leaseId: string, outcome: TaskOutcome, now: number): Promise<Task>;
   /** Cancel by task id: a pending task has no lease yet, and a human cancels outcomes, not leases. */
   cancel(taskId: string, reason: string, now: number): Promise<Task>;
@@ -306,9 +312,28 @@ export interface ExecutorClient {
   hello(hello: ExecutorHello): Promise<ExecutorWelcome>;
   /** Acquire work; an empty array means keep polling or wait for the next heartbeat window. */
   pull(leaseIdFreeDemand: ExecutorPullRequest): Promise<ExecutorPullResult>;
-  heartbeat(leaseId: string): Promise<{ readonly expiresAt: number }>;
+  heartbeat(leaseId: string): Promise<ExecutorHeartbeatResult>;
   report(report: ExecutorReport): Promise<{ readonly accepted: boolean }>;
   event(event: TaskEvent): Promise<void>;
+}
+
+/** Cloud-to-runner notice that the task behind this lease was cancelled by its owner. */
+export interface ExecutorHeartbeatCancel {
+  readonly taskId: string;
+  readonly reason: string;
+}
+
+/**
+ * Heartbeat result. `cancel` is additive: older clouds omit it and older runners ignore it.
+ * A cancelled task returns `accepted: false` together with `cancel` so an older runner still
+ * aborts its local work through the existing rejection path, while a new runner can tell an
+ * owner cancellation apart from a lost lease (`accepted: false` without `cancel`).
+ */
+export interface ExecutorHeartbeatResult {
+  readonly accepted?: boolean;
+  readonly expiresAt?: number;
+  readonly reason?: string;
+  readonly cancel?: ExecutorHeartbeatCancel;
 }
 
 export interface ExecutorHello {

@@ -518,7 +518,12 @@ export function createClientAgentRuntime(options = {}) {
     const baseUrl = session.settings.cloudBaseUrl;
     const sessionSignal = session.controller.signal;
     const heartbeatController = new AbortController();
-    const combined = AbortSignal.any([sessionSignal, heartbeatController.signal]);
+    const cancelController = new AbortController();
+    const combined = AbortSignal.any([
+      sessionSignal,
+      heartbeatController.signal,
+      cancelController.signal,
+    ]);
     let heartbeatTimer;
     let heartbeatInFlight = false;
     const beat = async () => {
@@ -531,7 +536,22 @@ export function createClientAgentRuntime(options = {}) {
           { leaseId },
           { signal: combined, timeoutMs: requestTimeoutMs },
         );
-        if (response.result?.accepted === false) {
+        const result = response.result;
+        const cancel = result?.cancel;
+        if (
+          cancel !== null &&
+          typeof cancel === "object" &&
+          cancel.taskId === taskId &&
+          !cancelController.signal.aborted
+        ) {
+          const reason =
+            typeof cancel.reason === "string" && cancel.reason !== "" ? cancel.reason : "cancelled";
+          log.info(`task ${taskId} was cancelled by its owner: ${redactor.redact(reason)}`);
+          // Abort only this task's execution signal; the heartbeat/session signals stay healthy.
+          cancelController.abort();
+          return;
+        }
+        if (result?.accepted === false) {
           log.warn(
             `lease for task ${taskId} was rejected: ${redactor.redact(String(response.result.reason ?? "unknown"))}`,
           );

@@ -1234,7 +1234,27 @@ function inbound(options) {
     // Ownership is checked before extending anything. A device that learns another leaseId must
     // neither keep that lease alive nor mark itself seen by guessing it.
     const current = await tasks.getLease(leaseId);
-    if (!current) throw new Error(`lease is not live: ${leaseId}`);
+    if (!current) {
+      // A cancellation releases the lease so the runner can no longer report it. Still answer
+      // the runner's next heartbeat explicitly: an owner cancellation is not a lost lease, and
+      // an older runner will also abort because it sees `accepted: false`.
+      const record = await tasks.getLeaseRecord(leaseId);
+      if (record !== undefined && record.agentId === agentId) {
+        const task = await tasks.get(record.taskId);
+        if (task?.state === "cancelled") {
+          const reason =
+            task.outcome?.kind === "cancelled" && task.outcome.reason !== ""
+              ? task.outcome.reason
+              : "task cancelled";
+          return {
+            accepted: false,
+            reason: "task cancelled",
+            cancel: { taskId: task.taskId, reason },
+          };
+        }
+      }
+      throw new Error(`lease is not live: ${leaseId}`);
+    }
     if (current.agentId !== agentId) {
       throw new ProtocolError("leaseId", "lease does not belong to this device");
     }
