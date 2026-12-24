@@ -79,6 +79,7 @@ async function harness(options = {}) {
   const state = {
     archiveCalls: [],
     unarchiveCalls: [],
+    deleteCalls: [],
     flushCalls: [],
     readCalls: [],
     listCalls: 0,
@@ -87,6 +88,7 @@ async function harness(options = {}) {
     archived: new Set(options.archived ?? []),
     live: new Set(options.live ?? []),
     missing: new Set(options.missing ?? []),
+    removed: new Set(),
     archives: new Set(options.archived ?? []),
   };
   let now = 1_000_000;
@@ -140,6 +142,28 @@ async function harness(options = {}) {
     },
     async flush(session) {
       state.flushCalls.push(session.id);
+    },
+  };
+
+  const sessionController = {
+    async delete(request, signal) {
+      state.deleteCalls.push(request.sessionId);
+      if (state.live.has(request.sessionId)) {
+        const error = new Error(`session "${request.sessionId}" is live; stop it before deleting`);
+        error.name = "RemoteError";
+        error.code = "session/agent-busy";
+        error.details = { sessionId: request.sessionId, reason: "SESSION_LIVE" };
+        throw error;
+      }
+      if (!SESSIONS.has(request.sessionId) || state.missing.has(request.sessionId)) {
+        const error = new Error(`session "${request.sessionId}" not found`);
+        error.name = "RemoteError";
+        error.code = "session/not-found";
+        error.details = { sessionId: request.sessionId };
+        throw error;
+      }
+      state.removed.add(request.sessionId);
+      return { deleted: true };
     },
   };
 
@@ -214,6 +238,7 @@ async function harness(options = {}) {
     });
   }
   services.set("sessions", sessions);
+  if (options.sessionController !== false) services.set("sessionController", sessionController);
   services.set("workspaceRegistry", registry);
 
   apply(ctx, {
@@ -411,7 +436,7 @@ test("concurrent exports of one live session produce the same logical snapshot a
   }
 });
 
-test("delete is refused fail-closed and never calls archive or removes stored data", async () => {
+test("delete goes through the session controller and is audited as ok", async () => {
   const h = await harness();
   try {
     const result = await h.call("POST", "/delete", {
@@ -419,18 +444,71 @@ test("delete is refused fail-closed and never calls archive or removes stored da
       confirm: "session-a",
       reason: "test retention",
     });
-    assert.equal(result.status, 409);
-    assert.equal(result.body.error.code, "SESSION_DELETE_UNSUPPORTED");
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body, { ok: true, deleted: true });
+    assert.deepEqual(h.state.deleteCalls, ["session-a"]);
+    assert.equal(h.state.removed.has("session-a"), true);
     assert.equal(h.state.archiveCalls.length, 0);
     assert.equal(h.state.unarchiveCalls.length, 0);
-    assert.equal(SESSIONS.has("session-a"), true);
 
     const audit = await h.call("GET", "/audit?sessionId=session-a");
     assert.equal(audit.status, 200);
     const entry = audit.body.entries.find((item) => item.action === "delete");
-    assert.equal(entry.outcome, "unsupported");
+    assert.equal(entry.outcome, "ok");
     assert.equal(entry.actor, "owner");
     assert.equal(entry.reason, "test retention");
+  } finally {
+    await h.close();
+  }
+});
+
+test("deleting a live session is refused with 409 and audited as conflict", async () => {
+  const h = await harness({ live: ["session-live"] });
+  try {
+    const result = await h.call("POST", "/delete", {
+      sessionId: "session-live",
+      confirm: "session-live",
+    });
+    assert.equal(result.status, 409);
+    assert.equal(result.body.error.code, "SESSION_LIVE");
+    assert.deepEqual(h.state.deleteCalls, ["session-live"]);
+    const audit = await h.call("GET", "/audit?sessionId=session-live");
+    const entry = audit.body.entries.find((item) => item.action === "delete");
+    assert.equal(entry.outcome, "conflict");
+  } finally {
+    await h.close();
+  }
+});
+
+test("deleting an unknown session returns 404 and is audited as denied", async () => {
+  const h = await harness();
+  try {
+    const result = await h.call("POST", "/delete", {
+      sessionId: "does-not-exist",
+      confirm: "does-not-exist",
+    });
+    assert.equal(result.status, 404);
+    assert.equal(result.body.error.code, "SESSION_NOT_FOUND");
+    const audit = await h.call("GET", "/audit?sessionId=does-not-exist");
+    const entry = audit.body.entries.find((item) => item.action === "delete");
+    assert.equal(entry.outcome, "denied");
+  } finally {
+    await h.close();
+  }
+});
+
+test("delete returns 503 when the session controller is unavailable", async () => {
+  const h = await harness({ sessionController: false });
+  try {
+    const result = await h.call("POST", "/delete", {
+      sessionId: "session-a",
+      confirm: "session-a",
+    });
+    assert.equal(result.status, 503);
+    assert.equal(result.body.error.code, "SESSION_OPS_UNAVAILABLE");
+    const audit = await h.call("GET", "/audit?sessionId=session-a");
+    const entry = audit.body.entries.find((item) => item.action === "delete");
+    assert.equal(entry.outcome, "error");
   } finally {
     await h.close();
   }

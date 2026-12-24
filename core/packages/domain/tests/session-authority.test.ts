@@ -72,7 +72,9 @@ test("session operations read DSH native session services and never touch sessio
   const source = readFileSync(join(ROOT, "plugin-cloud/session-ops/index.js"), "utf8");
   assert.match(source, /SESSION_QUERY_SERVICE\s*=\s*"sessionQuery"/);
   assert.match(source, /SESSION_PERSISTENCE_SERVICE\s*=\s*"sessionPersistence"/);
+  assert.match(source, /SESSION_CONTROLLER_SERVICE\s*=\s*"sessionController"/);
   assert.match(source, /WORKSPACE_REGISTRY_SERVICE\s*=\s*"workspaceRegistry"/);
+  assert.match(source, /controller\.delete\(\{\s*sessionId\s*\},\s*abort\.signal\)/);
   assert.equal(/\.jsonl\.zstd|session\.jsonl|readFileSync|writeFileSync|unlinkSync|rmSync/.test(source), false);
 });
 

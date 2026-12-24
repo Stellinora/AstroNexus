@@ -10,20 +10,18 @@
  *                 session is flushed through DSH's own durability barrier first;
  *   - `archive`/`unarchive` — DSH's native workspace registry archive flag, reversible, with the
  *                 registry's active-session refusal; the API never stops running work;
- *   - `delete`  — deliberately fail-closed: DSH 0.3 exposes no session delete API and its SQLite
- *                 provider states that sessions cannot be deleted, so removing artifacts or
- *                 editing backend indexes here would bypass the authoritative store. The attempt
- *                 is refused and audited;
+ *   - `delete`  — DSH's native session-controller delete: removes one inactive stored session and
+ *                 its exclusive artifacts through the authoritative persistence service. A live
+ *                 session is refused with 409; the operation is audited;
  *   - `audit`   — the append-only audit rows for the operations above.
  *
  * Every route requires the owner principal (`peer.principal.kind === "owner"`), matching the
  * permission owner API. The route is registered with the web server's required auth, so a device
  * bearer token cannot reach it. Body mutations require `confirm` to equal `sessionId`.
  *
- * Retention default: retain every conversation. This plugin never auto-prunes and never deletes;
- * archive is the only retention state, it is reversible, and it must be requested explicitly for
- * an inactive session. Deleting actual artifacts needs a DSH-native delete seam (or an explicit
- * operator policy decision), so the delete route is a documented refusal.
+ * Retention default: retain every conversation. This plugin never auto-prunes; archive is a
+ * reversible retention state, and deletion is an explicit owner request for an inactive session
+ * through DSH 0.3's session controller, never by touching artifacts or backend indexes directly.
  *
  * @module @astronexus/dsh-plugin-session-ops
  */
@@ -61,6 +59,7 @@ const MAX_LIST_LIMIT = 500;
 const SESSION_QUERY_SERVICE = "sessionQuery";
 const SESSION_PERSISTENCE_SERVICE = "sessionPersistence";
 const SESSIONS_SERVICE = "sessions";
+const SESSION_CONTROLLER_SERVICE = "sessionController";
 const WORKSPACE_REGISTRY_SERVICE = "workspaceRegistry";
 
 /**
@@ -203,21 +202,45 @@ function createOwnerHandler({ ctx, clock, maxBodyBytes, listAudit, recordAudit }
     }
     const reason = optionalTextField(input, "reason");
     if (action === "delete") {
-      // DSH 0.3 has no session delete seam (and its SQLite provider forbids deletion). Refuse
-      // rather than removing a log or editing a backend index behind the store's back.
+      const controller = readService(ctx, SESSION_CONTROLLER_SERVICE);
+      if (controller === undefined || typeof controller.delete !== "function") {
+        recordAudit({
+          actor: OWNER_ACTOR,
+          action,
+          sessionId,
+          outcome: "error",
+          reason: "session controller unavailable",
+        });
+        throw new HttpError(503, "session delete service is unavailable", "SESSION_OPS_UNAVAILABLE");
+      }
+      const abort = new AbortController();
+      const onClose = () => abort.abort();
+      res.once?.("close", onClose);
+      try {
+        await controller.delete({ sessionId }, abort.signal);
+      } catch (error) {
+        const mapped = mapDeleteError(error, sessionId);
+        recordAudit({
+          actor: OWNER_ACTOR,
+          action,
+          sessionId,
+          outcome: mapped.outcome,
+          reason: reason ?? mapped.error.message,
+          ...(mapped.detail === undefined ? {} : { detail: mapped.detail }),
+        });
+        throw mapped.error;
+      } finally {
+        res.removeListener?.("close", onClose);
+      }
       recordAudit({
         actor: OWNER_ACTOR,
         action,
         sessionId,
-        outcome: "unsupported",
-        reason: reason ?? "DSH 0.3 exposes no native session delete API",
-        detail: { provider: "dsh-session-persistence" },
+        outcome: "ok",
+        ...(reason === undefined ? {} : { reason }),
       });
-      throw new HttpError(
-        409,
-        "session deletion is not supported by DSH 0.3 native persistence; export and archive the session instead",
-        "SESSION_DELETE_UNSUPPORTED",
-      );
+      sendJson(res, 200, { ok: true, deleted: true });
+      return;
     }
 
     const registry = readService(ctx, WORKSPACE_REGISTRY_SERVICE);
@@ -427,6 +450,42 @@ function mapArchiveError(error) {
   }
   return {
     error: new HttpError(500, "session operation failed", "SESSION_OPS_FAILED"),
+    outcome: "error",
+  };
+}
+
+function mapDeleteError(error, sessionId) {
+  if (error instanceof HttpError) {
+    return { error, outcome: "error" };
+  }
+  const code = typeof error?.code === "string" ? error.code : "";
+  if (code === "session/agent-busy" || error?.details?.reason === "SESSION_LIVE") {
+    return {
+      error: new HttpError(
+        409,
+        "session is active; stop its work in the Web UI before deleting",
+        "SESSION_LIVE",
+      ),
+      outcome: "conflict",
+    };
+  }
+  if (code === "session/not-found" || error?.name === "SessionPersistenceNotFoundError") {
+    return {
+      error: new HttpError(404, `session "${sessionId}" does not exist`, "SESSION_NOT_FOUND"),
+      outcome: "denied",
+    };
+  }
+  if (
+    code === "gateway/internal" &&
+    /unavailable|session-persistence/i.test(String(error?.message ?? ""))
+  ) {
+    return {
+      error: new HttpError(503, "session delete service is unavailable", "SESSION_OPS_UNAVAILABLE"),
+      outcome: "error",
+    };
+  }
+  return {
+    error: new HttpError(500, "session deletion failed", "SESSION_OPS_FAILED"),
     outcome: "error",
   };
 }
