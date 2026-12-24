@@ -103,6 +103,14 @@ body[data-ds-dark-theme] {
   min-width: 0;
 }
 
+.astronexus-perm-notify {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
 .astronexus-perm-heading {
   display: flex;
   align-items: center;
@@ -1065,6 +1073,8 @@ body[data-ds-dark-theme] {
 		const PERMISSION_API = "/_astronexus/permissions";
 		const PERMISSION_HISTORY_LIMIT = 20;
 		const PERMISSION_HISTORY_FETCH_LIMIT = 50;
+		const PERMISSION_NOTIFICATION_TITLE = "AstroNexus 审批";
+		const PERMISSION_NOTIFICATION_INTENT_MAX = 80;
 		const PERMISSION_MAX_SERIALIZED_LENGTH = 4000;
 		const PERMISSION_MAX_SERIALIZED_ITEMS = 200;
 		const PERMISSION_MAX_SERIALIZED_DEPTH = 8;
@@ -1193,6 +1203,102 @@ body[data-ds-dark-theme] {
 				grants: permissionObjects(value.grants),
 				requests: permissionObjects(value.requests),
 			};
+		}
+
+		// 浏览器通知的纯逻辑：不直接触碰 window，方便单测覆盖去重、权限与内容生成。
+		function permissionNotificationPermission(notification) {
+			if (notification === null || notification === undefined) return "unsupported";
+			if (typeof notification !== "function" && typeof notification !== "object") return "unsupported";
+			const permission = notification.permission;
+			if (permission === "granted" || permission === "denied" || permission === "default") return permission;
+			return "unsupported";
+		}
+
+		function permissionNotificationDecision(notification) {
+			const permission = permissionNotificationPermission(notification);
+			if (permission === "granted") return "notify";
+			if (permission === "default") return "request";
+			return "skip";
+		}
+
+		// 按 requestId 记录已经处理过的 pending；返回的新集合不修改传入的集合。
+		function permissionNewPending(seenIds, pendingRequests) {
+			const seen = new Set();
+			if (seenIds instanceof Set || Array.isArray(seenIds)) {
+				for (const id of seenIds) {
+					if (typeof id === "string" && id !== "") seen.add(id);
+				}
+			}
+			const fresh = [];
+			for (const request of permissionObjects(pendingRequests)) {
+				const requestId = permissionText(request.requestId).trim();
+				if (requestId === "" || seen.has(requestId)) continue;
+				seen.add(requestId);
+				fresh.push(request);
+			}
+			return { fresh, seen };
+		}
+
+		function permissionNotificationSnippet(value, max) {
+			const text = permissionText(value).trim().replace(/\s+/g, " ");
+			const chars = Array.from(text);
+			if (chars.length <= max) return text;
+			return chars.slice(0, max).join("") + "…";
+		}
+
+		function permissionNotificationContent(request) {
+			const value = permissionObject(request);
+			const device = permissionNotificationSnippet(value.deviceId, 40) || "未知设备";
+			const capability = permissionNotificationSnippet(value.capability, 60) || "未知能力";
+			const intent = permissionObject(value.intent);
+			const what = permissionNotificationSnippet(intent.what, PERMISSION_NOTIFICATION_INTENT_MAX);
+			const body = what === ""
+				? "设备 " + device + " 申请 " + capability
+				: "设备 " + device + " 申请 " + capability + "：" + what;
+			return { title: PERMISSION_NOTIFICATION_TITLE, body };
+		}
+
+		function permissionNotificationPlan(input) {
+			const value = permissionObject(input);
+			const tracked = permissionNewPending(value.seen, value.pending);
+			const decision = permissionNotificationDecision(value.notification);
+			const notifications = decision === "notify"
+				? tracked.fresh.map((request) => ({
+					requestId: permissionText(request.requestId),
+					...permissionNotificationContent(request),
+				}))
+				: [];
+			return { seen: tracked.seen, notifications, decision };
+		}
+
+		function permissionBrowserNotification() {
+			return typeof window !== "undefined" ? window.Notification : undefined;
+		}
+
+		function showPermissionNotification(item) {
+			const NotificationCtor = permissionBrowserNotification();
+			if (typeof NotificationCtor !== "function") return;
+			let shown = null;
+			try {
+				shown = new NotificationCtor(item.title, { body: item.body });
+			} catch (error) {
+				// 某些移动端浏览器要求经 ServiceWorker 创建通知，静默跳过。
+				return;
+			}
+			if (shown && typeof shown === "object") {
+				shown.onclick = () => {
+					try {
+						if (typeof window.focus === "function") window.focus();
+					} catch (error) {
+						// 某些环境不允许脚本聚焦窗口，保留通知本身作为提示。
+					}
+					try {
+						if (typeof shown.close === "function") shown.close();
+					} catch (error) {
+						// 关闭失败不影响审批面板。
+					}
+				};
+			}
 		}
 
 		function permissionLabel(value, labels) {
@@ -1982,8 +2088,27 @@ body[data-ds-dark-theme] {
 			const [grantsOpen, setGrantsOpen] = useState(false);
 			const [historyOpen, setHistoryOpen] = useState(false);
 			const liveStream = useRef(false);
+			const notifiedPending = useRef(new Set());
+			const [notificationPermission, setNotificationPermission] = useState(() =>
+				permissionNotificationPermission(permissionBrowserNotification()));
 
 			const reload = useCallback(() => setReloadToken((value) => value + 1), []);
+
+			// 必须由用户手势触发；按钮只在权限为 default 时显示，浏览器拒绝后静默退化。
+			const requestNotifications = useCallback(() => {
+				const NotificationCtor = permissionBrowserNotification();
+				if (typeof NotificationCtor !== "function" || typeof NotificationCtor.requestPermission !== "function") {
+					setNotificationPermission("unsupported");
+					return;
+				}
+				const sync = () => setNotificationPermission(permissionNotificationPermission(NotificationCtor));
+				try {
+					const result = NotificationCtor.requestPermission(sync);
+					if (result && typeof result.then === "function") void result.then(sync, sync);
+				} catch (error) {
+					sync();
+				}
+			}, []);
 
 			useEffect(() => {
 				let alive = true;
@@ -2007,6 +2132,10 @@ body[data-ds-dark-theme] {
 						if (!alive) return;
 						setPending(permissionObjects(pendingPayload.requests));
 						setGrants(permissionObjects(grantsPayload.grants));
+						notifiedPending.current = permissionNewPending(
+							notifiedPending.current,
+							pendingPayload.requests,
+						).seen;
 						setLoadError("");
 						setHasLoaded(true);
 					} catch (failure) {
@@ -2055,6 +2184,13 @@ body[data-ds-dark-theme] {
 					if (snapshot === null) return;
 					liveStream.current = true;
 					stopPolling();
+					const notificationPlan = permissionNotificationPlan({
+						notification: permissionBrowserNotification(),
+						seen: notifiedPending.current,
+						pending: snapshot.pending,
+					});
+					notifiedPending.current = notificationPlan.seen;
+					for (const item of notificationPlan.notifications) showPermissionNotification(item);
 					setPending(snapshot.pending);
 					setGrants(snapshot.grants);
 					setHistory(snapshot.requests);
@@ -2252,6 +2388,23 @@ body[data-ds-dark-theme] {
 				children: [
 					actionError
 						? jsx("p", { className: "astronexus-perm-error", role: "alert", children: actionError })
+						: null,
+					pending.length > 0 && notificationPermission === "default"
+						? jsx("div", {
+							className: "astronexus-perm-notify",
+							children: [
+								jsx("span", {
+									className: "astronexus-perm-hint",
+									children: "开启浏览器通知，有新审批时提醒。",
+								}),
+								jsx("button", {
+									type: "button",
+									className: "astronexus-perm-btn",
+									onClick: requestNotifications,
+									children: "开启通知",
+								}),
+							],
+						})
 						: null,
 					pending.length > 0
 						? jsx("div", {
@@ -3372,6 +3525,11 @@ body[data-ds-dark-theme] {
 			permissionPanelState,
 			permissionHistoryView,
 			permissionHistoryRow,
+			permissionNotificationPermission,
+			permissionNotificationDecision,
+			permissionNewPending,
+			permissionNotificationContent,
+			permissionNotificationPlan,
 		});
 		exports.__devicesTest = Object.freeze({
 			DEVICE_LABEL_MAX,
