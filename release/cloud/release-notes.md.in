@@ -51,6 +51,22 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 
 ## 本版要点（@PRODUCT_VERSION@）
 
+- **会话删除**：DSH 补丁 `0003-session-delete` 在持久化层（JSONL/SQLite）新增删除能力、
+  为 session controller 增加 `delete` 命令与 `session/removed` 事件；session-ops 完成接线，
+  Web 会话右键菜单新增删除入口，补丁 `0004-remove-archive-hover-button` 移除会话行悬停归档
+  按钮（归档仍保留在右键菜单）。
+- **委派指定模型**：`TaskSubmit` / `TaskEnvelope` 携带 `model` / `provider`，device-provider
+  读取 `agentOptions`，设备侧按任务覆盖模型配置，runner 透传该选择。
+- **临时 API key 设备下发**：网关新增 temporary-key 协议与审计，在任务终态、取消或会话销毁时
+  回收临时 key；client-agent 获取任务级临时 key，并在设备本地无 provider key 时注入本轮运行
+  （本地已有 key 优先）。设备侧需应用 DSH 补丁 `0002-temporary-key-per-session`。
+- **经验与记忆 CLI**：新增 `experience` / `memory` 的 `list`、`export`、`forget` 命令。
+- **设备在线状态**：通过 SSE 向 Web 面板推送设备在线状态。
+- **B6 日志脱敏收口**：entrypoint 在最早的 `dsh plugin`/`render` 等命令前预加载脱敏器，规则
+  扩展到 URL/JSON/Bearer/键值/常见密钥前缀，并补齐格式矩阵与预加载顺序等测试。
+
+## 0.1.1 基线要点
+
 - **会话删除**：会话上下文菜单新增删除入口，经 DSH session controller 删除会话；会话行移除悬停归档按钮。
 - **模型选择**：新增 `model_list` / `model_select` 工具，可在会话内列出并切换模型。
 - **临时 API key**：新增单会话临时 key 的签发、云端模型白名单与 gateway 发放/审计；经 DSH
@@ -82,10 +98,12 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
   只发布前者对应的云端镜像。
 - **平台/租户**：仅 `@IMAGE_PLATFORM@` 镜像；模板默认单租户。反代/TLS 与人的登录/认证方案
   当前按仓库决策暂缓（B4/B5），模板默认只绑回环或受控内网地址。
-- **B6 日志边界（当前版本不修，多租户阶段再处理）**：DSH 0.3 启动日志可能包含带
-  process credential 的 owner 引导 URL。当前仍仅面向单租户受控环境：这些日志只能由 owner
-  访问，禁止外发、集中采集或粘贴到工单/聊天/issue。本版本不实现日志脱敏/过滤，也不对
-  日志是否含凭据作任何承诺。
+- **B6 日志脱敏范围（本版已收口）**：entrypoint 在最早的 `dsh plugin`/`render` 等命令前预加载
+  `log-redactor.mjs`，脱敏 URL token/API key、JSON 凭据字段、`Bearer` 值、`key=value` 与常见
+  密钥前缀，含凭据的原始行只写入容器内 0600 捕获文件。它只覆盖 Node/JS 进程写入
+  stdout/stderr 的行，不覆盖非 Node 子进程直写、绕过 stdout/stderr 的文件/syslog、历史日志或
+  自定义编码值；这些路径仍需容器权限、卷访问控制与日志存储隔离约束。日志仍按敏感数据对待，
+  禁止外发、集中采集或粘贴到工单/聊天/issue。
 - **真实环境验收仍在继续**：本发布不替代真实部署验收。当前仓库中已知未关闭的残余包括
   B3 会话归档/删除的真实卷/真实 HTTP 冒烟、C1/C8 真实部署与 owner 登录、C6/C7 真实独立
   设备/真实模型/真实断网、C7 stock 取消通道、D3–D6 产品残余等；具体以仓库

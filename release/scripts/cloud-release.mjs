@@ -45,9 +45,9 @@ const USAGE = `cloud release metadata and asset builder
     --generated-at <UTC time>     Optional YYYY-MM-DDTHH:MM:SSZ override
 
   Examples:
-    node release/scripts/cloud-release.mjs meta --mode release --check-tag cloud-v0.1.1 --github-output
+    node release/scripts/cloud-release.mjs meta --mode release --check-tag cloud-v0.1.2 --github-output
     node release/scripts/cloud-release.mjs build --mode release --out /tmp/cloud-assets \\
-      --image-digest sha256:<64-hex> --commit <40-hex> --source-ref refs/tags/cloud-v0.1.1
+      --image-digest sha256:<64-hex> --commit <40-hex> --source-ref refs/tags/cloud-v0.1.2
 `;
 
 function fail(message) {

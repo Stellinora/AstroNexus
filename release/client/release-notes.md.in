@@ -11,10 +11,20 @@
 
 ## 本版变化（@PRODUCT_VERSION@）
 
+- **委派指定模型**：设备侧读取任务携带的 `model` / `provider`，在本地执行时按任务覆盖模型
+  配置，runner 将云端委派的选择透传到本轮运行。
+- **临时 API key 设备下发**：任务级临时 key 由网关随任务下发，并在任务终态、取消或会话销毁时
+  回收；client-agent 在设备本地没有 provider key 时获取该 key 并注入本轮运行，本地已有
+  provider key 时优先使用本地 key。设备侧需应用 DSH `0002-temporary-key-per-session` 补丁。
+- 云端侧的会话删除、经验/记忆 CLI、设备在线状态 SSE 与 B6 日志脱敏收口见同版本
+  `cloud-v@PRODUCT_VERSION@` Release notes。
+
+## 0.1.1 基线要点
+
 - 本地执行结果新增并回报 `localSessionId`；任务成功、失败或取消时均保留该本地会话标识。
 - 心跳响应支持云端取消信号：owner 取消任务时终止对应的本地任务，不影响其他任务或会话。
 - 云端侧的会话删除、模型选择、临时 API key、记忆/反思、审计、审批 SSE 与执行器取消/超时
-  变更见同版本 `cloud-v@PRODUCT_VERSION@` Release notes。
+  变更见同版本 `cloud-v0.1.1` Release notes。
 
 ## 版本信息
 
@@ -127,4 +137,6 @@ workspace target 的任务不要求本机填写 `allowedRoots` / `workingDirecto
   地址、配对码、`allowedRoots` / `workingDirectory`、`declaredCapabilities` 与 `agentPreset`；
   `approvalPolicy` 与云端工作区/目录选择器仍不在 UI 中。
 - 插件只应连接单租户受控云端。云端启动日志的 owner 引导 URL 可能带 process credential，
-  只能由 owner 访问，禁止外发、集中采集或粘贴到工单；本发布不实现日志脱敏/过滤。
+  只能由 owner 访问，禁止外发、集中采集或粘贴到工单；本版云端镜像已在 entrypoint 预加载
+  日志脱敏器（详见 `cloud-v@PRODUCT_VERSION@` Release notes），但它只覆盖 Node 进程写入
+  stdout/stderr 的行，日志仍需按敏感数据对待并依靠容器权限、卷与日志存储隔离约束。

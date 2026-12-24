@@ -8,7 +8,7 @@
 /** npm 包名，同时也是 browser 模块加载器的注册 id。 */
 export const PLUGIN_NAME = "@astronexus/dsh-client-agent";
 /** 产品版本，随 package.json 的 version 一起更新。 */
-export const PLUGIN_VERSION = "0.1.1";
+export const PLUGIN_VERSION = "0.1.2";
 /** bundle patch 里插入的 Loader 行 id。 */
 export const PLUGIN_ROW_ID = "astronexus-client-agent";
 /** DSH credentials 里的记录 key：<owner>/<id>。 */

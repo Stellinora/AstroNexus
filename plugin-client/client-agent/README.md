@@ -1,6 +1,6 @@
 # @astronexus/dsh-client-agent
 
-DSH NEXT（DSH 0.3）的 Host 插件 + Client 配置页：把本机 DSH 宿主变成 AstroNexus 云端的一台设备，在本地用隔离 Agent/session 执行云端委派的任务并回报结果。当前包版本 `0.1.1`（发布元数据已准备，尚未打 tag/发布；`0.1.0` 已发布）。
+DSH NEXT（DSH 0.3）的 Host 插件 + Client 配置页：把本机 DSH 宿主变成 AstroNexus 云端的一台设备，在本地用隔离 Agent/session 执行云端委派的任务并回报结果。当前包版本 `0.1.2`（发布元数据已准备，尚未打 tag/发布；`0.1.1` 已发布）。
 
 安装与使用入口就是这份 README；完整配置字段、协议、内部实现、测试覆盖与验证记录见仓库文档 [docs/39-Client-Agent插件.md](https://github.com/Stellinora/AstroNexus/blob/main/docs/39-Client-Agent%E6%8F%92%E4%BB%B6.md)。
 
