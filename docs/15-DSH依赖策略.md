@@ -133,7 +133,8 @@ fork 的硬性约束：
   `plugin-cloud/bundle/package.json` 的 `engines.dsh=0.3.0-rc.4`、`release/cloud.json` 的
   `base.dsh=0.3.0-rc.4` 已一致；Node 仍为 24.22.3。客户端插件保持
   `engines.dsh=^0.3.0-rc.2`（兼容范围覆盖 rc.2 与 rc.4），`release/client.json` 的
-  `dsh.validated` 更新为 `0.3.0-rc.4`。`core/patches/` 仍没有 `.patch`。
+  `dsh.validated` 更新为 `0.3.0-rc.4`。`core/patches/` 现有 4 个补丁（0001–0004），
+  台账见 `core/patches/README.md`；Dockerfile 补丁步骤按目录内 `.patch` 循环应用（非 no-op）。
 - **隔离验证（2026-12-20）**：仓库根 `pnpm run check` = 441 tests / 439 pass / 0 fail / 2 skipped；
   `ASTRO_DSH03_CLI=<rc.4>/bin/dsh` 的真实云端 seam 集成单测 pass 1；
   `astronexus` / `astronexus-web` / `worker` 三个 profile 在隔离 `DSH_HOME` 下 `--dump-config`

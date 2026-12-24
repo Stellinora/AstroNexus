@@ -61,7 +61,7 @@ core/                          # 云端 DSH 基座与共享 core 包
 │  ├─ astronexus/              # profile 名 astronexus（headless）
 │  └─ astronexus-web/          # profile 名 astronexus-web（Web）
 ├─ brand/                      # favicon/manifest 等品牌资源
-├─ patches/                    # 补丁目录（当前没有 .patch）
+├─ patches/                    # 补丁目录（现有 4 个：0001–0004，台账见 core/patches/README.md）
 ├─ tests/                      # profile 等 core 级测试
 ├─ .github/                    # 保留的 core workflow
 ├─ README.md
@@ -84,7 +84,7 @@ infra/{scripts,tests,mcp}/     # guard / deployment-baseline 测试 / MCP 说明
 
 ## DSH 与 profile
 
-- 版本：仓库代码与镜像定义固定 `@deepseek-ai/dsh@0.3.0-rc.2`；`infra/docker/Dockerfile` 的 `ARG DSH_VERSION` 与 `plugin-cloud/bundle/package.json` 的 `engines.dsh` 是同一个精确版本。**0.3 镜像已在本机构建并做容器冒烟；旧生产线上仍是 `0.2.1-rc.2`、无 cutover；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复）。** Node 要求 `^24.22.3 || >=26.13.1`（0.3 的 engines）；基础镜像按 digest 固定为 `node:24.22.3-bookworm-slim@sha256:873f586f…`（linux/amd64），`infra/docker/Dockerfile` 支持 `NODE_IMAGE` 可选覆盖、默认仍钉官方 digest，digest 来源与验证边界见其注释。升级必须先过 docs/15 §4 checklist 与 docs/32 的验证记录，不要未经说明升级；`core/patches/` 当前没有 `.patch`。
+- 版本：仓库代码与镜像定义固定 `@deepseek-ai/dsh@0.3.0-rc.4`；`infra/docker/Dockerfile` 的 `ARG DSH_VERSION` 与 `plugin-cloud/bundle/package.json` 的 `engines.dsh` 是同一个精确版本。**0.3 镜像已在本机构建并做容器冒烟；旧生产线上仍是 `0.2.1-rc.2`、无 cutover；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复）。** Node 要求 `^24.22.3 || >=26.13.1`（0.3 的 engines）；基础镜像按 digest 固定为 `node:24.22.3-bookworm-slim@sha256:873f586f…`（linux/amd64），`infra/docker/Dockerfile` 支持 `NODE_IMAGE` 可选覆盖、默认仍钉官方 digest，digest 来源与验证边界见其注释。升级必须先过 docs/15 §4 checklist 与 docs/32 的验证记录，不要未经说明升级；`core/patches/` 现有 4 个补丁（0001–0004），台账见 `core/patches/README.md`，Dockerfile 构建时按目录内 `.patch` 循环应用（非 no-op）。
 - profile：
   - `astronexus`（`core/profiles/astronexus`）= base + headless + bundle；
   - `astronexus-web`（`core/profiles/astronexus-web`）= base + web-app + bundle；
@@ -113,7 +113,7 @@ infra/{scripts,tests,mcp}/     # guard / deployment-baseline 测试 / MCP 说明
 
 ## 硬约束
 
-- DSH 版本冻结：仓库基线为 `0.3.0-rc.2`，升级必须走 docs/15 §4 的 checklist，不允许顺手 `pnpm update`；生产线上仍是 `0.2.1-rc.2`。
+- DSH 版本冻结：仓库基线为 `0.3.0-rc.4`，升级必须走 docs/15 §4 的 checklist，不允许顺手 `pnpm update`；生产线上仍是 `0.2.1-rc.2`。
 - 反思异步执行，**不进对话热路径**；写入路径不做 LLM、不做 embedding。
 - 知识库（事实类、主动注入）与经验库（过程类、按需检索）分开建模。
 - 连接只保留两条：人 → 云端（DSH owner 登录，OIDC 后置）、设备 → 云端（反向长轮询）。云端不连设备，不重新启用出站 SSH/ACP；旧 `acp` 代码已按 docs/35 A3 清理（见交接）。
@@ -132,7 +132,7 @@ docker compose -f infra/docker/compose.yml config
 
 # DSH 组合（在镜像/已安装 profile 的环境里；不启动、不调模型）
 node --version                                   # 24.22.3（0.3 的 engines 为 ^24.22.3 || >=26.13.1）
-dsh --version                                    # 0.3.0-rc.2
+dsh --version                                    # 0.3.0-rc.4
 DSH_HOME=/home/dsh/.dsh dsh --profile astronexus-web --dump-config
 DSH_HOME=/home/dsh/.dsh dsh --profile astronexus-web --no-open --port 3080
 ```
