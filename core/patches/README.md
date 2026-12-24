@@ -21,6 +21,7 @@ pnpm patch-commit <临时目录>
 |---|---|---|---|---|---|
 | `0001-tool-subagent-cwd.patch` | `0.3.0-rc.4` | 设备委派需要把工作区 `targetRef` 作为单次 `cwd` 传下；上游工具只暴露 `description/name/prompt` | 给声明 `capabilities.cwd` 的 provider 增加可选 `cwd` 工具参数并透传至 start 请求；`device-provider` 声明支持，其它 provider 不暴露 | 上游 `dsh-tool-subagent` 原生支持按 provider 能力暴露 `cwd` 后 | 冻结树 `patch --dry-run`；重建镜像后检查设备工具 schema 并把 `workspace_resolve` 的 `targetRef` 传入任务 |
 | `0002-temporary-key-per-session.patch` | `0.3.0-rc.4` | 无可用长期 key 时需按会话使用临时 key；上游 `resolveApiKey` 只按 `profile.apiKeyEnv` 解析，没有会话注入点 | `dsh-llm-pi-ai` 的 `resolveApiKey` 新增可选 `sessionId`，优先经 `ctx.get('astronexusGateway')?.temporaryKeys?.resolveForSession(sessionId, provider)` 取临时 key；未命中/服务缺失/抛异常回退原逻辑；`streamWithSnapshot` 传入 `options.sessionId`，`listModels`/discovery 等其它调用点不传，保持原行为 | 上游提供按会话的凭据提供者，或 gateway 改为走正式凭据通道后 | 冻结树 `patch -p1 --dry-run`；重建镜像后验证有临时 key 的会话无需长期 key 即可请求，服务不可用/过期时回退原 `MISSING_CREDENTIAL` 行为 |
+| `0003-session-delete.patch` | `0.3.0-rc.4` | 需要永久删除已存会话及其独占产物；上游 `SessionPersistence` 无删除接口，Session Controller 无删除命令与 `session/removed` 事件 | `SessionPersistence` 增 `delete(id, options)`；JSONL 删除会话目录并在有打开句柄时以 `SessionAlreadyOwnedError` 拒绝；SQLite 删除会话行、路径行与独占 Segment/events/冷归档，保留与 fork 共享的祖先 Segment；Session Controller 增 `delete` 命令，拒绝活跃 Agent/会话，成功后发 `session/removed` 并转发 `api-session/removed` | 上游 persistence 与 session controller 原生提供会话删除及事件后 | 冻结树 `patch -p1 --dry-run`；重建镜像后调用 session controller `delete` 删除空闲会话，确认打开句柄被拒、fork 子会话保留自身产物、`session/removed` 被触发 |
 
 ## 冻结版本台账
 

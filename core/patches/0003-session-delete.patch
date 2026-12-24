@@ -1,0 +1,761 @@
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -168,6 +168,32 @@
+ 	* @param sessionId - ordinary Session identity.
+ 	* @returns the live Agent or a stable Session-domain failure.
+ 	*/
++	/**
++	* Permanently delete one inactive stored Session. Live Agents and attached
++	* Sessions are refused so no open handle is invalidated; a fork child keeps
++	* its own artifacts after deleting its parent.
++	* @param request - Session identity to delete.
++	* @param signal - cancellation for the persistence deletion.
++	* @returns acknowledgement that the stored Session was deleted.
++	*/
++	async delete(request, signal) {
++		const persistence = this.ctx.get("sessionPersistence");
++		if (persistence === void 0) throw new RemoteError("gateway/internal", "session deletion is unavailable: this deployment mounts no session-persistence service", {});
++		if (this.ctx.agents.get(request.sessionId) !== void 0 || this.ctx.sessions.get(request.sessionId) !== void 0) throw new RemoteError("session/agent-busy", `session "${request.sessionId}" is live; stop it before deleting`, {
++			sessionId: request.sessionId,
++			reason: "SESSION_LIVE"
++		});
++		const stored = await persistence.stat(request.sessionId);
++		if (stored === void 0) throw new RemoteError("session/not-found", `session "${request.sessionId}" not found`, { sessionId: request.sessionId });
++		try {
++			await persistence.delete(request.sessionId, { signal });
++		} catch (error) {
++			if (remoteErrorOf(error) !== void 0) throw error;
++			throw new RemoteError("gateway/internal", `failed to delete session "${request.sessionId}": ${String(error)}`, { sessionId: request.sessionId });
++		}
++		this.ctx.emit("session/removed", request.sessionId);
++		return { deleted: true };
++	}
+ 	async resolveAgent(sessionId) {
+ 		return this.resolve(sessionId);
+ 	}
+@@ -3687,6 +3713,9 @@
+ 			ctx.on("session/disposed", (session) => {
+ 				ctx.emit("api-session/removed", session.id);
+ 			});
++			ctx.on("session/removed", (sessionId) => {
++				ctx.emit("api-session/removed", sessionId);
++			});
+ 			const publishAgentAvailability = ({ agent }) => {
+ 				if (ctx.sessions.get(agent.id) === agent.session) ctx.emit("api-session/added", this.listState.summaryFor(agent.session));
+ 			};
+@@ -3850,6 +3879,15 @@
+ 			return this.commands.cancel(request);
+ 		}
+ 		/**
++		* Delete one inactive stored Session and its exclusive artifacts.
++		* @param request - Session identity to delete.
++		* @param signal - cancellation for the persistence deletion.
++		* @returns acknowledgement that the stored Session was deleted.
++		*/
++		delete(request, signal) {
++			return this.commands.delete(request, signal);
++		}
++		/**
+ 		* Read one cold-safe, message-aligned Session history page.
+ 		* @deprecated Use `events`; this entry point remains for existing Web callers.
+ 		* @param request - durable address, optional fixed cut, backward cursor, and page budget.
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/commands.d.ts
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/commands.d.ts
+@@ -2,7 +2,7 @@
+ import type { Context } from '@deepseek-ai/cordis';
+ import type { MessageSource } from '@deepseek-ai/dsh-llm';
+ import { ApiSessionAgentController } from './agent.ts';
+-import type { SessionAttachmentRequest, SessionAttachmentValue, SessionCancelRequest, SessionCancelValue, SessionCreateRequest, SessionCreateValue, SessionForkRequest, SessionForkValue, SessionPromptRequest, SessionPromptValue, SessionRenameRequest, SessionRenameValue, SessionSelectModelRequest, SessionSelectModelValue, SessionUpdateQueueRequest, SessionUpdateQueueValue } from './types.ts';
++import type { SessionAttachmentRequest, SessionAttachmentValue, SessionCancelRequest, SessionCancelValue, SessionDeleteRequest, SessionDeleteValue, SessionCreateRequest, SessionCreateValue, SessionForkRequest, SessionForkValue, SessionPromptRequest, SessionPromptValue, SessionRenameRequest, SessionRenameValue, SessionSelectModelRequest, SessionSelectModelValue, SessionUpdateQueueRequest, SessionUpdateQueueValue } from './types.ts';
+ type PromptContentCandidate = SessionPromptRequest['content'][number] | Extract<SessionUpdateQueueRequest['action'], {
+     readonly kind: 'edit';
+ }>['content'][number];
+@@ -85,6 +85,15 @@
+      * @returns acknowledgement that cancellation was requested.
+      */
+     cancel(request: SessionCancelRequest): SessionCancelValue;
++    /**
++     * Permanently delete one inactive stored Session. Live Agents and attached
++     * Sessions are refused so no open handle is invalidated; a fork child keeps
++     * its own artifacts after deleting its parent.
++     * @param request - Session identity to delete.
++     * @param signal - cancellation for the persistence deletion.
++     * @returns acknowledgement that the stored Session was deleted.
++     */
++    delete(request: SessionDeleteRequest, signal: AbortSignal): Promise<SessionDeleteValue>;
+     private resolveAgent;
+     private rejectCreation;
+     private forkWorkspace;
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/index.d.ts
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/index.d.ts
+@@ -4,7 +4,7 @@
+ import type { SessionId } from '@deepseek-ai/dsh-session';
+ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
+ import { type ApiSessionAgentResult } from './agent.ts';
+-import type { SessionAttachmentRequest, SessionAttachmentValue, SessionCancelRequest, SessionCancelValue, SessionControlFrame, SessionCreateRequest, SessionCreateValue, SessionFollowFrame, SessionFollowRequest, SessionForkRequest, SessionForkValue, SessionListRequest, SessionListValue, SessionEventsPage, SessionPageRequest, SessionEventFrame, SessionObserveEventRequest, SessionProjectionFrame, SessionStateRequest, SessionState, SessionWaitRequest, SessionWaitValue, SessionPromptRequest, SessionPromptValue, SessionRenameRequest, SessionRenameValue, SessionSearchRequest, SessionSearchValue, SessionSelectModelRequest, SessionSelectModelValue, SessionProjectionsRequest, SessionProjectionsValue, SessionUpdateQueueRequest, SessionUpdateQueueValue } from './types.ts';
++import type { SessionAttachmentRequest, SessionAttachmentValue, SessionCancelRequest, SessionCancelValue, SessionControlFrame, SessionCreateRequest, SessionCreateValue, SessionDeleteRequest, SessionDeleteValue, SessionFollowFrame, SessionFollowRequest, SessionForkRequest, SessionForkValue, SessionListRequest, SessionListValue, SessionEventsPage, SessionPageRequest, SessionEventFrame, SessionObserveEventRequest, SessionProjectionFrame, SessionStateRequest, SessionState, SessionWaitRequest, SessionWaitValue, SessionPromptRequest, SessionPromptValue, SessionRenameRequest, SessionRenameValue, SessionSearchRequest, SessionSearchValue, SessionSelectModelRequest, SessionSelectModelValue, SessionProjectionsRequest, SessionProjectionsValue, SessionUpdateQueueRequest, SessionUpdateQueueValue } from './types.ts';
+ export type * from './types.ts';
+ export { ApiSessionNotFound } from './agent.ts';
+ export { SessionSkillCatalog } from './skill-catalog.ts';
+@@ -123,6 +123,13 @@
+      */
+     cancel(request: SessionCancelRequest): SessionCancelValue;
+     /**
++     * Delete one inactive stored Session and its exclusive artifacts.
++     * @param request - Session identity to delete.
++     * @param signal - cancellation for the persistence deletion.
++     * @returns acknowledgement that the stored Session was deleted.
++     */
++    delete(request: SessionDeleteRequest, signal: AbortSignal): Promise<SessionDeleteValue>;
++    /**
+      * Read one cold-safe, message-aligned Session history page.
+      * @deprecated Use `events`; this entry point remains for existing Web callers.
+      * @param request - durable address, optional fixed cut, backward cursor, and page budget.
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/types.d.ts
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/types.d.ts
+@@ -303,6 +303,20 @@
+ export interface SessionCancelValue {
+     readonly accepted: true;
+ }
++/** Stored Session deletion request. */
++export interface SessionDeleteRequest {
++    readonly sessionId: SessionId;
++}
++/** Receipt after a stored Session and its exclusive artifacts were deleted. */
++export interface SessionDeleteValue {
++    readonly deleted: true;
++}
++declare module '@deepseek-ai/cordis' {
++    interface Events {
++        /** A stored Session was deleted through the Session Controller. */
++        'session/removed'(sessionId: SessionId): void;
++    }
++}
+ /** Client-minted prompt identity used to reconcile optimistic and durable messages. */
+ export type SessionRequestId = Branded<'session-request-id'>;
+ declare module '@deepseek-ai/dsh-llm' {
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/src/commands.ts
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/src/commands.ts
+@@ -40,6 +40,8 @@
+   SessionCancelRequest,
+   SessionCancelValue,
+   SessionCreateRequest,
++  SessionDeleteRequest,
++  SessionDeleteValue,
+   SessionCreateValue,
+   SessionForkRequest,
+   SessionForkValue,
+@@ -567,6 +569,42 @@
+     return { accepted: true }
+   }
+ 
++  /**
++   * Permanently delete one inactive stored Session. Live Agents and attached
++   * Sessions are refused so no open handle is invalidated; a fork child keeps
++   * its own artifacts after deleting its parent.
++   * @param request - Session identity to delete.
++   * @param signal - cancellation for the persistence deletion.
++   * @returns acknowledgement that the stored Session was deleted.
++   */
++  async delete(request: SessionDeleteRequest, signal: AbortSignal): Promise<SessionDeleteValue> {
++    const persistence = this.ctx.get('sessionPersistence')
++    if (persistence === undefined) {
++      throw new RemoteError('gateway/internal', 'session deletion is unavailable: this deployment mounts no session-persistence service', {})
++    }
++    if (this.ctx.agents.get(request.sessionId) !== undefined
++      || this.ctx.sessions.get(request.sessionId) !== undefined) {
++      throw new RemoteError('session/agent-busy', `session "${request.sessionId}" is live; stop it before deleting`, {
++        sessionId: request.sessionId,
++        reason: 'SESSION_LIVE',
++      })
++    }
++    const stored = await persistence.stat(request.sessionId)
++    if (stored === undefined) {
++      throw new RemoteError('session/not-found', `session "${request.sessionId}" not found`, { sessionId: request.sessionId })
++    }
++    try {
++      await persistence.delete(request.sessionId, { signal })
++    } catch (error) {
++      if (remoteErrorOf(error) !== undefined) throw error
++      throw new RemoteError('gateway/internal', `failed to delete session "${request.sessionId}": ${String(error)}`, {
++        sessionId: request.sessionId,
++      })
++    }
++    this.ctx.emit('session/removed', request.sessionId)
++    return { deleted: true }
++  }
++
+   private async resolveAgent(sessionId: SessionId): Promise<Agent> {
+     const found = await this.agents.resolveAgent(sessionId)
+     if ('error' in found) throw found.error
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/src/index.ts
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/src/index.ts
+@@ -33,6 +33,8 @@
+   SessionControlFrame,
+   SessionCreateRequest,
+   SessionCreateValue,
++  SessionDeleteRequest,
++  SessionDeleteValue,
+   SessionFollowFrame,
+   SessionFollowRequest,
+   SessionForkRequest,
+@@ -159,6 +161,9 @@
+     ctx.on('session/disposed', (session) => {
+       ctx.emit('api-session/removed', session.id)
+     })
++    ctx.on('session/removed', (sessionId) => {
++      ctx.emit('api-session/removed', sessionId)
++    })
+     const publishAgentAvailability = ({ agent }: { agent: Agent }): undefined => {
+       if (ctx.sessions.get(agent.id) === agent.session) {
+         ctx.emit('api-session/added', this.listState.summaryFor(agent.session))
+@@ -336,6 +341,17 @@
+   }
+ 
+   /**
++   * Delete one inactive stored Session and its exclusive artifacts.
++   * @param request - Session identity to delete.
++   * @param signal - cancellation for the persistence deletion.
++   * @returns acknowledgement that the stored Session was deleted.
++   */
++  @Remote('delete')
++  delete(request: SessionDeleteRequest, signal: AbortSignal): Promise<SessionDeleteValue> {
++    return this.commands.delete(request, signal)
++  }
++
++  /**
+    * Read one cold-safe, message-aligned Session history page.
+    * @deprecated Use `events`; this entry point remains for existing Web callers.
+    * @param request - durable address, optional fixed cut, backward cursor, and page budget.
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/src/types.ts
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/src/types.ts
+@@ -317,6 +317,23 @@
+   readonly accepted: true
+ }
+ 
++/** Stored Session deletion request. */
++export interface SessionDeleteRequest {
++  readonly sessionId: SessionId
++}
++
++/** Receipt after a stored Session and its exclusive artifacts were deleted. */
++export interface SessionDeleteValue {
++  readonly deleted: true
++}
++
++declare module '@deepseek-ai/cordis' {
++  interface Events {
++    /** A stored Session was deleted through the Session Controller. */
++    'session/removed'(sessionId: SessionId): void
++  }
++}
++
+ /** Client-minted prompt identity used to reconcile optimistic and durable messages. */
+ export type SessionRequestId = Branded<'session-request-id'>
+ 
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
+@@ -330,6 +330,23 @@
+ 		this.writers.delete(id);
+ 	}
+ 	/**
++	* Refuse deletion while any handle for the session remains open.
++	* @param id - the session about to be deleted.
++	* @throws {SessionAlreadyOwnedError} when a handle is active.
++	*/
++	assertDeletable(id) {
++		for (const handle of this.openHandles) if (handle.id === id) throw new SessionAlreadyOwnedError(id);
++		if (this.writers.has(id)) throw new SessionAlreadyOwnedError(id);
++	}
++	/**
++	* Drop all in-process bookkeeping for a deleted session.
++	* @param id - the deleted session.
++	*/
++	forget(id) {
++		this.pending.delete(id);
++		this.writers.delete(id);
++	}
++	/**
+ 	* The pending entry for a created-but-unmaterialized session, if any.
+ 	* @param id - the session to look up.
+ 	* @returns the pending header and in-memory revision.
+@@ -2669,6 +2686,35 @@
+ 		return this.tracker.flushAll();
+ 	}
+ 	/**
++	* Delete one stored session or pending unmaterialized session. Any open
++	* handle for the session rejects deletion; a fork child copies its own
++	* artifact, so removing a parent directory never affects it.
++	* @param id - the stored session to delete.
++	* @param options - optional cancellation.
++	*/
++	async delete(id, options) {
++		options?.signal?.throwIfAborted();
++		await this.ensureRootEncoding();
++		options?.signal?.throwIfAborted();
++		this.tracker.assertDeletable(id);
++		if (this.tracker.hasPending(id)) {
++			this.tracker.forget(id);
++			this.coldLogMemo.delete(id);
++			return;
++		}
++		const selected = await this.findLog(id, options?.signal);
++		if (selected === void 0) throw new SessionPersistenceNotFoundError(id);
++		const dir = dirname(selected.currentPath);
++		await rm(dir, {
++			recursive: true,
++			force: true
++		});
++		this.coldLogMemo.delete(id);
++		this.migrationPreparations.get(id)?.controller.abort();
++		this.migrationPreparations.delete(id);
++		for (const path of [...this.listedHeaders.keys()]) if (dirname(path) === dir) this.listedHeaders.delete(path);
++	}
++	/**
+ 	* Observe one stored session without reading its event log.
+ 	* @param id - the stored session to observe.
+ 	* @param options - optional cancellation.
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/types/index.d.ts
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/types/index.d.ts
+@@ -7,7 +7,7 @@
+  */
+ import { Context } from '@deepseek-ai/cordis';
+ import z from '@deepseek-ai/schemastery';
+-import { SessionPersistence, type SessionAccess, type SessionHandle, type SessionHandleReadResult, type SessionPersistenceCreateOptions, type SessionPersistenceListOptions, type SessionPersistenceOpenOptions, type SessionPersistenceSnapshot, type SessionPersistenceStatOptions, type SessionPersistenceRevision as PersistenceRevision } from '@deepseek-ai/dsh-session-persistence';
++import { SessionPersistence, type SessionAccess, type SessionHandle, type SessionHandleReadResult, type SessionPersistenceCreateOptions, type SessionPersistenceDeleteOptions, type SessionPersistenceListOptions, type SessionPersistenceOpenOptions, type SessionPersistenceSnapshot, type SessionPersistenceStatOptions, type SessionPersistenceRevision as PersistenceRevision } from '@deepseek-ai/dsh-session-persistence';
+ import { JsonlBackendTracker, JsonlSessionHandle } from './storage.ts';
+ import { SessionWriteLease } from './lease.ts';
+ import type { SessionEvent, SessionId, SessionHeader, SessionLogOffset as SessionLogOffsetType } from '@deepseek-ai/dsh-session';
+@@ -169,6 +169,14 @@
+      * @returns one snapshot per session, in no promised order.
+      */
+     list(options?: SessionPersistenceListOptions): Promise<readonly SessionPersistenceSnapshot[]>;
++    /**
++     * Delete one stored session or pending unmaterialized session. Any open
++     * handle for the session rejects deletion; a fork child copies its own
++     * artifact, so removing a parent directory never affects it.
++     * @param id - the stored session to delete.
++     * @param options - optional cancellation.
++     */
++    delete(id: SessionId, options?: SessionPersistenceDeleteOptions): Promise<void>;
+     /** Resolve and read one stored log, refusing loudly when the artifact is absent. */
+     private requireStoredLog;
+     /** Probe the memo and otherwise decode one historical generation under backend cancellation. */
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/types/storage.d.ts
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/types/storage.d.ts
+@@ -194,6 +194,17 @@
+      */
+     releaseClaim(id: SessionId): void;
+     /**
++     * Refuse deletion while any handle for the session remains open.
++     * @param id - the session about to be deleted.
++     * @throws {SessionAlreadyOwnedError} when a handle is active.
++     */
++    assertDeletable(id: SessionId): void;
++    /**
++     * Drop all in-process bookkeeping for a deleted session.
++     * @param id - the deleted session.
++     */
++    forget(id: SessionId): void;
++    /**
+      * The pending entry for a created-but-unmaterialized session, if any.
+      * @param id - the session to look up.
+      * @returns the pending header and in-memory revision.
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/src/index.ts
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/src/index.ts
+@@ -23,12 +23,12 @@
+ import {
+   SessionPersistence, SessionFormatUnsupportedError,
+   SessionPersistenceCorruptionError,
+-  SessionAlreadyExistsError, SessionPersistenceNotFoundError,
++  SessionAlreadyExistsError, SessionAlreadyOwnedError, SessionPersistenceNotFoundError,
+   assertStoredId, materializeCreateHeader, sessionFormatVersionRefusal, validateStoredEvents,
+   type SessionAccess, type SessionHandle,
+   type SessionHandleReadResult,
+   type SessionLocation, type SessionPersistenceCreateOptions,
+-  type SessionPersistenceListOptions, type SessionPersistenceOpenOptions,
++  type SessionPersistenceDeleteOptions, type SessionPersistenceListOptions, type SessionPersistenceOpenOptions,
+   type SessionPersistenceSnapshot, type SessionPersistenceStatOptions,
+   type SessionPersistenceRevision as PersistenceRevision,
+ } from '@deepseek-ai/dsh-session-persistence'
+@@ -666,6 +666,35 @@
+     return snapshots
+   }
+ 
++  /**
++   * Delete one stored session or pending unmaterialized session. Any open
++   * handle for the session rejects deletion; a fork child copies its own
++   * artifact, so removing a parent directory never affects it.
++   * @param id - the stored session to delete.
++   * @param options - optional cancellation.
++   */
++  async delete(id: SessionId, options?: SessionPersistenceDeleteOptions): Promise<void> {
++    options?.signal?.throwIfAborted()
++    await this.ensureRootEncoding()
++    options?.signal?.throwIfAborted()
++    this.tracker.assertDeletable(id)
++    if (this.tracker.hasPending(id)) {
++      this.tracker.forget(id)
++      this.coldLogMemo.delete(id)
++      return
++    }
++    const selected = await this.findLog(id, options?.signal)
++    if (selected === undefined) throw new SessionPersistenceNotFoundError(id)
++    const dir = dirname(selected.currentPath)
++    await rm(dir, { recursive: true, force: true })
++    this.coldLogMemo.delete(id)
++    this.migrationPreparations.get(id)?.controller.abort()
++    this.migrationPreparations.delete(id)
++    for (const path of [...this.listedHeaders.keys()]) {
++      if (dirname(path) === dir) this.listedHeaders.delete(path)
++    }
++  }
++
+   // --- handle-facing storage internals (package-private via the handle class below) ---
+ 
+   /** Resolve and read one stored log, refusing loudly when the artifact is absent. */
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/src/storage.ts
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/src/storage.ts
+@@ -444,6 +444,27 @@
+   }
+ 
+   /**
++   * Refuse deletion while any handle for the session remains open.
++   * @param id - the session about to be deleted.
++   * @throws {SessionAlreadyOwnedError} when a handle is active.
++   */
++  assertDeletable(id: SessionId): void {
++    for (const handle of this.openHandles) {
++      if (handle.id === id) throw new SessionAlreadyOwnedError(id)
++    }
++    if (this.writers.has(id)) throw new SessionAlreadyOwnedError(id)
++  }
++
++  /**
++   * Drop all in-process bookkeeping for a deleted session.
++   * @param id - the deleted session.
++   */
++  forget(id: SessionId): void {
++    this.pending.delete(id)
++    this.writers.delete(id)
++  }
++
++  /**
+    * The pending entry for a created-but-unmaterialized session, if any.
+    * @param id - the session to look up.
+    * @returns the pending header and in-memory revision.
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-sqlite/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-sqlite/lib/index.js
+@@ -2485,6 +2485,56 @@
+ 	* @param signal - optional cancellation.
+ 	* @returns header, exact count and revision, or absence.
+ 	*/
++	async delete(id, signal) {
++		this.check();
++		signal?.throwIfAborted();
++		if (this.creating.has(id) || this.pendingCreates.has(id) || this.writers.has(id) || [...this.handles].some((handle) => handle.id === id)) throw new SessionAlreadyOwnedError(id);
++		const db = await this.database();
++		this.check();
++		signal?.throwIfAborted();
++		const row = this.row(db, id);
++		if (row === void 0) throw new SessionPersistenceNotFoundError(id);
++		const lease = await this.acquireWriteLease(this.parseHeader(id, row.header), false);
++		const archives = [];
++		try {
++			await this.commit(db, () => {
++				this.check();
++				signal?.throwIfAborted();
++				const current = this.row(db, id);
++				if (current === void 0) throw new SessionPersistenceNotFoundError(id);
++				const head = current.head_segment_id;
++				const exclusive = db.prepare(`SELECT m.member_id AS segment_id FROM segment_paths m
++					WHERE m.segment_id = ?
++					AND NOT EXISTS (
++						SELECT 1 FROM segment_paths p JOIN sessions s ON s.head_segment_id = p.segment_id
++						WHERE s.session_id != ? AND p.member_id = m.member_id
++					)`).all(head, id).map((entry) => Number(entry.segment_id));
++				db.exec("DROP TRIGGER IF EXISTS events_no_delete; DROP TRIGGER IF EXISTS paths_no_delete;");
++				db.prepare("DELETE FROM segment_paths WHERE segment_id = ?").run(head);
++				db.prepare("DELETE FROM sessions WHERE session_id = ?").run(id);
++				if (exclusive.length > 0) {
++					const marks = exclusive.map(() => "?").join(", ");
++					for (const cold of db.prepare(`SELECT archive FROM cold_segments WHERE segment_id IN (${marks})`).all(...exclusive)) archives.push(String(cold.archive));
++					db.prepare(`DELETE FROM events WHERE segment_id IN (${marks})`).run(...exclusive);
++					db.prepare(`DELETE FROM cold_segments WHERE segment_id IN (${marks})`).run(...exclusive);
++					db.prepare(`DELETE FROM segment_paths WHERE member_id IN (${marks})`).run(...exclusive);
++					const leaf = db.prepare(`DELETE FROM segments WHERE segment_id IN (${marks}) AND NOT EXISTS (SELECT 1 FROM segments child WHERE child.parent_id = segments.segment_id)`);
++					let remaining = exclusive.length;
++					while (remaining > 0) {
++						const removed = Number(leaf.run(...exclusive).changes);
++						if (removed === 0) throw new HarnessError("SQLite segment ancestry is cyclic", "SESSION_STORAGE_CORRUPT");
++						remaining -= removed;
++					}
++				}
++				db.exec(`CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
++					CREATE TRIGGER paths_no_delete BEFORE DELETE ON segment_paths BEGIN SELECT RAISE(ABORT, 'segment ancestry is immutable'); END;`);
++			});
++		} finally {
++			await lease.release();
++		}
++		this.chains.delete(id);
++		for (const name of archives) await this.removeArchive(name);
++	}
+ 	async stat(id, signal) {
+ 		this.check();
+ 		signal?.throwIfAborted();
+@@ -3325,6 +3375,28 @@
+ 		await this.start();
+ 		return await this.selected(id) ? this.sqlite.open(id, access, options?.signal) : this.migration.open(id, access, options);
+ 	}
++	async delete(id, options) {
++		options?.signal?.throwIfAborted();
++		await this.start();
++		await this.sqlite.assertRoutingDatabase();
++		const snapshot = await this.selected(id, options?.signal);
++		if (snapshot === void 0) {
++			await this.jsonl.delete(id, options);
++			return;
++		}
++		const row = await this.sqlite.stat(id, options?.signal);
++		if (row === void 0) {
++			await this.jsonl.delete(id, options);
++			return;
++		}
++		await this.sqlite.delete(id, options?.signal);
++		this.publishedRoutes.delete(id);
++		try {
++			await rm(this.markerPath(id), { force: true });
++		} catch (error) {
++			if (!isAbsent(error)) throw error;
++		}
++	}
+ 	async stat(id, options) {
+ 		options?.signal?.throwIfAborted();
+ 		const snapshot = await this.selected(id, options?.signal);
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-sqlite/lib/types/persistence.d.ts
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-sqlite/lib/types/persistence.d.ts
+@@ -1,7 +1,7 @@
+ import type { Context } from '@deepseek-ai/cordis';
+ import type { Config } from './index.ts';
+ import { SessionPersistence } from '@deepseek-ai/dsh-session-persistence';
+-import type { SessionAccess, SessionPersistenceCreateOptions, SessionPersistenceOpenOptions, SessionPersistenceStatOptions, SessionPersistenceListOptions, SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence';
++import type { SessionAccess, SessionPersistenceCreateOptions, SessionPersistenceDeleteOptions, SessionPersistenceOpenOptions, SessionPersistenceStatOptions, SessionPersistenceListOptions, SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence';
+ import { SessionId } from '@deepseek-ai/dsh-session';
+ import type { SessionHeader } from '@deepseek-ai/dsh-session';
+ import type { SessionStorageCompaction } from './vacuum.ts';
+@@ -44,6 +44,13 @@
+     list(options?: SessionPersistenceListOptions): Promise<SessionPersistenceSnapshot[]>;
+     flush(): Promise<void>;
+     /**
++     * Delete one stored session. SQLite rows and legacy JSONL artifacts route
++     * independently; shared fork ancestor segments stay for other sessions.
++     * @param id - stored session identity.
++     * @param options - optional cancellation.
++     */
++    delete(id: SessionId, options?: SessionPersistenceDeleteOptions): Promise<void>;
++    /**
+      * Reclaim unused SQLite pages and truncate the WAL on an isolated worker connection.
+      *
+      * Explicit temporary design decision: kept internal to the SQLite provider rather than on `SessionPersistence`
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-sqlite/lib/types/sqlite.d.ts
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-sqlite/lib/types/sqlite.d.ts
+@@ -304,6 +304,15 @@
+      * @returns header, exact count and revision, or absence.
+      */
+     stat(id: SessionId, signal?: AbortSignal): Promise<SessionPersistenceSnapshot | undefined>;
++    /**
++     * Delete one Session row, its path rows, and Segments/events/cold archives it
++     * exclusively owns. Segments referenced by another Session's path (fork
++     * ancestors) remain intact. The append-only triggers are dropped and
++     * recreated inside the same transaction, so failure rolls everything back.
++     * @param id - stored Session identity.
++     * @param signal - optional cancellation.
++     */
++    delete(id: SessionId, signal?: AbortSignal): Promise<void>;
+     private snapshot;
+     private databaseFileExists;
+     private exists;
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-sqlite/src/persistence.ts
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-sqlite/src/persistence.ts
+@@ -9,8 +9,8 @@
+ import { HarnessError } from '@deepseek-ai/dsh-llm'
+ import { assertNever } from '@deepseek-ai/dsh-util-values'
+ import { SessionPersistence, SessionAlreadyExistsError, SessionPersistenceNotFoundError, materializeCreateHeader } from '@deepseek-ai/dsh-session-persistence'
+-import type { SessionAccess, SessionPersistenceCreateOptions, SessionPersistenceOpenOptions,
+-  SessionPersistenceStatOptions, SessionPersistenceListOptions, SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
++import type { SessionAccess, SessionPersistenceCreateOptions, SessionPersistenceDeleteOptions,
++  SessionPersistenceOpenOptions, SessionPersistenceStatOptions, SessionPersistenceListOptions, SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
+ import { SessionId } from '@deepseek-ai/dsh-session'
+ import type { SessionHeader } from '@deepseek-ai/dsh-session'
+ import { publishNewFileWin32, ensureDurableDirectoryWin32 } from './win32.ts'
+@@ -247,6 +247,32 @@
+   async flush(): Promise<void> { await this.sqlite.flush() }
+ 
+   /**
++   * Delete one stored session. SQLite rows and legacy JSONL artifacts route
++   * independently; shared fork ancestor segments stay for other sessions.
++   * @param id - stored session identity.
++   * @param options - optional cancellation.
++   */
++  async delete(id: SessionId, options?: SessionPersistenceDeleteOptions): Promise<void> {
++    options?.signal?.throwIfAborted()
++    await this.start()
++    await this.sqlite.assertRoutingDatabase()
++    const snapshot = await this.selected(id, options?.signal)
++    if (snapshot === undefined) {
++      await this.jsonl.delete(id, options)
++      return
++    }
++    const row = await this.sqlite.stat(id, options?.signal)
++    if (row === undefined) {
++      await this.jsonl.delete(id, options)
++      return
++    }
++    await this.sqlite.delete(id, options?.signal)
++    this.publishedRoutes.delete(id)
++    try { await rm(this.markerPath(id), { force: true }) }
++    catch (error: unknown) { if (!isAbsent(error)) throw error }
++  }
++
++  /**
+    * Reclaim unused SQLite pages and truncate the WAL on an isolated worker connection.
+    *
+    * Explicit temporary design decision: kept internal to the SQLite provider rather than on `SessionPersistence`
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-sqlite/src/sqlite.ts
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-sqlite/src/sqlite.ts
+@@ -1311,6 +1311,70 @@
+   }
+ 
+   /**
++   * Delete one Session row, its path rows, and Segments/events/cold archives it
++   * exclusively owns. Segments referenced by another Session's path (fork
++   * ancestors) remain intact. The append-only triggers are dropped and
++   * recreated inside the same transaction, so failure rolls everything back.
++   * @param id - stored Session identity.
++   * @param signal - optional cancellation.
++   */
++  async delete(id: SessionId, signal?: AbortSignal): Promise<void> {
++    this.check(); signal?.throwIfAborted()
++    if (this.creating.has(id) || this.pendingCreates.has(id) || this.writers.has(id)
++      || [...this.handles].some(handle => handle.id === id)) throw new SessionAlreadyOwnedError(id)
++    const db = await this.database()
++    this.check(); signal?.throwIfAborted()
++    const row = this.row(db, id)
++    if (row === undefined) throw new SessionPersistenceNotFoundError(id)
++    const lease = await this.acquireWriteLease(this.parseHeader(id, row.header), false)
++    const archives: string[] = []
++    try {
++      await this.commit(db, () => {
++        this.check(); signal?.throwIfAborted()
++        const current = this.row(db, id)
++        if (current === undefined) throw new SessionPersistenceNotFoundError(id)
++        const head = current.head_segment_id
++        const exclusive = db.prepare(
++          `SELECT m.member_id AS segment_id FROM segment_paths m
++           WHERE m.segment_id = ?
++             AND NOT EXISTS (
++               SELECT 1 FROM segment_paths p JOIN sessions s ON s.head_segment_id = p.segment_id
++               WHERE s.session_id != ? AND p.member_id = m.member_id
++             )`,
++        ).all(head, id).map(entry => Number(entry.segment_id))
++        db.exec('DROP TRIGGER IF EXISTS events_no_delete; DROP TRIGGER IF EXISTS paths_no_delete;')
++        db.prepare('DELETE FROM segment_paths WHERE segment_id = ?').run(head)
++        db.prepare('DELETE FROM sessions WHERE session_id = ?').run(id)
++        if (exclusive.length > 0) {
++          const marks = exclusive.map(() => '?').join(', ')
++          for (const cold of db.prepare(`SELECT archive FROM cold_segments WHERE segment_id IN (${marks})`).all(...exclusive)) {
++            archives.push(String(cold.archive))
++          }
++          db.prepare(`DELETE FROM events WHERE segment_id IN (${marks})`).run(...exclusive)
++          db.prepare(`DELETE FROM cold_segments WHERE segment_id IN (${marks})`).run(...exclusive)
++          db.prepare(`DELETE FROM segment_paths WHERE member_id IN (${marks})`).run(...exclusive)
++          const leaf = db.prepare(
++            `DELETE FROM segments WHERE segment_id IN (${marks})
++               AND NOT EXISTS (SELECT 1 FROM segments child WHERE child.parent_id = segments.segment_id)`,
++          )
++          let remaining = exclusive.length
++          while (remaining > 0) {
++            const removed = Number(leaf.run(...exclusive).changes)
++            if (removed === 0) throw new HarnessError('SQLite segment ancestry is cyclic', 'SESSION_STORAGE_CORRUPT')
++            remaining -= removed
++          }
++        }
++        db.exec(`CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
++          CREATE TRIGGER paths_no_delete BEFORE DELETE ON segment_paths BEGIN SELECT RAISE(ABORT, 'segment ancestry is immutable'); END;`)
++      })
++    } finally {
++      await lease.release()
++    }
++    this.chains.delete(id)
++    for (const name of archives) await this.removeArchive(name)
++  }
++
++  /**
+    * Observe metadata without querying any event payloads.
+    * @param id - selected Session identity.
+    * @param signal - optional cancellation.
+--- a/node_modules/@deepseek-ai/dsh-session-persistence/lib/types/index.d.ts
++++ b/node_modules/@deepseek-ai/dsh-session-persistence/lib/types/index.d.ts
+@@ -96,6 +96,11 @@
+     /** Optional cancellation for backend listing work. */
+     readonly signal?: AbortSignal;
+ }
++/** Options for {@link SessionPersistence.delete}. */
++export interface SessionPersistenceDeleteOptions {
++    /** Optional cancellation observed before deletion work starts. */
++    readonly signal?: AbortSignal;
++}
+ declare module '@deepseek-ai/cordis' {
+     interface Context {
+         sessionPersistence: SessionPersistence;
+@@ -187,6 +192,16 @@
+      * @returns one snapshot per stored session.
+      */
+     abstract list(options?: SessionPersistenceListOptions): Promise<readonly SessionPersistenceSnapshot[]>;
++    /**
++     * Permanently delete one stored session and every artifact it exclusively
++     * owns. Shared fork ancestors remain available to other sessions. An active
++     * handle for the session rejects deletion.
++     * @param id - the stored session to delete.
++     * @param options - optional cancellation.
++     * @throws {SessionPersistenceNotFoundError} when the session does not exist.
++     * @throws {SessionAlreadyOwnedError} when an open handle owns the session.
++     */
++    abstract delete(id: SessionId, options?: SessionPersistenceDeleteOptions): Promise<void>;
+ }
+ export default SessionPersistence;
+ //# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
+--- a/node_modules/@deepseek-ai/dsh-session-persistence/src/index.ts
++++ b/node_modules/@deepseek-ai/dsh-session-persistence/src/index.ts
+@@ -131,6 +131,12 @@
+   readonly signal?: AbortSignal
+ }
+ 
++/** Options for {@link SessionPersistence.delete}. */
++export interface SessionPersistenceDeleteOptions {
++  /** Optional cancellation observed before deletion work starts. */
++  readonly signal?: AbortSignal
++}
++
+ declare module '@deepseek-ai/cordis' {
+   interface Context {
+     sessionPersistence: SessionPersistence
+@@ -231,6 +237,17 @@
+    * @returns one snapshot per stored session.
+    */
+   abstract list(options?: SessionPersistenceListOptions): Promise<readonly SessionPersistenceSnapshot[]>
++
++  /**
++   * Permanently delete one stored session and every artifact it exclusively
++   * owns. Shared fork ancestors remain available to other sessions. An active
++   * handle for the session rejects deletion.
++   * @param id - the stored session to delete.
++   * @param options - optional cancellation.
++   * @throws {SessionPersistenceNotFoundError} when the session does not exist.
++   * @throws {SessionAlreadyOwnedError} when an open handle owns the session.
++   */
++  abstract delete(id: SessionId, options?: SessionPersistenceDeleteOptions): Promise<void>
+ }
+ 
+ export default SessionPersistence
