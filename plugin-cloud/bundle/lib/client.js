@@ -809,6 +809,192 @@ body[data-ds-dark-theme] {
 }
 `;
 
+		const tasksCss = `
+.astronexus-task-root {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+
+.astronexus-task-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.astronexus-task-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.astronexus-task-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.astronexus-task-subtitle {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.astronexus-task-error {
+  margin: 0;
+  color: var(--dsw-alias-label-danger);
+  font-size: 12px;
+}
+
+.astronexus-task-hint {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.astronexus-task-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px;
+  border: 0.5px dashed var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.astronexus-task-empty p {
+  margin: 0;
+}
+
+.astronexus-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.astronexus-task-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.astronexus-task-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.astronexus-task-objective {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.astronexus-task-meta-item {
+  display: inline-flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.astronexus-task-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.astronexus-task-chip--pending,
+.astronexus-task-chip--running {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-3);
+}
+
+.astronexus-task-chip--done {
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.astronexus-task-chip--failed {
+  color: var(--dsw-alias-label-danger);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.astronexus-task-chip--cancelled,
+.astronexus-task-chip--canceled {
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.astronexus-task-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.astronexus-task-btn:hover:not(:disabled) {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.astronexus-task-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.astronexus-task-btn--danger {
+  border-color: var(--dsw-alias-label-danger);
+  color: var(--dsw-alias-label-danger);
+}
+`;
+
 		function BrandMark({ size = 24 } = {}) {
 			return jsx("svg", {
 				width: size,
@@ -888,6 +1074,17 @@ body[data-ds-dark-theme] {
 		const DEVICE_STATUS_LABELS = { active: "生效", revoked: "已吊销" };
 		const DEVICE_SOURCE_LABELS = { paired: "配对", static: "静态导入" };
 		const DEVICE_HEALTH_LABELS = { idle: "空闲", busy: "忙碌" };
+		const TASK_API = "/_astronexus/tasks";
+		const TASK_OBJECTIVE_MAX = 120;
+		const TASK_STATUS_LABELS = {
+			pending: "待处理",
+			running: "运行中",
+			done: "已完成",
+			failed: "失败",
+			cancelled: "已取消",
+			canceled: "已取消",
+			unknown: "未知",
+		};
 
 		function permissionTruncate(text) {
 			if (text.length <= PERMISSION_MAX_SERIALIZED_LENGTH) return text;
@@ -1410,6 +1607,93 @@ body[data-ds-dark-theme] {
 				kindLabel: permissionLabel(kind, DEVICE_KIND_LABELS),
 				agentId: permissionText(value.agentId).trim(),
 			};
+		}
+
+		function taskTruncateObjective(text) {
+			if (text.length <= TASK_OBJECTIVE_MAX) return text;
+			return text.slice(0, TASK_OBJECTIVE_MAX) + "…";
+		}
+
+		function taskCreatedSortKey(task) {
+			const value = task && task.createdAt;
+			if (typeof value === "number" && Number.isFinite(value)) return value;
+			const raw = permissionText(value).trim();
+			if (raw === "") return 0;
+			if (/^[0-9]+(?:\.[0-9]+)?$/.test(raw)) {
+				const numeric = Number(raw);
+				return Number.isFinite(numeric) ? numeric : 0;
+			}
+			const parsed = Date.parse(raw);
+			return Number.isNaN(parsed) ? 0 : parsed;
+		}
+
+		// 任务投影的展示模型：全部字段在这里转为只读文本，组件不拼接原始对象。
+		function taskView(task) {
+			const value = permissionObject(task);
+			const state = permissionText(value.state).trim().toLowerCase() || "unknown";
+			const provider = permissionText(value.provider).trim();
+			const model = permissionText(value.model).trim();
+			const objective = permissionText(value.objective).trim();
+			return {
+				taskId: permissionText(value.taskId).trim(),
+				agentId: permissionText(value.agentId).trim() || "—",
+				state,
+				stateLabel: permissionLabel(state, TASK_STATUS_LABELS),
+				stateClass: "astronexus-task-chip--" + state,
+				objective: objective === "" ? "（无目标描述）" : taskTruncateObjective(objective),
+				objectiveFull: objective,
+				modelLabel: provider !== "" && model !== "" ? provider + "/" + model : model || provider || "—",
+				createdAt: formatPermissionTime(value.createdAt),
+				endedAt: formatPermissionTime(value.endedAt),
+				canStop: state === "pending" || state === "running",
+			};
+		}
+
+		// 只保留带 taskId 的有效投影，按创建时间倒序；非法条目直接丢弃。
+		function taskViews(tasks) {
+			const items = permissionObjects(tasks)
+				.map((task) => ({ task, sortKey: taskCreatedSortKey(task) }))
+				.filter((entry) => permissionText(entry.task.taskId).trim() !== "")
+				.sort((left, right) => right.sortKey - left.sortKey);
+			return items.map((entry) => taskView(entry.task));
+		}
+
+		function taskListState(input) {
+			const value = permissionObject(input);
+			const tasks = permissionObjects(value.tasks);
+			const loaded = value.loaded === true;
+			const loading = value.loading === true;
+			const forbidden = value.forbidden === true;
+			const error = permissionText(value.error);
+			if (forbidden) return { mode: "forbidden", tasks: [] };
+			if (!loaded && (loading || error === "")) return { mode: "loading", tasks: [] };
+			if (!loaded && error !== "") return { mode: "error", tasks: [] };
+			if (taskViews(tasks).length === 0) return { mode: "empty", tasks: [] };
+			return { mode: "list", tasks };
+		}
+
+		// SSE 推送的任务快照：只接受成功且带数组的载荷，其余忽略并保留当前列表。
+		function taskStreamUpdate(payload) {
+			const value = permissionObject(payload);
+			if (value.ok === false) return null;
+			if (!Array.isArray(value.tasks)) return null;
+			return { tasks: permissionObjects(value.tasks) };
+		}
+
+		function taskCancelRequest(input) {
+			const value = permissionObject(input);
+			const taskId = permissionText(value.taskId).trim();
+			if (taskId === "") throw new Error("缺少任务 ID。");
+			return { taskId };
+		}
+
+		function taskCancelErrorMessage(error, fallback) {
+			const status = error && typeof error.status === "number" ? error.status : 0;
+			if (status === 401) return "登录已失效，请重新登录后再试。";
+			if (status === 403) return "无权停止该任务（仅 owner 或任务所属会话可操作）。";
+			if (status === 404) return "任务不存在或已被清理。";
+			if (status === 409) return "任务已结束，无法停止。";
+			return permissionErrorMessage(error, fallback);
 		}
 
 		function PermissionMeta({ label, value }) {
@@ -2687,10 +2971,326 @@ body[data-ds-dark-theme] {
 			});
 		}
 
+		function TaskRow({ task, onStop }) {
+			const [busy, setBusy] = useState(false);
+			const stop = async () => {
+				if (busy || !task.canStop) return;
+				if (!confirm("确定要停止任务「" + (task.objectiveFull || task.objective) + "」吗？")) return;
+				setBusy(true);
+				try {
+					await onStop(task.taskId);
+				} finally {
+					setBusy(false);
+				}
+			};
+			return jsx("li", {
+				className: "astronexus-task-row",
+				children: [
+					jsx("div", {
+						className: "astronexus-task-row-head",
+						children: [
+							jsx("span", {
+								className: "astronexus-task-objective",
+								title: task.objectiveFull || task.objective,
+								children: task.objective,
+							}),
+							task.canStop
+								? jsx("button", {
+									type: "button",
+									className: "astronexus-task-btn astronexus-task-btn--danger",
+									disabled: busy,
+									onClick: () => { void stop(); },
+									children: busy ? "正在停止…" : "停止",
+								})
+								: null,
+						],
+					}),
+					jsx("div", {
+						className: "astronexus-task-meta",
+						children: [
+							jsx("span", {
+								className: "astronexus-task-chip " + task.stateClass,
+								children: task.stateLabel,
+							}),
+							jsx("span", { className: "astronexus-task-meta-item", children: "设备 " + task.agentId }),
+							jsx("span", { className: "astronexus-task-meta-item", children: "模型 " + task.modelLabel }),
+							jsx("span", { className: "astronexus-task-meta-item", children: "创建 " + task.createdAt }),
+							jsx("span", { className: "astronexus-task-meta-item", children: "结束 " + task.endedAt }),
+						],
+					}),
+				],
+			});
+		}
+
+		function TaskBoardSection() {
+			const [tasks, setTasks] = useState([]);
+			const [loaded, setLoaded] = useState(false);
+			const [loading, setLoading] = useState(true);
+			const [error, setError] = useState("");
+			const [forbidden, setForbidden] = useState(false);
+			const [actionError, setActionError] = useState("");
+			const [reloadToken, setReloadToken] = useState(0);
+
+			useEffect(() => {
+				let alive = true;
+				const controller = new AbortController();
+				setLoading(true);
+				(async () => {
+					try {
+						const payload = await permissionRequestJson(TASK_API + "/list?limit=100", { signal: controller.signal });
+						if (!alive) return;
+						setTasks(permissionObjects(payload.tasks));
+						setLoaded(true);
+						setError("");
+						setForbidden(false);
+					} catch (failure) {
+						if (!alive || (failure && failure.name === "AbortError")) return;
+						const status = failure && typeof failure.status === "number" ? failure.status : 0;
+						if (status === 403) {
+							setForbidden(true);
+							setError("");
+						} else if (status === 401) {
+							setError("登录已失效，请重新登录后再试。");
+						} else {
+							setError("暂时无法读取任务列表，请稍后重试。");
+						}
+					} finally {
+						if (alive) setLoading(false);
+					}
+				})();
+				return () => {
+					alive = false;
+					controller.abort();
+				};
+			}, [reloadToken]);
+
+			const refresh = useCallback(() => setReloadToken((value) => value + 1), []);
+			const stopTask = useCallback(async (taskId) => {
+				setActionError("");
+				try {
+					const body = taskCancelRequest({ taskId });
+					await permissionRequestJson(TASK_API + "/cancel", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify(body),
+					});
+					setReloadToken((value) => value + 1);
+					return true;
+				} catch (failure) {
+					setActionError(taskCancelErrorMessage(failure, "停止任务失败，请稍后重试。"));
+					return false;
+				}
+			}, []);
+
+			useEffect(() => {
+				if (forbidden) return;
+				let alive = true;
+				let source = null;
+				let pollTimer = null;
+				let pollController = null;
+				let pollBusy = false;
+
+				const apply = (payload) => {
+					const update = taskStreamUpdate(payload);
+					if (!alive || update === null) return false;
+					setTasks(update.tasks);
+					setLoaded(true);
+					setForbidden(false);
+					setError("");
+					return true;
+				};
+
+				const pollOnce = async () => {
+					if (!alive || pollBusy || document.hidden) return;
+					pollBusy = true;
+					const controller = new AbortController();
+					pollController = controller;
+					try {
+						const payload = await permissionRequestJson(TASK_API + "/list?limit=100", {
+							signal: controller.signal,
+						});
+						apply(payload);
+					} catch (failure) {
+						if (failure && failure.name === "AbortError") return;
+					} finally {
+						if (pollController === controller) pollController = null;
+						pollBusy = false;
+					}
+				};
+				const stopPolling = () => {
+					if (pollTimer !== null) {
+						clearInterval(pollTimer);
+						pollTimer = null;
+					}
+					if (pollController) {
+						pollController.abort();
+						pollController = null;
+					}
+				};
+				const startPolling = () => {
+					if (!alive || document.hidden || pollTimer !== null) return;
+					pollTimer = setInterval(() => { void pollOnce(); }, 5000);
+					pollTimer.unref?.();
+				};
+
+				const onMessage = (event) => {
+					if (!alive || source === null) return;
+					let payload;
+					try {
+						payload = JSON.parse(event.data);
+					} catch {
+						return;
+					}
+					apply(payload);
+				};
+				const stopSource = () => {
+					if (source === null) return;
+					source.removeEventListener("tasks", onMessage);
+					source.onopen = null;
+					source.onerror = null;
+					source.close();
+					source = null;
+				};
+				// 优先 SSE；不可用或断开时回退到 5 秒轮询，手动刷新始终保留。
+				const connect = () => {
+					if (!alive || typeof EventSource !== "function") {
+						startPolling();
+						return;
+					}
+					stopSource();
+					let created;
+					try {
+						created = new EventSource(TASK_API + "/stream");
+					} catch {
+						startPolling();
+						return;
+					}
+					source = created;
+					created.addEventListener("tasks", onMessage);
+					created.onopen = () => {
+						if (source !== created) return;
+						stopPolling();
+					};
+					created.onerror = () => {
+						if (source !== created) return;
+						if (!document.hidden) startPolling();
+					};
+				};
+
+				const onVisibilityChange = () => {
+					if (document.hidden) {
+						stopPolling();
+						stopSource();
+						return;
+					}
+					stopPolling();
+					connect();
+					void pollOnce();
+				};
+
+				if (!document.hidden) connect();
+				document.addEventListener("visibilitychange", onVisibilityChange);
+				return () => {
+					alive = false;
+					stopPolling();
+					stopSource();
+					document.removeEventListener("visibilitychange", onVisibilityChange);
+				};
+			}, [forbidden, reloadToken]);
+
+			const state = taskListState({
+				tasks,
+				loaded,
+				loading: loading && !loaded,
+				error,
+				forbidden,
+			});
+			const views = state.mode === "list" ? taskViews(state.tasks) : [];
+
+			return jsx("section", {
+				className: "astronexus-task-root",
+				"aria-label": "任务",
+				children: [
+					jsx("div", {
+						className: "astronexus-task-header",
+						children: [
+							jsx("div", {
+								className: "astronexus-task-heading",
+								children: [
+									jsx("h2", { className: "astronexus-task-title", children: "任务" }),
+									jsx("p", {
+										className: "astronexus-task-subtitle",
+										children: "设备委托任务的只读列表；可停止待处理或运行中的任务。仅 owner 可操作。",
+									}),
+								],
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-task-btn",
+								disabled: loading,
+								onClick: refresh,
+								children: loading ? "刷新中…" : "刷新",
+							}),
+						],
+					}),
+					error !== "" && state.mode === "list"
+						? jsx("p", { className: "astronexus-task-error", role: "status", children: error })
+						: null,
+					actionError !== ""
+						? jsx("p", { className: "astronexus-task-error", role: "alert", children: actionError })
+						: null,
+					loading && loaded
+						? jsx("p", { className: "astronexus-task-hint", role: "status", children: "正在刷新任务列表…" })
+						: null,
+					state.mode === "forbidden"
+						? jsx("p", {
+							className: "astronexus-task-error",
+							role: "alert",
+							children: "当前账号无权访问任务列表（仅 owner 可用）。",
+						})
+						: state.mode === "loading"
+							? jsx("p", { className: "astronexus-task-hint", role: "status", children: "正在加载任务列表…" })
+							: state.mode === "error"
+								? jsx("div", {
+									className: "astronexus-task-empty",
+									children: [
+										jsx("p", { children: error || "暂时无法读取任务列表，请稍后重试。" }),
+										jsx("div", {
+											children: jsx("button", {
+												type: "button",
+												className: "astronexus-task-btn",
+												onClick: refresh,
+												children: "重试",
+											}),
+										}),
+									],
+								})
+								: state.mode === "empty"
+									? jsx("div", {
+										className: "astronexus-task-empty",
+										children: [
+											jsx("p", { children: "还没有任务。" }),
+											jsx("p", {
+												children: "设备被委派任务后会出现在这里，列表通过 SSE 实时更新。",
+											}),
+										],
+									})
+									: jsx("ul", {
+										className: "astronexus-task-list",
+										children: views.map((task, index) => jsx(TaskRow, {
+											key: task.taskId || "task-" + String(index),
+											task,
+											onStop: stopTask,
+										})),
+									}),
+				],
+			});
+		}
+
 		function apply(ctx) {
 			const tag = document.createElement("style");
 			tag.dataset.plugin = "@astronexus/dsh-bundle";
-			tag.textContent = css + permissionsCss + devicesCss;
+			tag.textContent = css + permissionsCss + devicesCss + tasksCss;
 			document.head.appendChild(tag);
 			if (ctx && typeof ctx.effect === "function") {
 				ctx.effect(() => () => tag.remove());
@@ -2723,13 +3323,24 @@ body[data-ds-dark-theme] {
 						order: 50,
 						label: "设备权限",
 					}, DevicePermissionsDock));
-				ctx.slots.inject("settings.section", () =>
-					ctx.slots.register({
+				ctx.slots.inject("settings.section", () => {
+					const disposeDevices = ctx.slots.register({
 						name: "settings.section",
 						id: "astronexus-devices",
 						order: 30,
 						label: "设备管理",
-					}, DeviceManagementSection));
+					}, DeviceManagementSection);
+					const disposeTasks = ctx.slots.register({
+						name: "settings.section",
+						id: "astronexus-tasks",
+						order: 31,
+						label: "任务",
+					}, TaskBoardSection);
+					return () => {
+						if (typeof disposeTasks === "function") disposeTasks();
+						if (typeof disposeDevices === "function") disposeDevices();
+					};
+				});
 			}
 			if (typeof MutationObserver === "function") {
 				const observer = new MutationObserver(() => {
@@ -2772,6 +3383,16 @@ body[data-ds-dark-theme] {
 			deviceRevokeRequest,
 			deviceRotateRequest,
 			devicePairingView,
+		});
+		exports.__tasksTest = Object.freeze({
+			TASK_OBJECTIVE_MAX,
+			TASK_STATUS_LABELS,
+			taskView,
+			taskViews,
+			taskListState,
+			taskStreamUpdate,
+			taskCancelRequest,
+			taskCancelErrorMessage,
 		});
 		exports.__sessionDeleteTest = Object.freeze({
 			createSessionDeleteContribution,
