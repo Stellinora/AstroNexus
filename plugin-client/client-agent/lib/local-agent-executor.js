@@ -319,28 +319,84 @@ function environmentValue(ctx, name) {
 }
 
 /**
- * 判断设备本地是否已有该 provider 的可用 key。解析顺序与 DSH llm-pi-ai 一致：
- * 先经 credentials.resolve（credentials-local 自己包含继承的进程环境/.env），
- * 再回退 launchEnvironment/process.env；空串不算可用。provider 未知、没有
- * apiKeyEnv、配置读取失败或凭据解析失败都返回 false，让调用方继续申请临时 key。
- * @param ctx - Host 插件上下文。
- * @param provider - 任务/provider 路由名。
- * @returns 本地是否已有可用 key。
+ * 读取任务 envelope 里的任务级临时模型 key。云端在 claim 时已按任务定好模型并签发，
+ * 缺省/空串/已过期视为没有；旧云端不带这个字段时返回 undefined，走设备本地 key。
+ * @param task - 云端 TaskEnvelope。
+ * @returns 可用的临时 key，或 undefined。
  */
-export async function hasLocalProviderKey(ctx, provider) {
+function readTaskTemporaryKey(task) {
+  const key = task?.temporaryKey;
+  if (key === null || typeof key !== "object" || Array.isArray(key)) return undefined;
+  const apiKey = typeof key.apiKey === "string" ? key.apiKey.trim() : "";
+  if (apiKey === "") return undefined;
+  if (typeof key.expiresAt === "number" && Number.isFinite(key.expiresAt) && key.expiresAt <= Date.now()) {
+    return undefined;
+  }
+  return {
+    apiKey,
+    ...(typeof key.keyId === "string" && key.keyId !== "" ? { keyId: key.keyId } : {}),
+    ...(typeof key.expiresAt === "number" && Number.isFinite(key.expiresAt) ? { expiresAt: key.expiresAt } : {}),
+  };
+}
+
+/**
+ * 把本次任务的临时 key 写进该 provider 的凭据引用（`apiKeyEnv`），让本次 Agent 的模型请求
+ * 通过 DSH 正常的凭据解析拿到它。DSH 的 credentials 服务按每次操作重新 resolve，所以
+ * 无需重启；credentials-local 是唯一内置实现，写入会短暂落盘到 0600 的凭据文件。
+ * 返回一个幂等的恢复函数：原来凭据文件里有值就写回旧值，否则 unset，让本地 env/.env 回退
+ * 重新生效。找不到 provider 的 apiKeyEnv 或凭据服务不可写时告警并返回 noop（沿用本地 key）。
+ * @param ctx - Host 插件上下文。
+ * @param provider - 本次任务的 provider 路由名。
+ * @param temporaryKey - envelope 带来的临时 key。
+ * @param log - 日志器。
+ * @param taskId - 任务 id，仅用于日志。
+ * @returns 恢复函数。
+ */
+async function applyTaskTemporaryKey(ctx, provider, temporaryKey, log, taskId) {
   const apiKeyEnv = readProviderApiKeyEnv(ctx, provider);
-  if (apiKeyEnv === undefined || !CREDENTIAL_REF_PATTERN.test(apiKeyEnv)) return false;
+  if (apiKeyEnv === undefined || !CREDENTIAL_REF_PATTERN.test(apiKeyEnv)) {
+    log.warn(`task ${taskId}: temporary key not applied; provider ${provider} has no usable apiKeyEnv`);
+    return noop;
+  }
   const credentials = typeof ctx?.get === "function" ? ctx.get("credentials") : undefined;
-  if (credentials !== undefined && credentials !== null && typeof credentials.resolve === "function") {
+  if (
+    credentials === undefined
+    || credentials === null
+    || typeof credentials.set !== "function"
+    || typeof credentials.unset !== "function"
+  ) {
+    log.warn(`task ${taskId}: temporary key not applied; the DSH credentials service cannot store it`);
+    return noop;
+  }
+  let previousStored;
+  if (typeof credentials.describe === "function" && typeof credentials.resolve === "function") {
     try {
-      const hit = await credentials.resolve(apiKeyEnv);
-      if (typeof hit?.value === "string" && hit.value.trim() !== "") return true;
+      const info = await credentials.describe(apiKeyEnv);
+      if (info?.configured === true && info.source === "file") {
+        const prior = await credentials.resolve(apiKeyEnv);
+        if (typeof prior?.value === "string" && prior.value !== "") previousStored = prior.value;
+      }
     } catch {
-      return false;
+      // 读不到旧值就按“文件里原本没有”处理，结束时 unset。
     }
   }
-  const value = environmentValue(ctx, apiKeyEnv);
-  return typeof value === "string" && value.trim() !== "";
+  try {
+    await credentials.set(apiKeyEnv, temporaryKey.apiKey);
+  } catch (error) {
+    log.warn(`task ${taskId}: could not apply the task temporary key to ${apiKeyEnv}: ${messageOf(error)}`);
+    return noop;
+  }
+  let restored = false;
+  return async () => {
+    if (restored) return;
+    restored = true;
+    try {
+      if (previousStored !== undefined) await credentials.set(apiKeyEnv, previousStored);
+      else await credentials.unset(apiKeyEnv);
+    } catch (error) {
+      log.warn(`task ${taskId}: could not restore the provider credential ${apiKeyEnv}: ${messageOf(error)}`);
+    }
+  };
 }
 
 /**
@@ -382,7 +438,6 @@ function outcomeFromReason(reason, text) {
  */
 export function createLocalAgentExecutor(ctx, options = {}) {
   const hooks = options.hooks ?? {};
-  const temporaryKeys = options.temporaryKeys;
   const log = {
     info: typeof options.logger?.info === "function" ? options.logger.info.bind(options.logger) : noop,
     warn: typeof options.logger?.warn === "function" ? options.logger.warn.bind(options.logger) : noop,
@@ -483,40 +538,9 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     if (providerOverride.error !== undefined) return failed(providerOverride.error, false);
     const taskModel = modelOverride.value;
     const taskProvider = providerOverride.value;
-    // 任务显式带 model/provider 且设备本地没有该 provider 的可用 key 时，才向云端申请
-    // 临时 key；本地已有 env/credentials 中的 key 就直接用本地，不请求。临时 key 拿不到
-    // 或被拒绝时仍回退本地 key（若本地也没有，DSH 请求会按 MISSING_CREDENTIAL 失败）。
-    // 临时 key 只注入本次任务的 session，任务结束立即注销，不落盘。
-    let temporaryKey;
-    if (
-      temporaryKeys !== undefined
-      && (taskModel !== undefined || taskProvider !== undefined)
-      && typeof context.fetchTemporaryKey === "function"
-      && typeof task?.taskId === "string" && task.taskId !== ""
-    ) {
-      const targetProvider = taskProvider ?? selected.provider;
-      if (!(await hasLocalProviderKey(ctx, targetProvider))) {
-        try {
-          const fetched = await context.fetchTemporaryKey({
-            taskId: task.taskId,
-            ...(taskProvider === undefined ? {} : { provider: taskProvider }),
-            ...(taskModel === undefined ? {} : { model: taskModel }),
-            ...(signal === undefined ? {} : { signal }),
-          });
-          if (fetched !== null && typeof fetched === "object" && typeof fetched.apiKey === "string" && fetched.apiKey !== "") {
-            temporaryKey = {
-              apiKey: fetched.apiKey,
-              ...(typeof fetched.keyId === "string" ? { keyId: fetched.keyId } : {}),
-              ...(typeof fetched.expiresAt === "number" ? { expiresAt: fetched.expiresAt } : {}),
-            };
-          }
-        } catch (error) {
-          log.warn(
-            `temporary api key unavailable for task ${task.taskId}; falling back to the local key: ${messageOf(error)}`,
-          );
-        }
-      }
-    }
+    // 云端在 claim 时已把任务级临时 key 放进 envelope；有就临时覆盖该 provider 的凭据
+    // 引用，任务结束恢复/清理；没有（旧云端）则沿用设备本地 env/credentials 中的 key。
+    const temporaryKey = readTaskTemporaryKey(task);
     // 和 dsh-api-session-controller 一样用 live accessor，未覆盖的维度继续跟随默认模型。
     const agentOptions = {
       get provider() {
@@ -535,7 +559,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     let stopSessionEvents = noop;
     let stopApprovalAnswerer = noop;
     let removeAbortListener = noop;
-    let removeTemporaryKey = noop;
+    let restoreTemporaryKey = noop;
     let outcome = { started: false, text: "", reason: undefined };
     let agentFailure;
     let foldFailure;
@@ -577,10 +601,13 @@ export function createLocalAgentExecutor(ctx, options = {}) {
       };
       const sessionId = `session-${randomUUID()}`;
       if (temporaryKey !== undefined) {
-        removeTemporaryKey = temporaryKeys.register(sessionId, {
-          ...temporaryKey,
-          provider: taskProvider ?? selected.provider,
-        });
+        restoreTemporaryKey = await applyTaskTemporaryKey(
+          ctx,
+          taskProvider ?? selected.provider,
+          temporaryKey,
+          log,
+          task?.taskId,
+        );
       }
       handle = await agents.create({
         sessionId,
@@ -690,7 +717,6 @@ export function createLocalAgentExecutor(ctx, options = {}) {
       stopAgentErrors();
       stopSessionEvents();
       stopApprovalAnswerer();
-      removeTemporaryKey();
       removeAbortListener();
       const disposer = handle?.dispose;
       if (typeof disposer === "function") {
@@ -700,6 +726,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
           log.warn(`could not dispose the local task agent: ${messageOf(error)}`);
         }
       }
+      await restoreTemporaryKey();
     }
   }
 

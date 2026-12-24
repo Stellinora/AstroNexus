@@ -146,14 +146,21 @@ function route(agentId, overrides = {}) {
   };
 }
 
-function boot({ config = {}, gw = gateway(), memory, workspace } = {}) {
+function boot({ config = {}, gw = gateway(), memory, workspace, defaultModel } = {}) {
   const registered = [];
   const disposers = [];
   const tools = [];
+  const modelSelection =
+    defaultModel === undefined
+      ? { provider: "opencode-go", model: "deepseek-v4.1-flash" }
+      : defaultModel;
   const ctx = {
     astronexusGateway: gw,
     ...(memory === undefined ? {} : { astronexusMemory: memory }),
     ...(workspace === undefined ? {} : { astronexusWorkspaces: workspace }),
+    ...(modelSelection === null
+      ? {}
+      : { agentDefaultModel: { currentSelection: () => modelSelection } }),
     tools: {
       register(definition) {
         tools.push(definition);
@@ -246,8 +253,20 @@ test("start forwards a delegation modelRequest's provider and model to tasks.sub
   assert.equal("reasoningEffort" in input, false);
 });
 
-test("start without a model request leaves model and provider unspecified", async () => {
+test("start without a model request uses the cloud default provider and model", async () => {
   const { registered, gw } = boot();
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await run.result;
+  assert.equal(gw.submitted[0].model, "deepseek-v4.1-flash");
+  assert.equal(gw.submitted[0].provider, "opencode-go");
+});
+
+test("start without a model request and no default service leaves them unspecified", async () => {
+  const { registered, gw } = boot({ defaultModel: null });
   const run = await registered[0].start({
     prompt: PROMPT,
     parent: PARENT,
@@ -1077,7 +1096,16 @@ test("memory visibility filters the brief and delegation payloads carry no confi
     // Only the documented task fields travel; credentials from the gateway or parent object do not.
     assert.deepEqual(
       Object.keys(input).sort(),
-      ["agentId", "deadlineAt", "objective", "origin", "originSessionId", "requires"],
+      [
+        "agentId",
+        "deadlineAt",
+        "model",
+        "objective",
+        "origin",
+        "originSessionId",
+        "provider",
+        "requires",
+      ],
     );
     const serialized = JSON.stringify(input);
     assert.equal(serialized.includes("DEVICE-TOKEN-SENTINEL"), false);

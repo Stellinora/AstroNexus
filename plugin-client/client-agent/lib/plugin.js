@@ -45,15 +45,6 @@ export function registerStatusRoute(ctx, runtime) {
 export function apply(ctx, config, options = {}) {
   const runtime = createClientAgentRuntime({ ctx, config, ...options });
 
-  // 设备侧 DSH 的 llm-pi-ai 0002 补丁在解析模型 key 时查询这个服务；未打补丁的
-  // DSH 会忽略它。服务只暴露每个任务 session 的内存临时 key 解析。
-  if (typeof ctx.provide === "function") {
-    ctx.effect(
-      () => ctx.provide("astronexusGateway", runtime.astronexusGateway),
-      "astronexus client-agent: temporary model keys",
-    );
-  }
-
   ctx.effect(() => {
     runtime.start();
     return () => runtime.stop();

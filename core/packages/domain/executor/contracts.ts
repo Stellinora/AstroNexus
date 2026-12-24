@@ -277,11 +277,26 @@ export interface TaskEnvelope {
   readonly model?: string;
   /** Requested provider for this task; absent when unspecified so old workers keep their shape. */
   readonly provider?: string;
+  /**
+   * Upstream provider credential the cloud issued for this pull. Present only in the claim
+   * response; never stored on the task, audited, or logged. The device uses it directly instead
+   * of asking the cloud for a temporary key.
+   */
+  readonly temporaryKey?: TaskTemporaryKey;
   readonly objective: string;
   readonly requires: readonly AgentCapability[];
   readonly projectId: string | null;
   readonly deadlineAt: number | null;
   readonly attempt: number;
+}
+
+/** One task-scoped credential handed to the claiming device with the task envelope. */
+export interface TaskTemporaryKey {
+  /** Real upstream provider key; returned only in this claim response. */
+  readonly apiKey: string;
+  /** Safe metadata id of the audited temporary-key record backing this delivery. */
+  readonly keyId: string;
+  readonly expiresAt: number;
 }
 
 /** One pull from one executor: how many tasks, how long a lease, at which cloud time. */

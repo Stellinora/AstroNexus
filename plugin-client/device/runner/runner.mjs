@@ -69,12 +69,11 @@
  *                       (consumption by the profile is optional; absent = worker default).
  *   ASTRO_TASK_API_KEY_ENV
  *                       optional name of the worker profile's provider `apiKeyEnv` variable
- *                       (for example OPENCODE_API_KEY). When a task carries model/provider and
- *                       that variable is not already set locally, the runner asks the gateway
- *                       for a task-scoped temporary key and injects it into this task's child
- *                       environment only (never persisted, never inherited by later tasks).
- *                       ASTRO_TASK_API_KEY is always set alongside it when a temporary key is
- *                       issued, for profiles that name that variable instead.
+ *                       (for example OPENCODE_API_KEY). When the pulled TaskEnvelope carries
+ *                       `temporaryKey`, the runner injects that task-scoped key into this
+ *                       task's child environment only (never persisted, never inherited by
+ *                       later tasks): ASTRO_TASK_API_KEY and this variable are both set.
+ *                       Without `temporaryKey` the worker keeps its local key/env.
  *
  * Conventions:
  *   - The objective is passed to `dsh` as a single argv element (never through a shell), and
@@ -732,14 +731,13 @@ async function runDshTask(envelope) {
   try {
     const bridge = await startPermissionBridge({ taskId, leaseId: lease.leaseId });
     workerSecret = bridge.secret;
-    const temporaryKey = await fetchTaskTemporaryKey(envelope, taskId);
     let execution;
     try {
       execution = await execCommand(
         dshCommand,
         dshLaunchArgv(envelope.objective),
         cwd,
-        workerEnvironment(bridge, envelope, temporaryKey),
+        workerEnvironment(bridge, envelope),
       );
     } finally {
       // The bridge and its secret live exactly as long as this worker process. Close before
@@ -825,34 +823,18 @@ function terminateChild(child) {
  * value (including the device token) is removed, and only this task's bridge URL/secret is added.
  * The model and any local tool can read env, so the token must never cross this boundary.
  */
-async function fetchTaskTemporaryKey(envelope, taskId) {
-  const taskModel = typeof envelope.model === "string" ? envelope.model.trim() : "";
-  const taskProvider = typeof envelope.provider === "string" ? envelope.provider.trim() : "";
-  if (taskModel === "" && taskProvider === "") return undefined;
-  // 设备本地已有该 provider 的 key 时优先本地，不申请临时 key。
-  if (taskApiKeyEnv !== "" && (process.env[taskApiKeyEnv] ?? "") !== "") return undefined;
-  try {
-    const result = await call(
-      "temporary-key",
-      {
-        taskId,
-        ...(taskProvider === "" ? {} : { provider: taskProvider }),
-        ...(taskModel === "" ? {} : { model: taskModel }),
-      },
-      { timeoutMs: REQUEST_TIMEOUT_MS },
-    );
-    const apiKey = typeof result?.apiKey === "string" ? result.apiKey.trim() : "";
-    if (apiKey === "") throw new Error("temporary-key response is missing apiKey");
-    rememberSecret(apiKey);
-    return { apiKey };
-  } catch (error) {
-    // 被拒绝或不可达时回退设备本地 key；本地也没有时由 worker 按自身凭据错误失败。
-    log(`task ${taskId}: temporary key unavailable (${sanitize(String(error?.message ?? error))}); using the local key`);
+function taskTemporaryKey(envelope) {
+  const key = envelope?.temporaryKey;
+  if (key === null || typeof key !== "object" || Array.isArray(key)) return undefined;
+  const apiKey = typeof key.apiKey === "string" ? key.apiKey.trim() : "";
+  if (apiKey === "") return undefined;
+  if (typeof key.expiresAt === "number" && Number.isFinite(key.expiresAt) && key.expiresAt <= Date.now()) {
     return undefined;
   }
+  return { apiKey };
 }
 
-function workerEnvironment(bridge, envelope = {}, temporaryKey) {
+function workerEnvironment(bridge, envelope = {}) {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
@@ -865,7 +847,10 @@ function workerEnvironment(bridge, envelope = {}, temporaryKey) {
   const taskProvider = typeof envelope.provider === "string" ? envelope.provider.trim() : "";
   if (taskModel !== "") env.ASTRO_TASK_MODEL = taskModel;
   if (taskProvider !== "") env.ASTRO_TASK_PROVIDER = taskProvider;
+  // 云端已随任务下发任务级临时 key；只注入本次 worker 子进程，缺省时保留 worker 本地 key。
+  const temporaryKey = taskTemporaryKey(envelope);
   if (temporaryKey !== undefined) {
+    rememberSecret(temporaryKey.apiKey);
     env.ASTRO_TASK_API_KEY = temporaryKey.apiKey;
     if (taskApiKeyEnv !== "") env[taskApiKeyEnv] = temporaryKey.apiKey;
   }

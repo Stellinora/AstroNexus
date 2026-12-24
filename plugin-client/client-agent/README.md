@@ -64,17 +64,19 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 请在设备本地 profile 配置一个可用 provider 和它自己的凭据，例如云端当前使用的
 `opencode-go / deepseek-v4.1-flash`：设置 `agent-default-model`、注册 `llm-pi-ai`
 （`apiKeyEnv: OPENCODE_API_KEY`），并在启动环境中提供 `OPENCODE_API_KEY`。也可以使用
-设备本机已配置的其它 provider。长期模型凭据仍只属于设备本地；仅当任务显式携带
-model/provider 且设备本地没有对应 key 时，client-agent 会通过设备协议向云端申请
-**任务级、短时的临时 API key**，只对本次任务的本地 session 生效，任务结束立即从内存注销。
+设备本机已配置的其它 provider。长期模型凭据仍只属于设备本地；云端下发任务时已经
+定好模型，并把该任务的**临时模型 API key** 随 `TaskEnvelope.temporaryKey` 一起下发
+（`claim` 响应组装，明文不落库/不写日志）。设备直接用这个 key 执行本次任务，不再向
+云端调用 `temporary-key` 查询接口，也不需要设备侧 DSH 的
+`0002-temporary-key-per-session` 补丁（该补丁仍用于云端会话，设备侧不再依赖）：
 
-临时 key 的会话注入依赖设备侧 DSH 的 `0002-temporary-key-per-session` 补丁
-（`core/patches/0002-temporary-key-per-session.patch`）：该补丁让 `llm-pi-ai` 的
-`resolveApiKey` 接收 sessionId，并优先查询 `ctx.get("astronexusGateway").temporaryKeys
-.resolveForSession(sessionId, provider)`。client-agent 已通过 `ctx.provide` 提供这个服务；
-未打该补丁的 DSH 会忽略它并继续使用本地 key。临时 key 不写入 credentials、不写
-profile、不落盘；申请被拒绝或云端不可达时回退设备本地 key（本地也没有时按 DSH 的
-`MISSING_CREDENTIAL` 失败）。
+- 插件内执行器把临时 key 写入该 provider 的 `apiKeyEnv` 凭据引用（经 DSH 的
+  `credentials` 服务，按每次请求重新解析），本次 Agent 运行期间生效；任务结束
+  （成功/失败/取消）恢复原值或 `unset`。DSH 内置的 `credentials-local` 是文件实现，
+  因此临时 key 会在任务运行期间短暂写入 0600 的凭据文件，结束后立即清理。
+- 参考 runner（`plugin-client/device/runner/runner.mjs`）把临时 key 注入本次 worker
+  子进程的 `ASTRO_TASK_API_KEY` 与 `ASTRO_TASK_API_KEY_ENV` 指定的变量，不落盘。
+- 旧云端不带 `temporaryKey` 时，设备回退使用本地 env/credentials 中的 key。
 
 页面会显示完整地址示例和当前完整地址，并提供“复制完整地址”按钮；按钮只复制 `cloudBaseUrl`（HTTP/Tailscale 等非安全上下文中 Clipboard API 不可用时退回选区复制）。
 

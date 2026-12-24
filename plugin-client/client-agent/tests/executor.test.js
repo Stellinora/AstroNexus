@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { createLocalAgentExecutor, resolveExecutionCwd } from "../lib/local-agent-executor.js";
-import { createTemporaryKeyRegistry } from "../lib/temporary-keys.js";
 
 function createEventBus() {
   const listeners = new Map();
@@ -229,6 +228,35 @@ function makePiAiConfigEditor(provider, apiKeyEnv) {
         },
       },
     ],
+  };
+}
+
+function makeWritableCredentialStore(initial) {
+  let stored = initial;
+  const calls = [];
+  return {
+    calls,
+    get stored() {
+      return stored;
+    },
+    async resolve(ref) {
+      calls.push({ op: "resolve", ref });
+      return stored === undefined ? undefined : { value: stored, source: "file" };
+    },
+    async describe(ref) {
+      calls.push({ op: "describe", ref });
+      return stored === undefined
+        ? { configured: false, writable: true }
+        : { configured: true, source: "file", writable: true };
+    },
+    async set(ref, value) {
+      calls.push({ op: "set", ref, value });
+      stored = value;
+    },
+    async unset(ref) {
+      calls.push({ op: "unset", ref });
+      stored = undefined;
+    },
   };
 }
 
@@ -1044,20 +1072,20 @@ test("under ask without a bridge, approvals fail closed and a local answerer can
   }
 });
 
-test("a task with model/provider registers a temporary key for its session and clears it afterwards", async () => {
+test("a task temporaryKey is applied to the provider credential for the run and cleared afterwards", async () => {
   const tree = makeTempTree();
+  const ref = "ASTRO_TEST_TASK_PROVIDER_KEY";
   try {
-    const registry = createTemporaryKeyRegistry();
-    const fetched = [];
+    const store = makeWritableCredentialStore();
     let seenDuringAgent;
-    let seenSessionId;
-    const host = createFakeHost();
+    const host = createFakeHost({
+      configEditor: makePiAiConfigEditor("task-provider", ref),
+      credentials: store,
+    });
     const executor = createLocalAgentExecutor(host.ctx, {
-      temporaryKeys: registry,
       hooks: {
-        prepareAgent: ({ agent }) => {
-          seenSessionId = agent.id;
-          seenDuringAgent = registry.resolveForSession(agent.id, "task-provider");
+        prepareAgent: () => {
+          seenDuringAgent = store.stored;
         },
       },
     });
@@ -1069,211 +1097,145 @@ test("a task with model/provider registers a temporary key for its session and c
         cwd: null,
         model: "task-model",
         provider: "task-provider",
+        temporaryKey: { apiKey: "sk-temporary-123456", keyId: "key-1", expiresAt: Date.now() + 60_000 },
       },
-      {
-        settings: settingsFor(tree.root),
-        fetchTemporaryKey: async (input) => {
-          fetched.push(input);
-          return { apiKey: "sk-temporary-123456", keyId: "key-1", expiresAt: Date.now() + 60_000 };
-        },
-      },
+      { settings: settingsFor(tree.root) },
     );
 
     assert.equal(outcome.kind, "done");
-    assert.equal(fetched.length, 1);
-    assert.equal(fetched[0].taskId, "task-temp");
-    assert.equal(fetched[0].provider, "task-provider");
-    assert.equal(fetched[0].model, "task-model");
-    assert.equal(seenDuringAgent?.apiKey, "sk-temporary-123456");
-    assert.equal(registry.resolveForSession(seenSessionId, "task-provider"), undefined);
+    assert.equal(seenDuringAgent, "sk-temporary-123456");
+    assert.equal(store.stored, undefined);
+    assert.deepEqual(
+      store.calls.filter((call) => call.op === "set" || call.op === "unset").map((call) => [call.op, call.ref]),
+      [["set", ref], ["unset", ref]],
+    );
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });
   }
 });
 
-test("a task with a local provider env key does not request a temporary key", async () => {
+test("a task temporaryKey restores a previously stored provider credential", async () => {
   const tree = makeTempTree();
-  const envName = "ASTRO_TEST_LOCAL_PROVIDER_KEY";
-  const previous = process.env[envName];
-  process.env[envName] = "sk-local-env";
+  const ref = "ASTRO_TEST_RESTORE_PROVIDER_KEY";
   try {
-    const registry = createTemporaryKeyRegistry();
-    let calls = 0;
-    const host = createFakeHost({ configEditor: makePiAiConfigEditor("task-provider", envName) });
-    const executor = createLocalAgentExecutor(host.ctx, { temporaryKeys: registry });
-    const outcome = await executor.execute(
-      { taskId: "task-local-env", objective: "say hello", cwd: null, model: "task-model", provider: "task-provider" },
-      {
-        settings: settingsFor(tree.root),
-        fetchTemporaryKey: async () => {
-          calls += 1;
-          return { apiKey: "sk-should-not-be-used" };
-        },
-      },
-    );
-    assert.equal(outcome.kind, "done");
-    assert.equal(calls, 0);
-  } finally {
-    if (previous === undefined) delete process.env[envName];
-    else process.env[envName] = previous;
-    rmSync(tree.temp, { recursive: true, force: true });
-  }
-});
-
-test("a task with a local provider key in credentials does not request a temporary key", async () => {
-  const tree = makeTempTree();
-  const ref = "ASTRO_TEST_CREDENTIAL_PROVIDER_KEY";
-  const resolvedRefs = [];
-  try {
-    const registry = createTemporaryKeyRegistry();
-    let calls = 0;
+    const store = makeWritableCredentialStore("sk-local-file");
+    let seenDuringAgent;
     const host = createFakeHost({
       configEditor: makePiAiConfigEditor("task-provider", ref),
-      credentials: {
-        async resolve(key) {
-          resolvedRefs.push(key);
-          return key === ref ? { value: "sk-local-credential" } : undefined;
-        },
-      },
+      credentials: store,
     });
-    const executor = createLocalAgentExecutor(host.ctx, { temporaryKeys: registry });
-    const outcome = await executor.execute(
-      { taskId: "task-local-credential", objective: "say hello", cwd: null, model: "task-model", provider: "task-provider" },
-      {
-        settings: settingsFor(tree.root),
-        fetchTemporaryKey: async () => {
-          calls += 1;
-          return { apiKey: "sk-should-not-be-used" };
-        },
-      },
-    );
-    assert.equal(outcome.kind, "done");
-    assert.equal(calls, 0);
-    assert.deepEqual(resolvedRefs, [ref]);
-  } finally {
-    rmSync(tree.temp, { recursive: true, force: true });
-  }
-});
-
-test("a task without a local key for a configured provider requests a temporary key", async () => {
-  const tree = makeTempTree();
-  const ref = "ASTRO_TEST_MISSING_PROVIDER_KEY";
-  const previous = process.env[ref];
-  delete process.env[ref];
-  try {
-    const registry = createTemporaryKeyRegistry();
-    const fetched = [];
-    const host = createFakeHost({
-      configEditor: makePiAiConfigEditor("task-provider", ref),
-      credentials: { async resolve() { return undefined; } },
-    });
-    const executor = createLocalAgentExecutor(host.ctx, { temporaryKeys: registry });
-    const outcome = await executor.execute(
-      { taskId: "task-missing-key", objective: "say hello", cwd: null, model: "task-model", provider: "task-provider" },
-      {
-        settings: settingsFor(tree.root),
-        fetchTemporaryKey: async (input) => {
-          fetched.push(input);
-          return { apiKey: "sk-temporary-123456" };
-        },
-      },
-    );
-    assert.equal(outcome.kind, "done");
-    assert.equal(fetched.length, 1);
-    assert.equal(fetched[0].provider, "task-provider");
-  } finally {
-    if (previous !== undefined) process.env[ref] = previous;
-    rmSync(tree.temp, { recursive: true, force: true });
-  }
-});
-
-test("a task for an unknown provider requests a temporary key", async () => {
-  const tree = makeTempTree();
-  try {
-    const registry = createTemporaryKeyRegistry();
-    let calls = 0;
-    const host = createFakeHost();
-    const executor = createLocalAgentExecutor(host.ctx, { temporaryKeys: registry });
-    const outcome = await executor.execute(
-      { taskId: "task-unknown-provider", objective: "say hello", cwd: null, model: "task-model", provider: "unknown-provider" },
-      {
-        settings: settingsFor(tree.root),
-        fetchTemporaryKey: async () => {
-          calls += 1;
-          return { apiKey: "sk-temporary-123456" };
-        },
-      },
-    );
-    assert.equal(outcome.kind, "done");
-    assert.equal(calls, 1);
-  } finally {
-    rmSync(tree.temp, { recursive: true, force: true });
-  }
-});
-
-test("a task without model/provider never requests a temporary key", async () => {
-  const tree = makeTempTree();
-  try {
-    const registry = createTemporaryKeyRegistry();
-    let calls = 0;
-    const host = createFakeHost();
-    const executor = createLocalAgentExecutor(host.ctx, { temporaryKeys: registry });
-    const outcome = await executor.execute(
-      { taskId: "task-plain", objective: "say hello", cwd: null },
-      {
-        settings: settingsFor(tree.root),
-        fetchTemporaryKey: async () => {
-          calls += 1;
-          return { apiKey: "sk-should-not-be-used" };
-        },
-      },
-    );
-    assert.equal(outcome.kind, "done");
-    assert.equal(calls, 0);
-  } finally {
-    rmSync(tree.temp, { recursive: true, force: true });
-  }
-});
-
-test("a rejected temporary key falls back to the local key", async () => {
-  const tree = makeTempTree();
-  try {
-    const registry = createTemporaryKeyRegistry();
-    let rejected = 0;
-    const host = createFakeHost();
     const executor = createLocalAgentExecutor(host.ctx, {
-      temporaryKeys: registry,
-      logger: host.logger,
-    });
-    const outcome = await executor.execute(
-      { taskId: "task-fallback", objective: "say hello", cwd: null, model: "m", provider: "p" },
-      {
-        settings: settingsFor(tree.root),
-        fetchTemporaryKey: async () => {
-          rejected += 1;
-          throw new Error("temporary-key denied: task-not-owned");
+      hooks: {
+        prepareAgent: () => {
+          seenDuringAgent = store.stored;
         },
       },
+    });
+    const outcome = await executor.execute(
+      {
+        taskId: "task-restore",
+        objective: "say hello",
+        cwd: null,
+        model: "task-model",
+        provider: "task-provider",
+        temporaryKey: { apiKey: "sk-temporary-123456", keyId: "key-1", expiresAt: Date.now() + 60_000 },
+      },
+      { settings: settingsFor(tree.root) },
     );
+
     assert.equal(outcome.kind, "done");
-    assert.equal(rejected, 1);
-    assert.ok(host.loggerMessages.some((line) => line.includes("falling back to the local key")));
+    assert.equal(seenDuringAgent, "sk-temporary-123456");
+    assert.equal(store.stored, "sk-local-file");
+    assert.deepEqual(
+      store.calls.filter((call) => call.op === "set").map((call) => call.value),
+      ["sk-temporary-123456", "sk-local-file"],
+    );
+    assert.equal(store.calls.some((call) => call.op === "unset"), false);
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });
   }
 });
 
-test("temporary key registry expires entries and enforces the provider", () => {
-  let now = 1000;
-  const registry = createTemporaryKeyRegistry({ now: () => now });
-  const remove = registry.register("session-1", {
-    apiKey: "sk-temp",
-    provider: "opencode-go",
-    expiresAt: 2000,
-  });
-  assert.equal(registry.resolveForSession("session-1", "opencode-go")?.apiKey, "sk-temp");
-  assert.equal(registry.resolveForSession("session-1", "other-provider"), undefined);
-  now = 2000;
-  assert.equal(registry.resolveForSession("session-1", "opencode-go"), undefined);
-  remove();
+test("a task temporaryKey is cleared after a failed or cancelled task", async () => {
+  const tree = makeTempTree();
+  const ref = "ASTRO_TEST_FAIL_PROVIDER_KEY";
+  try {
+    const store = makeWritableCredentialStore();
+    const host = createFakeHost({
+      configEditor: makePiAiConfigEditor("task-provider", ref),
+      credentials: store,
+      turnReason: { kind: "error", error: { code: "provider", message: "model failed" } },
+    });
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      {
+        taskId: "task-fail",
+        objective: "say hello",
+        cwd: null,
+        model: "task-model",
+        provider: "task-provider",
+        temporaryKey: { apiKey: "sk-temporary-fail", keyId: "key-2", expiresAt: Date.now() + 60_000 },
+      },
+      { settings: settingsFor(tree.root, { approvalPolicy: "never" }) },
+    );
+    assert.equal(outcome.kind, "failed");
+    assert.equal(store.stored, undefined);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("a task without temporaryKey falls back to the local provider key without touching credentials", async () => {
+  const tree = makeTempTree();
+  const ref = "ASTRO_TEST_LOCAL_PROVIDER_KEY";
+  try {
+    const store = makeWritableCredentialStore("sk-local-credential");
+    let seenDuringAgent;
+    const host = createFakeHost({
+      configEditor: makePiAiConfigEditor("task-provider", ref),
+      credentials: store,
+    });
+    const executor = createLocalAgentExecutor(host.ctx, {
+      hooks: {
+        prepareAgent: () => {
+          seenDuringAgent = store.stored;
+        },
+      },
+    });
+    const outcome = await executor.execute(
+      { taskId: "task-local", objective: "say hello", cwd: null, model: "task-model", provider: "task-provider" },
+      { settings: settingsFor(tree.root) },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.equal(seenDuringAgent, "sk-local-credential");
+    assert.equal(store.stored, "sk-local-credential");
+    assert.equal(store.calls.some((call) => call.op === "set" || call.op === "unset"), false);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("a task temporaryKey is ignored when the provider has no apiKeyEnv mapping", async () => {
+  const tree = makeTempTree();
+  try {
+    const store = makeWritableCredentialStore();
+    const host = createFakeHost({ credentials: store });
+    const executor = createLocalAgentExecutor(host.ctx, { logger: host.logger });
+    const outcome = await executor.execute(
+      {
+        taskId: "task-unknown-provider",
+        objective: "say hello",
+        cwd: null,
+        model: "task-model",
+        provider: "unknown-provider",
+        temporaryKey: { apiKey: "sk-temporary-123456", keyId: "key-1", expiresAt: Date.now() + 60_000 },
+      },
+      { settings: settingsFor(tree.root) },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.equal(store.stored, undefined);
+    assert.equal(store.calls.some((call) => call.op === "set" || call.op === "unset"), false);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
 });

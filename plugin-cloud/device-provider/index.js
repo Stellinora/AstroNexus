@@ -94,6 +94,28 @@ function apply(ctx, config = {}) {
   // Optional: profiles without the workspace plugin keep ignoring the cloud cwd. A delegation
   // that actually carries one of our virtual target references fails closed instead.
   const workspaceService = readWorkspaceServiceOptional(ctx);
+  // Optional cloud default model: when a delegation does not name one, the queued task still
+  // carries the deployment's selected provider/model so the cloud can issue its key. An explicit
+  // per-provider config wins, then the host's agentDefaultModel service.
+  const agentDefaultModel = readOptionalService(ctx, "agentDefaultModel");
+  const configuredDefaultProvider =
+    typeof config.defaultProvider === "string" ? config.defaultProvider.trim() : "";
+  const configuredDefaultModel =
+    typeof config.defaultModel === "string" ? config.defaultModel.trim() : "";
+  const cloudDefaultModel = () => {
+    if (configuredDefaultProvider !== "" && configuredDefaultModel !== "") {
+      return { provider: configuredDefaultProvider, model: configuredDefaultModel };
+    }
+    try {
+      const selection = agentDefaultModel?.currentSelection?.();
+      const provider = typeof selection?.provider === "string" ? selection.provider.trim() : "";
+      const model = typeof selection?.model === "string" ? selection.model.trim() : "";
+      if (provider !== "" && model !== "") return { provider, model };
+    } catch {
+      // A broken host default model must not make delegation fail; the task simply omits it.
+    }
+    return undefined;
+  };
   const injectMemory = config.injectMemory !== false;
   const projectId = config.projectId ?? null;
   const offlineWaitMs =
@@ -271,13 +293,19 @@ function apply(ctx, config = {}) {
     const requestedProvider = typeof request?.agentOptions?.provider === "string"
       ? request.agentOptions.provider.trim()
       : "";
+    const cloudDefault = cloudDefaultModel();
+    const taskModel = requestedModel !== "" ? requestedModel : cloudDefault?.model ?? "";
+    const taskProvider =
+      requestedProvider !== ""
+        ? requestedProvider
+        : cloudDefault?.provider ?? "";
     const task = await gateway.tasks.submit({
       agentId,
       objective,
       requires,
       originSessionId,
-      ...(requestedModel === "" ? {} : { model: requestedModel }),
-      ...(requestedProvider === "" ? {} : { provider: requestedProvider }),
+      ...(taskModel === "" ? {} : { model: taskModel }),
+      ...(taskProvider === "" ? {} : { provider: taskProvider }),
       ...(resolvedTarget === undefined
         ? {}
         : {
@@ -634,6 +662,19 @@ function waitForTargetRoutable(gateway, agentId, requires, { signal, offlineWait
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Read a host service without declaring it as a hard dependency. */
+function readOptionalService(ctx, service) {
+  try {
+    if (typeof ctx.get === "function") {
+      const viaGetter = ctx.get(service);
+      if (viaGetter !== undefined && viaGetter !== null) return viaGetter;
+    }
+    return ctx[service];
+  } catch {
+    return undefined;
+  }
 }
 
 /** The prompt is a content-block list; the task objective is one string. */

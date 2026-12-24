@@ -1226,7 +1226,7 @@ function send(res, payload) {
   res.end(body);
 }
 
-function envelope({ taskId, objective, requires, cwd, model, provider, leaseId = `lease-${taskId}` }) {
+function envelope({ taskId, objective, requires, cwd, model, provider, temporaryKey, leaseId = `lease-${taskId}` }) {
   return {
     taskId,
     objective,
@@ -1234,6 +1234,7 @@ function envelope({ taskId, objective, requires, cwd, model, provider, leaseId =
     ...(cwd === undefined ? {} : { cwd }),
     ...(model === undefined ? {} : { model }),
     ...(provider === undefined ? {} : { provider }),
+    ...(temporaryKey === undefined ? {} : { temporaryKey }),
     attempt: 1,
     lease: { leaseId, expiresAt: Date.now() + 60_000 },
   };
@@ -1616,7 +1617,7 @@ test("the runner forwards a task model/provider override to the worker environme
   }
 });
 
-test("the runner fetches a temporary key for model/provider tasks and injects it into the worker env", async () => {
+test("the runner injects the envelope temporaryKey into the worker env without asking the gateway", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
   const envFile = join(dir, "task-key.txt");
   const fake = fakeDsh(
@@ -1631,19 +1632,9 @@ test("the runner fetches a temporary key for model/provider tasks and injects it
         requires: ["shell"],
         model: "task-model",
         provider: "task-provider",
+        temporaryKey: { apiKey: "sk-runner-temp-123456", keyId: "key-runner", expiresAt: Date.now() + 60_000 },
       }),
     ],
-    answer: (method, payload) => {
-      if (method !== "temporary-key") return undefined;
-      assert.deepEqual(payload, { taskId: "t-key", provider: "task-provider", model: "task-model" });
-      return {
-        status: 200,
-        body: JSON.stringify({
-          ok: true,
-          result: { apiKey: "sk-runner-temp-123456", keyId: "key-runner", expiresAt: Date.now() + 60_000 },
-        }),
-      };
-    },
   });
   const runner = cloud.spawnRunner({
     ASTRO_DSH_COMMAND: fake,
@@ -1659,7 +1650,46 @@ test("the runner fetches a temporary key for model/provider tasks and injects it
     assert.ok(reported, `task never reported; stderr:\n${runner.stderr()}`);
     assert.equal(reported.outcome.kind, "done");
     assert.equal(readFileSync(envFile, "utf8"), "sk-runner-temp-123456|sk-runner-temp-123456|task-model");
-    assert.equal(cloud.calls.filter((call) => call.method === "temporary-key").length, 1);
+    assert.equal(cloud.calls.filter((call) => call.method === "temporary-key").length, 0);
+  } finally {
+    await stopChild(runner.child);
+    await cloud.close();
+  }
+});
+
+test("a task without an envelope temporaryKey keeps the worker's local provider key", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
+  const envFile = join(dir, "task-key.txt");
+  const fake = fakeDsh(
+    dir,
+    `printf '%s|%s' "$ASTRO_TASK_API_KEY" "$OPENCODE_API_KEY" > "$TASK_ENV_FILE"\nprintf 'ok\n'\n`,
+  );
+  const cloud = await fakeCloud({
+    queue: [
+      envelope({
+        taskId: "t-local-key",
+        objective: "do the thing",
+        requires: ["shell"],
+        model: "task-model",
+        provider: "task-provider",
+      }),
+    ],
+  });
+  const runner = cloud.spawnRunner({
+    ASTRO_DSH_COMMAND: fake,
+    TASK_ENV_FILE: envFile,
+    ASTRO_TASK_API_KEY_ENV: "OPENCODE_API_KEY",
+    OPENCODE_API_KEY: "sk-runner-local-env",
+  });
+  try {
+    const reported = await waitFor(
+      () => cloud.reports.find((entry) => entry.taskId === "t-local-key"),
+      8_000,
+    );
+    assert.ok(reported, `task never reported; stderr:\n${runner.stderr()}`);
+    assert.equal(reported.outcome.kind, "done");
+    assert.equal(readFileSync(envFile, "utf8"), "|sk-runner-local-env");
+    assert.equal(cloud.calls.filter((call) => call.method === "temporary-key").length, 0);
   } finally {
     await stopChild(runner.child);
     await cloud.close();
