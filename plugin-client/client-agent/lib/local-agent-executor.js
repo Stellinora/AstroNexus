@@ -300,6 +300,7 @@ function outcomeFromReason(reason, text) {
  */
 export function createLocalAgentExecutor(ctx, options = {}) {
   const hooks = options.hooks ?? {};
+  const temporaryKeys = options.temporaryKeys;
   const log = {
     info: typeof options.logger?.info === "function" ? options.logger.info.bind(options.logger) : noop,
     warn: typeof options.logger?.warn === "function" ? options.logger.warn.bind(options.logger) : noop,
@@ -400,6 +401,36 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     if (providerOverride.error !== undefined) return failed(providerOverride.error, false);
     const taskModel = modelOverride.value;
     const taskProvider = providerOverride.value;
+    // 任务显式带 model/provider 时才向云端申请临时 key；拿不到或被拒绝都回退设备
+    // 本地 key（若本地也没有，DSH 请求会按 MISSING_CREDENTIAL 失败）。临时 key 只注入
+    // 本次任务的 session，任务结束立即注销，不落盘。
+    let temporaryKey;
+    if (
+      temporaryKeys !== undefined
+      && (taskModel !== undefined || taskProvider !== undefined)
+      && typeof context.fetchTemporaryKey === "function"
+      && typeof task?.taskId === "string" && task.taskId !== ""
+    ) {
+      try {
+        const fetched = await context.fetchTemporaryKey({
+          taskId: task.taskId,
+          ...(taskProvider === undefined ? {} : { provider: taskProvider }),
+          ...(taskModel === undefined ? {} : { model: taskModel }),
+          ...(signal === undefined ? {} : { signal }),
+        });
+        if (fetched !== null && typeof fetched === "object" && typeof fetched.apiKey === "string" && fetched.apiKey !== "") {
+          temporaryKey = {
+            apiKey: fetched.apiKey,
+            ...(typeof fetched.keyId === "string" ? { keyId: fetched.keyId } : {}),
+            ...(typeof fetched.expiresAt === "number" ? { expiresAt: fetched.expiresAt } : {}),
+          };
+        }
+      } catch (error) {
+        log.warn(
+          `temporary api key unavailable for task ${task.taskId}; falling back to the local key: ${messageOf(error)}`,
+        );
+      }
+    }
     // 和 dsh-api-session-controller 一样用 live accessor，未覆盖的维度继续跟随默认模型。
     const agentOptions = {
       get provider() {
@@ -418,6 +449,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     let stopSessionEvents = noop;
     let stopApprovalAnswerer = noop;
     let removeAbortListener = noop;
+    let removeTemporaryKey = noop;
     let outcome = { started: false, text: "", reason: undefined };
     let agentFailure;
     let foldFailure;
@@ -458,6 +490,12 @@ export function createLocalAgentExecutor(ctx, options = {}) {
         }
       };
       const sessionId = `session-${randomUUID()}`;
+      if (temporaryKey !== undefined) {
+        removeTemporaryKey = temporaryKeys.register(sessionId, {
+          ...temporaryKey,
+          provider: taskProvider ?? selected.provider,
+        });
+      }
       handle = await agents.create({
         sessionId,
         meta: { cwd: cwdResult.cwd, ...(presetId === undefined ? {} : { agentPreset: presetId }) },
@@ -566,6 +604,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
       stopAgentErrors();
       stopSessionEvents();
       stopApprovalAnswerer();
+      removeTemporaryKey();
       removeAbortListener();
       const disposer = handle?.dispose;
       if (typeof disposer === "function") {

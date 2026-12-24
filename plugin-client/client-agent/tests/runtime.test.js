@@ -241,6 +241,87 @@ test("pairs, runs one delegated task, reports it and clears the pairing code", {
   }
 });
 
+test("runtime fetches a task temporary key over the authenticated device protocol", { timeout: 10_000 }, async () => {
+  let pulled = false;
+  const cloud = await startFakeCloud((request) => {
+    if (request.url === "/enroll") {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          result: { agentId: "agent-1", token: "token-1", tokenExpiresAt: null, label: "Test device", leaseTtlMs: 3000 },
+        },
+      };
+    }
+    if (request.headers.authorization !== "Bearer token-1") {
+      return { status: 401, body: { ok: false, error: { message: "bad token" } } };
+    }
+    if (request.url === "/hello") {
+      return { status: 200, body: { ok: true, result: { accepted: true, granted: [], leaseTtlMs: 3000 } } };
+    }
+    if (request.url === "/pull") {
+      if (!pulled) {
+        pulled = true;
+        return {
+          status: 200,
+          body: { ok: true, result: { tasks: [{ ...taskEnvelope, model: "task-model", provider: "task-provider" }] } },
+        };
+      }
+      return { status: 200, body: { ok: true, result: { tasks: [] } } };
+    }
+    if (request.url === "/temporary-key") {
+      return {
+        status: 200,
+        body: { ok: true, result: { apiKey: "sk-runtime-temp", keyId: "key-runtime", expiresAt: Date.now() + 60_000, allowedModels: ["task-model"] } },
+      };
+    }
+    if (request.url === "/report") {
+      return { status: 200, body: { ok: true, result: { accepted: true, state: "done" } } };
+    }
+    if (request.url === "/heartbeat") {
+      return { status: 200, body: { ok: true, result: { accepted: true, expiresAt: 1 } } };
+    }
+    return { status: 404, body: { ok: false, error: { message: "unknown" } } };
+  });
+
+  const { config, state } = makeConfig({
+    cloudBaseUrl: cloud.url,
+    pairingCode: "pair-code",
+    allowedRoots: ["/local/host/root"],
+    workingDirectory: "/local/host/root/work",
+  });
+  let fetched;
+  const executor = {
+    async execute(task, context) {
+      fetched = await context.fetchTemporaryKey({
+        taskId: task.taskId,
+        provider: task.provider,
+        model: task.model,
+      });
+      return { kind: "done", summary: "fake answer", localSessionId: "session-local-2" };
+    },
+  };
+  const runtime = makeRuntime({
+    ctx: { logger: makeLogger() },
+    config,
+    credentials: makeCredentialStore(),
+    configEditor: makeConfigEditor(state),
+    entry: { id: "astronexus-client-agent" },
+    executor,
+  });
+  try {
+    runtime.start();
+    await waitFor(() => cloud.requests.some((request) => request.url === "/report"), { label: "report request" });
+    const request = cloud.requests.find((entry) => entry.url === "/temporary-key");
+    assert.equal(request.headers.authorization, "Bearer token-1");
+    assert.deepEqual(request.body, { taskId: "task-1", provider: "task-provider", model: "task-model" });
+    assert.equal(fetched.apiKey, "sk-runtime-temp");
+  } finally {
+    await runtime.stop();
+    await cloud.close();
+  }
+});
+
 test("a heartbeat cancel notice aborts only the running task and reports cancelled", { timeout: 10_000 }, async () => {
   let pulled = false;
   const cloud = await startFakeCloud((request) => {

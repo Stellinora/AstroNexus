@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { createLocalAgentExecutor, resolveExecutionCwd } from "../lib/local-agent-executor.js";
+import { createTemporaryKeyRegistry } from "../lib/temporary-keys.js";
 
 function createEventBus() {
   const listeners = new Map();
@@ -1026,4 +1027,118 @@ test("under ask without a bridge, approvals fail closed and a local answerer can
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });
   }
+});
+
+test("a task with model/provider registers a temporary key for its session and clears it afterwards", async () => {
+  const tree = makeTempTree();
+  try {
+    const registry = createTemporaryKeyRegistry();
+    const fetched = [];
+    let seenDuringAgent;
+    let seenSessionId;
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx, {
+      temporaryKeys: registry,
+      hooks: {
+        prepareAgent: ({ agent }) => {
+          seenSessionId = agent.id;
+          seenDuringAgent = registry.resolveForSession(agent.id, "task-provider");
+        },
+      },
+    });
+    const outcome = await executor.execute(
+      {
+        taskId: "task-temp",
+        lease: { leaseId: "lease-temp" },
+        objective: "say hello",
+        cwd: null,
+        model: "task-model",
+        provider: "task-provider",
+      },
+      {
+        settings: settingsFor(tree.root),
+        fetchTemporaryKey: async (input) => {
+          fetched.push(input);
+          return { apiKey: "sk-temporary-123456", keyId: "key-1", expiresAt: Date.now() + 60_000 };
+        },
+      },
+    );
+
+    assert.equal(outcome.kind, "done");
+    assert.equal(fetched.length, 1);
+    assert.equal(fetched[0].taskId, "task-temp");
+    assert.equal(fetched[0].provider, "task-provider");
+    assert.equal(fetched[0].model, "task-model");
+    assert.equal(seenDuringAgent?.apiKey, "sk-temporary-123456");
+    assert.equal(registry.resolveForSession(seenSessionId, "task-provider"), undefined);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("a task without model/provider never requests a temporary key", async () => {
+  const tree = makeTempTree();
+  try {
+    const registry = createTemporaryKeyRegistry();
+    let calls = 0;
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx, { temporaryKeys: registry });
+    const outcome = await executor.execute(
+      { taskId: "task-plain", objective: "say hello", cwd: null },
+      {
+        settings: settingsFor(tree.root),
+        fetchTemporaryKey: async () => {
+          calls += 1;
+          return { apiKey: "sk-should-not-be-used" };
+        },
+      },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.equal(calls, 0);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("a rejected temporary key falls back to the local key", async () => {
+  const tree = makeTempTree();
+  try {
+    const registry = createTemporaryKeyRegistry();
+    let rejected = 0;
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx, {
+      temporaryKeys: registry,
+      logger: host.logger,
+    });
+    const outcome = await executor.execute(
+      { taskId: "task-fallback", objective: "say hello", cwd: null, model: "m", provider: "p" },
+      {
+        settings: settingsFor(tree.root),
+        fetchTemporaryKey: async () => {
+          rejected += 1;
+          throw new Error("temporary-key denied: task-not-owned");
+        },
+      },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.equal(rejected, 1);
+    assert.ok(host.loggerMessages.some((line) => line.includes("falling back to the local key")));
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("temporary key registry expires entries and enforces the provider", () => {
+  let now = 1000;
+  const registry = createTemporaryKeyRegistry({ now: () => now });
+  const remove = registry.register("session-1", {
+    apiKey: "sk-temp",
+    provider: "opencode-go",
+    expiresAt: 2000,
+  });
+  assert.equal(registry.resolveForSession("session-1", "opencode-go")?.apiKey, "sk-temp");
+  assert.equal(registry.resolveForSession("session-1", "other-provider"), undefined);
+  now = 2000;
+  assert.equal(registry.resolveForSession("session-1", "opencode-go"), undefined);
+  remove();
 });

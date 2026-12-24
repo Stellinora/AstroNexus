@@ -1616,6 +1616,56 @@ test("the runner forwards a task model/provider override to the worker environme
   }
 });
 
+test("the runner fetches a temporary key for model/provider tasks and injects it into the worker env", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
+  const envFile = join(dir, "task-key.txt");
+  const fake = fakeDsh(
+    dir,
+    `printf '%s|%s|%s' "$ASTRO_TASK_API_KEY" "$OPENCODE_API_KEY" "$ASTRO_TASK_MODEL" > "$TASK_ENV_FILE"\nprintf 'ok\n'\n`,
+  );
+  const cloud = await fakeCloud({
+    queue: [
+      envelope({
+        taskId: "t-key",
+        objective: "do the thing",
+        requires: ["shell"],
+        model: "task-model",
+        provider: "task-provider",
+      }),
+    ],
+    answer: (method, payload) => {
+      if (method !== "temporary-key") return undefined;
+      assert.deepEqual(payload, { taskId: "t-key", provider: "task-provider", model: "task-model" });
+      return {
+        status: 200,
+        body: JSON.stringify({
+          ok: true,
+          result: { apiKey: "sk-runner-temp-123456", keyId: "key-runner", expiresAt: Date.now() + 60_000 },
+        }),
+      };
+    },
+  });
+  const runner = cloud.spawnRunner({
+    ASTRO_DSH_COMMAND: fake,
+    TASK_ENV_FILE: envFile,
+    ASTRO_TASK_API_KEY_ENV: "OPENCODE_API_KEY",
+    OPENCODE_API_KEY: "",
+  });
+  try {
+    const reported = await waitFor(
+      () => cloud.reports.find((entry) => entry.taskId === "t-key"),
+      8_000,
+    );
+    assert.ok(reported, `task never reported; stderr:\n${runner.stderr()}`);
+    assert.equal(reported.outcome.kind, "done");
+    assert.equal(readFileSync(envFile, "utf8"), "sk-runner-temp-123456|sk-runner-temp-123456|task-model");
+    assert.equal(cloud.calls.filter((call) => call.method === "temporary-key").length, 1);
+  } finally {
+    await stopChild(runner.child);
+    await cloud.close();
+  }
+});
+
 test("a failing worker command reports its diagnostics as a failed task", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
   const fake = fakeDsh(dir, `printf '模型挂了\\n' >&2\nexit 3\n`);

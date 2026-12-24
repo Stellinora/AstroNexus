@@ -64,7 +64,17 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 请在设备本地 profile 配置一个可用 provider 和它自己的凭据，例如云端当前使用的
 `opencode-go / deepseek-v4.1-flash`：设置 `agent-default-model`、注册 `llm-pi-ai`
 （`apiKeyEnv: OPENCODE_API_KEY`），并在启动环境中提供 `OPENCODE_API_KEY`。也可以使用
-设备本机已配置的其它 provider。**模型凭据只属于设备本地，云端不会下发 provider key。**
+设备本机已配置的其它 provider。长期模型凭据仍只属于设备本地；仅当任务显式携带
+model/provider 且设备本地没有对应 key 时，client-agent 会通过设备协议向云端申请
+**任务级、短时的临时 API key**，只对本次任务的本地 session 生效，任务结束立即从内存注销。
+
+临时 key 的会话注入依赖设备侧 DSH 的 `0002-temporary-key-per-session` 补丁
+（`core/patches/0002-temporary-key-per-session.patch`）：该补丁让 `llm-pi-ai` 的
+`resolveApiKey` 接收 sessionId，并优先查询 `ctx.get("astronexusGateway").temporaryKeys
+.resolveForSession(sessionId, provider)`。client-agent 已通过 `ctx.provide` 提供这个服务；
+未打该补丁的 DSH 会忽略它并继续使用本地 key。临时 key 不写入 credentials、不写
+profile、不落盘；申请被拒绝或云端不可达时回退设备本地 key（本地也没有时按 DSH 的
+`MISSING_CREDENTIAL` 失败）。
 
 页面会显示完整地址示例和当前完整地址，并提供“复制完整地址”按钮；按钮只复制 `cloudBaseUrl`（HTTP/Tailscale 等非安全上下文中 Clipboard API 不可用时退回选区复制）。
 

@@ -9,6 +9,7 @@ import { createDeviceProtocolClient, DEFAULT_REQUEST_TIMEOUT_MS } from "./device
 import { readDeviceCredential, writeDeviceCredential } from "./device-credentials.js";
 import { createLocalAgentExecutor } from "./local-agent-executor.js";
 import { createCloudApprovalBridge } from "./approval-bridge.js";
+import { createTemporaryKeyRegistry } from "./temporary-keys.js";
 import {
   connectionSignature,
   normalizeApprovalPolicy,
@@ -97,8 +98,9 @@ export function createClientAgentRuntime(options = {}) {
   const redactor = createRedactor();
   const log = createLogger(ctx, redactor, options.logger);
   const cloud = options.protocol ?? createDeviceProtocolClient({ fetchImpl: options.fetchImpl });
+  const temporaryKeys = createTemporaryKeyRegistry();
   const localExecutor =
-    options.executor ?? createLocalAgentExecutor(ctx, { hooks: options.hooks, logger: log });
+    options.executor ?? createLocalAgentExecutor(ctx, { hooks: options.hooks, logger: log, temporaryKeys });
   const retryBase = positiveNumber(options.retryBaseMs, DEFAULT_RETRY_BASE_MS);
   const retryMax = Math.max(retryBase, positiveNumber(options.retryMaxMs, DEFAULT_RETRY_MAX_MS));
   const pollIdleMs = positiveNumber(options.pollIdleMs, DEFAULT_POLL_IDLE_MS);
@@ -600,6 +602,26 @@ export function createClientAgentRuntime(options = {}) {
         lease,
         settings: taskSettings,
         approvalBridge,
+        fetchTemporaryKey: async ({ taskId: keyTaskId, provider, model, signal: keySignal }) => {
+          const response = await authedCall(
+            baseUrl,
+            "temporary-key",
+            {
+              taskId: keyTaskId,
+              ...(provider === undefined ? {} : { provider }),
+              ...(model === undefined ? {} : { model }),
+            },
+            { signal: keySignal, timeoutMs: requestTimeoutMs },
+          );
+          const result = response.result;
+          if (typeof result?.apiKey !== "string" || result.apiKey === "") {
+            throw new ClientAgentError("temporary-key response is missing apiKey", {
+              retryable: false,
+              code: "temporary-key",
+            });
+          }
+          return result;
+        },
       });
     } catch (error) {
       outcome = { kind: "failed", error: messageOf(error), retryable: isRetryableError(error) };
@@ -888,5 +910,5 @@ export function createClientAgentRuntime(options = {}) {
     };
   }
 
-  return { start, stop, wake, getStatus };
+  return { start, stop, wake, getStatus, astronexusGateway: temporaryKeys.service };
 }
