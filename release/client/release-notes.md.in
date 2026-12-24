@@ -9,6 +9,13 @@
 包内的 `private` 标记保持原样。它与 `cloud-v*` / `release/cloud.json` 是两条独立产品线，
 产品版本互不绑定。
 
+## 本版变化（@PRODUCT_VERSION@）
+
+- 本地执行结果新增并回报 `localSessionId`；任务成功、失败或取消时均保留该本地会话标识。
+- 心跳响应支持云端取消信号：owner 取消任务时终止对应的本地任务，不影响其他任务或会话。
+- 云端侧的会话删除、模型选择、临时 API key、记忆/反思、审计、审批 SSE 与执行器取消/超时
+  变更见同版本 `cloud-v@PRODUCT_VERSION@` Release notes。
+
 ## 版本信息
 
 | 字段 | 值 |

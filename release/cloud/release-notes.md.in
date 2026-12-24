@@ -51,6 +51,22 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 
 ## 本版要点（@PRODUCT_VERSION@）
 
+- **会话删除**：会话上下文菜单新增删除入口，经 DSH session controller 删除会话；会话行移除悬停归档按钮。
+- **模型选择**：新增 `model_list` / `model_select` 工具，可在会话内列出并切换模型。
+- **临时 API key**：新增单会话临时 key 的签发、云端模型白名单与 gateway 发放/审计；经 DSH
+  `llm-pi-ai` patch 按会话解析，并在会话销毁时撤销。
+- **记忆与反思**：owner 可经 HTTP 路由导出或软删除记忆、经验与 episode；episode 按项目与可见性
+  作用域隔离，`experience_remember` 增加 `sourceRefs`，新增 `experience_forget` 软删除工具；
+  记录工具结果与结束原因并输入反思，同时记录真实消息来源。
+- **审计**：新增 append-only 的会话审计、委派审计与 worker session id 记录。
+- **审批与执行器**：权限变更通过 SSE 推送到 Web 审批面板；新增 owner 任务取消端点，执行器心跳
+  携带取消信号并停止运行中的委派任务，`ExecutorClient` 增加 health 契约；设备请求增加超时，
+  避免网络故障导致 `pull` 无限挂起。
+- **文档与运维**：精简根 README 并将内部笔记移出仓库，更新发行文档；容器日志中脱敏 owner
+  引导 token。
+
+## 0.1.0 基线要点
+
 - **设备目录授权**：owner 可以在聊天中通过 workspace 工具维护设备目录；`workspace_root_add` /
   `workspace_root_remove` / `workspace_delete` 与临时 `workspace_task_grant` 都必须经过 owner
   在审批框同意，模型不能自批。
