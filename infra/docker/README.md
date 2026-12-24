@@ -68,6 +68,16 @@ tag 的 GitHub Release 提供 `astronexus-cloud-<版本>.tar.gz`（含本目录�
   `docker exec <容器名> cat /tmp/astronexus-owner-bootstrap-url` 读取。日志仍按敏感数据
   对待，不要转贴到聊天/工单。首次 owner 登录完成后不要再把 `?token=` 当日常入口，也不要
   配置反向代理定时抓取/注入它。
+- **B6 日志脱敏范围。** `log-redactor.mjs` 只处理 Node/JS 进程（DSH 及其 Node 子进程）写入
+  stdout/stderr 的行：URL `token`/`access_token`/`api_key`/`secret`（含 `#` 片段）、JSON
+  `token`/`accessToken`/`api_key`/`secret`/`password` 等字符串键值、`Authorization: Bearer`
+  （任意 `Bearer <值>`）、`token=`/`api_key=`/`secret=`/`password=` 等键值对，以及常见密钥
+  前缀（`sk-`、`ghp_`、`github_pat_`、`xox[baprs]-`、`AIza`）；值统一替换为 `<redacted>`，
+  含凭据的原始行只写入容器内 0600 捕获文件。它**不覆盖**非 Node 子进程（shell/curl/任意
+  二进制）直接写 fd、文件或 syslog，也不覆盖绕过 stdout/stderr 的直写、历史已落盘日志或
+  自定义编码/加密值；这些路径必须靠容器权限、卷访问控制与日志存储隔离约束。
+  `compose.prod.yml` 只覆写 `command`、不覆写 `entrypoint`，日志驱动固定为 `json-file` 并
+  按大小/份数轮转，因此镜像 entrypoint 的预加载脱敏器始终生效。
 - **直接验收入口**：compose 额外把 `DSH_BIND_ADDR` 作为可信 Host，因此可以在受控网络内
   直接访问 `http://<DSH_BIND_ADDR>:<DSH_PORT>/` 验收业务容器，不需要 HTTPS/反代；它仍是
   明文 HTTP，必须只监听在可信网卡并限制访问。公网/NPM 入口继续由 `DSH_PUBLIC_URL` 与

@@ -738,3 +738,90 @@ test("B6: the log redactor hides owner bootstrap tokens from logs and keeps them
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("B6: the log redactor covers URL, JSON, Bearer, key=value and provider-key formats", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-log-redactor-matrix-"));
+  try {
+    const redactor = fileURLToPath(new URL("../docker/log-redactor.mjs", import.meta.url));
+    const bootstrapFile = join(tmp, "owner-bootstrap-url");
+    const script = join(tmp, "emit.mjs");
+    const secret = (label: string) => `SECRET-${label}-abc123`;
+    writeFileSync(
+      script,
+      [
+        "const lines = [",
+        `  "url ?token=${secret("U1")}&mode=login",`,
+        `  "fragment #token=${secret("U2")}",`,
+        `  "query access_token=${secret("U3")}&x=1",`,
+        `  JSON.stringify({ token: "${secret("J1")}", access_token: "${secret("J2")}", deviceToken: "${secret("J3")}", api_key: "${secret("J4")}", secret: "${secret("J5")}", note: "kept" }),`,
+        `  "Authorization: Bearer ${secret("B1")}",`,
+        `  "plain api_key=${secret("P1")} secret=${secret("P2")} password=${secret("P3")}",`,
+        `  "keys sk-${secret("S1")} ghp_${secret("G1")} xoxb-${secret("X1")}",`,
+        '  "safe tokenCount=42 status=200 path=/health",',
+        "];",
+        "console.log(lines.join(\"\\n\"));",
+        `console.error("stderr Bearer ${secret("B2")} token=${secret("E1")}");`,
+      ].join("\n"),
+    );
+    const nodeOptions = `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(redactor).href}`.trim();
+    const run = spawnSync(process.execPath, [script], {
+      env: {
+        ...process.env,
+        DSH_OWNER_BOOTSTRAP_FILE: bootstrapFile,
+        NODE_OPTIONS: nodeOptions,
+        DSH_LOG_REDACTOR_READY: "",
+      },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const combined = `${run.stdout}\n${run.stderr}`;
+    const labels = ["U1", "U2", "U3", "J1", "J2", "J3", "J4", "J5", "B1", "B2", "P1", "P2", "P3", "S1", "G1", "X1", "E1"];
+    for (const label of labels) {
+      assert.equal(combined.includes(secret(label)), false, `${label} must not reach the logs`);
+    }
+    assert.match(run.stdout, /\?token=<redacted>&mode=login/);
+    assert.match(run.stdout, /#token=<redacted>/);
+    assert.match(run.stdout, /access_token=<redacted>&x=1/);
+    assert.match(run.stdout, /"token":"<redacted>"/);
+    assert.match(run.stdout, /"deviceToken":"<redacted>"/);
+    assert.match(run.stdout, /"api_key":"<redacted>"/);
+    assert.match(run.stdout, /"note":"kept"/, "unrelated JSON fields stay readable");
+    assert.match(run.stdout, /Bearer <redacted>/);
+    assert.match(run.stdout, /api_key=<redacted> secret=<redacted> password=<redacted>/);
+    assert.match(run.stdout, /keys sk-<redacted> ghp_<redacted> xoxb-<redacted>/);
+    assert.match(run.stdout, /safe tokenCount=42 status=200 path=\/health/, "non-secret fields are not over-redacted");
+    assert.match(run.stderr, /Bearer <redacted> token=<redacted>/);
+    assert.equal(statSync(bootstrapFile).mode & 0o777, 0o600, "the capture file is owner-only");
+    const captured = readFileSync(bootstrapFile, "utf8");
+    assert.match(captured, new RegExp(`\\?token=${secret("U1")}&mode=login`));
+    assert.match(captured, new RegExp(`stderr Bearer ${secret("B2")}`));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("B6: the entrypoint preloads the redactor before any early dsh/plugin/cli command", () => {
+  const entrypoint = docker("docker-entrypoint.sh");
+  const preload = entrypoint.indexOf("--import=file:///opt/astronexus/log-redactor.mjs");
+  assert.ok(preload !== -1, "the preload export must exist");
+  assert.ok(
+    entrypoint.indexOf("[[ ! -r /opt/astronexus/log-redactor.mjs ]]") !== -1 &&
+      entrypoint.indexOf("[[ ! -r /opt/astronexus/log-redactor.mjs ]]") < preload,
+    "the redactor file check must run before the export",
+  );
+  for (const marker of ["dsh plugin", "gateway/cli.mjs render", "exec dsh"]) {
+    const first = entrypoint.indexOf(marker);
+    assert.ok(first !== -1, `${marker} must exist`);
+    assert.ok(preload < first, `redactor preload must precede first ${marker}`);
+  }
+  assert.match(entrypoint, /unset DSH_LOG_REDACTOR_READY/, "a supervisor restart must not reuse the ready flag");
+});
+
+test("B6: production compose does not override the image entrypoint and keeps json-file logs", () => {
+  const compose = docker("compose.prod.yml");
+  assert.equal(/^\s*entrypoint\s*:/m.test(compose), false, "compose must not override the image entrypoint");
+  assert.match(compose, /^\s*command\s*:/m, "compose only appends the trusted-host argument");
+  assert.match(compose, /logging:\s*\n\s*driver:\s*json-file/);
+  assert.match(compose, /max-size:/);
+  assert.match(compose, /max-file:/);
+});
