@@ -32,6 +32,14 @@
  *   node cli.mjs [--db PATH] render [--requires a,b] [--timeout-ms N] [--poll-ms N]
  *   node cli.mjs [--db PATH] [--json] sync
  *   node cli.mjs [--db PATH] [--json] doctor
+ *   node cli.mjs [--db PATH] [--json] experience list [--project ID]
+ *                                               [--lifecycle A[,B]] [--limit N]
+ *   node cli.mjs [--db PATH] experience export [--project ID]
+ *   node cli.mjs [--db PATH] [--json] experience forget <experienceId> [--reason R]
+ *   node cli.mjs [--db PATH] [--json] memory list [--project ID]
+ *                                               [--lifecycle A[,B]] [--limit N]
+ *   node cli.mjs [--db PATH] memory export [--project ID]
+ *   node cli.mjs [--db PATH] [--json] memory forget <memoryId> [--reason R]
  *
  * Without `--db`, the store is `$DSH_HOME/memory/memory.db` (or `~/.dsh/memory/memory.db`).
  *
@@ -48,6 +56,8 @@ import {
   renderDeviceRouteYaml,
   resolveDeviceRoutes,
 } from "@astronexus/dsh-domain/executor/device-routes.ts";
+import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-store.ts";
+import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 import { deploymentRouteConfig, syncManagedRouteOverlay } from "./route-overlay.js";
 
 const USAGE = `Usage: node cli.mjs [--db PATH] [--json] <command> [args]
@@ -65,6 +75,12 @@ Commands:
   render [--requires a,b] [--timeout-ms N] [--poll-ms N]
   sync
   doctor
+  experience list [--project ID] [--lifecycle A[,B]] [--limit N]
+  experience export [--project ID]
+  experience forget <experienceId> [--reason R]
+  memory list [--project ID] [--lifecycle A[,B]] [--limit N]
+  memory export [--project ID]
+  memory forget <memoryId> [--reason R]
 
 The store defaults to $DSH_HOME/memory/memory.db. \`pair\` prints the raw code once;
 the other commands never print tokens or hashes. \`rotate\` only sets the marker: the
@@ -90,6 +106,9 @@ const VALUE_FLAGS = new Set([
   "--requires",
   "--timeout-ms",
   "--poll-ms",
+  "--project",
+  "--lifecycle",
+  "--limit",
 ]);
 const BOOL_FLAGS = new Set([
   "--json",
@@ -158,6 +177,224 @@ function csv(value) {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+const EXPERIENCE_LIFECYCLES = ["active", "deprecated", "archived", "soft_deleted"];
+const MEMORY_LIFECYCLES = ["active", "decayed", "archived", "soft_deleted"];
+
+function positiveInteger(value, field) {
+  if (value === undefined) return undefined;
+  if (!/^[0-9]+$/.test(value)) throw new UsageError(`${field} must be a positive integer`);
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < 1) {
+    throw new UsageError(`${field} must be a positive integer`);
+  }
+  return number;
+}
+
+function lifecycleList(value, allowed, field) {
+  if (value === undefined) return undefined;
+  const values = csv(value);
+  if (values.length === 0 || values.some((item) => !allowed.includes(item))) {
+    throw new UsageError(`${field} must be one of: ${allowed.join(", ")}`);
+  }
+  return values;
+}
+
+function projectOption(options) {
+  if (options.project === undefined) return undefined;
+  const project = String(options.project).trim();
+  if (project === "") throw new UsageError("--project needs a non-empty value");
+  return project;
+}
+
+function oneLine(value, max = 80) {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+function printExperience(event, json) {
+  if (json) {
+    process.stdout.write(`${JSON.stringify(event, null, 2)}\n`);
+    return;
+  }
+  process.stdout.write(
+    `${event.experienceId}  ${event.lifecycle}  confidence=${event.confidence.toFixed(2)}` +
+      `  project=${event.projectId ?? "-"}  ${oneLine(event.situation || event.lesson)}` +
+      `  lesson=${oneLine(event.lesson)}\n`,
+  );
+}
+
+function printMemory(event, json) {
+  if (json) {
+    process.stdout.write(`${JSON.stringify(event, null, 2)}\n`);
+    return;
+  }
+  process.stdout.write(
+    `${event.memoryId}  ${event.lifecycle}  kind=${event.kind}` +
+      `  project=${event.projectId ?? "-"}  ${oneLine(event.searchText)}\n`,
+  );
+}
+
+/**
+ * Operator listing: unlike the context-scoped store list (which hides project-scoped rows
+ * unless that project is supplied), the CLI lists every head event and filters exactly by
+ * project when asked. Head detection mirrors the store's `NOT EXISTS` supersedes clause.
+ */
+async function listHeadEvents(iterable, { lifecycles, projectId, limit }) {
+  const events = [];
+  for await (const line of iterable) {
+    const text = String(line).trim();
+    if (text !== "") events.push(JSON.parse(text));
+  }
+  const superseded = new Set(
+    events.map((event) => event.supersedesId).filter((value) => value !== null && value !== undefined),
+  );
+  return events
+    .filter((event) => !superseded.has(event.eventId))
+    .filter((event) => lifecycles === undefined || lifecycles.includes(event.lifecycle))
+    .filter((event) => projectId === undefined || event.projectId === projectId)
+    .sort(
+      (left, right) =>
+        (right.eventTime ?? right.ingestedAt) - (left.eventTime ?? left.ingestedAt) ||
+        right.eventId - left.eventId,
+    )
+    .slice(0, limit ?? 50);
+}
+
+async function runExperience(action, args, options, dbPath) {
+  const json = options.json === true;
+  const store = new SqliteExperienceStore(dbPath);
+  try {
+    switch (action) {
+      case "list": {
+        if (args.length > 0) throw new UsageError("experience list takes no positional arguments");
+        const lifecycle = lifecycleList(options.lifecycle, EXPERIENCE_LIFECYCLES, "--lifecycle");
+        const limit = positiveInteger(options.limit, "--limit");
+        const projectId = projectOption(options);
+        const events = await listHeadEvents(
+          store.exportJsonl(projectId === undefined ? undefined : { projectId }),
+          { lifecycles: lifecycle ?? ["active"], projectId, limit },
+        );
+        if (json) process.stdout.write(`${JSON.stringify(events, null, 2)}\n`);
+        else if (events.length === 0) process.stdout.write("no experiences\n");
+        else for (const event of events) printExperience(event, false);
+        return 0;
+      }
+      case "export": {
+        if (args.length > 0) throw new UsageError("experience export takes no positional arguments");
+        const projectId = projectOption(options);
+        for await (const line of store.exportJsonl(projectId === undefined ? undefined : { projectId })) {
+          process.stdout.write(line);
+        }
+        return 0;
+      }
+      case "forget": {
+        if (args.length !== 1) throw new UsageError("experience forget needs exactly one experienceId");
+        const experienceId = args[0];
+        const reason = options.reason === undefined ? undefined : String(options.reason).trim();
+        const current = await store.get(experienceId);
+        if (current === undefined) throw new Error(`experience not found: ${experienceId}`);
+        if (current.lifecycle === "soft_deleted") {
+          throw new Error(`experience already deleted: ${experienceId}`);
+        }
+        const event = await store.transition(
+          experienceId,
+          "soft_deleted",
+          reason === undefined || reason === "" ? {} : { reason },
+        );
+        if (json) {
+          process.stdout.write(
+            `${JSON.stringify(
+              {
+                ok: true,
+                experienceId: event.experienceId,
+                eventId: event.eventId,
+                lifecycle: event.lifecycle,
+                ...(event.reason === null ? {} : { reason: event.reason }),
+              },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
+          process.stdout.write(
+            `forgotten experience ${event.experienceId} -> ${event.lifecycle} (event ${event.eventId})` +
+              `${event.reason === null ? "" : ` reason=${event.reason}`}\n`,
+          );
+        }
+        return 0;
+      }
+      default:
+        throw new UsageError(`unknown experience command: ${action ?? "(missing)"}`);
+    }
+  } finally {
+    await store.close();
+  }
+}
+
+async function runMemory(action, args, options, dbPath) {
+  const json = options.json === true;
+  const store = new SqliteMemoryStore(dbPath);
+  try {
+    switch (action) {
+      case "list": {
+        if (args.length > 0) throw new UsageError("memory list takes no positional arguments");
+        const lifecycles = lifecycleList(options.lifecycle, MEMORY_LIFECYCLES, "--lifecycle");
+        const limit = positiveInteger(options.limit, "--limit");
+        const projectId = projectOption(options);
+        const events = await listHeadEvents(
+          store.exportJsonl(projectId === undefined ? undefined : { projectId }),
+          { lifecycles: lifecycles ?? ["active"], projectId, limit },
+        );
+        if (json) process.stdout.write(`${JSON.stringify(events, null, 2)}\n`);
+        else if (events.length === 0) process.stdout.write("no memories\n");
+        else for (const event of events) printMemory(event, false);
+        return 0;
+      }
+      case "export": {
+        if (args.length > 0) throw new UsageError("memory export takes no positional arguments");
+        const projectId = projectOption(options);
+        for await (const line of store.exportJsonl(projectId === undefined ? undefined : { projectId })) {
+          process.stdout.write(line);
+        }
+        return 0;
+      }
+      case "forget": {
+        if (args.length !== 1) throw new UsageError("memory forget needs exactly one memoryId");
+        const memoryId = args[0];
+        const current = await store.get(memoryId);
+        if (current === undefined) throw new Error(`memory not found: ${memoryId}`);
+        if (current.lifecycle === "soft_deleted") {
+          throw new Error(`memory already deleted: ${memoryId}`);
+        }
+        const event = await store.transition(memoryId, "soft_deleted");
+        if (json) {
+          process.stdout.write(
+            `${JSON.stringify(
+              {
+                ok: true,
+                memoryId: event.memoryId,
+                eventId: event.eventId,
+                lifecycle: event.lifecycle,
+              },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
+          process.stdout.write(
+            `forgotten memory ${event.memoryId} -> ${event.lifecycle} (event ${event.eventId})\n`,
+          );
+        }
+        return 0;
+      }
+      default:
+        throw new UsageError(`unknown memory command: ${action ?? "(missing)"}`);
+    }
+  } finally {
+    await store.close();
+  }
 }
 
 /** A deliberately narrow view: no token bytes, hashes, or store internals. */
@@ -403,7 +640,7 @@ function runDoctor(store, json) {
   return ok ? 0 : 1;
 }
 
-function main(argv) {
+async function main(argv) {
   const { command, options, positional } = parseArgs(argv);
   if (options.help === true || command === undefined) {
     (command === undefined && options.help !== true ? process.stderr : process.stdout).write(`${USAGE}\n`);
@@ -593,6 +830,10 @@ function main(argv) {
         if (positional.length > 0) throw new UsageError("doctor takes no positional arguments");
         return runDoctor(store, json);
       }
+      case "experience":
+        return await runExperience(positional[0], positional.slice(1), options, dbPath);
+      case "memory":
+        return await runMemory(positional[0], positional.slice(1), options, dbPath);
       case "pair": {
         if (positional.length > 0) throw new UsageError("pair takes flags, not positional arguments");
         const issued = store.createPairingCode(
@@ -672,7 +913,7 @@ function main(argv) {
 }
 
 try {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = await main(process.argv.slice(2));
 } catch (error) {
   if (error instanceof UsageError) {
     process.stderr.write(`error: ${error.message}\n\n${USAGE}\n`);
