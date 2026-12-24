@@ -25,8 +25,10 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 不再标记 prerelease。两条线各自有产品版本、标签、DSH 基座/兼容范围和发布资产，互不绑定；
 正式 Release 的发布不等于生产已 cutover。
 
-当前 `0.1.1` 发布元数据已准备（`cloud-v0.1.1` / `client-v0.1.1`，`channel: stable`、
-`prerelease: false`），尚未打 tag、构建或发布；发布步骤仍按下文执行。
+两条发行线的 **`0.1.1` 正式版**已于 2026-12-24 发布（`channel: stable`、`prerelease: false`）：
+[`cloud-v0.1.1`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.1.1)、
+[`client-v0.1.1`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.1)。
+`0.1.0` 与 `0.1.0-beta.1` 的已发布标签/资产保留；发布步骤仍按下文执行。
 
 > **资产收敛（2026-12-20 起）**：后续 cloud Release 只发布部署包、manifest 和首次部署脚本；
 > client-agent Release 只发布插件 tarball 和 manifest。`0.1.0-beta.1` 仍保留其发布时的旧资产
@@ -39,13 +41,13 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 
 | 概念 | 唯一来源 | 当前值 | 说明 |
 |---|---|---|---|
-| 云端产品版本 | `release/cloud.json` 的 `version` | `0.1.1`（元数据已准备，待发布） | 只用于云端发行线、Release 标签、GHCR 标签与部署包 |
-| 云端 Release 标签 | `release/cloud.json` 的 `tag` | `cloud-v0.1.1`（待发布） | 必须等于 `cloud-v<version>`；由工作流校验 |
+| 云端产品版本 | `release/cloud.json` 的 `version` | `0.1.1`（已发布） | 只用于云端发行线、Release 标签、GHCR 标签与部署包 |
+| 云端 Release 标签 | `release/cloud.json` 的 `tag` | `cloud-v0.1.1`（已发布） | 必须等于 `cloud-v<version>`；由工作流校验 |
 | 云端 DSH 基座版本 | `infra/docker/Dockerfile` 的 `ARG DSH_VERSION` | `0.3.0-rc.4` | 独立记录、独立升级；不随产品版本改名；升级记录见 docs/15 §十 |
 | 云端基座 Node 版本 | `infra/docker/Dockerfile` 的 `ARG NODE_IMAGE` | `24.22.3` | 发布元数据必须与 Dockerfile 一致 |
-| 云端镜像 | `release/cloud.json` 的 `image.repository` + Release 标签 | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.1.1`（待发布，发布后固定到 manifest digest） | 不生成 `latest`；发布包固定到 `tag@digest` |
-| 客户端产品版本 | `release/client.json` 的 `version` | `0.1.1`（元数据已准备，待发布） | 只用于客户端发行线；必须与客户端包版本一致 |
-| 客户端 Release 标签 | `release/client.json` 的 `tag` | `client-v0.1.1`（待发布） | 必须等于 `client-v<version>`；由工作流校验 |
+| 云端镜像 | `release/cloud.json` 的 `image.repository` + Release 标签 | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.1.1`（已发布，固定到 manifest digest） | 不生成 `latest`；发布包固定到 `tag@digest` |
+| 客户端产品版本 | `release/client.json` 的 `version` | `0.1.1`（已发布） | 只用于客户端发行线；必须与客户端包版本一致 |
+| 客户端 Release 标签 | `release/client.json` 的 `tag` | `client-v0.1.1`（已发布） | 必须等于 `client-v<version>`；由工作流校验 |
 | 客户端 DSH 兼容范围 | `release/client.json` 的 `dsh.compatibility` | `^0.3.0-rc.2` | 必须与客户端包 `engines.dsh` 一致 |
 | 客户端已验证 DSH 版本 | `release/client.json` 的 `dsh.validated` | `0.3.0-rc.4` | 记录实际隔离宿主验证版本，不随产品版本改名（`^0.3.0-rc.2` 范围也覆盖 rc.2） |
 | 客户端包 | `release/client.json` 的 `package.name` + `package.path` | `@astronexus/dsh-client-agent`（`plugin-client/client-agent`） | 版本与产品版本一致；npm 侧仍为 `private`，通过 GitHub Release tarball 分发 |
