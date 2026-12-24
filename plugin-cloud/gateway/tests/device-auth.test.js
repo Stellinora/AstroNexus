@@ -1387,6 +1387,121 @@ test("owner task cancel stops a running delegation, enforces session scope, and 
   }
 });
 
+test("owner task list filters, paginates and projects safe fields only", async () => {
+  const h = await harness({
+    tokens: { "client1-token": "client1", "client2-token": "client2" },
+    agents: [staticDevice("client1"), staticDevice("client2")],
+  });
+  const list = async (query = "", peer = OWNER) => {
+    h.setPeer(peer);
+    const response = await fetch(`${h.origin}/_astronexus/tasks/list${query}`);
+    const text = await response.text();
+    return { status: response.status, body: text === "" ? undefined : JSON.parse(text), text };
+  };
+  try {
+    const a = await h.gateway.tasks.submit({
+      agentId: "client1",
+      objective: "first",
+      origin: "agent",
+      originSessionId: "session-a",
+    });
+    const b = await h.gateway.tasks.submit({
+      agentId: "client2",
+      objective: "second",
+      origin: "agent",
+      originSessionId: "session-b",
+    });
+    const c = await h.gateway.tasks.submit({
+      agentId: "client1",
+      objective: "third",
+      origin: "agent",
+      originSessionId: "session-a",
+    });
+    await h.gateway.tasks.cancel(a.taskId, "stop", Date.now());
+
+    const all = await list();
+    assert.equal(all.status, 200);
+    assert.equal(all.body.ok, true);
+    assert.deepEqual(
+      all.body.tasks.map((task) => task.taskId),
+      [c.taskId, b.taskId, a.taskId],
+    );
+    const expectedKeys = [
+      "agentId",
+      "createdAt",
+      "deadlineAt",
+      "endedAt",
+      "model",
+      "objective",
+      "origin",
+      "originSessionId",
+      "outcome",
+      "projectId",
+      "provider",
+      "startedAt",
+      "state",
+      "taskId",
+      "updatedAt",
+    ];
+    for (const task of all.body.tasks) {
+      assert.deepEqual(Object.keys(task).sort(), expectedKeys);
+      assert.equal(Object.hasOwn(task, "taskGrant"), false);
+      assert.equal(Object.hasOwn(task, "workspaceTarget"), false);
+    }
+
+    const pending = await list("?states=pending");
+    assert.deepEqual(
+      pending.body.tasks.map((task) => task.taskId),
+      [c.taskId, b.taskId],
+    );
+    const mixed = await list("?states=done,cancelled");
+    assert.deepEqual(
+      mixed.body.tasks.map((task) => task.taskId),
+      [a.taskId],
+    );
+    const byAgent = await list("?agentId=client2");
+    assert.deepEqual(
+      byAgent.body.tasks.map((task) => task.taskId),
+      [b.taskId],
+    );
+    const bySession = await list("?sessionId=session-a");
+    assert.deepEqual(
+      bySession.body.tasks.map((task) => task.taskId),
+      [c.taskId, a.taskId],
+    );
+    const paged = await list("?limit=1&offset=1");
+    assert.deepEqual(
+      paged.body.tasks.map((task) => task.taskId),
+      [b.taskId],
+    );
+
+    for (const query of [
+      "?states=bogus",
+      "?states=",
+      "?limit=0",
+      "?limit=201",
+      "?limit=abc",
+      "?offset=-1",
+      "?agentId=",
+      "?unknown=1",
+      "?states=pending&states=done",
+    ]) {
+      const bad = await list(query);
+      assert.equal(bad.status, 400, `expected 400 for ${query}`);
+      assert.equal(bad.body.ok, false);
+    }
+
+    const denied = await list("", { principal: { kind: "guest" } });
+    assert.equal(denied.status, 403);
+
+    h.setPeer(OWNER);
+    const wrongMethod = await fetch(`${h.origin}/_astronexus/tasks/list`, { method: "POST" });
+    assert.equal(wrongMethod.status, 405);
+  } finally {
+    await h.close();
+  }
+});
+
 /** Pick the longest registered prefix, as the web server does. */
 function matchRoute(routes, url) {
   const path = String(url ?? "").split("?")[0];

@@ -41,10 +41,10 @@ class FakeStreamResponse extends EventEmitter {
   }
 }
 
-function streamDataEvents(text) {
+function streamDataEvents(text, event = "devices") {
   return text
     .split("\n\n")
-    .filter((frame) => frame.startsWith("event: devices\n"))
+    .filter((frame) => frame.startsWith(`event: ${event}\n`))
     .map((frame) => JSON.parse(frame.slice(frame.indexOf("data: ") + 6)));
 }
 
@@ -99,12 +99,17 @@ async function harness() {
     reapIntervalMs: 100_000,
     deviceStreamPollMs: 5,
     deviceStreamHeartbeatMs: 100_000,
+    taskStreamPollMs: 5,
+    taskStreamHeartbeatMs: 100_000,
     debug: false,
   });
   const route = registrations.find((item) => item.path === OWNER_PATH);
   assert.ok(route, "owner device route was not registered");
+  const taskRoute = registrations.find((item) => item.path === "/_astronexus/tasks");
+  assert.ok(taskRoute, "owner task route was not registered");
   return {
     route,
+    taskRoute,
     gateway,
     async close() {
       for (const disposer of disposers.reverse()) {
@@ -168,6 +173,72 @@ test("owner device SSE pushes an initial snapshot, only changes and cleans up on
     const wrongMethod = new FakeStreamResponse();
     await handler(
       { url: `${OWNER_PATH}/stream`, method: "POST" },
+      wrongMethod,
+      { principal: { kind: "owner" } },
+    );
+    assert.equal(wrongMethod.status, 405);
+  } finally {
+    await h.close();
+  }
+});
+
+test("owner task SSE pushes an initial snapshot, only changes and cleans up on close", async () => {
+  const h = await harness();
+  try {
+    const handler = h.taskRoute.handler;
+    const task = await h.gateway.tasks.submit({
+      agentId: "client1",
+      objective: "stream me",
+      origin: "agent",
+      originSessionId: "session-a",
+    });
+
+    const denied = new FakeStreamResponse();
+    await handler(
+      { url: "/_astronexus/tasks/stream", method: "GET" },
+      denied,
+      { principal: { kind: "device" } },
+    );
+    assert.equal(denied.status, 403);
+
+    const res = new FakeStreamResponse();
+    await handler(
+      { url: "/_astronexus/tasks/stream", method: "GET" },
+      res,
+      { principal: { kind: "owner" } },
+    );
+    assert.equal(res.status, 200);
+    assert.match(res.headers["content-type"], /^text\/event-stream/);
+    assert.equal(res.headers["cache-control"], "no-cache, no-transform");
+
+    await waitUntil(() => streamDataEvents(res.text, "tasks").length === 1);
+    const initial = streamDataEvents(res.text, "tasks")[0];
+    assert.equal(initial.ok, true);
+    assert.ok(Array.isArray(initial.tasks));
+    const initialTask = initial.tasks.find((candidate) => candidate.taskId === task.taskId);
+    assert.ok(initialTask, "submitted task must appear in the initial snapshot");
+    assert.equal(initialTask.state, "pending");
+    assert.equal(Object.hasOwn(initialTask, "taskGrant"), false);
+    assert.equal(Object.hasOwn(initialTask, "workspaceTarget"), false);
+
+    await h.gateway.tasks.cancel(task.taskId, "stop", Date.now());
+    await waitUntil(() => streamDataEvents(res.text, "tasks").length === 2);
+    const changed = streamDataEvents(res.text, "tasks")[1];
+    assert.equal(changed.tasks.find((candidate) => candidate.taskId === task.taskId).state, "cancelled");
+
+    // Unchanged polls do not push duplicate frames.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(streamDataEvents(res.text, "tasks").length, 2);
+
+    // Disconnect releases the timers; later task changes are not pushed.
+    res.emit("close");
+    await h.gateway.tasks.submit({ agentId: "client1", objective: "after close", origin: "agent" });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(streamDataEvents(res.text, "tasks").length, 2);
+
+    const wrongMethod = new FakeStreamResponse();
+    await handler(
+      { url: "/_astronexus/tasks/stream", method: "POST" },
       wrongMethod,
       { principal: { kind: "owner" } },
     );

@@ -105,6 +105,16 @@ function apply(ctx, config = {}) {
   const rotationGraceMs = positiveNumber(config.rotationGraceMs, DEFAULT_ROTATION_GRACE_MS);
   const deviceStreamPollMs = positiveNumber(config.deviceStreamPollMs, 2000);
   const deviceStreamHeartbeatMs = positiveNumber(config.deviceStreamHeartbeatMs, 15_000);
+  // The task board stream polls a cheap indexed snapshot; it follows the device stream
+  // intervals when the task-specific knobs are unset so one deployment setting tunes both.
+  const taskStreamPollMs = positiveNumber(
+    config.taskStreamPollMs ?? config.deviceStreamPollMs,
+    2000,
+  );
+  const taskStreamHeartbeatMs = positiveNumber(
+    config.taskStreamHeartbeatMs ?? config.deviceStreamHeartbeatMs,
+    15_000,
+  );
   const clock = typeof config.now === "function" ? config.now : () => Date.now();
   const log = (...args) => {
     if (config.debug === true) console.error("[astronexus-gateway]", ...args);
@@ -879,7 +889,14 @@ function apply(ctx, config = {}) {
         path: OWNER_TASKS_PATH,
         // Same owner-only contract as the device API: no device bearer token may stop tasks.
         auth: "required",
-        handler: ownerTasks({ tasks, clock, log, temporaryKeys }),
+        handler: ownerTasks({
+          tasks,
+          clock,
+          log,
+          temporaryKeys,
+          streamPollMs: taskStreamPollMs,
+          streamHeartbeatMs: taskStreamHeartbeatMs,
+        }),
       }),
     );
   };
@@ -1656,7 +1673,11 @@ function ownerDevices({
  * anything written by another process. Each connection owns its timers and subscription, all
  * released when the response closes.
  */
-function serveDeviceStream(req, res, { snapshot, subscribe, pollMs, heartbeatMs }) {
+function serveDeviceStream(
+  req,
+  res,
+  { snapshot, subscribe, pollMs, heartbeatMs, eventName = "devices" },
+) {
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-cache, no-transform",
@@ -1666,6 +1687,7 @@ function serveDeviceStream(req, res, { snapshot, subscribe, pollMs, heartbeatMs 
 
   let closed = false;
   let lastData = null;
+  let reading = false;
   let unsubscribe = null;
   let pollTimer = null;
   let heartbeatTimer = null;
@@ -1694,18 +1716,43 @@ function serveDeviceStream(req, res, { snapshot, subscribe, pollMs, heartbeatMs 
       cleanup();
     }
   };
-  const pushSnapshot = (force) => {
+  const deliver = (value, force) => {
     if (closed) return;
     let data;
     try {
-      data = JSON.stringify(snapshot());
+      data = JSON.stringify(value);
     } catch {
-      // A transient store read failure must not tear down the stream.
+      // A transient serialisation failure must not tear down the stream.
       return;
     }
     if (!force && data === lastData) return;
     lastData = data;
-    write(`event: devices\ndata: ${data}\n\n`);
+    write(`event: ${eventName}\ndata: ${data}\n\n`);
+  };
+  const pushSnapshot = (force) => {
+    // One read in flight at a time: a slow async store must not reorder snapshots.
+    if (closed || reading) return;
+    let value;
+    try {
+      value = snapshot();
+    } catch {
+      // A transient store read failure must not tear down the stream.
+      return;
+    }
+    if (value !== null && typeof value === "object" && typeof value.then === "function") {
+      reading = true;
+      Promise.resolve(value).then(
+        (resolved) => {
+          reading = false;
+          deliver(resolved, force);
+        },
+        () => {
+          reading = false;
+        },
+      );
+      return;
+    }
+    deliver(value, force);
   };
 
   pollTimer = setInterval(() => pushSnapshot(false), pollMs);
@@ -1725,6 +1772,58 @@ function serveDeviceStream(req, res, { snapshot, subscribe, pollMs, heartbeatMs 
   pushSnapshot(true);
 }
 
+const TASK_LIST_STATES = new Set(["pending", "running", "done", "failed", "cancelled"]);
+
+/**
+ * Parse and validate the task list/stream query. Unknown keys, duplicates and malformed
+ * values are rejected with 400 so a typo never silently widens a board query.
+ */
+function parseTaskListQuery(url) {
+  let params;
+  try {
+    params = new URL(url, "http://astronexus.local").searchParams;
+  } catch {
+    throw new OwnerHttpError(400, "invalid query string");
+  }
+  const allowed = new Set(["states", "agentId", "sessionId", "limit", "offset"]);
+  for (const key of params.keys()) {
+    if (!allowed.has(key)) throw new OwnerHttpError(400, `unknown query parameter: ${key}`);
+    if (params.getAll(key).length > 1) {
+      throw new OwnerHttpError(400, `duplicate query parameter: ${key}`);
+    }
+  }
+  const query = {};
+  const statesRaw = params.get("states");
+  if (statesRaw !== null) {
+    const states = statesRaw.split(",").map((value) => value.trim());
+    if (states.length === 0 || states.some((state) => state === "" || !TASK_LIST_STATES.has(state))) {
+      throw new OwnerHttpError(400, "states must be a comma-separated list of task states");
+    }
+    query.states = [...new Set(states)];
+  }
+  for (const [param, field] of [
+    ["agentId", "agentId"],
+    ["sessionId", "originSessionId"],
+  ]) {
+    const value = params.get(param);
+    if (value === null) continue;
+    if (value.trim() === "") throw new OwnerHttpError(400, `${param} must be a non-empty string`);
+    query[field] = value;
+  }
+  for (const param of ["limit", "offset"]) {
+    const raw = params.get(param);
+    if (raw === null) continue;
+    if (!/^[0-9]+$/.test(raw)) throw new OwnerHttpError(400, `${param} must be an integer`);
+    const value = Number(raw);
+    if (param === "limit" && (value < 1 || value > 200)) {
+      throw new OwnerHttpError(400, "limit must be between 1 and 200");
+    }
+    if (!Number.isSafeInteger(value)) throw new OwnerHttpError(400, `${param} is out of range`);
+    query[param] = value;
+  }
+  return query;
+}
+
 /**
  * The owner-only task API. `POST cancel` is the explicit stop entry for queued or running
  * delegations: it calls `tasks.cancel`, which marks the task cancelled and releases its lease,
@@ -1735,8 +1834,31 @@ function serveDeviceStream(req, res, { snapshot, subscribe, pollMs, heartbeatMs 
  * task when no session scope is supplied. Tasks without an origin session (pre-field legacy
  * tasks) are owner-cancellable. Unknown and already-terminal tasks fail explicitly.
  */
-function ownerTasks({ tasks, clock, log, temporaryKeys }) {
+function ownerTasks({ tasks, clock, log, temporaryKeys, streamPollMs, streamHeartbeatMs }) {
   const terminal = new Set(["done", "failed", "cancelled"]);
+  // Both the list and the stream expose the same safe projection: no task-scoped grant,
+  // workspace target, cwd, dedupe key, or attempt bookkeeping leaves the gateway.
+  const projectTask = (task) => ({
+    taskId: task.taskId,
+    agentId: task.agentId,
+    projectId: task.projectId,
+    objective: task.objective,
+    state: task.state,
+    origin: task.origin,
+    originSessionId: task.originSessionId,
+    model: task.model,
+    provider: task.provider,
+    deadlineAt: task.deadlineAt,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    startedAt: task.startedAt,
+    endedAt: task.endedAt,
+    outcome: task.outcome,
+  });
+  const listSnapshot = async (query) => ({
+    ok: true,
+    tasks: (await tasks.list(query)).map(projectTask),
+  });
   return async (req, res, peer) => {
     try {
       if (peer?.principal?.kind !== "owner") {
@@ -1744,11 +1866,27 @@ function ownerTasks({ tasks, clock, log, temporaryKeys }) {
         return;
       }
       const route = methodOf(req.url, OWNER_TASKS_PATH);
-      if (route === undefined || route !== "cancel") {
+      if (route === undefined || !["list", "stream", "cancel"].includes(route)) {
         send(res, 404, { ok: false, error: { message: "unknown route" } });
         return;
       }
       const verb = String(req.method ?? "GET").toUpperCase();
+      if (route === "list" || route === "stream") {
+        if (verb !== "GET") return methodNotAllowed(res, "GET");
+        const query = parseTaskListQuery(req.url);
+        if (route === "list") {
+          send(res, 200, await listSnapshot(query));
+          return;
+        }
+        serveDeviceStream(req, res, {
+          snapshot: () => listSnapshot(query),
+          subscribe: undefined,
+          pollMs: streamPollMs,
+          heartbeatMs: streamHeartbeatMs,
+          eventName: "tasks",
+        });
+        return;
+      }
       if (verb !== "POST") return methodNotAllowed(res, "POST");
       const input = await readOwnerBody(req);
       rejectUnknownFields(input, ["taskId", "reason", "sessionId"]);
