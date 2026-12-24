@@ -222,6 +222,7 @@ test("generated rows cover only active enabled devices and disable the bundle's 
     provider: "device-client2",
     toolName: "device_delegate_client2",
     maxDepth: "provider-managed",
+    modelSelection: true,
   });
 
   const yaml = renderDeviceRouteYaml(resolved, {
@@ -234,6 +235,7 @@ test("generated rows cover only active enabled devices and disable the bundle's 
   assert.match(yaml, /- id: tool-subagent-device-client2/);
   assert.match(yaml, /providerName: device-client2/);
   assert.match(yaml, /toolName: device_delegate_client2/);
+  assert.match(yaml, /modelSelection: true/);
   assert.match(yaml, /requires: \[shell\]/);
   assert.match(yaml, /timeoutMs: 300000/);
   assert.equal(yaml.includes("client3"), false);

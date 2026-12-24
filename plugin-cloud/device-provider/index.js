@@ -262,11 +262,22 @@ function apply(ctx, config = {}) {
     const objective = injectMemory ? buildDelegationBrief(memory, prompt, projectId) : prompt;
     onObjective(objective);
     const deadlineAt = Date.now() + timeoutMs;
+    // DSH's tool-subagent resolves the model-facing `provider`/`model`/`reasoning_effort`
+    // arguments into `agentOptions` on the start request. Only the provider/model labels are
+    // meaningful to the target device; absent or blank values leave its own default in place.
+    const requestedModel = typeof request?.agentOptions?.model === "string"
+      ? request.agentOptions.model.trim()
+      : "";
+    const requestedProvider = typeof request?.agentOptions?.provider === "string"
+      ? request.agentOptions.provider.trim()
+      : "";
     const task = await gateway.tasks.submit({
       agentId,
       objective,
       requires,
       originSessionId,
+      ...(requestedModel === "" ? {} : { model: requestedModel }),
+      ...(requestedProvider === "" ? {} : { provider: requestedProvider }),
       ...(resolvedTarget === undefined
         ? {}
         : {
@@ -379,9 +390,9 @@ function apply(ctx, config = {}) {
   const provider = {
     name: providerName,
     capabilities: {
-      // The cloud cannot enforce a preset or a backstop on a remote machine, and DSH is right to
-      // refuse the pretence: an explicit tool filter has to travel in our own payload.
-      agentOptions: false,
+      // Only provider/model route labels travel to the device via the task payload; the cloud
+      // cannot enforce a preset or backstop on a remote machine, so those capabilities stay false.
+      agentOptions: true,
       // A device task may carry a cloud workspace targetRef as its cwd; the provider resolves
       // that virtual reference and the device re-validates the resulting path.
       cwd: true,

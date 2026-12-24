@@ -401,6 +401,9 @@ export function planDeviceRouteRows(
         provider: route.providerName,
         toolName: route.toolName,
         maxDepth: "provider-managed",
+        // Expose provider/model/reasoning_effort on the device tool so a delegation can name
+        // the model the target runs; the provider forwards the route and drops the effort.
+        modelSelection: true,
       },
     });
   }

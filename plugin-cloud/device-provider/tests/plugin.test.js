@@ -230,6 +230,34 @@ test("no cwd means the device's own default, not the cloud's directory", async (
   assert.equal("cwd" in gw.submitted[0], false);
 });
 
+test("start forwards a delegation modelRequest's provider and model to tasks.submit", async () => {
+  const { registered, gw } = boot();
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    agentOptions: { provider: "deepseek", model: "deepseek-v4", reasoningEffort: "high" },
+    signal: new AbortController().signal,
+  });
+  await run.result;
+  assert.equal(registered[0].capabilities.agentOptions, true);
+  const input = gw.submitted[0];
+  assert.equal(input.model, "deepseek-v4");
+  assert.equal(input.provider, "deepseek");
+  assert.equal("reasoningEffort" in input, false);
+});
+
+test("start without a model request leaves model and provider unspecified", async () => {
+  const { registered, gw } = boot();
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await run.result;
+  assert.equal("model" in gw.submitted[0], false);
+  assert.equal("provider" in gw.submitted[0], false);
+});
+
 test("a failed task becomes a diagnostic, not a thrown error", async () => {
   const { registered } = boot({
     gw: gateway({ outcome: { kind: "failed", error: "denied: /etc 不在白名单", retryable: false } }),
