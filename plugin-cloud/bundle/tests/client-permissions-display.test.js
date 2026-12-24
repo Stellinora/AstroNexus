@@ -469,3 +469,23 @@ test("只有终态历史时面板显示，完全无数据或历史为空时保�
 	assert.equal(duplicate.visible, true);
 	assert.deepEqual(duplicate.historyRows.map((request) => request.requestId), ["other"]);
 });
+
+test("permissionStreamSnapshot turns pushed SSE payloads into panel state", async () => {
+	const { permissionStreamSnapshot } = await loadClientModule();
+	const snapshot = permissionStreamSnapshot({
+		pending: [{ requestId: "p1" }, "ignored", null],
+		grants: [{ grantId: "g1" }],
+		requests: [{ requestId: "r1", status: "granted" }],
+	});
+	assert.deepEqual(snapshot, {
+		pending: [{ requestId: "p1" }],
+		grants: [{ grantId: "g1" }],
+		requests: [{ requestId: "r1", status: "granted" }],
+	});
+
+	// 畸形推送不更新状态；缺失字段按空列表处理。
+	assert.equal(permissionStreamSnapshot(null), null);
+	assert.equal(permissionStreamSnapshot([]), null);
+	assert.equal(permissionStreamSnapshot("bad"), null);
+	assert.deepEqual(permissionStreamSnapshot({}), { pending: [], grants: [], requests: [] });
+});

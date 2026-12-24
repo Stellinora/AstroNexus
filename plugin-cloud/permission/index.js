@@ -71,6 +71,8 @@ function apply(ctx, config = {}) {
   const waitMaxMs = positiveNumber(config.waitMaxMs, 60_000);
   const waitDefaultMs = Math.min(positiveNumber(config.waitDefaultMs, 20_000), waitMaxMs);
   const maxBodyBytes = positiveNumber(config.maxBodyBytes, MAX_BODY_BYTES);
+  const streamPollMs = positiveNumber(config.streamPollMs, 1000);
+  const streamHeartbeatMs = positiveNumber(config.streamHeartbeatMs, 15_000);
 
   const store = new SqlitePermissionStore(dbPath, {
     now: clock,
@@ -184,6 +186,8 @@ function apply(ctx, config = {}) {
       store,
       clock,
       maxBodyBytes,
+      streamPollMs,
+      streamHeartbeatMs,
       requireActiveTask,
       assertOriginSessionUsable,
     });
@@ -557,7 +561,15 @@ async function persistedSessionIds(persistence) {
 }
 
 /** The owner-authenticated HTTP route. */
-function createOwnerHandler({ store, clock, maxBodyBytes, requireActiveTask, assertOriginSessionUsable }) {
+function createOwnerHandler({
+  store,
+  clock,
+  maxBodyBytes,
+  streamPollMs,
+  streamHeartbeatMs,
+  requireActiveTask,
+  assertOriginSessionUsable,
+}) {
   return async (req, res, peer) => {
     try {
       if (peer?.principal?.kind !== "owner") {
@@ -590,14 +602,21 @@ function createOwnerHandler({ store, clock, maxBodyBytes, requireActiveTask, ass
           if (method !== "GET") return methodNotAllowed(res, "GET");
           const sessionId = queryField(route.query, "sessionId");
           const now = clock();
-          const grants = store
-            .grants(sessionId, { includeInactive: true })
-            // v1 grants have no granted_by/approval_id and are not honored by the new channel;
-            // they stay readable through the store/service for audit, but must not look active
-            // in the new approval UI.
-            .filter((grant) => grant.grantedBy !== null && grant.approvalId !== null)
-            .map((grant) => grantView(grant, now));
+          const grants = ownerGrants(store, sessionId, now);
           sendJson(res, 200, { ok: true, grants });
+          return;
+        }
+        case "stream": {
+          if (method !== "GET") return methodNotAllowed(res, "GET");
+          const sessionId = queryField(route.query, "sessionId");
+          servePermissionStream(req, res, {
+            store,
+            clock,
+            sessionId,
+            limit: queryLimit(route.query),
+            pollMs: streamPollMs,
+            heartbeatMs: streamHeartbeatMs,
+          });
           return;
         }
         case "answer": {
@@ -644,6 +663,78 @@ function createOwnerHandler({ store, clock, maxBodyBytes, requireActiveTask, ass
       sendJson(res, 500, { ok: false, error: { message: "internal error" } });
     }
   };
+}
+
+function ownerGrants(store, sessionId, now) {
+  return store
+    .grants(sessionId, { includeInactive: true })
+    // v1 grants have no granted_by/approval_id and are not honored by the new channel;
+    // they stay readable through the store/service for audit, but must not look active
+    // in the new approval UI.
+    .filter((grant) => grant.grantedBy !== null && grant.approvalId !== null)
+    .map((grant) => grantView(grant, now));
+}
+
+function ownerSnapshot({ store, clock, sessionId, limit }) {
+  return {
+    pending: store.pending(sessionId).map(requestView),
+    grants: ownerGrants(store, sessionId, clock()),
+    requests: store.requests(sessionId, { limit }).map(requestHistoryView),
+  };
+}
+
+/**
+ * Owner-authenticated SSE stream: an initial snapshot, then only changed snapshots, with
+ * keep-alive comments. Each connection owns two timers, released when the response closes.
+ */
+function servePermissionStream(req, res, { store, clock, sessionId, limit, pollMs, heartbeatMs }) {
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+  });
+
+  let closed = false;
+  let lastData = null;
+  const write = (chunk) => {
+    if (closed || res.writableEnded) return;
+    try {
+      res.write(chunk);
+    } catch {
+      cleanup();
+    }
+  };
+  const pushSnapshot = (force) => {
+    let data;
+    try {
+      data = JSON.stringify(ownerSnapshot({ store, clock, sessionId, limit }));
+    } catch {
+      // A transient store read failure must not tear down the stream.
+      return;
+    }
+    if (!force && data === lastData) return;
+    lastData = data;
+    write(`event: permissions\ndata: ${data}\n\n`);
+  };
+
+  const pollTimer = setInterval(() => pushSnapshot(false), pollMs);
+  const heartbeatTimer = setInterval(() => write(": keep-alive\n\n"), heartbeatMs);
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(pollTimer);
+    clearInterval(heartbeatTimer);
+    res.off?.("close", cleanup);
+    res.off?.("error", cleanup);
+    res.off?.("finish", cleanup);
+  };
+  res.on?.("close", cleanup);
+  res.on?.("error", cleanup);
+  res.on?.("finish", cleanup);
+  pollTimer.unref?.();
+  heartbeatTimer.unref?.();
+  pushSnapshot(true);
 }
 
 async function answerHandler(

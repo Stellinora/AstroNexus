@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
 		const module = { exports: {} };
 		const exports = module.exports;
 		const { jsx } = require("react/jsx-runtime");
-		const { useCallback, useEffect, useState } = require("react");
+		const { useCallback, useEffect, useRef, useState } = require("react");
 
 		const css = `
 :root, body {
@@ -988,6 +988,16 @@ body[data-ds-dark-theme] {
 			return Array.isArray(value) ? value.filter((item) => item !== null && typeof item === "object") : [];
 		}
 
+		// SSE 推送快照的纯解析：字段缺失或整体非对象时返回 null，组件保留上一次状态。
+		function permissionStreamSnapshot(value) {
+			if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+			return {
+				pending: permissionObjects(value.pending),
+				grants: permissionObjects(value.grants),
+				requests: permissionObjects(value.requests),
+			};
+		}
+
 		function permissionLabel(value, labels) {
 			const key = permissionText(value);
 			if (Object.prototype.hasOwnProperty.call(labels, key)) return labels[key];
@@ -1619,6 +1629,7 @@ body[data-ds-dark-theme] {
 			const [reloadToken, setReloadToken] = useState(0);
 			const [grantsOpen, setGrantsOpen] = useState(false);
 			const [historyOpen, setHistoryOpen] = useState(false);
+			const liveStream = useRef(false);
 
 			const reload = useCallback(() => setReloadToken((value) => value + 1), []);
 
@@ -1627,6 +1638,7 @@ body[data-ds-dark-theme] {
 				let timer = null;
 				let controller = null;
 				let inFlight = false;
+				let source = null;
 
 				const load = async () => {
 					if (!sessionId) return;
@@ -1654,7 +1666,7 @@ body[data-ds-dark-theme] {
 					}
 				};
 
-				const start = () => {
+				const startPolling = () => {
 					if (timer !== null) return;
 					timer = setInterval(() => {
 						if (document.hidden || inFlight) return;
@@ -1662,32 +1674,94 @@ body[data-ds-dark-theme] {
 					}, PERMISSION_POLL_MS);
 				};
 
-				const stop = () => {
+				const stopPolling = () => {
 					if (timer !== null) {
 						clearInterval(timer);
 						timer = null;
 					}
 				};
 
+				const stopSource = () => {
+					liveStream.current = false;
+					if (source === null) return;
+					source.removeEventListener("permissions", onStream);
+					source.onopen = null;
+					source.onerror = null;
+					source.close();
+					source = null;
+				};
+
+				const onStream = (event) => {
+					if (!alive || source === null) return;
+					let payload;
+					try {
+						payload = JSON.parse(event.data);
+					} catch {
+						return;
+					}
+					const snapshot = permissionStreamSnapshot(payload);
+					if (snapshot === null) return;
+					liveStream.current = true;
+					stopPolling();
+					setPending(snapshot.pending);
+					setGrants(snapshot.grants);
+					setHistory(snapshot.requests);
+					setLoadError("");
+					setHistoryError("");
+					setHasLoaded(true);
+				};
+
+				// 优先 SSE；不可用或断开时回退到 2 秒轮询（EventSource 自身会重连）。
+				const connect = () => {
+					if (!sessionId || typeof EventSource !== "function") {
+						startPolling();
+						return;
+					}
+					stopSource();
+					let created;
+					try {
+						created = new EventSource(
+							PERMISSION_API + "/stream?sessionId=" + encodeURIComponent(sessionId),
+						);
+					} catch {
+						startPolling();
+						return;
+					}
+					source = created;
+					created.addEventListener("permissions", onStream);
+					created.onopen = () => {
+						if (source !== created) return;
+						liveStream.current = true;
+						stopPolling();
+					};
+					created.onerror = () => {
+						if (source !== created) return;
+						liveStream.current = false;
+						if (!document.hidden) startPolling();
+					};
+				};
+
 				const onVisibilityChange = () => {
 					if (document.hidden) {
-						stop();
+						stopPolling();
+						stopSource();
 						if (controller) controller.abort();
 						return;
 					}
-					stop();
+					stopPolling();
 					void load();
-					start();
+					connect();
 				};
 
 				if (!document.hidden) {
 					void load();
-					start();
+					connect();
 				}
 				document.addEventListener("visibilitychange", onVisibilityChange);
 				return () => {
 					alive = false;
-					stop();
+					stopPolling();
+					stopSource();
 					document.removeEventListener("visibilitychange", onVisibilityChange);
 					if (controller) controller.abort();
 				};
@@ -1729,7 +1803,7 @@ body[data-ds-dark-theme] {
 				const start = () => {
 					if (timer !== null) return;
 					timer = setInterval(() => {
-						if (document.hidden || inFlight) return;
+						if (document.hidden || inFlight || liveStream.current) return;
 						void loadHistory();
 					}, PERMISSION_POLL_MS);
 				};
@@ -2479,6 +2553,7 @@ body[data-ds-dark-theme] {
 		exports.__permissionsTest = Object.freeze({
 			permissionText,
 			permissionObjects,
+			permissionStreamSnapshot,
 			permissionLabel,
 			formatPermissionTime,
 			permissionHistoryRequests,

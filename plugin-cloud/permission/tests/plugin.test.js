@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -809,6 +810,109 @@ test("permanent path: pending -> owner answer -> wait -> automatic allow; revoke
       { ...body, clientRequestId: "client-3" },
     );
     assert.equal(next.status, "pending", "a revoked grant must not allow the next authorize");
+  } finally {
+    await h.close();
+  }
+});
+
+class FakeStreamResponse extends EventEmitter {
+  constructor() {
+    super();
+    this.status = 0;
+    this.headers = {};
+    this.chunks = [];
+    this.writableEnded = false;
+  }
+
+  writeHead(status, headers = {}) {
+    this.status = status;
+    this.headers = { ...headers };
+  }
+
+  write(chunk) {
+    if (this.writableEnded) return false;
+    this.chunks.push(String(chunk));
+    return true;
+  }
+
+  end(body) {
+    if (body !== undefined) this.chunks.push(String(body));
+    this.writableEnded = true;
+    this.emit("finish");
+    return this;
+  }
+
+  get text() {
+    return this.chunks.join("");
+  }
+}
+
+async function waitUntil(predicate, timeoutMs = 1000) {
+  const startedAt = Date.now();
+  while (!predicate()) {
+    if (Date.now() - startedAt >= timeoutMs) throw new Error("condition timed out");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+function streamDataEvents(text) {
+  return text
+    .split("\n\n")
+    .filter((frame) => frame.startsWith("event: permissions\n"))
+    .map((frame) => JSON.parse(frame.slice(frame.indexOf("data: ") + 6)));
+}
+
+test("owner SSE stream sends an initial snapshot, pushes only changes and cleans up on close", async () => {
+  const h = await harness({ config: { streamPollMs: 5, streamHeartbeatMs: 100_000 } });
+  try {
+    const handler = h.routes[0].handler;
+
+    const denied = new FakeStreamResponse();
+    await handler(
+      { url: `${OWNER_PATH}/stream?sessionId=session-1`, method: "GET" },
+      denied,
+      { principal: { kind: "device" } },
+    );
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers["content-type"], "application/json");
+
+    const res = new FakeStreamResponse();
+    await handler(
+      { url: `${OWNER_PATH}/stream?sessionId=session-1`, method: "GET" },
+      res,
+      OWNER_PEER,
+    );
+    assert.equal(res.status, 200);
+    assert.match(res.headers["content-type"], /^text\/event-stream/);
+    assert.equal(res.headers["cache-control"], "no-cache, no-transform");
+    const initial = streamDataEvents(res.text);
+    assert.equal(initial.length, 1);
+    assert.deepEqual(initial[0], { pending: [], grants: [], requests: [] });
+
+    const { task, lease } = await h.startTask();
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      authorizeBody(task.taskId, lease.leaseId, { capability: "cap.stream" }),
+    );
+    assert.equal(pending.status, "pending");
+    await waitUntil(() => streamDataEvents(res.text).length === 2);
+    const changed = streamDataEvents(res.text)[1];
+    assert.equal(changed.pending.length, 1);
+    assert.equal(changed.pending[0].requestId, pending.requestId);
+
+    // Unchanged polls do not push duplicates.
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(streamDataEvents(res.text).length, 2);
+
+    // Disconnect releases the timers: later state changes produce no further writes.
+    res.emit("close");
+    const answered = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
+    });
+    assert.equal(answered.status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(res.text.split("event: permissions").length - 1, 2);
   } finally {
     await h.close();
   }
