@@ -366,6 +366,7 @@ function agentKind(value: unknown): AgentKind {
 function outcome(value: unknown): TaskOutcome {
   const body = record(value);
   const kind = requiredString(body["kind"], "outcome.kind");
+  const localSessionId = optionalNonEmptyString(body["localSessionId"], "outcome.localSessionId");
   if (kind === "done") {
     const exitCode = body["exitCode"];
     const value = body["value"];
@@ -373,6 +374,7 @@ function outcome(value: unknown): TaskOutcome {
       kind: "done",
       summary: requiredString(body["summary"], "outcome.summary"),
       ...(typeof exitCode === "number" ? { exitCode } : {}),
+      ...(localSessionId === undefined ? {} : { localSessionId }),
       // Structured answers ride `value`; only plain JSON is accepted so the store can
       // round-trip it through JSON without surprises.
       ...(value === undefined ? {} : { value: plainJson(value, "outcome.value") }),
@@ -383,10 +385,15 @@ function outcome(value: unknown): TaskOutcome {
       kind: "failed",
       error: requiredString(body["error"], "outcome.error"),
       retryable: body["retryable"] === true,
+      ...(localSessionId === undefined ? {} : { localSessionId }),
     };
   }
   if (kind === "cancelled") {
-    return { kind: "cancelled", reason: requiredString(body["reason"], "outcome.reason") };
+    return {
+      kind: "cancelled",
+      reason: requiredString(body["reason"], "outcome.reason"),
+      ...(localSessionId === undefined ? {} : { localSessionId }),
+    };
   }
   throw new ProtocolError("outcome.kind", `unknown kind ${kind}`);
 }

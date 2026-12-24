@@ -21,6 +21,8 @@
  *
  * @module @astronexus/dsh-plugin-device-provider
  */
+import { createHash } from "node:crypto";
+
 import {
   DEVICE_PROVIDER,
   GATEWAY_SERVICE,
@@ -107,8 +109,64 @@ function apply(ctx, config = {}) {
     throw new Error("device-provider config.authorizeDelegation must be a function when set");
   }
 
-  /** One activation: queue a task, wait for its outcome, translate the result. */
+  /**
+   * Append-only delegation audit, written through the gateway's shared session-ops audit store.
+   * Only metadata and a digest of the objective are recorded: prompt text and memory content
+   * never enter the audit row. A missing sink (minimal test hosts) or a failed write must not
+   * change the delegation outcome.
+   */
+  const auditSink = gateway.sessionOpsAudit;
+  const recordDelegationAudit = (entry) => {
+    if (typeof auditSink?.record !== "function") return;
+    try {
+      auditSink.record(entry);
+    } catch {
+      // Auditing is best-effort here: the task submission/refusal has already been decided.
+    }
+  };
+
+  /** One activation: audit the submission or refusal around the queued-task path. */
   async function start(request) {
+    const originSessionId = sessionIdOf(request?.parent);
+    const createdAt = Date.now();
+    let objective = textOf(request?.prompt);
+    let taskId = null;
+    const audit = (outcome, reason = null) => {
+      recordDelegationAudit({
+        actor: originSessionId ?? "unknown",
+        action: "device.delegate",
+        sessionId: originSessionId,
+        outcome,
+        reason,
+        at: createdAt,
+        detail: {
+          agentId,
+          device: agentId,
+          taskId,
+          objectiveDigest: createHash("sha256").update(objective, "utf8").digest("hex"),
+          objectiveChars: objective.length,
+          createdAt,
+        },
+      });
+    };
+    try {
+      const run = await startTask(request, (value) => {
+        objective = value;
+      });
+      taskId = run.id;
+      audit("submitted");
+      return run;
+    } catch (error) {
+      audit(
+        "rejected",
+        messageOf(error).replace(/\s+/g, " ").trim().slice(0, 300) || "delegation rejected",
+      );
+      throw error;
+    }
+  }
+
+  /** One activation: queue a task, wait for its outcome, translate the result. */
+  async function startTask(request, onObjective = () => {}) {
     // The spawning cloud session, per DSH 0.3 `ResolvedSubagentStartRequest.parent.id`. The
     // device cannot report this itself: permissions are scoped to the cloud session that owns
     // the delegation. DSH always supplies a parent, so a request without one is refused rather
@@ -202,6 +260,7 @@ function apply(ctx, config = {}) {
     // Bounded memory floor shared with the other delegation path. The helper is optional-service
     // safe: without memory (or with `injectMemory: false`) the objective is the prompt as-is.
     const objective = injectMemory ? buildDelegationBrief(memory, prompt, projectId) : prompt;
+    onObjective(objective);
     const deadlineAt = Date.now() + timeoutMs;
     const task = await gateway.tasks.submit({
       agentId,

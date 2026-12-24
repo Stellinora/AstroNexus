@@ -472,11 +472,17 @@ export function createClientAgentRuntime(options = {}) {
     if (outcome === null || typeof outcome !== "object" || Array.isArray(outcome)) {
       return { kind: "failed", error: "the executor returned an invalid outcome", retryable: false };
     }
+    const localSessionId =
+      typeof outcome.localSessionId === "string" && outcome.localSessionId.trim() !== ""
+        ? outcome.localSessionId.trim().slice(0, 200)
+        : undefined;
+    const local = localSessionId === undefined ? {} : { localSessionId };
     if (outcome.kind === "done") {
       const text = typeof outcome.summary === "string" ? outcome.summary.trim() : "";
       const result = {
         kind: "done",
         summary: redactor.redact(text === "" ? "(no output)" : text).slice(0, 2000),
+        ...local,
       };
       if (outcome.value !== undefined) {
         try {
@@ -493,11 +499,12 @@ export function createClientAgentRuntime(options = {}) {
         kind: "failed",
         error: redactor.redact(text).slice(0, 900),
         retryable: outcome.retryable === true,
+        ...local,
       };
     }
     if (outcome.kind === "cancelled") {
       const reason = typeof outcome.reason === "string" && outcome.reason !== "" ? outcome.reason : "task cancelled";
-      return { kind: "cancelled", reason: redactor.redact(reason).slice(0, 500) };
+      return { kind: "cancelled", reason: redactor.redact(reason).slice(0, 500), ...local };
     }
     return {
       kind: "failed",

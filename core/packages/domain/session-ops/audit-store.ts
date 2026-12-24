@@ -25,6 +25,16 @@ CREATE TABLE IF NOT EXISTS session_ops_audit (
 
 CREATE INDEX IF NOT EXISTS session_ops_audit_session
   ON session_ops_audit(session_id, id);
+
+-- Append-only: the audit table rejects updates and deletes at the database boundary.
+-- The triggers are created with the schema on every open, so an existing database gains them
+-- without a destructive migration.
+CREATE TRIGGER IF NOT EXISTS session_ops_audit_no_update
+  BEFORE UPDATE ON session_ops_audit
+  BEGIN SELECT RAISE(ABORT, 'session_ops_audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS session_ops_audit_no_delete
+  BEFORE DELETE ON session_ops_audit
+  BEGIN SELECT RAISE(ABORT, 'session_ops_audit is append-only'); END;
 `;
 
 export type SessionOpsAuditOutcome =

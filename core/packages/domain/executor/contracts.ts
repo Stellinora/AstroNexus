@@ -124,14 +124,25 @@ export type TaskOutcome =
       readonly kind: "done";
       readonly summary: string;
       readonly exitCode?: number;
+      /** Session id of the local agent created for this task, when the executor reports one. */
+      readonly localSessionId?: string;
       /**
        * Structured result reported by the executor, when it has one. `summary` stays
        * human-readable; a caller that expects structured data reads this.
        */
       readonly value?: unknown;
     }
-  | { readonly kind: "failed"; readonly error: string; readonly retryable: boolean }
-  | { readonly kind: "cancelled"; readonly reason: string };
+  | {
+      readonly kind: "failed";
+      readonly error: string;
+      readonly retryable: boolean;
+      readonly localSessionId?: string;
+    }
+  | {
+      readonly kind: "cancelled";
+      readonly reason: string;
+      readonly localSessionId?: string;
+    };
 
 export interface Task {
   readonly taskId: string;

@@ -49,6 +49,7 @@ import {
 } from "@astronexus/dsh-domain/executor/protocol.ts";
 
 import { GATEWAY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+import { SqliteSessionOpsAuditStore } from "@astronexus/dsh-domain/session-ops/audit-store.ts";
 
 import { methodOf, readJson, send } from "./http.js";
 import { syncManagedRouteOverlay } from "./route-overlay.js";
@@ -141,6 +142,13 @@ function apply(ctx, config = {}) {
     } catch {
       // Closing an already-closed store is not worth failing shutdown for.
     }
+  });
+
+  // Shared append-only audit for owner-visible decisions made by cloud plugins that do not
+  // own a database connection of their own (for example device delegation submissions).
+  const sessionOpsAudit = new SqliteSessionOpsAuditStore(dbPath, { now: clock });
+  ctx.effect(() => () => {
+    sessionOpsAudit.close().catch(() => {});
   });
   const handleTemporaryKeyRequest = (request) => {
     if (disposed || request?.kind !== "temporary-api-key/issue-request") return;
@@ -596,6 +604,11 @@ function apply(ctx, config = {}) {
   const service = {
     tasks,
     agents,
+    /** Append-only session-ops audit shared by owner APIs and cloud delegation plugins. */
+    sessionOpsAudit: {
+      record: (input) => sessionOpsAudit.record(input),
+      list: (options) => sessionOpsAudit.list(options),
+    },
     devices: {
       list() {
         return deviceStore.listDevices(clock()).map(deviceView);

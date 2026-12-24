@@ -468,3 +468,22 @@ test("tasks, leases and terminal outcomes survive a reopen and interrupted work 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("localSessionId is stored with the terminal outcome and returned by get", async () => {
+  const s = store();
+  try {
+    const taskId = await submitOne(s);
+    const [envelope] = await s.claim({ agentId: AGENT, capacity: 1, now: T0 + 1, leaseTtlMs: TTL });
+    assert.equal(envelope?.taskId, taskId);
+    await s.report(
+      envelope!.lease.leaseId,
+      { kind: "done", summary: "ok", localSessionId: "session-local-1" },
+      T0 + 2,
+    );
+    const stored = await s.get(taskId);
+    assert.equal(stored?.outcome?.kind, "done");
+    assert.equal(stored?.outcome?.localSessionId, "session-local-1");
+  } finally {
+    await s.close();
+  }
+});

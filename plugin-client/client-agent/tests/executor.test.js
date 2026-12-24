@@ -263,9 +263,12 @@ test("executes the objective in an isolated agent and disposes it", async () => 
       { settings: settingsFor(tree.root) },
     );
 
-    assert.deepEqual(outcome, { kind: "done", summary: "fake answer" });
+    assert.equal(outcome.kind, "done");
+    assert.equal(outcome.summary, "fake answer");
     assert.equal(host.created.length, 1);
     const entry = host.created[0];
+    assert.match(outcome.localSessionId, /^session-/);
+    assert.equal(outcome.localSessionId, entry.options.sessionId);
     assert.equal(entry.disposed, true);
     assert.equal(entry.options.meta.cwd, realpathSync(tree.root));
     assert.equal(entry.options.meta.agentPreset, "standard");
@@ -824,7 +827,9 @@ test("a session flush failure is non-fatal", async () => {
       { objective: "say hello", cwd: null },
       { settings: settingsFor(tree.root) },
     );
-    assert.deepEqual(outcome, { kind: "done", summary: "fake answer" });
+    assert.equal(outcome.kind, "done");
+    assert.equal(outcome.summary, "fake answer");
+    assert.match(outcome.localSessionId, /^session-/);
     assert.ok(host.loggerMessages.some((line) => line.includes("could not flush")));
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });

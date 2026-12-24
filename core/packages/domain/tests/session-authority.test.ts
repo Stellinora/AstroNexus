@@ -108,3 +108,42 @@ test("a fresh shared memory.db contains no legacy session tables", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("session_ops_audit rejects database-level updates and deletes (incl. old databases)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-audit-trigger-"));
+  const path = join(dir, "memory.db");
+  try {
+    // Simulate a pre-trigger database: old table shape and one existing row.
+    const legacy = new DatabaseSync(path);
+    legacy.exec(
+      "CREATE TABLE session_ops_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, " +
+        "actor TEXT NOT NULL, action TEXT NOT NULL, session_id TEXT, outcome TEXT NOT NULL, " +
+        "reason TEXT, detail_json TEXT)",
+    );
+    legacy
+      .prepare(
+        "INSERT INTO session_ops_audit (at, actor, action, session_id, outcome, reason, detail_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(1, "owner", "legacy", null, "ok", null, null);
+    legacy.close();
+
+    const store = new SqliteSessionOpsAuditStore(path);
+    store.record({ actor: "owner", action: "test", outcome: "ok", detail: { a: 1 } });
+    await store.close();
+
+    const db = new DatabaseSync(path);
+    try {
+      assert.throws(
+        () => db.prepare("UPDATE session_ops_audit SET actor = 'evil' WHERE id = 1").run(),
+        /append-only/,
+      );
+      assert.throws(() => db.prepare("DELETE FROM session_ops_audit WHERE id = 1").run(), /append-only/);
+      const rows = db.prepare("SELECT COUNT(*) AS n FROM session_ops_audit").get() as { n: number };
+      assert.equal(rows.n, 2);
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

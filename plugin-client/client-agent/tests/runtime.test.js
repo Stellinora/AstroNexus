@@ -76,7 +76,7 @@ function makeExecutor() {
     calls,
     async execute(task, context) {
       calls.push({ task, context });
-      return { kind: "done", summary: "fake answer" };
+      return { kind: "done", summary: "fake answer", localSessionId: "session-local-1" };
     },
   };
 }
@@ -199,7 +199,9 @@ test("pairs, runs one delegated task, reports it and clears the pairing code", {
     assert.equal(report.headers.authorization, "Bearer token-1");
     assert.equal(report.body.taskId, "task-1");
     assert.equal(report.body.leaseId, "lease-1");
-    assert.deepEqual(report.body.outcome, { kind: "done", summary: "fake answer" });
+    assert.equal(report.body.outcome.kind, "done");
+    assert.equal(report.body.outcome.summary, "fake answer");
+    assert.match(report.body.outcome.localSessionId, /^session-/);
 
     assert.equal(executor.calls.length, 1);
     assert.equal(executor.calls[0].task.taskId, "task-1");
@@ -402,7 +404,7 @@ test("passes a per-task cloud approval bridge to the executor", { timeout: 10_00
         { toolName: "bash", callId: "call-1", reason: "run the migration" },
         { cwd: "/srv/project" },
       );
-      return { kind: "done", summary: "asked the owner" };
+      return { kind: "done", summary: "asked the owner", localSessionId: "session-local-1" };
     },
   };
   const runtime = makeRuntime({
@@ -438,7 +440,9 @@ test("passes a per-task cloud approval bridge to the executor", { timeout: 10_00
     assert.equal(wait.body.requestId, "req-1");
 
     const report = cloud.requests.find((request) => request.url === "/report");
-    assert.deepEqual(report.body.outcome, { kind: "done", summary: "asked the owner" });
+    assert.equal(report.body.outcome.kind, "done");
+    assert.equal(report.body.outcome.summary, "asked the owner");
+    assert.match(report.body.outcome.localSessionId, /^session-/);
     const status = runtime.getStatus();
     assert.ok(!JSON.stringify(status).includes("token-1"));
     const logText = logger.messages.map((message) => message.text).join("\n");

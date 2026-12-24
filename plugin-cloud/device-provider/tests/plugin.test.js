@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { apply, inject } from "@astronexus/dsh-plugin-device-provider";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
+import { SqliteSessionOpsAuditStore } from "@astronexus/dsh-domain/session-ops/audit-store.ts";
 import {
   parseTaskGrantRef,
   parseWorkspaceTargetRef,
@@ -1340,4 +1344,56 @@ test("a task-scoped grant that cannot be consumed is not queued", async () => {
     /grant could not be consumed/,
   );
   assert.equal(gw.submitted.length, 0);
+});
+
+test("delegation submissions and refusals are audited without prompt content", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-delegation-audit-"));
+  const store = new SqliteSessionOpsAuditStore(join(dir, "memory.db"));
+  try {
+    const gw = gateway();
+    gw.sessionOpsAudit = { record: (entry) => store.record(entry) };
+    const { registered } = boot({ gw });
+    const run = await registered[0].start({
+      prompt: PROMPT,
+      parent: PARENT,
+      signal: new AbortController().signal,
+    });
+    await run.result;
+    const submitted = store.list().find((row) => row.outcome === "submitted");
+    assert.ok(submitted, "submitted delegation must be audited");
+    assert.equal(submitted.actor, PARENT.id);
+    assert.equal(submitted.sessionId, PARENT.id);
+    assert.equal(submitted.action, "device.delegate");
+    assert.equal(submitted.detail.agentId, "wsl");
+    assert.equal(submitted.detail.device, "wsl");
+    assert.equal(submitted.detail.taskId, run.id);
+    assert.match(submitted.detail.objectiveDigest, /^[0-9a-f]{64}$/);
+    assert.equal(submitted.detail.objectiveChars, "把 README 里的端口改成 3080".length);
+    assert.equal(typeof submitted.detail.createdAt, "number");
+    assert.equal(JSON.stringify(submitted).includes("README"), false);
+
+    const deniedGw = gateway();
+    deniedGw.sessionOpsAudit = { record: (entry) => store.record(entry) };
+    const denied = boot({ gw: deniedGw, config: { authorizeDelegation: async () => false } });
+    await assert.rejects(
+      () =>
+        denied.registered[0].start({
+          prompt: PROMPT,
+          parent: PARENT,
+          signal: new AbortController().signal,
+        }),
+      /not authorized/,
+    );
+    assert.equal(deniedGw.submitted.length, 0);
+    const rejected = store.list().find((row) => row.outcome === "rejected");
+    assert.ok(rejected, "refused delegation must be audited");
+    assert.equal(rejected.actor, PARENT.id);
+    assert.equal(rejected.action, "device.delegate");
+    assert.equal(rejected.detail.taskId, null);
+    assert.match(rejected.reason, /not authorized/);
+    assert.equal(JSON.stringify(rejected).includes("README"), false);
+  } finally {
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

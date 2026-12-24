@@ -86,6 +86,32 @@ test("a failed outcome without retryable defaults to not retryable", () => {
   assert.deepEqual(report.outcome, { kind: "failed", error: "boom", retryable: false });
 });
 
+test("localSessionId rides all outcome kinds and is omitted when absent", () => {
+  for (const shape of [
+    { kind: "done", summary: "ok" },
+    { kind: "failed", error: "boom", retryable: false },
+    { kind: "cancelled", reason: "stop" },
+  ]) {
+    const report = parseReport({
+      taskId: "t",
+      leaseId: "l",
+      outcome: { ...shape, localSessionId: "session-local-1" },
+    });
+    assert.equal(report.outcome.localSessionId, "session-local-1");
+  }
+  const plain = parseReport({ taskId: "t", leaseId: "l", outcome: { kind: "done", summary: "ok" } });
+  assert.equal("localSessionId" in plain.outcome, false);
+  assert.throws(
+    () =>
+      parseReport({
+        taskId: "t",
+        leaseId: "l",
+        outcome: { kind: "done", summary: "ok", localSessionId: 7 },
+      }),
+    /localSessionId/,
+  );
+});
+
 test("hello may omit the self-claimed agentId; the token supplies identity", () => {
   const hello = parseHello({ kind: "device", declared: ["notify"] });
   assert.equal(hello.agentId, undefined);

@@ -401,6 +401,9 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     let outcome = { started: false, text: "", reason: undefined };
     let agentFailure;
     let foldFailure;
+    let localSessionId;
+    const withLocalSession = (result) =>
+      localSessionId === undefined ? result : { ...result, localSessionId };
 
     try {
       const setup = async (agentCtx, agent) => {
@@ -434,13 +437,15 @@ export function createLocalAgentExecutor(ctx, options = {}) {
           if (typeof disposer === "function") stopApprovalAnswerer = disposer;
         }
       };
+      const sessionId = `session-${randomUUID()}`;
       handle = await agents.create({
-        sessionId: `session-${randomUUID()}`,
+        sessionId,
         meta: { cwd: cwdResult.cwd, ...(presetId === undefined ? {} : { agentPreset: presetId }) },
         agentOptions,
         ...(signal === undefined ? {} : { signal }),
         setup,
       });
+      localSessionId = sessionId;
       const agent = handle?.agent;
       if (agent === undefined || typeof agent !== "object" || agent.session === undefined || typeof agent.followup !== "function") {
         throw new ClientAgentError("agents.create returned an invalid agent handle", {
@@ -508,7 +513,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
       });
 
       await agent.whenIdle();
-      if (signal?.aborted) return cancelled("task aborted");
+      if (signal?.aborted) return withLocalSession(cancelled("task aborted"));
 
       agent.followup(createUserMessage(objective));
 
@@ -523,7 +528,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
         if (!childWork && agent.status === "idle" && agent.session.seq === idleSeq) break;
       }
 
-      if (signal?.aborted) return cancelled("task aborted");
+      if (signal?.aborted) return withLocalSession(cancelled("task aborted"));
       if (typeof sessions?.flush === "function") {
         try {
           await sessions.flush(agent.session);
@@ -533,10 +538,10 @@ export function createLocalAgentExecutor(ctx, options = {}) {
       }
       if (agentFailure !== undefined) throw agentFailure.error;
       if (foldFailure !== undefined) throw foldFailure.error;
-      return outcomeFromReason(outcome.reason, outcome.text);
+      return withLocalSession(outcomeFromReason(outcome.reason, outcome.text));
     } catch (error) {
-      if (signal?.aborted) return cancelled("task aborted");
-      return failed(messageOf(error), isRetryableError(error));
+      if (signal?.aborted) return withLocalSession(cancelled("task aborted"));
+      return withLocalSession(failed(messageOf(error), isRetryableError(error)));
     } finally {
       stopAgentErrors();
       stopSessionEvents();
