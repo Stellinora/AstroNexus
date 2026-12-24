@@ -1217,6 +1217,66 @@ body[data-ds-dark-theme] {
 			return payload;
 		}
 
+		const SESSION_DELETE_PATH = "/_astronexus/sessions/delete";
+
+		async function deleteSessionRequest(sessionId) {
+			if (typeof sessionId !== "string" || sessionId === "") {
+				throw new Error("缺少会话标识，无法删除会话。");
+			}
+			let payload;
+			try {
+				payload = await permissionRequestJson(SESSION_DELETE_PATH, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ sessionId, confirm: sessionId }),
+				});
+			} catch (failure) {
+				if (failure && failure.status === 409) {
+					const error = new Error("会话仍在运行，请先停止会话中的任务后再删除。");
+					error.status = 409;
+					error.cause = failure;
+					throw error;
+				}
+				throw failure;
+			}
+			if (!payload || payload.ok !== true || payload.deleted !== true) {
+				throw new Error("服务器未确认会话删除。");
+			}
+			return payload;
+		}
+
+		function createSessionDeleteContribution(options) {
+			const settings = options || {};
+			const confirm = typeof settings.confirm === "function"
+				? settings.confirm
+				: (text) => window.confirm(text);
+			const refresh = typeof settings.refresh === "function"
+				? settings.refresh
+				: async () => {};
+			return {
+				id: "astronexus.delete-session",
+				target: "session",
+				order: 700,
+				resolve(target) {
+					const sessionId = target && target.sessionId;
+					if (typeof sessionId !== "string" || sessionId === "") return [];
+					const displayTitle = target.displayTitle ? String(target.displayTitle) : sessionId;
+					return [{
+						id: "delete",
+						label: "删除",
+						danger: true,
+						separatorBefore: true,
+						failureLabel: "删除会话失败",
+						run: async () => {
+							if (!confirm("确定要删除会话「" + displayTitle + "」吗？删除后无法恢复。")) return;
+							await deleteSessionRequest(sessionId);
+							await refresh(sessionId);
+						},
+					}];
+				},
+			};
+		}
+
 		function deviceListState(input) {
 			const value = permissionObject(input);
 			const devices = permissionObjects(value.devices);
@@ -2510,6 +2570,22 @@ body[data-ds-dark-theme] {
 			if (ctx && typeof ctx.effect === "function") {
 				ctx.effect(() => () => tag.remove());
 			}
+			if (ctx && ctx.contextMenus && typeof ctx.contextMenus.register === "function") {
+				const refreshSessions = async () => {
+					if (!ctx.sessions || typeof ctx.sessions.refresh !== "function") return;
+					try {
+						await ctx.sessions.refresh();
+					} catch (failure) {
+						console.warn("[astronexus] refresh sessions failed", failure);
+					}
+				};
+				const contribution = createSessionDeleteContribution({ refresh: refreshSessions });
+				if (typeof ctx.effect === "function") {
+					ctx.effect(() => ctx.contextMenus.register(contribution));
+				} else {
+					ctx.contextMenus.register(contribution);
+				}
+			}
 			if (ctx && ctx.slots) {
 				ctx.slots.inject("sidebar.brand.mark", () => ctx.slots.inject("sidebar.brand.name", function* () {
 					yield ctx.slots.register({ name: "sidebar.brand.mark" }, BrandMark);
@@ -2571,8 +2647,12 @@ body[data-ds-dark-theme] {
 			deviceRotateRequest,
 			devicePairingView,
 		});
+		exports.__sessionDeleteTest = Object.freeze({
+			createSessionDeleteContribution,
+			deleteSessionRequest,
+		});
 		exports.apply = apply;
-		exports.inject = ["slots"];
+		exports.inject = ["slots", "contextMenus", "sessions"];
 		exports.name = "astronexus-theme";
 		return module.exports;
 	},
