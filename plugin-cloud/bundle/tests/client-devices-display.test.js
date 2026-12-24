@@ -284,3 +284,115 @@ test("设备 SSE 快照更新只接受成功列表并保留在线状态更新", 
 	});
 	assert.equal(deviceView(online.devices[0]).onlineLabel, "在线");
 });
+
+test("设备摘要投影路由字段：provider、tool、启用状态、主设备与通告状态", async () => {
+	const module = await loadClientModule();
+	const { deviceView } = module.__devicesTest;
+
+	const view = deviceView({
+		agentId: "client1",
+		label: "主设备",
+		kind: "dsh",
+		status: "active",
+		online: true,
+		route: {
+			agentId: "client1",
+			primary: true,
+			enabled: true,
+			enablement: "enabled",
+			providerName: "astronexus-device-client1",
+			toolName: "device_delegate_client1",
+			requires: ["shell", "notify"],
+			online: true,
+			effective: ["shell"],
+			advertised: true,
+		},
+	});
+	assert.equal(view.route.present, true);
+	assert.equal(view.route.primary, true);
+	assert.equal(view.route.primaryLabel, "主设备");
+	assert.equal(view.route.enablementLabel, "已启用");
+	assert.equal(view.route.providerName, "astronexus-device-client1");
+	assert.equal(view.route.toolName, "device_delegate_client1");
+	assert.equal(view.route.requires, "shell、notify");
+	assert.equal(view.route.onlineLabel, "在线");
+	assert.equal(view.route.advertised, true);
+	assert.equal(view.route.advertisedLabel, "已通告");
+
+	const disabled = deviceView({
+		agentId: "client2",
+		label: "离线设备",
+		kind: "dsh",
+		status: "active",
+		online: false,
+		route: {
+			agentId: "client2",
+			primary: false,
+			enabled: false,
+			enablement: "disabled",
+			providerName: "",
+			toolName: "",
+			online: false,
+			advertised: false,
+		},
+	});
+	assert.equal(disabled.route.primary, false);
+	assert.equal(disabled.route.primaryLabel, "");
+	assert.equal(disabled.route.enablementLabel, "已禁用");
+	assert.equal(disabled.route.providerName, "—");
+	assert.equal(disabled.route.toolName, "—");
+	assert.equal(disabled.route.requires, "—");
+	assert.equal(disabled.route.onlineLabel, "离线");
+	assert.equal(disabled.route.advertisedLabel, "未通告");
+
+	const unconfigured = deviceView({
+		agentId: "client3",
+		label: "未配置",
+		kind: "dsh",
+		status: "active",
+		route: { agentId: "client3", enablement: "unconfigured", primary: false, online: true, advertised: false },
+	});
+	assert.equal(unconfigured.route.enablementLabel, "未配置");
+
+	const absent = deviceView({ agentId: "client4", label: "无路由", kind: "dsh", status: "active" });
+	assert.equal(absent.route.present, false);
+	assert.equal(absent.route.enablementLabel, "未配置");
+	assert.equal(absent.route.providerName, "—");
+});
+
+test("路由请求体符合 gateway /route 约定且禁用/清除需要确认", async () => {
+	const module = await loadClientModule();
+	const {
+		deviceRouteEnableRequest,
+		deviceRoutePrimaryRequest,
+		deviceRouteClearRequest,
+		deviceRouteConfirmation,
+		deviceRouteErrorMessage,
+	} = module.__devicesTest;
+
+	assert.deepEqual(deviceRouteEnableRequest(" device-1 ", true), { agentId: "device-1", enabled: true });
+	assert.deepEqual(deviceRouteEnableRequest("device-1", false), { agentId: "device-1", enabled: false });
+	assert.deepEqual(deviceRoutePrimaryRequest("device-1"), { agentId: "device-1", primary: true });
+	assert.deepEqual(deviceRouteClearRequest("device-1"), { agentId: "device-1", clear: true });
+	assert.throws(() => deviceRouteEnableRequest(" ", true), /缺少设备 ID/);
+	assert.throws(() => deviceRoutePrimaryRequest(""), /缺少设备 ID/);
+	assert.throws(() => deviceRouteClearRequest(undefined), /缺少设备 ID/);
+
+	assert.equal(deviceRouteConfirmation("route-disable"), "route-disable");
+	assert.equal(deviceRouteConfirmation("route-clear"), "route-clear");
+	assert.equal(deviceRouteConfirmation("route-enable"), "");
+	assert.equal(deviceRouteConfirmation("route-primary"), "");
+
+	const withStatus = (status, message) => {
+		const error = new Error(message || "server");
+		error.status = status;
+		return error;
+	};
+	assert.match(deviceRouteErrorMessage(withStatus(400), "x"), /400/);
+	assert.match(deviceRouteErrorMessage(withStatus(401), "x"), /登录已失效/);
+	assert.match(deviceRouteErrorMessage(withStatus(403), "x"), /owner/);
+	assert.match(deviceRouteErrorMessage(withStatus(404), "x"), /设备不存在/);
+	assert.match(deviceRouteErrorMessage(withStatus(409, "primary-name-mismatch"), "x"), /primary-name-mismatch/);
+	assert.equal(deviceRouteErrorMessage(withStatus(500, "boom"), "备用提示"), "boom");
+	assert.equal(deviceRouteErrorMessage(null, "备用提示"), "备用提示");
+});

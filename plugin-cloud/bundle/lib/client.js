@@ -1084,6 +1084,7 @@ body[data-ds-dark-theme] {
 		const DEVICE_STATUS_LABELS = { active: "生效", revoked: "已吊销" };
 		const DEVICE_SOURCE_LABELS = { paired: "配对", static: "静态导入" };
 		const DEVICE_HEALTH_LABELS = { idle: "空闲", busy: "忙碌" };
+		const DEVICE_ENABLEMENT_LABELS = { enabled: "已启用", disabled: "已禁用", unconfigured: "未配置" };
 		const TASK_API = "/_astronexus/tasks";
 		const TASK_OBJECTIVE_MAX = 120;
 		const TASK_STATUS_LABELS = {
@@ -1631,6 +1632,12 @@ body[data-ds-dark-theme] {
 				if (Object.prototype.hasOwnProperty.call(tokenCounts, state)) tokenCounts[state] += 1;
 			}
 			const rotationRequested = value.rotationRequestedAt !== null && value.rotationRequestedAt !== undefined;
+			const rawRoute = permissionObject(value.route);
+			const hasRoute = value.route !== null && typeof value.route === "object" && !Array.isArray(value.route);
+			const routeEnablement = permissionText(rawRoute.enablement).trim();
+			const routeOnline = rawRoute.online === true;
+			const routeAdvertised = rawRoute.advertised === true;
+			const routePrimary = rawRoute.primary === true;
 			return {
 				agentId,
 				label,
@@ -1666,6 +1673,23 @@ body[data-ds-dark-theme] {
 				revokeReason: permissionText(value.revokeReason).trim() || "—",
 				canRotate: status === "active" && value.rotationPending !== true && !rotationRequested,
 				canRevoke: status === "active",
+				route: {
+					present: hasRoute,
+					primary: routePrimary,
+					primaryLabel: routePrimary ? "主设备" : "",
+					enabled: rawRoute.enabled === true,
+					enablement: routeEnablement,
+					enablementLabel: routeEnablement === ""
+						? "未配置"
+						: permissionLabel(routeEnablement, DEVICE_ENABLEMENT_LABELS),
+					providerName: permissionText(rawRoute.providerName).trim() || "—",
+					toolName: permissionText(rawRoute.toolName).trim() || "—",
+					requires: deviceCapabilitiesText(rawRoute.requires),
+					online: routeOnline,
+					onlineLabel: routeOnline ? "在线" : "离线",
+					advertised: routeAdvertised,
+					advertisedLabel: routeAdvertised ? "已通告" : "未通告",
+				},
 			};
 		}
 
@@ -1700,6 +1724,36 @@ body[data-ds-dark-theme] {
 
 		function deviceRotateRequest(agentId) {
 			return { agentId: deviceAgentId(agentId) };
+		}
+
+		function deviceRouteEnableRequest(agentId, enabled) {
+			return { agentId: deviceAgentId(agentId), enabled: enabled === true };
+		}
+
+		function deviceRoutePrimaryRequest(agentId) {
+			return { agentId: deviceAgentId(agentId), primary: true };
+		}
+
+		function deviceRouteClearRequest(agentId) {
+			return { agentId: deviceAgentId(agentId), clear: true };
+		}
+
+		// 禁用与清除覆盖需要二次确认；启用与设为主设备直接执行。
+		function deviceRouteConfirmation(action) {
+			return action === "route-disable" || action === "route-clear" ? action : "";
+		}
+
+		// 路由操作失败按 HTTP 状态给出可操作提示；409 的冲突说明来自服务端，保留原文。
+		function deviceRouteErrorMessage(error, fallback) {
+			const status = error && typeof error.status === "number" ? error.status : 0;
+			if (status === 400) return "路由参数无效（400），请检查输入。";
+			if (status === 401) return "登录已失效，请重新登录后再试。";
+			if (status === 403) return "无权修改设备路由（仅 owner 可操作）。";
+			if (status === 404) return "设备不存在或已被移除。";
+			if (status === 409) {
+				return "路由配置冲突（409）：" + permissionErrorMessage(error, "请检查主设备或名称设置。");
+			}
+			return permissionErrorMessage(error, fallback);
 		}
 
 		function devicePairingView(pairing) {
@@ -2551,6 +2605,41 @@ body[data-ds-dark-theme] {
 			const healthText = device.healthLabel === "无健康上报" || device.healthDetail === "—"
 				? device.healthLabel
 				: device.healthLabel + " · " + device.healthDetail;
+			const route = device.route;
+			const showRoute = route.present === true;
+			const confirmInfo = confirm === "revoke"
+				? {
+					label: "确认吊销设备",
+					title: "确认吊销该设备？",
+					hint: "吊销后，该设备的现有凭据会被拒绝，该设备待处理的权限审批也会受到影响。此操作不可撤销，只能重新配对或重新导入。",
+					buttonClass: "astronexus-device-btn--danger",
+					buttonLabel: "确认吊销",
+				}
+				: confirm === "rotate"
+					? {
+						label: "确认轮换凭据",
+						title: "确认请求轮换凭据？",
+						hint: "请求后，设备将在下次认证时领取新 token；新 token 生效后旧 token 失效。该请求本身不会立即吊销旧凭据。",
+						buttonClass: "astronexus-device-btn--primary",
+						buttonLabel: "确认轮换",
+					}
+					: confirm === "route-disable"
+						? {
+							label: "确认禁用设备路由",
+							title: "确认禁用该设备的路由？",
+							hint: "禁用后该设备的路由不再通告，依赖它的 agent 将无法通过该路由调用。之后可以再次启用。",
+							buttonClass: "astronexus-device-btn--danger",
+							buttonLabel: "确认禁用",
+						}
+						: confirm === "route-clear"
+							? {
+								label: "确认清除设备路由覆盖",
+								title: "确认清除该设备的路由覆盖？",
+								hint: "清除后，启用状态、主设备标记、provider/tool 名称与 requires 都会恢复为系统推导的默认值，包括手动设置的启用或主设备状态。",
+								buttonClass: "astronexus-device-btn--danger",
+								buttonLabel: "确认清除",
+							}
+							: null;
 
 			return jsx("li", {
 				className: "astronexus-device-card",
@@ -2563,6 +2652,15 @@ body[data-ds-dark-theme] {
 							jsx("span", { className: "astronexus-device-chip " + device.statusClass, children: device.statusLabel }),
 							jsx("span", { className: "astronexus-device-chip " + device.onlineClass, children: device.onlineLabel }),
 							jsx("span", { className: "astronexus-device-chip", children: device.kindLabel }),
+							showRoute && route.primary
+								? jsx("span", { className: "astronexus-device-chip", children: route.primaryLabel })
+								: null,
+							showRoute
+								? jsx("span", { className: "astronexus-device-chip", children: route.enablementLabel })
+								: null,
+							showRoute
+								? jsx("span", { className: "astronexus-device-chip", children: route.advertisedLabel })
+								: null,
 						],
 					}),
 					jsx("div", {
@@ -2575,6 +2673,18 @@ body[data-ds-dark-theme] {
 							jsx(DeviceMeta, { key: "health", label: "健康", value: healthText }),
 							jsx(DeviceMeta, { key: "capabilities", label: "已授权能力", value: device.capabilities }),
 							jsx(DeviceMeta, { key: "declared", label: "声明能力", value: device.declared }),
+							showRoute
+								? jsx(DeviceMeta, { key: "route-provider", label: "路由 Provider", value: route.providerName })
+								: null,
+							showRoute
+								? jsx(DeviceMeta, { key: "route-tool", label: "路由工具", value: route.toolName })
+								: null,
+							showRoute
+								? jsx(DeviceMeta, { key: "route-requires", label: "路由依赖能力", value: route.requires })
+								: null,
+							showRoute
+								? jsx(DeviceMeta, { key: "route-online", label: "路由在线", value: route.onlineLabel })
+								: null,
 							jsx(DeviceMeta, { key: "tokens", label: "凭据", value: device.tokenSummary }),
 							jsx(DeviceMeta, {
 								key: "rotation",
@@ -2641,6 +2751,48 @@ body[data-ds-dark-theme] {
 									},
 									children: "重命名",
 								}),
+								showRoute && !route.primary
+									? jsx("button", {
+										type: "button",
+										className: "astronexus-device-btn",
+										disabled: busy,
+										onClick: () => { void run("route-primary", { agentId: device.agentId }); },
+										children: "设为主设备",
+									})
+									: null,
+								showRoute && route.enablement !== "enabled"
+									? jsx("button", {
+										type: "button",
+										className: "astronexus-device-btn",
+										disabled: busy,
+										onClick: () => { void run("route-enable", { agentId: device.agentId }); },
+										children: "启用路由",
+									})
+									: null,
+								showRoute && route.enablement !== "disabled"
+									? jsx("button", {
+										type: "button",
+										className: "astronexus-device-btn",
+										disabled: busy,
+										onClick: () => {
+											setConfirm(deviceRouteConfirmation("route-disable"));
+											setError("");
+										},
+										children: "禁用路由",
+									})
+									: null,
+								showRoute
+									? jsx("button", {
+										type: "button",
+										className: "astronexus-device-btn",
+										disabled: busy,
+										onClick: () => {
+											setConfirm(deviceRouteConfirmation("route-clear"));
+											setError("");
+										},
+										children: "清除覆盖",
+									})
+									: null,
 								device.canRotate
 									? jsx("button", {
 										type: "button",
@@ -2667,33 +2819,29 @@ body[data-ds-dark-theme] {
 									: null,
 							],
 						}),
-					confirm !== ""
+					confirmInfo !== null
 						? jsx("div", {
 							className: "astronexus-device-confirm",
 							role: "group",
-							"aria-label": confirm === "revoke" ? "确认吊销设备" : "确认轮换凭据",
+							"aria-label": confirmInfo.label,
 							children: [
 								jsx("p", {
 									className: "astronexus-device-confirm-title",
-									children: confirm === "revoke" ? "确认吊销该设备？" : "确认请求轮换凭据？",
+									children: confirmInfo.title,
 								}),
 								jsx("p", {
 									className: "astronexus-device-hint",
-									children: confirm === "revoke"
-										? "吊销后，该设备的现有凭据会被拒绝，该设备待处理的权限审批也会受到影响。此操作不可撤销，只能重新配对或重新导入。"
-										: "请求后，设备将在下次认证时领取新 token；新 token 生效后旧 token 失效。该请求本身不会立即吊销旧凭据。",
+									children: confirmInfo.hint,
 								}),
 								jsx("div", {
 									className: "astronexus-device-actions",
 									children: [
 										jsx("button", {
 											type: "button",
-											className: "astronexus-device-btn " + (confirm === "revoke"
-												? "astronexus-device-btn--danger"
-												: "astronexus-device-btn--primary"),
+											className: "astronexus-device-btn " + confirmInfo.buttonClass,
 											disabled: busy,
 											onClick: () => { void run(confirm, { agentId: device.agentId }); },
-											children: busy ? "提交中…" : confirm === "revoke" ? "确认吊销" : "确认轮换",
+											children: busy ? "提交中…" : confirmInfo.buttonLabel,
 										}),
 										jsx("button", {
 											type: "button",
@@ -2907,14 +3055,31 @@ body[data-ds-dark-theme] {
 				} else if (action === "rotate") {
 					route = "rotate";
 					body = deviceRotateRequest(input.agentId);
+				} else if (action === "route-enable") {
+					route = "route";
+					body = deviceRouteEnableRequest(input.agentId, true);
+				} else if (action === "route-disable") {
+					route = "route";
+					body = deviceRouteEnableRequest(input.agentId, false);
+				} else if (action === "route-primary") {
+					route = "route";
+					body = deviceRoutePrimaryRequest(input.agentId);
+				} else if (action === "route-clear") {
+					route = "route";
+					body = deviceRouteClearRequest(input.agentId);
 				} else {
 					throw new Error("未知设备操作。");
 				}
-				await permissionRequestJson(DEVICE_API + "/" + route, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(body),
-				});
+				try {
+					await permissionRequestJson(DEVICE_API + "/" + route, {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify(body),
+					});
+				} catch (failure) {
+					if (route === "route") throw new Error(deviceRouteErrorMessage(failure, "路由操作失败，请稍后重试。"));
+					throw failure;
+				}
 				setReloadToken((value) => value + 1);
 			}, []);
 
@@ -3541,6 +3706,12 @@ body[data-ds-dark-theme] {
 			deviceRevokeRequest,
 			deviceRotateRequest,
 			devicePairingView,
+			DEVICE_ENABLEMENT_LABELS,
+			deviceRouteEnableRequest,
+			deviceRoutePrimaryRequest,
+			deviceRouteClearRequest,
+			deviceRouteConfirmation,
+			deviceRouteErrorMessage,
 		});
 		exports.__tasksTest = Object.freeze({
 			TASK_OBJECTIVE_MAX,
