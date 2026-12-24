@@ -1291,6 +1291,14 @@ body[data-ds-dark-theme] {
 			return { mode: "list", devices };
 		}
 
+		// SSE 推送的设备列表快照：只接受成功且带数组的载荷，其余一律忽略，保留当前状态。
+		function deviceStreamUpdate(payload) {
+			const value = permissionObject(payload);
+			if (value.ok === false) return null;
+			if (!Array.isArray(value.devices)) return null;
+			return { devices: permissionObjects(value.devices) };
+		}
+
 		function deviceCapabilitiesText(value) {
 			const items = Array.isArray(value) ? value : [];
 			const parts = [];
@@ -2473,6 +2481,123 @@ body[data-ds-dark-theme] {
 				setReloadToken((value) => value + 1);
 			}, []);
 
+			useEffect(() => {
+				if (forbidden) return;
+				let alive = true;
+				let source = null;
+				let pollTimer = null;
+				let pollController = null;
+				let pollBusy = false;
+
+				const apply = (payload) => {
+					const update = deviceStreamUpdate(payload);
+					if (!alive || update === null) return false;
+					setDevices(update.devices);
+					setLoaded(true);
+					setForbidden(false);
+					setError("");
+					return true;
+				};
+
+				const pollOnce = async () => {
+					if (!alive || pollBusy || document.hidden) return;
+					pollBusy = true;
+					const controller = new AbortController();
+					pollController = controller;
+					try {
+						const payload = await permissionRequestJson(DEVICE_API + "/list", {
+							signal: controller.signal,
+						});
+						apply(payload);
+					} catch (failure) {
+						if (failure && failure.name === "AbortError") return;
+						// 轮询失败不改写已加载列表；手动刷新仍可用。
+					} finally {
+						if (pollController === controller) pollController = null;
+						pollBusy = false;
+					}
+				};
+				const stopPolling = () => {
+					if (pollTimer !== null) {
+						clearInterval(pollTimer);
+						pollTimer = null;
+					}
+					if (pollController) {
+						pollController.abort();
+						pollController = null;
+					}
+				};
+				const startPolling = () => {
+					if (!alive || document.hidden || pollTimer !== null) return;
+					pollTimer = setInterval(() => { void pollOnce(); }, 5000);
+					pollTimer.unref?.();
+				};
+
+				const onMessage = (event) => {
+					if (!alive || source === null) return;
+					let payload;
+					try {
+						payload = JSON.parse(event.data);
+					} catch {
+						return;
+					}
+					apply(payload);
+				};
+				const stopSource = () => {
+					if (source === null) return;
+					source.removeEventListener("devices", onMessage);
+					source.onopen = null;
+					source.onerror = null;
+					source.close();
+					source = null;
+				};
+				// 优先 SSE；不可用或断开时回退到 5 秒轮询，手动刷新始终保留。
+				const connect = () => {
+					if (!alive || typeof EventSource !== "function") {
+						startPolling();
+						return;
+					}
+					stopSource();
+					let created;
+					try {
+						created = new EventSource(DEVICE_API + "/stream");
+					} catch {
+						startPolling();
+						return;
+					}
+					source = created;
+					created.addEventListener("devices", onMessage);
+					created.onopen = () => {
+						if (source !== created) return;
+						stopPolling();
+					};
+					created.onerror = () => {
+						if (source !== created) return;
+						if (!document.hidden) startPolling();
+					};
+				};
+
+				const onVisibilityChange = () => {
+					if (document.hidden) {
+						stopPolling();
+						stopSource();
+						return;
+					}
+					stopPolling();
+					connect();
+					void pollOnce();
+				};
+
+				if (!document.hidden) connect();
+				document.addEventListener("visibilitychange", onVisibilityChange);
+				return () => {
+					alive = false;
+					stopPolling();
+					stopSource();
+					document.removeEventListener("visibilitychange", onVisibilityChange);
+				};
+			}, [forbidden, reloadToken]);
+
 			const state = deviceListState({
 				devices,
 				loaded,
@@ -2640,6 +2765,7 @@ body[data-ds-dark-theme] {
 		exports.__devicesTest = Object.freeze({
 			DEVICE_LABEL_MAX,
 			deviceListState,
+			deviceStreamUpdate,
 			deviceView,
 			devicePairRequest,
 			deviceRenameRequest,

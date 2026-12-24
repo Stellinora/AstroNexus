@@ -103,6 +103,8 @@ function apply(ctx, config = {}) {
   const reapIntervalMs = Number(config.reapIntervalMs ?? 15_000);
   const staleAfterMs = Number(config.staleAfterMs ?? 5 * 60 * 1000);
   const rotationGraceMs = positiveNumber(config.rotationGraceMs, DEFAULT_ROTATION_GRACE_MS);
+  const deviceStreamPollMs = positiveNumber(config.deviceStreamPollMs, 2000);
+  const deviceStreamHeartbeatMs = positiveNumber(config.deviceStreamHeartbeatMs, 15_000);
   const clock = typeof config.now === "function" ? config.now : () => Date.now();
   const log = (...args) => {
     if (config.debug === true) console.error("[astronexus-gateway]", ...args);
@@ -520,6 +522,28 @@ function apply(ctx, config = {}) {
   const notifyAllDeviceWatchers = (reason = "changed") => {
     for (const agentId of [...deviceWatchers.keys()]) notifyDeviceWatchers(agentId, reason);
   };
+  // Owner SSE streams subscribe here. The snapshot comparison lives in the stream itself, so
+  // this signal may fire for any directory/route event without causing duplicate frames.
+  const deviceDirectoryListeners = new Set();
+  const subscribeDeviceDirectory = (listener) => {
+    if (typeof listener !== "function") {
+      throw new TypeError("device directory listener must be a function");
+    }
+    deviceDirectoryListeners.add(listener);
+    return () => {
+      deviceDirectoryListeners.delete(listener);
+    };
+  };
+  const notifyDeviceDirectory = () => {
+    if (disposed) return;
+    for (const listener of [...deviceDirectoryListeners]) {
+      try {
+        listener();
+      } catch {
+        log("device directory listener failed");
+      }
+    }
+  };
   const routeFingerprints = new Map();
   let routeFingerprintsSeeded = false;
   let routeOverlayDirty = true;
@@ -535,8 +559,9 @@ function apply(ctx, config = {}) {
       route.providerName,
       route.toolName,
       route.label,
-    ]);
+  ]);
   const publishRouteChanges = () => {
+    notifyDeviceDirectory();
     let routes;
     try {
       routes = resolveRoutes();
@@ -781,6 +806,7 @@ function apply(ctx, config = {}) {
     notifyAllDeviceWatchers("shutdown");
     disposed = true;
     deviceWatchers.clear();
+    deviceDirectoryListeners.clear();
     revocationListeners.clear();
   });
 
@@ -836,6 +862,9 @@ function apply(ctx, config = {}) {
           clock,
           notifyRevocation,
           onDirectoryChange: publishRouteChanges,
+          subscribeDeviceDirectory,
+          streamPollMs: deviceStreamPollMs,
+          streamHeartbeatMs: deviceStreamHeartbeatMs,
         }),
       }),
     );
@@ -1325,9 +1354,31 @@ function ownerDevices({
   clock,
   notifyRevocation,
   onDirectoryChange,
+  subscribeDeviceDirectory,
+  streamPollMs,
+  streamHeartbeatMs,
 }) {
   const directoryChanged = () => {
     if (typeof onDirectoryChange === "function") onDirectoryChange();
+  };
+  // The exact payload `/list` returns; the stream reuses it so both views stay identical.
+  const listSnapshot = () => {
+    let routes;
+    try {
+      routes = service.devices.routes();
+    } catch (error) {
+      routes = undefined;
+      log("device route mapping unavailable:", error instanceof DeviceRouteError ? error.code : "mapping error");
+    }
+    const routeByAgent = new Map((routes ?? []).map((route) => [route.agentId, route]));
+    return {
+      ok: true,
+      devices: service.devices.list().map((device) => ({
+        ...device,
+        ...(routeByAgent.has(device.agentId) ? { route: routeByAgent.get(device.agentId) } : {}),
+      })),
+      ...(routes === undefined ? { routeError: "device route mapping is unavailable" } : {}),
+    };
   };
   return async (req, res, peer) => {
     try {
@@ -1344,21 +1395,16 @@ function ownerDevices({
       switch (route) {
         case "list": {
           if (verb !== "GET") return methodNotAllowed(res, "GET");
-          let routes;
-          try {
-            routes = service.devices.routes();
-          } catch (error) {
-            routes = undefined;
-            log("device route mapping unavailable:", error instanceof DeviceRouteError ? error.code : "mapping error");
-          }
-          const routeByAgent = new Map((routes ?? []).map((route) => [route.agentId, route]));
-          send(res, 200, {
-            ok: true,
-            devices: service.devices.list().map((device) => ({
-              ...device,
-              ...(routeByAgent.has(device.agentId) ? { route: routeByAgent.get(device.agentId) } : {}),
-            })),
-            ...(routes === undefined ? { routeError: "device route mapping is unavailable" } : {}),
+          send(res, 200, listSnapshot());
+          return;
+        }
+        case "stream": {
+          if (verb !== "GET") return methodNotAllowed(res, "GET");
+          serveDeviceStream(req, res, {
+            snapshot: listSnapshot,
+            subscribe: subscribeDeviceDirectory,
+            pollMs: streamPollMs,
+            heartbeatMs: streamHeartbeatMs,
           });
           return;
         }
@@ -1509,6 +1555,81 @@ function ownerDevices({
       send(res, 500, { ok: false, error: { message: "internal error" } });
     }
   };
+}
+
+/**
+ * Owner-authenticated SSE stream: an initial device-list snapshot, then only changed snapshots,
+ * with keep-alive comments. Directory changes wake the stream immediately; a slow poll catches
+ * anything written by another process. Each connection owns its timers and subscription, all
+ * released when the response closes.
+ */
+function serveDeviceStream(req, res, { snapshot, subscribe, pollMs, heartbeatMs }) {
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+  });
+
+  let closed = false;
+  let lastData = null;
+  let unsubscribe = null;
+  let pollTimer = null;
+  let heartbeatTimer = null;
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    if (pollTimer !== null) clearInterval(pollTimer);
+    if (heartbeatTimer !== null) clearInterval(heartbeatTimer);
+    if (typeof unsubscribe === "function") {
+      try {
+        unsubscribe();
+      } catch {
+        // Unloading a listener must never prevent the remaining cleanup.
+      }
+      unsubscribe = null;
+    }
+    res.off?.("close", cleanup);
+    res.off?.("error", cleanup);
+    res.off?.("finish", cleanup);
+  };
+  const write = (chunk) => {
+    if (closed || res.writableEnded) return;
+    try {
+      res.write(chunk);
+    } catch {
+      cleanup();
+    }
+  };
+  const pushSnapshot = (force) => {
+    if (closed) return;
+    let data;
+    try {
+      data = JSON.stringify(snapshot());
+    } catch {
+      // A transient store read failure must not tear down the stream.
+      return;
+    }
+    if (!force && data === lastData) return;
+    lastData = data;
+    write(`event: devices\ndata: ${data}\n\n`);
+  };
+
+  pollTimer = setInterval(() => pushSnapshot(false), pollMs);
+  heartbeatTimer = setInterval(() => write(": keep-alive\n\n"), heartbeatMs);
+  res.on?.("close", cleanup);
+  res.on?.("error", cleanup);
+  res.on?.("finish", cleanup);
+  pollTimer.unref?.();
+  heartbeatTimer.unref?.();
+  if (typeof subscribe === "function") {
+    try {
+      unsubscribe = subscribe(() => pushSnapshot(false));
+    } catch {
+      // A missing directory signal still leaves the initial snapshot and slow poll working.
+    }
+  }
+  pushSnapshot(true);
 }
 
 /**

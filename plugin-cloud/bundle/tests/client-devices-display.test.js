@@ -260,3 +260,27 @@ test("客户端插件把设备管理注册到标准 settings.section 插槽并�
 		else globalThis.MutationObserver = previousMutationObserver;
 	}
 });
+
+test("设备 SSE 快照更新只接受成功列表并保留在线状态更新", async () => {
+	const module = await loadClientModule();
+	const { deviceStreamUpdate, deviceListState, deviceView } = module.__devicesTest;
+
+	assert.equal(deviceStreamUpdate(null), null);
+	assert.equal(deviceStreamUpdate({ ok: false, devices: [] }), null);
+	assert.equal(deviceStreamUpdate({ ok: true, devices: "bad" }), null);
+
+	const offline = deviceStreamUpdate({
+		ok: true,
+		devices: [{ agentId: "client1", label: "主设备", kind: "dsh", status: "active", online: false }],
+	});
+	assert.ok(offline);
+	const state = deviceListState({ loaded: true, devices: offline.devices });
+	assert.equal(state.mode, "list");
+	assert.equal(deviceView(state.devices[0]).onlineLabel, "离线");
+
+	const online = deviceStreamUpdate({
+		ok: true,
+		devices: [{ agentId: "client1", label: "主设备", kind: "dsh", status: "active", online: true }],
+	});
+	assert.equal(deviceView(online.devices[0]).onlineLabel, "在线");
+});
