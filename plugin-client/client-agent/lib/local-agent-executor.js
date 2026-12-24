@@ -261,6 +261,88 @@ function reasonOfCancel(cause) {
   }
 }
 
+const CREDENTIAL_REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * 从 DSH profile 的 llm-pi-ai 配置中找 provider 的 apiKeyEnv。profile 可能把
+ * providers 写在 llm-pi-ai 行的 dict 里，也可能使用 llm-pi-ai-provider 行；
+ * 两种形状都识别。读不到配置（provider 未配置/未知）时返回 undefined。
+ */
+function findProviderApiKeyEnvInConfig(config, provider) {
+  if (config === null || typeof config !== "object" || Array.isArray(config)) return undefined;
+  const providers = config.providers;
+  if (providers !== null && typeof providers === "object" && !Array.isArray(providers)) {
+    const row = providers[provider];
+    if (row !== null && typeof row === "object" && !Array.isArray(row) && typeof row.apiKeyEnv === "string") {
+      const value = row.apiKeyEnv.trim();
+      if (value !== "") return value;
+    }
+  }
+  if (config.provider === provider && typeof config.apiKeyEnv === "string") {
+    const value = config.apiKeyEnv.trim();
+    if (value !== "") return value;
+  }
+  return undefined;
+}
+
+function readProviderApiKeyEnv(ctx, provider) {
+  if (typeof provider !== "string" || provider.trim() === "") return undefined;
+  const configEditor = typeof ctx?.get === "function" ? ctx.get("configEditor") : undefined;
+  if (configEditor === undefined || configEditor === null) return undefined;
+  try {
+    if (typeof configEditor.entries === "function") {
+      for (const entry of configEditor.entries()) {
+        const apiKeyEnv = findProviderApiKeyEnvInConfig(entry?.options?.config, provider);
+        if (apiKeyEnv !== undefined) return apiKeyEnv;
+      }
+    }
+    if (typeof configEditor.configuration === "function") {
+      for (const row of configEditor.configuration()) {
+        const fromOverride = findProviderApiKeyEnvInConfig(row?.override, provider);
+        if (fromOverride !== undefined) return fromOverride;
+        const fromInherited = findProviderApiKeyEnvInConfig(row?.inherited, provider);
+        if (fromInherited !== undefined) return fromInherited;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function environmentValue(ctx, name) {
+  const launchEnvironment = typeof ctx?.get === "function" ? ctx.get("launchEnvironment") : undefined;
+  if (launchEnvironment !== undefined && launchEnvironment !== null && typeof launchEnvironment.get === "function") {
+    return launchEnvironment.get(name)?.value;
+  }
+  return process.env[name];
+}
+
+/**
+ * 判断设备本地是否已有该 provider 的可用 key。解析顺序与 DSH llm-pi-ai 一致：
+ * 先经 credentials.resolve（credentials-local 自己包含继承的进程环境/.env），
+ * 再回退 launchEnvironment/process.env；空串不算可用。provider 未知、没有
+ * apiKeyEnv、配置读取失败或凭据解析失败都返回 false，让调用方继续申请临时 key。
+ * @param ctx - Host 插件上下文。
+ * @param provider - 任务/provider 路由名。
+ * @returns 本地是否已有可用 key。
+ */
+export async function hasLocalProviderKey(ctx, provider) {
+  const apiKeyEnv = readProviderApiKeyEnv(ctx, provider);
+  if (apiKeyEnv === undefined || !CREDENTIAL_REF_PATTERN.test(apiKeyEnv)) return false;
+  const credentials = typeof ctx?.get === "function" ? ctx.get("credentials") : undefined;
+  if (credentials !== undefined && credentials !== null && typeof credentials.resolve === "function") {
+    try {
+      const hit = await credentials.resolve(apiKeyEnv);
+      if (typeof hit?.value === "string" && hit.value.trim() !== "") return true;
+    } catch {
+      return false;
+    }
+  }
+  const value = environmentValue(ctx, apiKeyEnv);
+  return typeof value === "string" && value.trim() !== "";
+}
+
 /**
  * 把一个 turn/end 原因映射为云端 TaskOutcome。blocked 等需要人工介入的原因按失败返回，
  * 而不是无限等待。
@@ -401,9 +483,10 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     if (providerOverride.error !== undefined) return failed(providerOverride.error, false);
     const taskModel = modelOverride.value;
     const taskProvider = providerOverride.value;
-    // 任务显式带 model/provider 时才向云端申请临时 key；拿不到或被拒绝都回退设备
-    // 本地 key（若本地也没有，DSH 请求会按 MISSING_CREDENTIAL 失败）。临时 key 只注入
-    // 本次任务的 session，任务结束立即注销，不落盘。
+    // 任务显式带 model/provider 且设备本地没有该 provider 的可用 key 时，才向云端申请
+    // 临时 key；本地已有 env/credentials 中的 key 就直接用本地，不请求。临时 key 拿不到
+    // 或被拒绝时仍回退本地 key（若本地也没有，DSH 请求会按 MISSING_CREDENTIAL 失败）。
+    // 临时 key 只注入本次任务的 session，任务结束立即注销，不落盘。
     let temporaryKey;
     if (
       temporaryKeys !== undefined
@@ -411,24 +494,27 @@ export function createLocalAgentExecutor(ctx, options = {}) {
       && typeof context.fetchTemporaryKey === "function"
       && typeof task?.taskId === "string" && task.taskId !== ""
     ) {
-      try {
-        const fetched = await context.fetchTemporaryKey({
-          taskId: task.taskId,
-          ...(taskProvider === undefined ? {} : { provider: taskProvider }),
-          ...(taskModel === undefined ? {} : { model: taskModel }),
-          ...(signal === undefined ? {} : { signal }),
-        });
-        if (fetched !== null && typeof fetched === "object" && typeof fetched.apiKey === "string" && fetched.apiKey !== "") {
-          temporaryKey = {
-            apiKey: fetched.apiKey,
-            ...(typeof fetched.keyId === "string" ? { keyId: fetched.keyId } : {}),
-            ...(typeof fetched.expiresAt === "number" ? { expiresAt: fetched.expiresAt } : {}),
-          };
+      const targetProvider = taskProvider ?? selected.provider;
+      if (!(await hasLocalProviderKey(ctx, targetProvider))) {
+        try {
+          const fetched = await context.fetchTemporaryKey({
+            taskId: task.taskId,
+            ...(taskProvider === undefined ? {} : { provider: taskProvider }),
+            ...(taskModel === undefined ? {} : { model: taskModel }),
+            ...(signal === undefined ? {} : { signal }),
+          });
+          if (fetched !== null && typeof fetched === "object" && typeof fetched.apiKey === "string" && fetched.apiKey !== "") {
+            temporaryKey = {
+              apiKey: fetched.apiKey,
+              ...(typeof fetched.keyId === "string" ? { keyId: fetched.keyId } : {}),
+              ...(typeof fetched.expiresAt === "number" ? { expiresAt: fetched.expiresAt } : {}),
+            };
+          }
+        } catch (error) {
+          log.warn(
+            `temporary api key unavailable for task ${task.taskId}; falling back to the local key: ${messageOf(error)}`,
+          );
         }
-      } catch (error) {
-        log.warn(
-          `temporary api key unavailable for task ${task.taskId}; falling back to the local key: ${messageOf(error)}`,
-        );
       }
     }
     // 和 dsh-api-session-controller 一样用 live accessor，未覆盖的维度继续跟随默认模型。
