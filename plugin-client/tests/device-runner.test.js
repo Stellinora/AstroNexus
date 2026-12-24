@@ -1226,12 +1226,14 @@ function send(res, payload) {
   res.end(body);
 }
 
-function envelope({ taskId, objective, requires, cwd, leaseId = `lease-${taskId}` }) {
+function envelope({ taskId, objective, requires, cwd, model, provider, leaseId = `lease-${taskId}` }) {
   return {
     taskId,
     objective,
     requires,
     ...(cwd === undefined ? {} : { cwd }),
+    ...(model === undefined ? {} : { model }),
+    ...(provider === undefined ? {} : { provider }),
     attempt: 1,
     lease: { leaseId, expiresAt: Date.now() + 60_000 },
   };
@@ -1575,6 +1577,39 @@ test("optional file logging mirrors runner lines, rotates by size, and keeps cre
       assert.equal(statSync(logPath).mode & 0o777, 0o600);
     }
     assert.match(readFileSync(logPath, "utf8"), /\[runner\]/);
+  } finally {
+    await stopChild(runner.child);
+    await cloud.close();
+  }
+});
+
+test("the runner forwards a task model/provider override to the worker environment", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
+  const envFile = join(dir, "task-env.txt");
+  const fake = fakeDsh(
+    dir,
+    `printf '%s|%s' "$ASTRO_TASK_MODEL" "$ASTRO_TASK_PROVIDER" > "$TASK_ENV_FILE"\nprintf 'ok\n'\n`,
+  );
+  const cloud = await fakeCloud({
+    queue: [
+      envelope({
+        taskId: "t-model",
+        objective: "do the thing",
+        requires: ["shell"],
+        model: "task-model",
+        provider: "task-provider",
+      }),
+    ],
+  });
+  const runner = cloud.spawnRunner({ ASTRO_DSH_COMMAND: fake, TASK_ENV_FILE: envFile });
+  try {
+    const reported = await waitFor(
+      () => cloud.reports.find((entry) => entry.taskId === "t-model"),
+      8_000,
+    );
+    assert.ok(reported, `task never reported; stderr:\n${runner.stderr()}`);
+    assert.equal(reported.outcome.kind, "done");
+    assert.equal(readFileSync(envFile, "utf8"), "task-model|task-provider");
   } finally {
     await stopChild(runner.child);
     await cloud.close();

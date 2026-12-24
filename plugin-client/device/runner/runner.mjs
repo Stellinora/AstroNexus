@@ -63,6 +63,10 @@
  *                       injected into the worker child only; the runner ignores values inherited
  *                       from its own environment. They point at this task's loopback permission
  *                       bridge (docs/36 §4.4), and the secret is regenerated per task.
+ *   ASTRO_TASK_MODEL / ASTRO_TASK_PROVIDER
+ *                       injected into the worker child only when the pulled TaskEnvelope carries
+ *                       model/provider, so the worker/profile can honor a per-task model override
+ *                       (consumption by the profile is optional; absent = worker default).
  *
  * Conventions:
  *   - The objective is passed to `dsh` as a single argv element (never through a shell), and
@@ -725,7 +729,7 @@ async function runDshTask(envelope) {
         dshCommand,
         dshLaunchArgv(envelope.objective),
         cwd,
-        workerEnvironment(bridge),
+        workerEnvironment(bridge, envelope),
       );
     } finally {
       // The bridge and its secret live exactly as long as this worker process. Close before
@@ -811,13 +815,19 @@ function terminateChild(child) {
  * value (including the device token) is removed, and only this task's bridge URL/secret is added.
  * The model and any local tool can read env, so the token must never cross this boundary.
  */
-function workerEnvironment(bridge) {
+function workerEnvironment(bridge, envelope = {}) {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
     if (key.startsWith("ASTRO_")) continue;
     env[key] = value;
   }
+  // Task-level model override travels to the worker as env; a worker/profile that does not
+  // consume these variables simply keeps using its own default model.
+  const taskModel = typeof envelope.model === "string" ? envelope.model.trim() : "";
+  const taskProvider = typeof envelope.provider === "string" ? envelope.provider.trim() : "";
+  if (taskModel !== "") env.ASTRO_TASK_MODEL = taskModel;
+  if (taskProvider !== "") env.ASTRO_TASK_PROVIDER = taskProvider;
   env[BRIDGE_URL_ENV] = bridge.url;
   env[BRIDGE_SECRET_ENV] = bridge.secret;
   return env;

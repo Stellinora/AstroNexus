@@ -299,6 +299,91 @@ test("executes the objective in an isolated agent and disposes it", async () => 
   }
 });
 
+test("a task model/provider override wins over the default selection", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      {
+        taskId: "task-model",
+        lease: { leaseId: "lease-model" },
+        objective: "say hello",
+        cwd: null,
+        model: "task-model",
+        provider: "task-provider",
+      },
+      { settings: settingsFor(tree.root) },
+    );
+
+    assert.equal(outcome.kind, "done");
+    const entry = host.created[0];
+    assert.equal(entry.options.agentOptions.provider, "task-provider");
+    assert.equal(entry.options.agentOptions.model, "task-model");
+    // Dimensions the task did not override still follow the default selection.
+    assert.equal(entry.options.agentOptions.reasoningEffort, "medium");
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("a task with only a model override keeps the default provider", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      { taskId: "task-model-only", objective: "say hello", cwd: null, model: "task-model" },
+      { settings: settingsFor(tree.root) },
+    );
+
+    assert.equal(outcome.kind, "done");
+    const entry = host.created[0];
+    assert.equal(entry.options.agentOptions.model, "task-model");
+    assert.equal(entry.options.agentOptions.provider, "fake-provider");
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("a task with no model fields falls back to the default selection", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      { taskId: "task-default", objective: "say hello", cwd: null, model: "  " },
+      { settings: settingsFor(tree.root) },
+    );
+
+    assert.equal(outcome.kind, "done");
+    const entry = host.created[0];
+    assert.equal(entry.options.agentOptions.model, "fake-model");
+    assert.equal(entry.options.agentOptions.provider, "fake-provider");
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("a malformed task model override is rejected before creating an agent", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      { taskId: "task-bad-model", objective: "say hello", cwd: null, model: 42 },
+      { settings: settingsFor(tree.root) },
+    );
+
+    assert.equal(outcome.kind, "failed");
+    assert.equal(outcome.retryable, false);
+    assert.match(outcome.error, /task model must be a string/);
+    assert.equal(host.created.length, 0);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
 test("honors the configured agent preset", async () => {
   const tree = makeTempTree();
   try {

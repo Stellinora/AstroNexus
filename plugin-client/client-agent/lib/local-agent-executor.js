@@ -225,6 +225,18 @@ function cancelled(reason) {
   return { kind: "cancelled", reason };
 }
 
+/**
+ * 任务级模型覆盖：缺省、null 或空白回退默认选择；非字符串是非法任务载荷，直接拒绝。
+ * @returns {{ value?: string, error?: string }}
+ */
+function readModelOverride(value, field) {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "string") return { error: `task ${field} must be a string` };
+  const trimmed = value.trim();
+  if (trimmed === "") return {};
+  return { value: trimmed };
+}
+
 function failed(message, retryable) {
   return {
     kind: "failed",
@@ -380,13 +392,21 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     ) {
       return failed("no default model selection is available", false);
     }
-    // 和 dsh-api-session-controller 一样用 live accessor，未记录选择的会话继续跟随默认模型。
+    // 任务可带 model/provider 覆盖本次执行的选择，只作用于本次 agents.create 的 agentOptions，
+    // 不写回全局默认；缺省/空串回退默认模型，显式给出的字段固定为该值，非字符串则直接失败。
+    const modelOverride = readModelOverride(task?.model, "model");
+    const providerOverride = readModelOverride(task?.provider, "provider");
+    if (modelOverride.error !== undefined) return failed(modelOverride.error, false);
+    if (providerOverride.error !== undefined) return failed(providerOverride.error, false);
+    const taskModel = modelOverride.value;
+    const taskProvider = providerOverride.value;
+    // 和 dsh-api-session-controller 一样用 live accessor，未覆盖的维度继续跟随默认模型。
     const agentOptions = {
       get provider() {
-        return agentDefaultModel.currentSelection().provider;
+        return taskProvider ?? agentDefaultModel.currentSelection().provider;
       },
       get model() {
-        return agentDefaultModel.currentSelection().model;
+        return taskModel ?? agentDefaultModel.currentSelection().model;
       },
       get reasoningEffort() {
         return agentDefaultModel.currentSelection().reasoningEffort;
