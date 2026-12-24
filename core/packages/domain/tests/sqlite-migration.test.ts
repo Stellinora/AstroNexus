@@ -41,6 +41,8 @@ test("a database with the retired request columns still opens and accepts delega
     assert.equal(task?.objective, "改一下 README");
     assert.equal(task?.cwd, null);
     assert.equal(task?.originSessionId, null);
+    assert.equal(task?.model, null);
+    assert.equal(task?.provider, null);
 
     // New rows land in the migrated table, and the old row is still claimable.
     const fresh = await store.submit({
@@ -52,6 +54,10 @@ test("a database with the retired request columns still opens and accepts delega
     assert.equal(fresh.originSessionId, "session-cloud-1");
     const claimed = await store.claim({ agentId: "laptop", capacity: 2, now: T0, leaseTtlMs: 60_000 });
     assert.equal(claimed.length, 2);
+    // The pre-model row stays claimable and its envelope carries no invented labels.
+    assert.equal(claimed[0]?.taskId, "old-1");
+    assert.equal(claimed[0]?.model, undefined);
+    assert.equal(claimed[0]?.provider, undefined);
   } finally {
     await store.close();
     rmSync(dir, { recursive: true, force: true });
@@ -130,6 +136,94 @@ test("a task target and task-scoped grant round-trip through the queue, separate
   } finally {
     await store.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("model and provider are trimmed, stored, read back, and passed through claim", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-model-"));
+  const path = join(dir, "memory.db");
+  const store = new SqliteTaskStore(path, { now: () => T0, leaseTtlMs: 60_000 });
+  try {
+    const submitted = await store.submit({
+      agentId: "laptop",
+      objective: "用指定模型委派",
+      model: "  deepseek-v4.1-flash  ",
+      provider: " opencode-go ",
+    });
+    assert.equal(submitted.model, "deepseek-v4.1-flash");
+    assert.equal(submitted.provider, "opencode-go");
+
+    const readBack = await store.get(submitted.taskId);
+    assert.equal(readBack?.model, "deepseek-v4.1-flash");
+    assert.equal(readBack?.provider, "opencode-go");
+
+    const [claimed] = await store.claim({
+      agentId: "laptop",
+      capacity: 1,
+      now: T0,
+      leaseTtlMs: 60_000,
+    });
+    assert.equal(claimed?.taskId, submitted.taskId);
+    assert.equal(claimed?.model, "deepseek-v4.1-flash");
+    assert.equal(claimed?.provider, "opencode-go");
+
+    // Unspecified stays null on the task and absent on the envelope for old workers.
+    const plain = await store.submit({ agentId: "laptop", objective: "默认模型" });
+    assert.equal(plain.model, null);
+    assert.equal(plain.provider, null);
+    const [plainEnvelope] = await store.claim({
+      agentId: "laptop",
+      capacity: 1,
+      now: T0 + 1,
+      leaseTtlMs: 60_000,
+    });
+    assert.equal(plainEnvelope?.taskId, plain.taskId);
+    assert.equal(plainEnvelope?.model, undefined);
+    assert.equal(plainEnvelope?.provider, undefined);
+
+    // null is treated like undefined: accepted as unspecified.
+    const nulls = await store.submit({
+      agentId: "laptop",
+      objective: "显式未指定",
+      model: null,
+      provider: null,
+    } as unknown as Parameters<SqliteTaskStore["submit"]>[0]);
+    assert.equal(nulls.model, null);
+    assert.equal(nulls.provider, null);
+  } finally {
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("submit rejects invalid model and provider labels", async () => {
+  const store = new SqliteTaskStore(":memory:", { now: () => T0, leaseTtlMs: 60_000 });
+  const bad = (field: "model" | "provider", value: unknown) =>
+    store.submit({
+      agentId: "laptop",
+      objective: "非法标签",
+      [field]: value,
+    } as unknown as Parameters<SqliteTaskStore["submit"]>[0]);
+  try {
+    for (const field of ["model", "provider"] as const) {
+      await assert.rejects(bad(field, ""), new RegExp(field));
+      await assert.rejects(bad(field, "   "), new RegExp(field));
+      await assert.rejects(bad(field, "x".repeat(129)), new RegExp(field));
+      await assert.rejects(bad(field, 42), new RegExp(field));
+      await assert.rejects(bad(field, { name: "x" }), new RegExp(field));
+    }
+    // Exactly the bound is still accepted.
+    const max = "m".repeat(128);
+    const ok = await store.submit({
+      agentId: "laptop",
+      objective: "最长标签",
+      model: max,
+      provider: "p".repeat(128),
+    });
+    assert.equal(ok.model, max);
+    assert.equal(ok.provider, "p".repeat(128));
+  } finally {
+    await store.close();
   }
 });
 

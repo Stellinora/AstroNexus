@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS task (
   -- Workspace target metadata for attribution; never a device permission decision.
   workspace_target_json TEXT,
   task_grant_json TEXT,
+  -- Requested model/provider for the target; NULL means the target's own default.
+  model TEXT,
+  provider TEXT,
   state TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   max_attempts INTEGER NOT NULL DEFAULT 3,
@@ -104,6 +107,8 @@ const TASK_ADDED_COLUMNS: readonly { readonly name: string; readonly sql: string
   { name: "cwd", sql: "ALTER TABLE task ADD COLUMN cwd TEXT" },
   { name: "workspace_target_json", sql: "ALTER TABLE task ADD COLUMN workspace_target_json TEXT" },
   { name: "task_grant_json", sql: "ALTER TABLE task ADD COLUMN task_grant_json TEXT" },
+  { name: "model", sql: "ALTER TABLE task ADD COLUMN model TEXT" },
+  { name: "provider", sql: "ALTER TABLE task ADD COLUMN provider TEXT" },
 ];
 
 interface TaskRow {
@@ -116,6 +121,8 @@ interface TaskRow {
   cwd: string | null;
   workspace_target_json: string | null;
   task_grant_json: string | null;
+  model: string | null;
+  provider: string | null;
   state: string;
   attempts: number;
   max_attempts: number;
@@ -205,6 +212,8 @@ export class SqliteTaskStore implements TaskStore {
     const now = this.#now();
     const dedupeKey = input.dedupeKey ?? null;
     const origin = normalizeOrigin(input.origin);
+    const model = normalizeOptionalLabel(input.model, "model");
+    const provider = normalizeOptionalLabel(input.provider, "provider");
 
     return this.#transaction(() => {
       if (dedupeKey !== null) {
@@ -228,6 +237,8 @@ export class SqliteTaskStore implements TaskStore {
         workspace_target_json:
           input.workspaceTarget === undefined ? null : JSON.stringify(input.workspaceTarget),
         task_grant_json: input.taskGrant === undefined ? null : JSON.stringify(input.taskGrant),
+        model,
+        provider,
         state: "pending",
         attempts: 0,
         max_attempts: input.maxAttempts ?? 3,
@@ -244,9 +255,10 @@ export class SqliteTaskStore implements TaskStore {
         .prepare(
           `INSERT INTO task (task_id, agent_id, project_id, objective, requires_json,
                              origin_session_id, cwd, workspace_target_json, task_grant_json,
-                             state, attempts, max_attempts, dedupe_key, origin, deadline_at,
-                             created_at, updated_at, started_at, ended_at, outcome_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                             model, provider, state, attempts, max_attempts, dedupe_key, origin,
+                             deadline_at, created_at, updated_at, started_at, ended_at,
+                             outcome_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           row.task_id,
@@ -258,6 +270,8 @@ export class SqliteTaskStore implements TaskStore {
           row.cwd,
           row.workspace_target_json,
           row.task_grant_json,
+          row.model,
+          row.provider,
           row.state,
           row.attempts,
           row.max_attempts,
@@ -332,6 +346,8 @@ export class SqliteTaskStore implements TaskStore {
           ...(row.task_grant_json === null
             ? {}
             : { taskGrant: parseJsonObject<TaskScopedGrant>(row.task_grant_json) }),
+          ...(row.model === null ? {} : { model: row.model }),
+          ...(row.provider === null ? {} : { provider: row.provider }),
           objective: row.objective,
           requires: parseList(row.requires_json),
           projectId: row.project_id,
@@ -614,6 +630,8 @@ function toTask(row: TaskRow): Task {
         : parseJsonObject<WorkspaceRootTarget>(row.workspace_target_json),
     taskGrant:
       row.task_grant_json === null ? null : parseJsonObject<TaskScopedGrant>(row.task_grant_json),
+    model: row.model ?? null,
+    provider: row.provider ?? null,
     deadlineAt: row.deadline_at === null ? null : Number(row.deadline_at),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -658,6 +676,25 @@ function normalizeOrigin(value: unknown): TaskOrigin {
   if (value === undefined || value === "agent") return "agent";
   if (value === "human") return "human";
   throw new Error(`unknown task origin: ${String(value)}`);
+}
+
+/**
+ * Optional model/provider labels: null/undefined mean "unspecified"; otherwise the value must
+ * be a non-empty string after trimming and fit in the column-sized bound. Rejecting bad input
+ * here keeps invalid labels out of the queue instead of failing deep inside a target.
+ */
+const MAX_LABEL_LENGTH = 128;
+
+function normalizeOptionalLabel(value: unknown, field: "model" | "provider"): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") {
+    throw new Error(`${field} must be a non-empty string of at most ${MAX_LABEL_LENGTH} characters`);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_LABEL_LENGTH) {
+    throw new Error(`${field} must be a non-empty string of at most ${MAX_LABEL_LENGTH} characters`);
+  }
+  return trimmed;
 }
 
 function parseJsonObject<T>(value: string): T {

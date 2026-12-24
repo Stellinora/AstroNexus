@@ -117,6 +117,17 @@ export interface TaskSubmit {
    * grant path, cwd, rw mode, and expiry and uses it instead of local allowedRoots.
    */
   readonly taskGrant?: TaskScopedGrant;
+  /**
+   * Model the delegating agent asked the target to run for this task. Optional; the target
+   * falls back to its own default when absent. A non-empty string, trimmed, at most 128
+   * characters; null/undefined leave it unspecified.
+   */
+  readonly model?: string;
+  /**
+   * Provider for `model`. Same rules as `model`: optional, trimmed, non-empty, at most 128
+   * characters; null/undefined leave it unspecified.
+   */
+  readonly provider?: string;
 }
 
 export type TaskOutcome =
@@ -164,6 +175,10 @@ export interface Task {
   readonly workspaceTarget: WorkspaceRootTarget | null;
   /** Task-scoped grant carried by this task, if any. Never stored in the trust root. */
   readonly taskGrant: TaskScopedGrant | null;
+  /** Requested model for this task; null when the submitter left it unspecified. */
+  readonly model: string | null;
+  /** Requested provider for this task; null when the submitter left it unspecified. */
+  readonly provider: string | null;
   readonly deadlineAt: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -258,6 +273,10 @@ export interface TaskEnvelope {
   readonly workspaceTarget?: WorkspaceRootTarget;
   /** Task-scoped grant, present only for a task the cloud resolved from such a grant. */
   readonly taskGrant?: TaskScopedGrant;
+  /** Requested model for this task; absent when unspecified so old workers keep their shape. */
+  readonly model?: string;
+  /** Requested provider for this task; absent when unspecified so old workers keep their shape. */
+  readonly provider?: string;
   readonly objective: string;
   readonly requires: readonly AgentCapability[];
   readonly projectId: string | null;
