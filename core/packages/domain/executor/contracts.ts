@@ -317,6 +317,16 @@ export interface ClaimRequest {
  * - `reapExpired` turns an expired `running` lease back into `pending`, or into `failed`
  *   once `maxAttempts` is exhausted, and is safe to run concurrently with `claim`.
  */
+export interface TaskListQuery {
+  /** Restrict to these states; an empty array matches nothing. */
+  readonly states?: readonly string[];
+  readonly agentId?: AgentId;
+  readonly originSessionId?: string;
+  /** Page size; stores default to 50 and cap at 200. */
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
 export interface TaskStore {
   submit(input: TaskSubmit): Promise<Task>;
   /** Grant up to `capacity` pending tasks to one executor, oldest first. */
@@ -341,6 +351,8 @@ export interface TaskStore {
   /** Cancel by task id: a pending task has no lease yet, and a human cancels outcomes, not leases. */
   cancel(taskId: string, reason: string, now: number): Promise<Task>;
   get(taskId: string): Promise<Task | undefined>;
+  /** List tasks newest-first by `createdAt`, optionally filtered and paginated. */
+  list(query?: TaskListQuery): Promise<readonly Task[]>;
   appendEvent(event: TaskEvent): Promise<void>;
   events(taskId: string, afterSeq?: number): Promise<readonly TaskEvent[]>;
   /** Condensed progress the cloud agent may read; keep this small on purpose. */

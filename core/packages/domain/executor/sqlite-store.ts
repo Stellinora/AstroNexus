@@ -12,6 +12,7 @@ import type {
   TaskEnvelope,
   TaskEvent,
   TaskEventKind,
+  TaskListQuery,
   TaskLogEntry,
   TaskLogKind,
   TaskOrigin,
@@ -441,6 +442,45 @@ export class SqliteTaskStore implements TaskStore {
   async get(taskId: string): Promise<Task | undefined> {
     const row = this.#taskRow(taskId);
     return row ? toTask(row) : undefined;
+  }
+
+  async list(query: TaskListQuery = {}): Promise<readonly Task[]> {
+    const requestedLimit = Number(query.limit ?? 50);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(200, Math.max(1, Math.floor(requestedLimit)))
+      : 50;
+    const requestedOffset = Number(query.offset ?? 0);
+    const offset = Number.isFinite(requestedOffset)
+      ? Math.max(0, Math.floor(requestedOffset))
+      : 0;
+
+    const clauses: string[] = [];
+    const params: (string | number)[] = [];
+    if (query.states !== undefined) {
+      const states = Array.isArray(query.states)
+        ? [...new Set(query.states.filter((state): state is string => typeof state === "string"))]
+        : [];
+      if (states.length === 0) return [];
+      clauses.push(`state IN (${states.map(() => "?").join(", ")})`);
+      params.push(...states);
+    }
+    if (typeof query.agentId === "string") {
+      clauses.push("agent_id = ?");
+      params.push(query.agentId);
+    }
+    if (typeof query.originSessionId === "string") {
+      clauses.push("origin_session_id = ?");
+      params.push(query.originSessionId);
+    }
+    const where = clauses.length === 0 ? "" : `WHERE ${clauses.join(" AND ")}`;
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM task ${where}
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as unknown as TaskRow[];
+    return rows.map(toTask);
   }
 
   async appendEvent(event: TaskEvent): Promise<void> {

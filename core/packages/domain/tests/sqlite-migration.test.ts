@@ -268,3 +268,93 @@ test("opening a pre-reason experience table adds the reason column", async () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("task list is newest-first and filters by state, agent, and origin session", async () => {
+  let now = T0;
+  const store = new SqliteTaskStore(":memory:", { now: () => now, leaseTtlMs: 60_000 });
+  try {
+    const a1 = await store.submit({
+      agentId: "agent-a",
+      objective: "a1",
+      originSessionId: "session-1",
+    });
+    now += 10;
+    const a2 = await store.submit({
+      agentId: "agent-a",
+      objective: "a2",
+      originSessionId: "session-2",
+    });
+    now += 10;
+    const b1 = await store.submit({
+      agentId: "agent-b",
+      objective: "b1",
+      originSessionId: "session-1",
+    });
+    now += 10;
+    const a3 = await store.submit({
+      agentId: "agent-a",
+      objective: "a3",
+      originSessionId: "session-1",
+    });
+
+    const [envelope] = await store.claim({
+      agentId: "agent-a",
+      capacity: 1,
+      now,
+      leaseTtlMs: 60_000,
+    });
+    assert.equal(envelope?.taskId, a1.taskId);
+    await store.report(envelope!.lease.leaseId, { kind: "done", summary: "ok" }, now + 1);
+
+    assert.deepEqual(
+      (await store.list()).map((task) => task.objective),
+      ["a3", "b1", "a2", "a1"],
+    );
+    assert.deepEqual(
+      (await store.list({ states: ["done"] })).map((task) => task.taskId),
+      [a1.taskId],
+    );
+    assert.deepEqual(await store.list({ states: ["failed"] }), []);
+    assert.deepEqual(await store.list({ states: [] }), []);
+    assert.deepEqual(
+      (await store.list({ agentId: "agent-a" })).map((task) => task.objective),
+      ["a3", "a2", "a1"],
+    );
+    assert.deepEqual(
+      (await store.list({ originSessionId: "session-1" })).map((task) => task.objective),
+      ["a3", "b1", "a1"],
+    );
+    assert.deepEqual(
+      (await store.list({ limit: 2, offset: 1 })).map((task) => task.objective),
+      ["b1", "a2"],
+    );
+    assert.deepEqual(
+      (
+        await store.list({
+          states: ["pending"],
+          agentId: "agent-b",
+          originSessionId: "session-1",
+        })
+      ).map((task) => task.objective),
+      ["b1"],
+    );
+    assert.deepEqual(await store.list({ agentId: "missing" }), []);
+  } finally {
+    await store.close();
+  }
+});
+
+test("task list defaults to 50 rows and caps limit at 200", async () => {
+  const store = new SqliteTaskStore(":memory:", { now: () => T0, leaseTtlMs: 60_000 });
+  try {
+    for (let index = 0; index < 205; index += 1) {
+      await store.submit({ agentId: "bulk", objective: `task-${index}` });
+    }
+    assert.equal((await store.list()).length, 50);
+    assert.equal((await store.list({ limit: 500 })).length, 200);
+    assert.equal((await store.list({ limit: 200, offset: 200 })).length, 5);
+    assert.equal((await store.list({ limit: 2, offset: 5000 })).length, 0);
+  } finally {
+    await store.close();
+  }
+});
