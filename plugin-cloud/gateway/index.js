@@ -71,6 +71,7 @@ const BUILTIN_DEVICE_METHODS = new Set([
   "report",
   "event",
   "log",
+  "temporary-key",
 ]);
 
 /** Owner device-management API. Registered with the web server's default required auth. */
@@ -79,6 +80,16 @@ const OWNER_DEVICES_PATH = "/_astronexus/devices";
 const OWNER_TASKS_PATH = "/_astronexus/tasks";
 const MAX_OWNER_BODY_BYTES = 16 * 1024;
 const DEFAULT_ROTATION_GRACE_MS = 10 * 60 * 1000;
+
+/** A device `temporary-key` request that failed a task/model/provider check. */
+class TemporaryKeyError extends Error {
+  constructor(code, status = 400) {
+    super(`temporary-key denied: ${code}`);
+    this.name = "TemporaryKeyError";
+    this.code = code;
+    this.status = status;
+  }
+}
 
 /** Read a service without making it a hard activation requirement. */
 function optionalService(ctx, service) {
@@ -226,6 +237,9 @@ function apply(ctx, config = {}) {
       const id = typeof session === "string" ? session : session?.id;
       if (typeof id !== "string" || id.trim() === "") return;
       temporaryKeys.revoke(id, "session-disposed");
+      // Task-scoped keys carry the originating session as their parent. Disposing that session
+      // invalidates every task key it spawned, even if the task has not reported yet.
+      temporaryKeys.revokeByParentConversation(id, "session-disposed");
     } catch (error) {
       log("temporary key revocation failed:", error?.code ?? "error");
     }
@@ -840,6 +854,8 @@ function apply(ctx, config = {}) {
           rotationGraceMs,
           trustedAllow,
           deviceHealth,
+          temporaryKeys,
+          upstreamApiKeyFor,
           onDeviceActivity: publishRouteChanges,
           onDeviceEnrolled: (device) => {
             syncDeviceToRegistry(device, false);
@@ -874,7 +890,7 @@ function apply(ctx, config = {}) {
         path: OWNER_TASKS_PATH,
         // Same owner-only contract as the device API: no device bearer token may stop tasks.
         auth: "required",
-        handler: ownerTasks({ tasks, clock, log }),
+        handler: ownerTasks({ tasks, clock, log, temporaryKeys }),
       }),
     );
   };
@@ -904,6 +920,8 @@ function inbound(options) {
     rotationGraceMs,
     trustedAllow,
     deviceHealth,
+    temporaryKeys,
+    upstreamApiKeyFor,
     onDeviceActivity,
     onDeviceEnrolled,
   } = options;
@@ -1009,12 +1027,22 @@ function inbound(options) {
           case "heartbeat":
             result = await heartbeat(agentId, stringField(body, "leaseId"));
             break;
+          case "temporary-key":
+            result = await deviceTemporaryKey(agentId, body);
+            break;
           case "report": {
             const report = parseReport(body);
             if (report.taskId === "" || report.leaseId === "") {
               throw new ProtocolError("body", "incomplete");
             }
             const task = await tasks.report(report.leaseId, report.outcome, clock());
+            if (task.state === "done" || task.state === "failed" || task.state === "cancelled") {
+              try {
+                temporaryKeys.revoke(`task:${task.taskId}`, "task-terminal");
+              } catch (error) {
+                log("temporary key task-terminal revocation failed:", error?.code ?? "error");
+              }
+            }
             result = { accepted: true, state: task.state };
             break;
           }
@@ -1058,9 +1086,13 @@ function inbound(options) {
         onDeviceActivity();
       }
       sendSuccess(res, agentId, result);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      // A dead credential, revoked mid-request or in a long poll, is still a 401.
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (error instanceof TemporaryKeyError) {
+          send(res, error.status, { ok: false, error: { message, code: error.code } });
+          return;
+        }
+        // A dead credential, revoked mid-request or in a long poll, is still a 401.
       if (
         error instanceof DeviceStoreError &&
         (error.code === "token-unknown" ||
@@ -1337,6 +1369,152 @@ function inbound(options) {
       ...(report.uptimeMs === undefined ? {} : { uptimeMs: report.uptimeMs }),
     });
     return { accepted: true, now };
+  }
+
+  /**
+   * Issue (or re-deliver) the upstream provider key for one task owned by the authenticated
+   * device. Every refusal is audited as a deny; the raw upstream key is returned only in the
+   * success body and never logged or recorded.
+   */
+  async function deviceTemporaryKey(agentId, body) {
+    const input = body !== null && typeof body === "object" && !Array.isArray(body) ? body : {};
+    const taskId = typeof input.taskId === "string" ? input.taskId.trim() : "";
+    const requestedProvider = typeof input.provider === "string" ? input.provider.trim() : "";
+    const requestedModel = typeof input.model === "string" ? input.model.trim() : "";
+    const providerConfig = config.temporaryApiKey;
+    const providers =
+      providerConfig !== null &&
+      typeof providerConfig === "object" &&
+      providerConfig.providers !== null &&
+      typeof providerConfig.providers === "object"
+        ? providerConfig.providers
+        : {};
+    const allowedModels = temporaryKeys.allowedModels();
+
+    const deny = (code, extra = {}) => {
+      try {
+        temporaryKeys.recordDeny({
+          ...(extra.conversationId === undefined ? {} : { conversationId: extra.conversationId }),
+          ...(extra.parentConversationId === undefined
+            ? {}
+            : { parentConversationId: extra.parentConversationId }),
+          ...(extra.provider !== undefined
+            ? { provider: extra.provider }
+            : requestedProvider === ""
+              ? {}
+              : { provider: requestedProvider }),
+          ...(extra.model !== undefined
+            ? { model: extra.model }
+            : requestedModel === ""
+              ? {}
+              : { model: requestedModel }),
+          actor: agentId,
+          actorRole: "device",
+          deviceId: agentId,
+          scenario: "device-task",
+          reason: code,
+          errorCode: code,
+        });
+      } catch (error) {
+        log("temporary key deny audit failed:", error?.code ?? "error");
+      }
+      throw new TemporaryKeyError(code, code === "task-not-owned" ? 403 : 400);
+    };
+
+    if (taskId === "") return deny("task-id-required");
+    const conversationId = `task:${taskId}`;
+    const task = await tasks.get(taskId);
+    if (task === undefined) return deny("task-not-found", { conversationId });
+    const parentConversationId =
+      typeof task.originSessionId === "string" && task.originSessionId.trim() !== ""
+        ? task.originSessionId
+        : undefined;
+    const taskModel = typeof task.model === "string" ? task.model.trim() : "";
+    const taskProvider = typeof task.provider === "string" ? task.provider.trim() : "";
+    const auditBase = {
+      conversationId,
+      ...(parentConversationId === undefined ? {} : { parentConversationId }),
+      ...(taskModel === "" ? {} : { model: taskModel }),
+      ...(taskProvider === "" ? {} : { provider: taskProvider }),
+    };
+    if (task.agentId !== agentId) return deny("task-not-owned", auditBase);
+    if (task.state === "done" || task.state === "failed" || task.state === "cancelled") {
+      return deny("task-terminal", auditBase);
+    }
+    if (taskModel === "") return deny("task-model-missing", auditBase);
+    if (requestedModel !== "" && requestedModel !== taskModel) {
+      return deny("model-mismatch", auditBase);
+    }
+    if (!allowedModels.includes(taskModel)) return deny("model-not-allowed", auditBase);
+    if (
+      requestedProvider !== "" &&
+      taskProvider !== "" &&
+      requestedProvider !== taskProvider
+    ) {
+      return deny("provider-mismatch", auditBase);
+    }
+    const provider = taskProvider !== "" ? taskProvider : requestedProvider;
+    if (provider === "") return deny("task-provider-missing", auditBase);
+    const route = providers[provider];
+    if (route === null || typeof route !== "object") {
+      return deny("provider-not-configured", { ...auditBase, provider });
+    }
+    if (Array.isArray(route.models)) {
+      const routeModels = route.models
+        .map((item) =>
+          typeof item === "string"
+            ? item
+            : item !== null && typeof item === "object" && typeof item.id === "string"
+              ? item.id
+              : "",
+        )
+        .filter((item) => item !== "");
+      if (routeModels.length > 0 && !routeModels.includes(taskModel)) {
+        return deny("model-not-allowed", { ...auditBase, provider });
+      }
+    }
+    const apiKey = upstreamApiKeyFor(provider);
+    if (apiKey === undefined) {
+      return deny("upstream-key-unavailable", { ...auditBase, provider });
+    }
+    const existing = temporaryKeys.findActive(conversationId);
+    if (existing !== undefined) {
+      if (existing.provider !== provider) {
+        return deny("provider-mismatch", { ...auditBase, provider });
+      }
+      temporaryKeys.recordReissue(existing.keyId, {
+        actor: agentId,
+        actorRole: "device",
+        reason: "re-issue: active key for task",
+      });
+      return {
+        apiKey,
+        keyId: existing.keyId,
+        expiresAt: existing.expiresAt,
+        allowedModels: [...existing.allowedModels],
+      };
+    }
+    const issued = temporaryKeys.issue({
+      conversationId,
+      provider,
+      model: taskModel,
+      actor: agentId,
+      actorRole: "device",
+      deviceId: agentId,
+      ...(parentConversationId === undefined ? {} : { parentConversationId }),
+      scenario: "device-task",
+      reason: "device-task",
+    });
+    if (!issued.issued || issued.key === undefined) {
+      // issue() already recorded its own deny audit row with the error code as reason.
+      throw new TemporaryKeyError(issued.reason ?? "issue-denied", 400);
+    }
+    return {
+      apiKey,
+      keyId: issued.key.keyId,
+      expiresAt: issued.key.expiresAt,
+      allowedModels: [...issued.key.allowedModels],
+    };
   }
 }
 
@@ -1642,7 +1820,7 @@ function serveDeviceStream(req, res, { snapshot, subscribe, pollMs, heartbeatMs 
  * task when no session scope is supplied. Tasks without an origin session (pre-field legacy
  * tasks) are owner-cancellable. Unknown and already-terminal tasks fail explicitly.
  */
-function ownerTasks({ tasks, clock, log }) {
+function ownerTasks({ tasks, clock, log, temporaryKeys }) {
   const terminal = new Set(["done", "failed", "cancelled"]);
   return async (req, res, peer) => {
     try {
@@ -1677,6 +1855,11 @@ function ownerTasks({ tasks, clock, log }) {
         throw new OwnerHttpError(409, `task is already terminal: ${task.state}`);
       }
       const cancelled = await tasks.cancel(taskId, reason, clock());
+      try {
+        temporaryKeys.revoke(`task:${taskId}`, "task-terminal");
+      } catch (error) {
+        log("temporary key task-terminal revocation failed:", error?.code ?? "error");
+      }
       send(res, 200, { ok: true, task: cancelled });
     } catch (error) {
       if (error instanceof OwnerHttpError) {

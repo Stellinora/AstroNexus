@@ -41,8 +41,21 @@ export interface TemporaryApiKeyIssueInput {
   readonly actorRole?: string;
   readonly deviceId?: string;
   readonly parentConversationId?: string;
-  readonly scenario?: "user" | "subagent";
+  readonly scenario?: "user" | "subagent" | "device-task";
   readonly reason?: string;
+}
+
+export interface TemporaryApiKeyDenyInput {
+  readonly conversationId?: string;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly actor: string;
+  readonly actorRole?: string;
+  readonly deviceId?: string;
+  readonly parentConversationId?: string;
+  readonly scenario?: "user" | "subagent" | "device-task";
+  readonly reason: string;
+  readonly errorCode: string;
 }
 
 export interface TemporaryApiKeyIssueResult {
@@ -337,7 +350,12 @@ export class SqliteTemporaryApiKeyStore {
     const provider = nonEmptyString(input.provider);
     const model = nonEmptyString(input.model);
     const actor = nonEmptyString(input.actor);
-    const scenario = input.scenario === "subagent" ? "subagent" : "user";
+    const scenario =
+      input.scenario === "subagent"
+        ? "subagent"
+        : input.scenario === "device-task"
+          ? "device-task"
+          : "user";
     const reason = nonEmptyString(input.reason) ?? "NO_LOCAL_KEY";
     const allowedModels = this.allowedModels();
 
@@ -475,6 +493,76 @@ export class SqliteTemporaryApiKeyStore {
   }
 
   /**
+   * Record a denied temporary-key request that never reached issuance (for example a device
+   * asking for another device's task). The audit row is the only trace; no credential exists.
+   */
+  recordDeny(input: TemporaryApiKeyDenyInput): number {
+    const now = this.#now();
+    const actor = nonEmptyString(input.actor) ?? "unknown";
+    const scenario =
+      input.scenario === "subagent"
+        ? "subagent"
+        : input.scenario === "device-task"
+          ? "device-task"
+          : "user";
+    return this.audit({
+      at: now,
+      event: "deny",
+      actor,
+      actorRole: input.actorRole ?? null,
+      deviceId: input.deviceId ?? null,
+      parentConversationId: input.parentConversationId ?? null,
+      scenario,
+      reason: nonEmptyString(input.reason) ?? "denied",
+      provider: nonEmptyString(input.provider) ?? null,
+      model: nonEmptyString(input.model) ?? null,
+      allowedModels: this.allowedModels(),
+      conversationId: nonEmptyString(input.conversationId) ?? null,
+      keyId: null,
+      ttlMs: null,
+      issuedAt: null,
+      expiresAt: null,
+      absoluteExpiresAt: null,
+      decision: "deny",
+      errorCode: input.errorCode,
+    });
+  }
+
+  /**
+   * Audit a repeat delivery of an already-live key for the same conversation. The token is never
+   * stored, so this records the decision against the existing key metadata; nothing is issued.
+   */
+  recordReissue(
+    keyId: string,
+    input: { readonly actor: string; readonly actorRole?: string; readonly reason?: string },
+  ): number | undefined {
+    const record = this.getKey(keyId);
+    if (record === undefined) return undefined;
+    const now = this.#now();
+    return this.audit({
+      at: now,
+      event: "issue",
+      actor: nonEmptyString(input.actor) ?? "unknown",
+      actorRole: input.actorRole ?? null,
+      deviceId: record.deviceId,
+      parentConversationId: record.parentConversationId,
+      scenario: record.scenario,
+      reason: nonEmptyString(input.reason) ?? "re-issue",
+      provider: record.provider,
+      model: record.model,
+      allowedModels: record.allowedModels,
+      conversationId: record.conversationId,
+      keyId: record.keyId,
+      ttlMs: record.ttlMs,
+      issuedAt: record.issuedAt,
+      expiresAt: record.expiresAt,
+      absoluteExpiresAt: record.absoluteExpiresAt,
+      decision: "allow",
+      errorCode: null,
+    });
+  }
+
+  /**
    * The single live (not revoked, not yet expired) key for a conversation, if any.
    * Returns safe metadata only; the raw token is never stored and cannot be recovered.
    */
@@ -500,7 +588,6 @@ export class SqliteTemporaryApiKeyStore {
     const conversation = nonEmptyString(conversationId);
     if (conversation === undefined) return 0;
     const why = nonEmptyString(reason) ?? "session-disposed";
-    const now = this.#now();
     const rows = this.#db
       .prepare(
         `SELECT * FROM temporary_api_key
@@ -508,13 +595,35 @@ export class SqliteTemporaryApiKeyStore {
          ORDER BY issued_at, key_id`,
       )
       .all(conversation);
-    if (rows.length === 0) return 0;
+    return this.#revokeRows(rows, why);
+  }
 
+  /**
+   * Revoke every still-unrevoked key issued for tasks that belong to a parent conversation.
+   * Used when that conversation is disposed: its tasks can no longer run, so their keys die.
+   */
+  revokeByParentConversation(parentConversationId: string, reason = "session-disposed"): number {
+    const parent = nonEmptyString(parentConversationId);
+    if (parent === undefined) return 0;
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM temporary_api_key
+         WHERE parent_conversation_id = ? AND revoked_at IS NULL
+         ORDER BY issued_at, key_id`,
+      )
+      .all(parent);
+    return this.#revokeRows(rows, nonEmptyString(reason) ?? "session-disposed");
+  }
+
+  #revokeRows(rows: unknown[], reasonOverride?: string): number {
+    if (rows.length === 0) return 0;
+    const now = this.#now();
     this.#db.exec("BEGIN IMMEDIATE");
     try {
       let revoked = 0;
       for (const raw of rows) {
         const key = recordFromRow(raw as Record<string, unknown>);
+        const why = nonEmptyString(reasonOverride) ?? "session-disposed";
         const updated = this.#db
           .prepare(
             `UPDATE temporary_api_key
