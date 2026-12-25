@@ -1961,6 +1961,9 @@ function renderDeviceRoster(service, log) {
   return [
     "Device delegation tools (one tool per device; use a tool only when the work must happen on that device):",
     ...lines,
+    "Tasks default to the device's registered primary workspace root (else its own default " +
+      "directory); to use another directory, pass the targetRef returned by workspace_resolve " +
+      "as cwd. Directory access follows the local user's permissions.",
   ].join("\n");
 }
 

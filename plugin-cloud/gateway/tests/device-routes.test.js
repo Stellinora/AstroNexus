@@ -126,6 +126,12 @@ test("gateway roster stays empty until a route is explicitly enabled", () => {
       /device_delegate_client2 → "二号机" \(client2\) \[offline\] capabilities: notify/,
     );
     assert.equal(text.includes("agent_delegate"), false);
+    // The roster tells the model how task directories are chosen, so a delegation does not
+    // silently land in the wrong place on the device.
+    assert.match(
+      text,
+      /Tasks default to the device's registered primary workspace root \(else its own default directory\); to use another directory, pass the targetRef returned by workspace_resolve as cwd\. Directory access follows the local user's permissions\./,
+    );
     const enabled = h.gateway.devices.routes();
     assert.deepEqual(
       enabled.map((route) => [route.agentId, route.enabled, route.enablement, route.advertised]),
