@@ -466,7 +466,7 @@ test("preflight refuses an offline target before queueing and names an online to
   const signal = new AbortController().signal;
   await assert.rejects(
     () => registered[0].start({ prompt: PROMPT, parent: PARENT, signal }),
-    /device client2 is offline; currently selectable online device tools: device_delegate → client1/,
+    /device client2 is offline; not queued; currently selectable online device tools: device_delegate → client1/,
   );
   assert.equal(gw.submitted.length, 0);
 });
@@ -650,9 +650,34 @@ test("a locally timed-out activation returns a diagnostic and never replays else
   });
   const result = await run.result;
   assert.equal(result.stopReason, "error");
-  assert.match(result.diagnostic, /timed out/);
+  assert.match(
+    result.diagnostic,
+    /task stuck-task is still running \(state=running\); .*check the task board or cancel it/,
+  );
+  assert.deepEqual(result.structured, { taskId: "stuck-task", state: "running", timedOut: true });
   assert.equal(submitted.length, 1);
   assert.equal(submitted[0].agentId, "client2");
+});
+
+test("a task that is already terminal at the deadline still returns its result", async () => {
+  const gw = gateway();
+  gw.devices = directory([
+    route("client1", { providerName: "device", toolName: "device_delegate", primary: true }),
+    route("client2"),
+  ]);
+  const { registered } = boot({
+    gw,
+    config: { agentId: "client2", timeoutMs: 5, pollMs: 50 },
+  });
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  const result = await run.result;
+  assert.equal(result.stopReason, "completed");
+  assert.deepEqual(result.structured, { changed: 1 });
+  assert.equal(result.structured.timedOut, undefined);
 });
 
 test("an offline target waits on the directory subscription and queues one task when it comes online", async () => {
@@ -840,7 +865,7 @@ test("offlineWaitMs: 0 keeps the C8 immediate offline refusal and never subscrib
         parent: PARENT,
         signal: new AbortController().signal,
       }),
-    /device client2 is offline; currently selectable online device tools: device_delegate → client1/,
+    /device client2 is offline; not queued; currently selectable online device tools: device_delegate → client1/,
   );
   assert.equal(watched.state.registered, 0);
   assert.equal(gw.submitted.length, 0);

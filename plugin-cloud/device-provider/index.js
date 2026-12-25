@@ -53,10 +53,10 @@ const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000;
 
 /**
  * How long one activation may wait for an offline target to become routable before it fails.
- * Bounded so a device that never returns cannot hold a tool call open forever. A deployment that
- * needs the old C8 immediate refusal sets `offlineWaitMs: 0`.
+ * The default is an immediate refusal: a model must not sit in an empty 300s wait when the
+ * target is offline. A deployment that explicitly wants a wait sets `offlineWaitMs > 0`.
  */
-const DEFAULT_OFFLINE_WAIT_MS = 5 * 60 * 1000;
+const DEFAULT_OFFLINE_WAIT_MS = 0;
 
 /**
  * ACP stop reasons mapped to the harness vocabulary, mirroring the shipped ACP provider so the
@@ -270,6 +270,7 @@ function apply(ctx, config = {}) {
     const waited = await ensureTargetRoutable(gateway, agentId, preflightRequires, {
       signal: request?.signal,
       offlineWaitMs,
+      label: startedLabel,
     });
     const abortedBeforeQueue = () =>
       new Error(
@@ -419,12 +420,14 @@ function apply(ctx, config = {}) {
         // activation polling forever. Give up locally with a diagnostic; never queue the same work
         // on another device behind the caller's back.
         if (deadlineAt !== undefined && Date.now() >= deadlineAt) {
+          const state = task.state;
           return {
             output: [],
             stopReason: "error",
             diagnostic:
-              "device delegation timed out while the queued task was still active; " +
-              "it was not replayed on another device",
+              `device delegation timed out: task ${taskId} is still ${state} (state=${state}); ` +
+              "it was not replayed on another device; check the task board or cancel it",
+            structured: { taskId, state, timedOut: true },
           };
         }
         await sleep(pollMs, stop);
@@ -504,7 +507,7 @@ function evaluateTarget(routes, agentId, requires) {
 }
 
 /** The C8 diagnostic for one preflight failure, plus the tools the model can call right now. */
-function describeFailure(agentId, decision, routes, requires) {
+function describeFailure(agentId, decision, routes, requires, label = agentId) {
   let base;
   switch (decision.code) {
     case "unknown":
@@ -523,13 +526,17 @@ function describeFailure(agentId, decision, routes, requires) {
       base = `device ${agentId} lacks required capabilities: ${decision.missing.join(", ")}`;
       break;
     case "offline":
-      base = `device ${agentId} is offline`;
+      base = `device ${label} is offline; not queued`;
       break;
     default:
       base = `device ${agentId} cannot receive delegations`;
       break;
   }
-  return `${base}; currently selectable online device tools: ${formatOnlineDeviceTools(routes, requires)}`;
+  const hint =
+    decision.code === "offline"
+      ? "; check the device panel or device list for its online status"
+      : "";
+  return `${base}; currently selectable online device tools: ${formatOnlineDeviceTools(routes, requires)}${hint}`;
 }
 
 async function readRoutesOrThrow(gateway) {
@@ -545,22 +552,22 @@ async function readRoutesOrThrow(gateway) {
  * change subscription until it becomes routable. Returns true only when this activation waited,
  * so the caller can do a final abort check immediately before queueing.
  */
-async function ensureTargetRoutable(gateway, agentId, requires, { signal, offlineWaitMs }) {
+async function ensureTargetRoutable(gateway, agentId, requires, { signal, offlineWaitMs, label }) {
   const routes = await readRoutesOrThrow(gateway);
   if (routes === undefined) return false;
   const decision = evaluateTarget(routes, agentId, requires);
   if (decision.kind === "ok") return false;
   if (decision.kind !== "offline") {
-    throw new Error(describeFailure(agentId, decision, routes, requires));
+    throw new Error(describeFailure(agentId, decision, routes, requires, label));
   }
-  const immediate = describeFailure(agentId, decision, routes, requires);
+  const immediate = describeFailure(agentId, decision, routes, requires, label);
   const directory = gateway?.devices;
   const canWatch = directory !== null && typeof directory === "object" &&
     typeof directory.watch === "function";
   // Minimal hosts without a directory watcher keep the C8 immediate refusal; `offlineWaitMs: 0`
   // is the explicit deployment switch back to it.
   if (offlineWaitMs <= 0 || !canWatch) throw new Error(immediate);
-  await waitForTargetRoutable(gateway, agentId, requires, { signal, offlineWaitMs });
+  await waitForTargetRoutable(gateway, agentId, requires, { signal, offlineWaitMs, label });
   return true;
 }
 
@@ -571,7 +578,7 @@ async function ensureTargetRoutable(gateway, agentId, requires, { signal, offlin
  * timeout, abort, gateway shutdown) disposes the subscription first. A late event cannot run
  * after `settled`, and no task is submitted from this function.
  */
-function waitForTargetRoutable(gateway, agentId, requires, { signal, offlineWaitMs }) {
+function waitForTargetRoutable(gateway, agentId, requires, { signal, offlineWaitMs, label }) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let timer = null;
@@ -635,7 +642,7 @@ function waitForTargetRoutable(gateway, agentId, requires, { signal, offlineWait
       if (decision.kind === "offline") return;
       fail(
         `device delegation to ${agentId} cannot continue while waiting for it to come online: ` +
-          `${describeFailure(agentId, decision, routes, requires)}; no task was queued`,
+          `${describeFailure(agentId, decision, routes, requires, label)}; no task was queued`,
       );
     };
     const onChange = (change) => {
@@ -667,9 +674,11 @@ function waitForTargetRoutable(gateway, agentId, requires, { signal, offlineWait
     // online (or been disabled) before this listener existed.
     void check();
     timer = setTimeout(() => {
+      const waitedSeconds = Math.round(offlineWaitMs / 100) / 10;
       fail(
-        `device ${agentId} did not come online within ${offlineWaitMs}ms while waiting to delegate; ` +
-          "no task was queued",
+        `device ${label} did not come online within ${offlineWaitMs}ms while waiting to delegate; ` +
+          `no task was queued (waited ${waitedSeconds}s); ` +
+          "check the device panel or device list for its online status",
       );
     }, offlineWaitMs);
     if (signal && typeof signal.addEventListener === "function") {
