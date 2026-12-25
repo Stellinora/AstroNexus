@@ -142,6 +142,8 @@ export function createClientAgentRuntime(options = {}) {
     const workingDirectory = typeof rawWorkingDirectory === "string" ? rawWorkingDirectory.trim() : "";
     const rawAgentPreset = readConfigField(config, "agentPreset");
     const agentPreset = typeof rawAgentPreset === "string" ? rawAgentPreset.trim() : "";
+    const rawPermissionPreset = readConfigField(config, "permissionPreset");
+    const permissionPreset = typeof rawPermissionPreset === "string" ? rawPermissionPreset.trim() : "";
     const declaredCapabilities = toStringArray(readConfigField(config, "declaredCapabilities"));
     const approvalPolicy = normalizeApprovalPolicy(readConfigField(config, "approvalPolicy"));
     const approvalWaitMs = normalizeApprovalWaitMs(readConfigField(config, "approvalWaitMs"));
@@ -151,6 +153,7 @@ export function createClientAgentRuntime(options = {}) {
       allowedRoots,
       workingDirectory,
       agentPreset,
+      permissionPreset,
       declaredCapabilities,
       approvalPolicy,
       approvalWaitMs,

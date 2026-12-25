@@ -15,6 +15,7 @@ import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 
 import { normalizeApprovalPolicy, toStringArray } from "./config-values.js";
+import { DEFAULT_PERMISSION_PRESET } from "./constants.js";
 import { ClientAgentError, isRetryableError, messageOf } from "./errors.js";
 
 const MAX_ERROR_LENGTH = 900;
@@ -340,6 +341,19 @@ function readTaskTemporaryKey(task) {
 }
 
 /**
+ * 读取本任务要应用的 DSH permission preset。缺省时默认 danger-full-access，
+ * 让设备任务按本地用户权限执行（sandbox=danger-full-access）；空字符串表示不覆盖
+ * 部署默认权限。
+ * @param settings - readSettings() 的结果。
+ * @returns 预设名，或空字符串。
+ */
+function readPermissionPreset(settings) {
+  const raw = settings?.permissionPreset;
+  if (raw === undefined || raw === null) return DEFAULT_PERMISSION_PRESET;
+  return typeof raw === "string" ? raw.trim() : DEFAULT_PERMISSION_PRESET;
+}
+
+/**
  * 把本次任务的临时 key 写进该 provider 的凭据引用（`apiKeyEnv`），让本次 Agent 的模型请求
  * 通过 DSH 正常的凭据解析拿到它。DSH 的 credentials 服务按每次操作重新 resolve，所以
  * 无需重启；credentials-local 是唯一内置实现，写入会短暂落盘到 0600 的凭据文件。
@@ -564,8 +578,19 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     let agentFailure;
     let foldFailure;
     let localSessionId;
+    let permissionWarning;
     const withLocalSession = (result) =>
       localSessionId === undefined ? result : { ...result, localSessionId };
+    const withPermissionWarning = (result) => {
+      if (permissionWarning === undefined) return result;
+      if (result.kind === "done") {
+        return { ...result, summary: `${result.summary}\n\n[sandbox] ${permissionWarning}` };
+      }
+      if (result.kind === "failed") {
+        return { ...result, error: `${result.error} [sandbox] ${permissionWarning}` };
+      }
+      return result;
+    };
 
     try {
       const setup = async (agentCtx, agent) => {
@@ -631,6 +656,28 @@ export function createLocalAgentExecutor(ctx, options = {}) {
         });
       }
 
+      // 默认按本地用户权限执行设备任务：在首次 turn 前给本次 Session 应用 full-access
+      // permission preset。显式 approvalPolicy 在下面设置，因此预设里的 approval=never
+      // 不会覆盖本插件的审批配置。服务缺失或调用失败只告警并继续，不阻塞任务，
+      // 但把说明带回任务结果。
+      const permissionPreset = readPermissionPreset(settings);
+      if (permissionPreset !== "") {
+        try {
+          const permissionPresets = ctx.get("permissionPresets");
+          if (
+            permissionPresets === undefined
+            || permissionPresets === null
+            || typeof permissionPresets.set !== "function"
+          ) {
+            throw new Error("the DSH permissionPresets service is unavailable");
+          }
+          permissionPresets.set(agent.session, permissionPreset);
+        } catch (error) {
+          permissionWarning = `permission preset "${permissionPreset}" was not applied: ${messageOf(error)}`;
+          log.warn(`task ${task?.taskId ?? "unknown"}: ${permissionWarning}`);
+        }
+      }
+
       // 每个任务的 Agent 都显式设置审批策略；默认 ask 经云端 owner 申请，没有答案时失败关闭。
       if (approval !== undefined) {
         if (typeof approval.setPolicy !== "function") {
@@ -684,7 +731,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
       });
 
       await agent.whenIdle();
-      if (signal?.aborted) return withLocalSession(cancelled("task aborted"));
+      if (signal?.aborted) return withLocalSession(withPermissionWarning(cancelled("task aborted")));
 
       agent.followup(createUserMessage(objective));
 
@@ -699,7 +746,7 @@ export function createLocalAgentExecutor(ctx, options = {}) {
         if (!childWork && agent.status === "idle" && agent.session.seq === idleSeq) break;
       }
 
-      if (signal?.aborted) return withLocalSession(cancelled("task aborted"));
+      if (signal?.aborted) return withLocalSession(withPermissionWarning(cancelled("task aborted")));
       if (typeof sessions?.flush === "function") {
         try {
           await sessions.flush(agent.session);
@@ -709,10 +756,10 @@ export function createLocalAgentExecutor(ctx, options = {}) {
       }
       if (agentFailure !== undefined) throw agentFailure.error;
       if (foldFailure !== undefined) throw foldFailure.error;
-      return withLocalSession(outcomeFromReason(outcome.reason, outcome.text));
+      return withLocalSession(withPermissionWarning(outcomeFromReason(outcome.reason, outcome.text)));
     } catch (error) {
-      if (signal?.aborted) return withLocalSession(cancelled("task aborted"));
-      return withLocalSession(failed(messageOf(error), isRetryableError(error)));
+      if (signal?.aborted) return withLocalSession(withPermissionWarning(cancelled("task aborted")));
+      return withLocalSession(withPermissionWarning(failed(messageOf(error), isRetryableError(error))));
     } finally {
       stopAgentErrors();
       stopSessionEvents();

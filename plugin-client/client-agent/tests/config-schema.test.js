@@ -56,6 +56,7 @@ test("Config exposes the expected native-schema fields and metadata", () => {
     "cloudBaseUrl",
     "declaredCapabilities",
     "pairingCode",
+    "permissionPreset",
     "workingDirectory",
   ]);
 
@@ -85,6 +86,8 @@ test("Config exposes the expected native-schema fields and metadata", () => {
   assert.equal(fields.workingDirectory.meta.default, "");
   assert.equal(fields.agentPreset.type, "string");
   assert.equal(fields.agentPreset.meta.default, "");
+  assert.equal(fields.permissionPreset.type, "string");
+  assert.equal(fields.permissionPreset.meta.default, "danger-full-access");
 
   assert.equal(fields.approvalPolicy.type, "union");
   assert.deepEqual(fields.approvalPolicy.list, ["ask", "never"]);

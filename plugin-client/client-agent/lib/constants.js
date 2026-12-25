@@ -26,6 +26,12 @@ export const APPROVAL_POLICIES = ["ask", "never"];
 /** 等待云端 owner 回答一条工具审批请求的默认上限；超时后工具调用失败关闭，pending 留给云端 TTL。 */
 export const DEFAULT_APPROVAL_WAIT_MS = 60_000;
 /**
+ * 云端任务默认使用的 DSH permission preset：sandbox=danger-full-access、
+ * approval=never。设备任务的本地用户权限与云端用户权限一致；审批策略仍由
+ * approvalPolicy 配置显式设置，不跟随这个预设的 approval 旋钮。
+ */
+export const DEFAULT_PERMISSION_PRESET = "danger-full-access";
+/**
  * Protocol support flag for task-scoped temporary directory grants. The client
  * advertises it automatically after this version implements the grant path;
  * the cloud still requires an owner approval for each grant.

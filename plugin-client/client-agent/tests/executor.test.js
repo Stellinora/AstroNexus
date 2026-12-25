@@ -59,6 +59,7 @@ function createFakeHost(options = {}) {
   const mounts = [];
   const flushCalls = [];
   const approvalCalls = [];
+  const permissionCalls = [];
   const subagentCalls = [];
   const selection = { provider: "fake-provider", model: "fake-model", reasoningEffort: "medium" };
   let resolveIdle = () => {};
@@ -162,6 +163,12 @@ function createFakeHost(options = {}) {
       approvalCalls.push({ agent, policy });
     },
   };
+  const permissionPresets = {
+    set(session, name) {
+      if (options.permissionPresetsError !== undefined) throw options.permissionPresetsError;
+      permissionCalls.push({ session, name });
+    },
+  };
   const services = {
     agents,
     sessions,
@@ -169,9 +176,11 @@ function createFakeHost(options = {}) {
     agentPresets,
     subagents,
     approval,
+    permissionPresets,
   };
   if (options.agents === false) services.agents = undefined;
   if (options.approval === false) services.approval = undefined;
+  if (options.permissionPresets === false) services.permissionPresets = undefined;
   if (options.credentials !== undefined) services.credentials = options.credentials;
   if (options.configEditor !== undefined) services.configEditor = options.configEditor;
 
@@ -193,6 +202,7 @@ function createFakeHost(options = {}) {
     mounts,
     flushCalls,
     approvalCalls,
+    permissionCalls,
     subagentCalls,
     loggerMessages,
   };
@@ -213,6 +223,7 @@ function settingsFor(root, overrides = {}) {
     allowedRoots: [root],
     workingDirectory: root,
     agentPreset: "",
+    permissionPreset: "danger-full-access",
     approvalPolicy: "never",
     ...overrides,
   };
@@ -324,6 +335,9 @@ test("executes the objective in an isolated agent and disposes it", async () => 
     assert.equal(host.flushCalls.length, 1);
     assert.equal(host.approvalCalls.length, 1);
     assert.equal(host.approvalCalls[0].policy, "never");
+    assert.equal(host.permissionCalls.length, 1);
+    assert.equal(host.permissionCalls[0].name, "danger-full-access");
+    assert.equal(host.permissionCalls[0].session, entry.agent.session);
     assert.equal(host.subagentCalls.length, 1);
     assert.equal(hookArgs.agent, entry.agent);
     assert.equal(hookArgs.task.objective, "say hello");
@@ -338,6 +352,76 @@ test("executes the objective in an isolated agent and disposes it", async () => 
     assert.equal(Object.isFrozen(message), true);
     assert.equal(Object.isFrozen(message.content), true);
     assert.equal(Object.isFrozen(message.content[0]), true);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("applies a configured permission preset other than the default", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      { objective: "say hello", cwd: null },
+      { settings: settingsFor(tree.root, { permissionPreset: "  workspace-write  " }) },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.equal(outcome.summary, "fake answer");
+    assert.deepEqual(host.permissionCalls.map((call) => call.name), ["workspace-write"]);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("an empty permission preset leaves the deployment default untouched", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      { objective: "say hello", cwd: null },
+      { settings: settingsFor(tree.root, { permissionPreset: "" }) },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.equal(outcome.summary, "fake answer");
+    assert.equal(host.permissionCalls.length, 0);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("a missing permissionPresets service warns but lets the task finish", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost({ permissionPresets: false });
+    const executor = createLocalAgentExecutor(host.ctx, { logger: host.logger });
+    const outcome = await executor.execute(
+      { taskId: "task-no-presets", objective: "say hello", cwd: null },
+      { settings: settingsFor(tree.root) },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.match(outcome.summary, /fake answer/);
+    assert.match(outcome.summary, /permissionPresets service is unavailable/);
+    assert.ok(host.loggerMessages.some((line) => line.includes("permission preset")));
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("a failing permission preset switch warns but lets the task finish", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost({ permissionPresetsError: new Error("unknown permission preset") });
+    const executor = createLocalAgentExecutor(host.ctx, { logger: host.logger });
+    const outcome = await executor.execute(
+      { taskId: "task-bad-presets", objective: "say hello", cwd: null },
+      { settings: settingsFor(tree.root) },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.match(outcome.summary, /fake answer/);
+    assert.match(outcome.summary, /unknown permission preset/);
+    assert.ok(host.loggerMessages.some((line) => line.includes("permission preset")));
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });
   }

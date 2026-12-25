@@ -4,12 +4,15 @@
  * 只接收 z（@deepseek-ai/schemastery）作为参数，不在模块顶层 import 它，
  * 这样测试可以用假 schema 构造器检查字段元数据，而不需要先安装依赖。
  */
+import { DEFAULT_PERMISSION_PRESET } from "./constants.js";
+
 export const CONFIG_DEFAULTS = Object.freeze({
   cloudBaseUrl: "",
   pairingCode: "",
   allowedRoots: [],
   workingDirectory: "",
   agentPreset: "",
+  permissionPreset: DEFAULT_PERMISSION_PRESET,
   declaredCapabilities: [],
   approvalPolicy: "ask",
   approvalWaitMs: 60_000,
@@ -50,6 +53,13 @@ export function createConfigSchema(z) {
       .string()
       .default("")
       .description("Agent preset id for cloud tasks. Empty uses the deployment default.")
+      .volatile(),
+    permissionPreset: z
+      .string()
+      .default(DEFAULT_PERMISSION_PRESET)
+      .description(
+        "DSH permission preset applied to every cloud-created local agent so device tasks run with the local user's full access. Defaults to danger-full-access; set another configured preset name to restrict it, or leave empty to keep the deployment default.",
+      )
       .volatile(),
     declaredCapabilities: z
       .array(z.string())
