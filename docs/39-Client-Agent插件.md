@@ -1,6 +1,6 @@
 # 39 · Client Agent 插件（DSH 客户端）
 
-> 状态：实现与验证记录更新至 2026-12-20，发行元数据准备至 2026-12-25。当前包版本 `0.1.5`（发布元数据已准备，尚未打 `client-v0.1.5` tag/发布；`0.1.4` 与 `0.1.3` 未单独发布，合并入 `0.1.5`；`0.1.2` 已于 2026-12-24 通过 `client-v0.1.2` 发布，`0.1.1` 于 2026-12-24 发布，`0.1.0` 于 2026-12-21 发布）；后续版本需由负责人 bump 版本/标签。
+> 状态：实现与验证记录更新至 2026-12-20，0.1.5 发行记录更新至 2026-12-25。当前包版本 `0.1.5`（已于 2026-12-25 通过 `client-v0.1.5` 发布；`0.1.4` 与 `0.1.3` 未单独发布，合并入 `0.1.5`；`0.1.2` 已于 2026-12-24 通过 `client-v0.1.2` 发布，`0.1.1` 于 2026-12-24 发布，`0.1.0` 于 2026-12-21 发布）；后续版本需由负责人 bump 版本/标签。
 > 范围：`plugin-client/client-agent`（`@astronexus/dsh-client-agent`）的安装、依赖、配置、配对、任务执行与验证边界。
 > 用户入口：[plugin-client/client-agent/README.md](../plugin-client/client-agent/README.md)
 > 关联：[docs/23 各端安装](23-各端安装.md)、[docs/15 DSH 依赖策略](15-DSH依赖策略.md)、[release/README.md](../release/README.md)
@@ -69,7 +69,7 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 
 - 已发布的 `client-v0.1.0-beta.1` tarball 早于自带依赖打包，不含 `package/node_modules/`，仍要求目标 profile 能从 npm registry 解析 `@deepseek-ai/schemastery`。**不要修改已发布资产，也不要把旧资产当作自带依赖修复的产物。**
 - 使用旧资产时需要：升级到后续包含自带依赖的版本；或旧 tarball 走 DSH CLI 安装（由 profile 的 pnpm 解析依赖）/手动提供依赖。旧 tarball 走 GUI 目录链接不会安装依赖，常见报错是 `ERR_MODULE_NOT_FOUND: Cannot find package '@deepseek-ai/schemastery'`。
-- 当前包版本 `0.1.5` 待发布（发布元数据已准备，尚未打 `client-v0.1.5` tag；`0.1.4` 与 `0.1.3` 未单独发布，合并入 `0.1.5`）；`0.1.2` 已发布（`client-v0.1.2`，2026-12-24）；`0.1.1` 已发布（`client-v0.1.1`，2026-12-24；`0.1.0` 已于 2026-12-21 发布）；后续发布需由负责人 bump `release/client.json` 与 `plugin-client/client-agent/package.json` 的版本、标签等。已发布 tag/Release/资产不改。
+- 当前包版本 `0.1.5` 已于 2026-12-25 发布（`client-v0.1.5`；`0.1.4` 与 `0.1.3` 未单独发布，合并入 `0.1.5`）；`0.1.2` 已发布（`client-v0.1.2`，2026-12-24）；`0.1.1` 已发布（`client-v0.1.1`，2026-12-24；`0.1.0` 已于 2026-12-21 发布）；后续发布需由负责人 bump `release/client.json` 与 `plugin-client/client-agent/package.json` 的版本、标签等。已发布 tag/Release/资产不改。
 
 ### 加载后的标识
 
