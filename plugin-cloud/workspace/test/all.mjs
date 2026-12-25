@@ -206,6 +206,42 @@ check("已消费临时授权不可再解析", grantAfterConsume.ok === false);
 const listed = await svc.list();
 check("服务能列出工作区", listed.length === 1 && listed[0].name === "acme" && listed[0].rootCount === 2, JSON.stringify(listed));
 
+// primaryRoot: the device fallback when a task carries no explicit workspace targetRef. Only a
+// role=primary, mode=rw root qualifies; absent or read-only-only devices yield null.
+const primaryExample = await svc.primaryRoot("example-pc");
+check(
+  "服务按设备取 primary 可写根",
+  primaryExample !== null && primaryExample.device === "example-pc" &&
+    primaryExample.path === "/srv/acme-api" && primaryExample.role === "primary" &&
+    primaryExample.mode === "rw" && primaryExample.workspaceId === w.workspaceId &&
+    primaryExample.workspaceName === "acme",
+  JSON.stringify(primaryExample),
+);
+check(
+  "无 primary 根或无设备返回 null",
+  (await svc.primaryRoot("pc")) === null &&
+    (await svc.primaryRoot("missing")) === null &&
+    (await svc.primaryRoot("")) === null,
+);
+const multi = await tools.workspace_create.execute({ name: "multi" }, exec);
+await tools.workspace_root_add.execute(
+  { workspace: "multi", device: "multi-dev", path: "/srv/mirror", name: "mirror", role: "mirror", mode: "rw", permanent: true },
+  exec,
+);
+await tools.workspace_root_add.execute(
+  { workspace: "multi", device: "multi-dev", path: "/srv/main", name: "main", role: "primary", mode: "rw", permanent: true },
+  exec,
+);
+const primaryMulti = await svc.primaryRoot("multi-dev");
+check(
+  "多根时选 primary 根而非声明在前的 mirror",
+  primaryMulti !== null && primaryMulti.device === "multi-dev" &&
+    primaryMulti.path === "/srv/main" && primaryMulti.role === "primary" &&
+    primaryMulti.mode === "rw" && primaryMulti.workspaceId === multi.workspaceId &&
+    primaryMulti.workspaceName === "multi",
+  JSON.stringify(primaryMulti),
+);
+
 // D4: the cloud manifest only records where a device says it can work. It never probes the device
 // filesystem, so a path that does not exist here is accepted and the device's ASTRO_ROOTS/realpath
 // check remains the security boundary.

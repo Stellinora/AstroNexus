@@ -232,6 +232,25 @@ function apply(ctx, config = {}) {
       }
       resolvedTarget = resolution;
     }
+    // No explicit workspace target (no cwd, or a plain cloud cwd that is not one of our virtual
+    // references): fall back to the device's primary writable root from the cloud workspace
+    // registry, if there is one. An explicit targetRef above keeps its resolveTarget behaviour,
+    // and a device without a primary rw root keeps the device's own default directory.
+    if (
+      resolvedTarget === undefined &&
+      workspaceService !== undefined &&
+      typeof workspaceService.primaryRoot === "function"
+    ) {
+      const primary = await workspaceService.primaryRoot(agentId);
+      if (
+        primary !== null &&
+        typeof primary === "object" &&
+        primary.device === agentId &&
+        primary.mode === "rw"
+      ) {
+        resolvedTarget = { target: primary };
+      }
+    }
     // A task-scoped grant needs device support beyond its ordinary allowedRoots boundary. The
     // client advertises x-astronexus-task-grant when it can enforce the grant; the device route's
     // allow list must also include that capability, so an unsupported target still fails closed.

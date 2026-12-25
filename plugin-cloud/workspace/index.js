@@ -391,6 +391,30 @@ function apply(ctx, rawConfig) {
         rootCount: definition.roots.length,
       }));
     },
+    /**
+     * Find one device's primary writable root across every workspace.
+     *
+     * The device fallback for a task with no explicit workspace target: only a root declared
+     * role=primary and mode=rw is eligible, so a read-only or mirror root is never selected.
+     * When several workspaces hold one, they are ordered by workspaceId and the first root in
+     * declaration order wins, keeping the choice deterministic. Returns null when none exists.
+     */
+    primaryRoot: async (deviceId) => {
+      const device = String(deviceId ?? "").trim();
+      if (device === "") return null;
+      const root = await storeRoot(config);
+      const all = (await readAll(root)).sort((a, b) =>
+        String(a.workspaceId).localeCompare(String(b.workspaceId)),
+      );
+      for (const definition of all) {
+        const entry = definition.roots.find(
+          (candidate) =>
+            candidate.device === device && candidate.role === "primary" && candidate.mode === "rw",
+        );
+        if (entry !== undefined) return targetFromRoot(definition, entry);
+      }
+      return null;
+    },
     resolveTarget: async (reference, options = {}) => {
       const permanent = parseWorkspaceTargetRef(reference);
       if (permanent !== undefined) {

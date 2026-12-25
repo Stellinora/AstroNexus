@@ -251,6 +251,12 @@ export interface WorkspaceService {
   /** Every workspace in the trust root, for tools that list them. */
   list(): Promise<readonly WorkspaceSummary[]>;
   /**
+   * One device's primary writable root across the stored workspaces, used when a task has no
+   * explicit workspace target. Only role=primary and mode=rw roots are eligible; when several
+   * match, workspaces are ordered by id and the first declared root wins. Null when none exists.
+   */
+  primaryRoot(deviceId: string): Promise<WorkspaceRootTarget | null>;
+  /**
    * Resolve a virtual workspace reference (permanent root or in-memory task grant) into one
    * concrete target. A task grant is also checked against the session that claimed it.
    */

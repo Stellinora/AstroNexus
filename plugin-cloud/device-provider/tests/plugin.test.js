@@ -237,6 +237,54 @@ test("no cwd means the device's own default, not the cloud's directory", async (
   assert.equal("cwd" in gw.submitted[0], false);
 });
 
+test("no cwd falls back to the device's primary writable root", async () => {
+  const workspace = workspaceStandIn({ primary: { wsl: target() } });
+  const { registered, gw } = boot({ workspace });
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await run.result;
+  assert.deepEqual(workspace.calls.primaryRoot, ["wsl"]);
+  assert.equal(workspace.calls.resolveTarget.length, 0);
+  const [input] = gw.submitted;
+  assert.equal(input.cwd, "/srv/acme-api");
+  assert.deepEqual(input.workspaceTarget, target());
+  assert.equal("taskGrant" in input, false);
+});
+
+test("a plain cloud cwd that is not a targetRef also uses the primary writable root", async () => {
+  const workspace = workspaceStandIn({ primary: { wsl: target() } });
+  const { registered, gw } = boot({ workspace });
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    cwd: "/srv/cloud-only",
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await run.result;
+  assert.equal(workspace.calls.resolveTarget.length, 0);
+  assert.equal(workspace.calls.primaryRoot.length, 1);
+  assert.equal(gw.submitted[0].cwd, "/srv/acme-api");
+  assert.notEqual(gw.submitted[0].cwd, "/srv/cloud-only");
+  assert.deepEqual(gw.submitted[0].workspaceTarget, target());
+});
+
+test("no primary writable root leaves the task without a cwd", async () => {
+  const workspace = workspaceStandIn();
+  const { registered, gw } = boot({ workspace });
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await run.result;
+  assert.deepEqual(workspace.calls.primaryRoot, ["wsl"]);
+  assert.equal("cwd" in gw.submitted[0], false);
+  assert.equal("workspaceTarget" in gw.submitted[0], false);
+});
+
 test("start forwards a delegation modelRequest's provider and model to tasks.submit", async () => {
   const { registered, gw } = boot();
   const run = await registered[0].start({
@@ -1140,10 +1188,14 @@ test("completion is a native subagent-seam result, not a worker transcript merge
 });
 
 /** A workspace service stand-in: permanent targets and/or task grants, with observable calls. */
-function workspaceStandIn({ targets = {}, grants = {}, consumeResult = true } = {}) {
-  const calls = { resolveTarget: [], consume: [] };
+function workspaceStandIn({ targets = {}, grants = {}, primary = {}, consumeResult = true } = {}) {
+  const calls = { resolveTarget: [], consume: [], primaryRoot: [] };
   return {
     calls,
+    async primaryRoot(deviceId) {
+      calls.primaryRoot.push(deviceId);
+      return primary[deviceId] ?? null;
+    },
     async resolveTarget(reference, options = {}) {
       calls.resolveTarget.push({ reference, options });
       const permanent = parseWorkspaceTargetRef(reference);
@@ -1221,6 +1273,7 @@ test("a workspace target reference resolves to the device path, never the virtua
   assert.equal(workspace.calls.resolveTarget.length, 1);
   assert.equal(workspace.calls.resolveTarget[0].reference, ref);
   assert.equal(workspace.calls.resolveTarget[0].options.originSessionId, PARENT.id);
+  assert.equal(workspace.calls.primaryRoot.length, 0);
   const [input] = gw.submitted;
   assert.equal(input.cwd, "/srv/acme-api");
   assert.notEqual(input.cwd, ref);
