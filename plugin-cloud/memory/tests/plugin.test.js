@@ -124,6 +124,115 @@ test("memory plugin ingests user messages and records turn episodes", async () =
   }
 });
 
+test("auto facts skip questions and chit-chat but keep declarative statements", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-fact-filter-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 400 });
+    const listener = ctx.listeners.get("session/event");
+    const session = { id: "session-filter" };
+    const cases = [
+      "现在你能跨设备指派任务吗",
+      "部署后端口冲突了，怎么处理？",
+      "好的，谢谢，继续吧",
+      "记住：用户不知道如何配置端口",
+      "记住：部署时先停止旧实例",
+    ];
+    let seq = 1;
+    for (const [index, text] of cases.entries()) {
+      const turn = index + 1;
+      listener(session, { type: "turn/start", seq: seq++, time: 10, data: { turn } });
+      listener(session, {
+        type: "user/message",
+        seq: seq++,
+        time: 11,
+        data: {
+          ...userMessage([{ type: "text", text }]),
+          source: { kind: "user" },
+        },
+      });
+      listener(session, { type: "turn/end", seq: seq++, time: 12, data: { turn } });
+    }
+
+    await waitFor(() => {
+      const text = bootSpec(ctx).text();
+      return text.includes("先停止旧实例") && text.includes("如何配置端口");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const text = bootSpec(ctx).text();
+    assert.match(text, /先停止旧实例/);
+    assert.match(text, /如何配置端口/);
+    assert.doesNotMatch(text, /指派任务/);
+    assert.doesNotMatch(text, /怎么处理/);
+    assert.doesNotMatch(text, /好的，谢谢/);
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("memory_remember rejects questions and oversized text", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-remember-guard-"));
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath: join(dir, "memory.db") });
+    const exec = { signal: new AbortController().signal };
+    const remember = ctx.tools.defs.get("memory_remember");
+
+    await assert.rejects(
+      () => remember.execute({ text: "现在你能跨设备指派任务吗" }, exec),
+      /rewrite the knowledge as a declarative statement/,
+    );
+    await assert.rejects(
+      () => remember.execute({ text: "是否已经部署完成", kind: "fact" }, exec),
+      /declarative statement/,
+    );
+    await assert.rejects(
+      () => remember.execute({ text: "长".repeat(2001) }, exec),
+      /longer than 2000 characters/,
+    );
+
+    const stored = await remember.execute({ text: "部署端口是 3080", kind: "fact" }, exec);
+    assert.ok(stored.memoryId);
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("boot hides legacy unscoped private memories when a project is configured", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-boot-scope-"));
+  const dbPath = join(dir, "memory.db");
+  const seed = new SqliteMemoryStore(dbPath);
+  try {
+    await seed.ingest({
+      kind: "fact",
+      payload: { text: "遗留无项目私有事实" },
+      searchText: "遗留无项目私有事实",
+    });
+    await seed.ingest({
+      kind: "fact",
+      payload: { text: "全局共享事实" },
+      searchText: "全局共享事实",
+      visibility: "global",
+    });
+  } finally {
+    await seed.close();
+  }
+
+  const ctx = createContext();
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 400, projectId: "p1" });
+    const text = bootSpec(ctx).text();
+    assert.match(text, /全局共享事实/);
+    assert.doesNotMatch(text, /遗留无项目私有事实/);
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("memory plugin records episode project scope from config", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-episode-scope-"));
   const dbPath = join(dir, "memory.db");

@@ -285,6 +285,12 @@ for (const storeCase of cases()) {
       assert.equal((await store.list()).length, 2);
       assert.equal(store.boot({ projectId: "p1" }).items.length, 3);
       assert.equal(store.boot().items.length, 2);
+      const strict = store.boot({ projectId: "p1", scopeStrict: true });
+      assert.equal(strict.items.length, 2);
+      assert.equal(
+        strict.items.some((item) => item.text === "unscoped thing"),
+        false,
+      );
     } finally {
       await store.close();
     }

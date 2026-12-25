@@ -5,6 +5,8 @@
  * historical backfill each instantiate their own pipeline, so a replay can never touch live state.
  */
 
+import { isQuestionLike, isSmallTalk } from "./filters.js";
+
 const TEXT_BLOCK = "text";
 
 /**
@@ -210,6 +212,10 @@ export function createMemoryEventPipeline({
     // Synthetic / unknown-provenance user messages stay in the episode transcript (with their
     // source) but never become durable facts about the user.
     if (source !== "human") return none;
+    // Keep the transcript/episode complete, but only capture declarative content as a fact:
+    // questions and pure acknowledgements ("好的", "谢谢", "继续", ...) are conversational, not
+    // knowledge. minMessageChars has already dropped very short messages.
+    if (isQuestionLike(text) || isSmallTalk(text)) return none;
     const input = {
       kind: "fact",
       payload: { text },

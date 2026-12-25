@@ -84,6 +84,11 @@ export interface BootRequest {
   readonly maxItems?: number;
   readonly kinds?: readonly MemoryKind[];
   readonly projectId?: string | null;
+  /**
+   * When true and projectId is set, boot only injects memories belonging to that project
+   * (or global-scoped memories); legacy unscoped private memories are hidden.
+   */
+  readonly scopeStrict?: boolean;
 }
 
 export interface BootItem {

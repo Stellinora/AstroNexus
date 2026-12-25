@@ -8,6 +8,7 @@ import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts
 import { MEMORY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
 
 import { backfillSessions } from "./backfill.js";
+import { MAX_MEMORY_TEXT_CHARS, isQuestionLike } from "./filters.js";
 import { installMemoryOwnerRoutes } from "./owner-routes.js";
 import {
   createMemoryEventPipeline,
@@ -37,6 +38,11 @@ export function apply(ctx, config = {}) {
   const experienceMinConfidence = config.experienceMinConfidence ?? 0.3;
   const projectId = config.projectId ?? null;
   const defaultVisibility = config.visibility ?? (projectId ? "project" : "private");
+  // When a deployment serves one project, boot injection must not pull in legacy unscoped
+  // private memories (projectId === null). Global-scoped memories stay shared. This mirrors
+  // isVisible() instead of changing its shared semantics for experience/retrieval. Set
+  // `scopeStrict: false` only to restore the legacy loose boot scope.
+  const scopeStrict = config.scopeStrict ?? projectId !== null;
   const experienceReinjectAfterTurns = Math.max(
     0,
     Number(config.experienceReinjectAfterTurns ?? 0),
@@ -74,9 +80,9 @@ export function apply(ctx, config = {}) {
   };
   ctx.effect(() => ctx.provide(MEMORY_SERVICE, memoryService));
   // Optional owner-only HTTP surface; absent webServer leaves the plugin unchanged.
-  let snapshot = store.boot({ tokenBudget, projectId });
+  let snapshot = store.boot({ tokenBudget, projectId, scopeStrict });
   const refresh = () => {
-    snapshot = store.boot({ tokenBudget, projectId });
+    snapshot = store.boot({ tokenBudget, projectId, scopeStrict });
   };
 
   const buffers = new Map();
@@ -282,7 +288,8 @@ function memorySearchTool(store, defaultProjectId = null, resolveProject = ident
 function memoryRememberTool(store, refresh, defaults = {}, resolveProject = identityProject) {
   return {
     name: "memory_remember",
-    description: "Store an explicit knowledge item (fact, preference, decision, workflow, blocker).",
+    description:
+      "Store an explicit declarative knowledge item (fact, preference, decision, workflow, blocker). Questions and chit-chat are rejected; rewrite them as statements.",
     parameters: {
       type: "object",
       properties: {
@@ -305,6 +312,16 @@ function memoryRememberTool(store, refresh, defaults = {}, resolveProject = iden
     execute: async (args, exec) => {
       const text = String(args.text ?? "").trim();
       if (text === "") throw new Error("memory_remember requires non-empty text");
+      if (text.length > MAX_MEMORY_TEXT_CHARS) {
+        throw new Error(
+          `memory_remember rejects text longer than ${MAX_MEMORY_TEXT_CHARS} characters (got ${text.length}); store a concise declarative statement instead`,
+        );
+      }
+      if (isQuestionLike(text)) {
+        throw new Error(
+          "memory_remember rejects questions; rewrite the knowledge as a declarative statement (state what is true instead of asking whether it is)",
+        );
+      }
       const projectId = resolveProject(args.projectId, defaults.projectId ?? null);
       const visibility = args.visibility ?? defaults.visibility ?? "private";
       const sourceRef = explicitOrToolSourceRef(args.sourceRef, exec);
