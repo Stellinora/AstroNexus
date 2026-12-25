@@ -16,7 +16,10 @@ apply({
 const exec = { signal: { throwIfAborted() {} } };
 const execWithAgent = { signal: { throwIfAborted() {} }, agent: { id: "session-test" } };
 let failures = 0;
-const check = (label, cond, detail = "") => { if (!cond) { failures++; console.log("✗", label, detail); } else console.log("✓", label); };
+let passed = 0;
+let skipped = 0;
+const check = (label, cond, detail = "") => { if (!cond) { failures++; console.log("✗", label, detail); } else { passed++; console.log("✓", label); } };
+const skip = (label, reason = "") => { skipped++; console.log("○", label, reason); };
 
 const preExecute = hooks["tools/pre-execute"]?.[0];
 const allowNext = async () => ({ kind: "allow" });
@@ -258,5 +261,6 @@ check(
 );
 
 await rm(store, { recursive: true, force: true });
+console.log(`\nworkspace tests: ${passed} passed, ${failures} failed, ${skipped} skipped`);
 console.log(failures === 0 ? "\n全部通过" : `\n${failures} 项失败`);
 process.exit(failures === 0 ? 0 : 1);
