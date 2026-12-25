@@ -140,6 +140,48 @@ test("gateway roster stays empty until a route is explicitly enabled", () => {
   }
 });
 
+test("an undeclared device capability list is not advertised as incapable", () => {
+  const h = gatewayHarness({
+    agents: [
+      {
+        agentId: "client1",
+        kind: "dsh",
+        label: "主设备",
+        declared: [],
+        allow: [],
+        online: true,
+      },
+      {
+        agentId: "client2",
+        kind: "device",
+        label: "二号机",
+        declared: ["shell", "fs.read"],
+        allow: ["shell"],
+        online: true,
+      },
+    ],
+  });
+  const store = new SqliteDeviceStore(h.dbPath);
+  try {
+    store.setRouteOverride("client1", { enabled: true }, Date.now());
+    store.setRouteOverride("client2", { enabled: true }, Date.now());
+    const text = h.spec().text();
+    assert.match(
+      text,
+      /device_delegate → "主设备" \(client1\) \[online\] capabilities: undeclared by device \(executes with the local user's permissions\)/,
+    );
+    assert.equal(text.includes("no capabilities"), false);
+    // Declared and allow-listed capabilities still render as before.
+    assert.match(
+      text,
+      /device_delegate_client2 → "二号机" \(client2\) \[online\] capabilities: shell \(provider:/,
+    );
+  } finally {
+    store.close();
+    h.close();
+  }
+});
+
 test("a disabled route and a revoked device disappear from the dynamic roster", () => {
   const h = gatewayHarness();
   const store = new SqliteDeviceStore(h.dbPath);

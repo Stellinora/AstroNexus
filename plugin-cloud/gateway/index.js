@@ -1942,7 +1942,15 @@ function renderDeviceRoster(service, log) {
   const lines = routes
     .filter((route) => route.status === "active" && route.enabled)
     .map((route) => {
-      const capabilities = route.effective.length > 0 ? route.effective.join(", ") : "no capabilities";
+      // An empty `declared` list means the device never reported capabilities, not that it has
+      // none: it runs as the local user on that machine. Only claim "none" when the device did
+      // declare capabilities and the deployment allow list withholds all of them.
+      const capabilities =
+        route.effective.length > 0
+          ? route.effective.join(", ")
+          : route.declared.length === 0
+            ? "undeclared by device (executes with the local user's permissions)"
+            : `none permitted by deployment (declared: ${route.declared.join(", ")})`;
       const state = route.online ? "online" : "offline";
       return (
         `- ${route.toolName} → "${route.label}" (${route.agentId}) [${state}] ` +

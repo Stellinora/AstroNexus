@@ -106,6 +106,10 @@ export interface DeviceRouteCandidate {
   readonly status: DeviceRouteStatus;
   readonly createdAt: number;
   readonly effective: readonly AgentCapability[];
+  /** Capabilities the device itself declared at hello; empty means "not reported". */
+  readonly declared: readonly AgentCapability[];
+  /** Deployment allow list; empty means "allow everything declared". */
+  readonly allow: readonly AgentCapability[];
   readonly online: boolean;
   readonly override?: DeviceRouteOverride;
 }
@@ -124,6 +128,8 @@ export interface DeviceToolRoute {
   readonly requires: readonly AgentCapability[];
   readonly online: boolean;
   readonly effective: readonly AgentCapability[];
+  readonly declared: readonly AgentCapability[];
+  readonly allow: readonly AgentCapability[];
   readonly providerRowId: string;
   readonly toolRowId: string;
   /** True only when this route is active, enabled, and therefore deployable/advertisable. */
@@ -212,6 +218,8 @@ export function deviceRouteCandidates(
       effective: runtime.effective
         ? runtime.effective(device)
         : effectiveCapabilities(device.declared, device.allow),
+      declared: [...device.declared],
+      allow: [...device.allow],
       online: runtime.online ? runtime.online(device.agentId) : false,
       ...(override === undefined
         ? {}
@@ -308,6 +316,8 @@ export function resolveDeviceRoutes(
       requires: [...(override?.requires ?? [])],
       online: candidate.status === "active" && candidate.online,
       effective: [...candidate.effective],
+      declared: [...candidate.declared],
+      allow: [...candidate.allow],
       providerRowId: `${PROVIDER_ROW_PREFIX}${segment}`,
       toolRowId: `${TOOL_ROW_PREFIX}${segment}`,
       advertised: candidate.status === "active" && enabled,
