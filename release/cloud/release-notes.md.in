@@ -51,6 +51,18 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 
 ## 本版要点（@PRODUCT_VERSION@）
 
+- **会话删除修复**：修正 DSH 补丁 `0003-session-delete` 的命令委派：外层 `SessionController`
+  调用 `this.commands.delete`，删除实现移入 `SessionCommandController`（0.1.5 中误放在
+  `ApiSessionAgentController`，导致 owner `/_astronexus/sessions/delete` 返回 500）。修复后
+  真实删除、活跃会话拒绝、删除审计与 `session/removed` 事件保持原语义；新增回归测试。
+- **真实环境验收结果**：0.1.5 已完成 B3 真实卷/真实 HTTP archive/unarchive/export、C1/C8
+  owner 登录与设备/路由、C5 真机 primary cwd 与权限预设、C6 真实断网离线快速失败与重连自动
+  完成、C7 真实模型取消（长任务停止），以及真实主机备份/恢复/回滚演练；本版修复上述 B3
+  删除缺陷。详细边界见下方“本版范围与已知限制”。
+- **发行范围**：本版只发布 cloud 发行线；client-agent 保持 `0.1.5`，无变更。
+
+## 0.1.5 基线要点
+
 - **设备权限对齐**：client-agent 新增 `permissionPreset`，默认 `danger-full-access`，设备任务
   按本地用户权限执行；DSH 补丁 `0005-decouple-approval-from-preset.patch` 让切换权限预设只写
   `sandbox/mode` 与 `permission/preset`，不再连带把 `approval/policy` 改成预设值，需要审批的
@@ -135,11 +147,13 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
   stdout/stderr 的行，不覆盖非 Node 子进程直写、绕过 stdout/stderr 的文件/syslog、历史日志或
   自定义编码值；这些路径仍需容器权限、卷访问控制与日志存储隔离约束。日志仍按敏感数据对待，
   禁止外发、集中采集或粘贴到工单/聊天/issue。
-- **真实环境验收仍在继续**：本发布不替代真实部署验收。当前仓库中已知未关闭的残余包括
-  B3 会话归档/删除的真实卷/真实 HTTP 冒烟、C1/C8 真实部署与 owner 登录、C6/C7 真实独立
-  设备/真实模型/真实断网、C7 stock 取消通道、D3–D6 产品残余等；具体以仓库
-  `docs/35-完整实施计划.md` 与 `docs/37-D1安全审计记录.md` 为准。
-- **升级/回滚**：`upgrade.sh` 与回滚流程已做脚本级校验，但尚未在真实生产主机上演练；
-  请先在隔离/预部署环境验证备份与恢复后再用于重要数据。
+- **真实环境验收**：0.1.5 已完成 B3（archive/unarchive/export）、C1/C8 owner 登录与
+  设备/路由、C5、C6 真实断网、C7 真实模型/取消，以及真实主机备份/恢复/回滚演练；本版修复
+  B3 会话删除缺陷。C7 stock 取消通道有效但不是即时（取消传播约一个心跳周期，实测约
+  60–80 秒，短任务可能先完成）；D3–D6 产品残余仍未逐项关闭；跨 DSH 大版本回滚未演练。
+  具体以仓库 `docs/35-完整实施计划.md` 与 `docs/37-D1安全审计记录.md` 为准。
+- **升级/回滚**：`upgrade.sh` 与回滚流程已做脚本级校验；0.1.5 已在真实主机完成同 DSH 基座
+  的恢复/回滚演练（0.1.5→0.1.1→0.1.5）。跨 DSH 大版本回滚仍未演练；请先在隔离/预部署环境
+  验证备份与恢复后再用于重要数据。
 - **凭据边界**：发布包不含任何密钥或机器私有配置。owner/启动日志、`dsh.env`、设备凭据与
   配对码均按敏感数据处理；不要粘贴到聊天、工单或公开 issue。
