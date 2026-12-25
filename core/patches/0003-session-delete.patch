@@ -1,9 +1,9 @@
 --- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -168,6 +168,32 @@
- 	* @param sessionId - ordinary Session identity.
- 	* @returns the live Agent or a stable Session-domain failure.
- 	*/
+@@ -1012,6 +1012,32 @@
+ 		agent.cancel({ kind: "user" }, { keepInbox: true });
+ 		return { accepted: true };
+ 	}
 +	/**
 +	* Permanently delete one inactive stored Session. Live Agents and attached
 +	* Sessions are refused so no open handle is invalidated; a fork child keeps
@@ -31,8 +31,8 @@
 +		return { deleted: true };
 +	}
  	async resolveAgent(sessionId) {
- 		return this.resolve(sessionId);
- 	}
+ 		const found = await this.agents.resolveAgent(sessionId);
+ 		if ("error" in found) throw found.error;
 @@ -3687,6 +3713,9 @@
  			ctx.on("session/disposed", (session) => {
  				ctx.emit("api-session/removed", session.id);

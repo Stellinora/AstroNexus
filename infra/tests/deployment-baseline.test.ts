@@ -111,6 +111,28 @@ test("the frozen permission-preset switch leaves approval policy untouched", () 
   assert.equal(/setApproval\(/.test(added), false);
 });
 
+test("the frozen session-delete patch implements delete on the command controller it calls", () => {
+  const patch = readFileSync(
+    new URL("../../core/patches/0003-session-delete.patch", import.meta.url),
+    "utf8",
+  );
+  // The outer SessionController calls `this.commands.delete` in both the compiled lib and
+  // src hunks. The implementation must live in SessionCommandController (whose cancel method
+  // returns `{ accepted: true }`), not in ApiSessionAgentController, which has no command
+  // delete method and previously caused `this.commands.delete is not a function` at runtime.
+  const delegations = patch
+    .split("\n")
+    .filter((line) => /return this\.(agents|commands)\.delete\(request, signal\)/.test(line));
+  assert.equal(delegations.length, 2);
+  for (const line of delegations) assert.match(line, /return this\.commands\.delete\(request, signal\)/);
+  assert.equal(/return this\.agents\.delete\(request, signal\)/.test(patch), false);
+  assert.match(patch, /async delete\(request, signal\) \{/);
+  const libSection = patch.slice(0, patch.indexOf("\n--- a/", 1));
+  const cancelIndex = libSection.indexOf('agent.cancel({ kind: "user" }, { keepInbox: true });');
+  const deleteIndex = libSection.indexOf("async delete(request, signal) {");
+  assert.ok(cancelIndex >= 0 && deleteIndex > cancelIndex, "compiled delete must follow the command controller's cancel");
+});
+
 test("private deployment files are ignored while examples stay visible", () => {
   const ignore = readFileSync(new URL("../../.gitignore", import.meta.url), "utf8");
   for (const path of ["infra/docker/dsh.env", "infra/docker/cordis.patch.yml", "infra/docker/backups/"]) {
