@@ -43,6 +43,14 @@ CREATE TABLE IF NOT EXISTS experience_feedback (
 
 CREATE INDEX IF NOT EXISTS experience_feedback_experience
   ON experience_feedback(experience_id, id);
+
+CREATE TABLE IF NOT EXISTS experience_hit (
+  experience_id TEXT PRIMARY KEY,
+  hit_count INTEGER NOT NULL DEFAULT 0,
+  last_hit_at INTEGER,
+  last_confidence_change_at INTEGER,
+  promoted_at_hit_count INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 export function experienceHeadClause(alias = "e"): string {

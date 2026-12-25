@@ -351,3 +351,45 @@ for (const storeCase of cases()) {
     }
   });
 }
+
+for (const storeCase of cases()) {
+  test(`${storeCase.name}: recent access protects stale memory from decay`, async () => {
+    const store = await storeCase.create();
+    try {
+      await store.ingest({
+        kind: "fact",
+        payload: { text: "recently used old fact" },
+        searchText: "recently used old fact",
+        eventTime: 1_000,
+      });
+      await store.retrieve({ text: "recently used" });
+      const result = await store.maintenance({ now: TEST_NOW + 10 * 24 * 60 * 60 * 1000 });
+      assert.equal(result.decayed, 0);
+      assert.equal((await store.list()).length, 1);
+    } finally {
+      await store.close();
+    }
+  });
+
+  test(`${storeCase.name}: frequent access protects from decay even when stale`, async () => {
+    const store = await storeCase.create();
+    try {
+      const created = await store.ingest({
+        kind: "fact",
+        payload: { text: "frequently used fact" },
+        searchText: "frequently used fact",
+      });
+      for (let index = 0; index < 3; index += 1) {
+        await store.retrieve({ text: "frequently used" });
+      }
+      const now = TEST_NOW + 100 * 24 * 60 * 60 * 1000;
+      const protectedResult = await store.maintenance({ now });
+      assert.equal(protectedResult.decayed, 0);
+      const unprotected = await store.maintenance({ now, highAccessCount: 99 });
+      assert.equal(unprotected.decayed, 1);
+      assert.equal(created.created, true);
+    } finally {
+      await store.close();
+    }
+  });
+}

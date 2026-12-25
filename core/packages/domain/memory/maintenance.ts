@@ -9,6 +9,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const DEFAULT_DECAY_AFTER_MS = 90 * DAY_MS;
 export const DEFAULT_ARCHIVE_AFTER_MS = 180 * DAY_MS;
+export const DEFAULT_ACCESS_GRACE_MS = 30 * DAY_MS;
+export const DEFAULT_HIGH_ACCESS_COUNT = 3;
+
+export interface MemoryAccessStat {
+  readonly count: number;
+  readonly last: number;
+}
 
 export interface MaintenanceAction {
   readonly memoryId: string;
@@ -27,10 +34,13 @@ export function normalizeMemoryText(text: string): string {
 export function planMaintenance(
   heads: readonly MemoryEvent[],
   options: MaintenanceOptions = {},
+  accessStats?: ReadonlyMap<string, MemoryAccessStat>,
 ): MaintenancePlan {
   const now = options.now ?? Date.now();
   const decayAfterMs = options.decayAfterMs ?? DEFAULT_DECAY_AFTER_MS;
   const archiveAfterMs = options.archiveAfterMs ?? DEFAULT_ARCHIVE_AFTER_MS;
+  const accessGraceMs = options.accessGraceMs ?? DEFAULT_ACCESS_GRACE_MS;
+  const highAccessCount = options.highAccessCount ?? DEFAULT_HIGH_ACCESS_COUNT;
   const actions: MaintenanceAction[] = [];
   const decided = new Set<string>();
 
@@ -59,7 +69,20 @@ export function planMaintenance(
   let archived = 0;
   for (const event of heads) {
     if (decided.has(event.memoryId)) continue;
-    if (event.lifecycle === "active" && now - event.eventTime > decayAfterMs) {
+    const access = accessStats?.get(event.memoryId);
+    const accessCount = access?.count ?? 0;
+    const lastAccessedAt = accessCount > 0 ? (access?.last ?? 0) : 0;
+    const recentlyAccessed =
+      lastAccessedAt > 0 && now - lastAccessedAt < accessGraceMs;
+    const frequentlyAccessed = accessCount >= highAccessCount;
+    // Prefer the last access as the activity clock, falling back to eventTime.
+    const lastActivity = lastAccessedAt > 0 ? lastAccessedAt : event.eventTime;
+    if (
+      event.lifecycle === "active" &&
+      !recentlyAccessed &&
+      !frequentlyAccessed &&
+      now - lastActivity > decayAfterMs
+    ) {
       actions.push({ memoryId: event.memoryId, to: "decayed" });
       decided.add(event.memoryId);
       decayed += 1;

@@ -116,8 +116,13 @@ export interface MemoryStore {
 
 export interface MaintenanceOptions {
   readonly now?: number;
+  /** Inactivity window after which an active memory decays; falls back to eventTime. */
   readonly decayAfterMs?: number;
   readonly archiveAfterMs?: number;
+  /** Recent accesses within this window protect an active memory from decay. */
+  readonly accessGraceMs?: number;
+  /** Frequent access count protects an active memory from decay. */
+  readonly highAccessCount?: number;
 }
 
 export interface MaintenanceResult {

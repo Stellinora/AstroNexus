@@ -49,6 +49,9 @@ export interface FakeExperienceStoreOptions {
 export class FakeExperienceStore implements ExperienceStore {
   readonly #events: StoredExperience[] = [];
   readonly #feedback = new Map<string, { success: number; failure: number }>();
+  readonly #hits = new Map<string, { count: number; last: number }>();
+  readonly #lastChange = new Map<string, number>();
+  readonly #promotedAt = new Map<string, number>();
   readonly #now: () => number;
   #nextId = 1;
 
@@ -62,6 +65,23 @@ export class FakeExperienceStore implements ExperienceStore {
     if (draft.externalId) {
       const existing = this.#events.find((event) => event.externalId === draft.externalId);
       if (existing) return { experience: this.#view(existing), created: false };
+    }
+    if (!draft.experienceId) {
+      const key = normalizeSituation(draft.situation);
+      const existing = this.#heads().find(
+        (event) =>
+          event.lifecycle === "active" &&
+          event.projectId === (draft.projectId ?? null) &&
+          key !== "" &&
+          normalizeSituation(event.situation) === key,
+      );
+      if (existing) {
+        existing.sourceRefs = normalizeList([...existing.sourceRefs, ...(draft.sourceRefs ?? [])]);
+        existing.tags = normalizeList([...existing.tags, ...(draft.tags ?? [])]);
+        existing.conditions = normalizeList([...existing.conditions, ...(draft.conditions ?? [])]);
+        existing.eventTime = Math.max(existing.eventTime, draft.eventTime ?? this.#now());
+        return { experience: this.#view(existing), created: false };
+      }
     }
     const experienceId = draft.experienceId ?? randomUUID();
     let supersedesId: number | null = null;
@@ -119,7 +139,17 @@ export class FakeExperienceStore implements ExperienceStore {
       });
     }
     hits.sort((left, right) => right.score - left.score);
-    return hits.slice(0, limit);
+    const at = this.#now();
+    return hits.slice(0, limit).map((hit) => {
+      const stats = this.#hits.get(hit.experience.experienceId) ?? { count: 0, last: 0 };
+      stats.count += 1;
+      stats.last = at;
+      this.#hits.set(hit.experience.experienceId, stats);
+      return {
+        experience: { ...hit.experience, hitCount: stats.count, lastHitAt: at },
+        score: hit.score,
+      };
+    });
   }
 
   async list(query: ExperienceListQuery = {}): Promise<readonly ExperienceEvent[]> {
@@ -176,8 +206,17 @@ export class FakeExperienceStore implements ExperienceStore {
     const minFeedback = options.minFeedback ?? 5;
     const minConfidence = options.minConfidence ?? 0.3;
     const archiveAfterMs = options.archiveAfterMs ?? 180 * DAY_MS;
+    const decayAfterMs = options.decayAfterMs ?? 30 * DAY_MS;
+    const decayStep = options.decayStep ?? 0.05;
+    const decayFloor = options.decayFloor ?? 0.05;
+    const decayMinFeedback = options.decayMinFeedback ?? 3;
+    const promotionHits = options.promotionHits ?? 5;
+    const promotionStep = options.promotionStep ?? 0.05;
+    const promotionCap = options.promotionCap ?? 0.95;
     let deprecated = 0;
     let archived = 0;
+    let decayed = 0;
+    let promoted = 0;
 
     for (const head of this.#heads()) {
       const counts = this.#feedback.get(head.experienceId) ?? { success: 0, failure: 0 };
@@ -191,9 +230,42 @@ export class FakeExperienceStore implements ExperienceStore {
       if (head.lifecycle === "deprecated" && now - head.eventTime > archiveAfterMs) {
         await this.transition(head.experienceId, "archived");
         archived += 1;
+        continue;
+      }
+      if (head.lifecycle !== "active") continue;
+
+      const hits = this.#hits.get(head.experienceId) ?? { count: 0, last: 0 };
+      const lastActivity = hits.count > 0 && hits.last > 0 ? hits.last : head.eventTime;
+      const lastChangedAt = this.#lastChange.get(head.experienceId) ?? 0;
+      if (
+        total < decayMinFeedback &&
+        now - lastActivity > decayAfterMs &&
+        now - lastChangedAt > decayAfterMs
+      ) {
+        const next = Math.max(decayFloor, head.baseConfidence - decayStep);
+        if (next < head.baseConfidence) {
+          head.baseConfidence = next;
+          this.#lastChange.set(head.experienceId, now);
+          decayed += 1;
+          continue;
+        }
+      }
+      const promotedAt = this.#promotedAt.get(head.experienceId) ?? 0;
+      if (
+        hits.count >= promotionHits &&
+        counts.success > counts.failure &&
+        hits.count - promotedAt >= promotionHits
+      ) {
+        const next = Math.min(promotionCap, head.baseConfidence + promotionStep);
+        if (next > head.baseConfidence) {
+          head.baseConfidence = next;
+          this.#lastChange.set(head.experienceId, now);
+          this.#promotedAt.set(head.experienceId, hits.count);
+          promoted += 1;
+        }
       }
     }
-    return { deprecated, archived };
+    return { deprecated, archived, decayed, promoted };
   }
 
   async close(): Promise<void> {}
@@ -211,6 +283,8 @@ export class FakeExperienceStore implements ExperienceStore {
       confidence: computeConfidence(event.baseConfidence, counts.success, counts.failure),
       successCount: counts.success,
       failureCount: counts.failure,
+      hitCount: this.#hits.get(event.experienceId)?.count ?? 0,
+      lastHitAt: (this.#hits.get(event.experienceId)?.last ?? 0) || null,
     };
   }
 
@@ -266,6 +340,15 @@ function normalizeReason(value: string | null | undefined): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed === "" ? null : trimmed;
+}
+
+function normalizeSituation(situation: string): string {
+  return situation
+    .normalize("NFKC")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .slice(0, 200);
 }
 
 function clamp(value: number): number {

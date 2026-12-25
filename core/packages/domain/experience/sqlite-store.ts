@@ -47,6 +47,10 @@ interface ExperienceRow {
   external_id: string | null;
   success_count: number;
   failure_count: number;
+  hit_count?: number;
+  last_hit_at?: number | null;
+  last_confidence_change_at?: number;
+  promoted_at_hit_count?: number;
   fts_score?: number;
 }
 
@@ -70,6 +74,7 @@ export class SqliteExperienceStore implements ExperienceStore {
     if (!columns.some((column) => column.name === "reason")) {
       this.#db.exec("ALTER TABLE experience_event ADD COLUMN reason TEXT");
     }
+    this.#ensureHitColumns();
     this.#now = options.now ?? (() => Date.now());
   }
 
@@ -79,6 +84,12 @@ export class SqliteExperienceStore implements ExperienceStore {
     if (draft.externalId) {
       const existing = this.#byExternalId(draft.externalId);
       if (existing) return { experience: this.#view(existing), created: false };
+    }
+    if (!draft.experienceId) {
+      const existing = this.#bySituation(draft.situation, draft.projectId ?? null);
+      if (existing) {
+        return { experience: this.#mergeDuplicate(existing, draft), created: false };
+      }
     }
     const experienceId = draft.experienceId ?? randomUUID();
     let supersedesId: number | null = null;
@@ -127,7 +138,7 @@ export class SqliteExperienceStore implements ExperienceStore {
     let sql: string;
 
     if (plan.kind === "fts") {
-      sql = `SELECT e.*, ${COUNT_COLUMNS}, -bm25(experience_fts) AS fts_score
+      sql = `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}, -bm25(experience_fts) AS fts_score
              FROM experience_event e
              JOIN experience_fts ON experience_fts.rowid = e.id
              WHERE experience_fts MATCH ?
@@ -135,7 +146,7 @@ export class SqliteExperienceStore implements ExperienceStore {
                AND ${experienceHeadClause("e")}`;
       params.unshift(plan.expression);
     } else {
-      sql = `SELECT e.*, ${COUNT_COLUMNS}
+      sql = `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
              FROM experience_event e
              WHERE e.search_text LIKE ? ESCAPE '\\'
                AND e.lifecycle IN (${placeholders})
@@ -156,7 +167,18 @@ export class SqliteExperienceStore implements ExperienceStore {
       });
     }
     hits.sort((left, right) => right.score - left.score);
-    return hits.slice(0, limit);
+    const at = this.#now();
+    return hits.slice(0, limit).map((hit) => {
+      this.#recordHit(hit.experience.experienceId, at);
+      return {
+        experience: {
+          ...hit.experience,
+          hitCount: (hit.experience.hitCount ?? 0) + 1,
+          lastHitAt: at,
+        },
+        score: hit.score,
+      };
+    });
   }
 
   async list(query: ExperienceListQuery = {}): Promise<readonly ExperienceEvent[]> {
@@ -166,7 +188,7 @@ export class SqliteExperienceStore implements ExperienceStore {
     const placeholders = lifecycles.map(() => "?").join(", ");
     const rows = this.#db
       .prepare(
-        `SELECT e.*, ${COUNT_COLUMNS}
+        `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
          FROM experience_event e
          WHERE e.lifecycle IN (${placeholders})
            AND ${experienceHeadClause("e")}
@@ -229,7 +251,7 @@ export class SqliteExperienceStore implements ExperienceStore {
       eventTime: this.#now(),
       externalId: null,
     });
-    return this.#view(row);
+    return this.#view(this.#rowById(row.id) ?? row);
   }
 
   /** Current head event for one experience id, or undefined when it does not exist. */
@@ -245,9 +267,16 @@ export class SqliteExperienceStore implements ExperienceStore {
     const minFeedback = options.minFeedback ?? 5;
     const minConfidence = options.minConfidence ?? 0.3;
     const archiveAfterMs = options.archiveAfterMs ?? 180 * DAY_MS;
+    const decayAfterMs = options.decayAfterMs ?? 30 * DAY_MS;
+    const decayStep = options.decayStep ?? 0.05;
+    const decayFloor = options.decayFloor ?? 0.05;
+    const decayMinFeedback = options.decayMinFeedback ?? 3;
+    const promotionHits = options.promotionHits ?? 5;
+    const promotionStep = options.promotionStep ?? 0.05;
+    const promotionCap = options.promotionCap ?? 0.95;
     const heads = this.#db
       .prepare(
-        `SELECT e.*, ${COUNT_COLUMNS}
+        `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
          FROM experience_event e
          WHERE ${experienceHeadClause("e")}
          ORDER BY e.id ASC`,
@@ -256,13 +285,14 @@ export class SqliteExperienceStore implements ExperienceStore {
 
     let deprecated = 0;
     let archived = 0;
+    let decayed = 0;
+    let promoted = 0;
     for (const row of heads) {
-      const total = Number(row.success_count) + Number(row.failure_count);
-      const confidence = computeConfidence(
-        Number(row.base_confidence),
-        Number(row.success_count),
-        Number(row.failure_count),
-      );
+      const successCount = Number(row.success_count);
+      const failureCount = Number(row.failure_count);
+      const total = successCount + failureCount;
+      const baseConfidence = Number(row.base_confidence);
+      const confidence = computeConfidence(baseConfidence, successCount, failureCount);
       if (row.lifecycle === "active" && total >= minFeedback && confidence < minConfidence) {
         await this.transition(row.experience_id, "deprecated");
         deprecated += 1;
@@ -271,9 +301,44 @@ export class SqliteExperienceStore implements ExperienceStore {
       if (row.lifecycle === "deprecated" && now - Number(row.event_time) > archiveAfterMs) {
         await this.transition(row.experience_id, "archived");
         archived += 1;
+        continue;
+      }
+      if (row.lifecycle !== "active") continue;
+
+      const hitCount = Number(row.hit_count ?? 0);
+      const lastHitAt = row.last_hit_at == null ? null : Number(row.last_hit_at);
+      const lastChangedAt = Number(row.last_confidence_change_at ?? 0);
+      const lastActivity = lastHitAt ?? Number(row.event_time);
+
+      // Decay long-unhit, low-feedback experiences; one step per decay window.
+      if (
+        total < decayMinFeedback &&
+        now - lastActivity > decayAfterMs &&
+        now - lastChangedAt > decayAfterMs
+      ) {
+        const next = Math.max(decayFloor, baseConfidence - decayStep);
+        if (next < baseConfidence) {
+          this.#setBaseConfidence(row, next, now, Number(row.promoted_at_hit_count ?? 0));
+          decayed += 1;
+          continue;
+        }
+      }
+
+      // Promote well-hit experiences with net positive feedback.
+      const promotedAtHitCount = Number(row.promoted_at_hit_count ?? 0);
+      if (
+        hitCount >= promotionHits &&
+        successCount > failureCount &&
+        hitCount - promotedAtHitCount >= promotionHits
+      ) {
+        const next = Math.min(promotionCap, baseConfidence + promotionStep);
+        if (next > baseConfidence) {
+          this.#setBaseConfidence(row, next, now, hitCount);
+          promoted += 1;
+        }
       }
     }
-    return { deprecated, archived };
+    return { deprecated, archived, decayed, promoted };
   }
 
   async close(): Promise<void> {
@@ -286,14 +351,14 @@ export class SqliteExperienceStore implements ExperienceStore {
       projectId === undefined || projectId === null
         ? this.#db
             .prepare(
-              `SELECT e.*, ${COUNT_COLUMNS}
+              `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
                FROM experience_event e
                ORDER BY e.id ASC`,
             )
             .all()
         : this.#db
             .prepare(
-              `SELECT e.*, ${COUNT_COLUMNS}
+              `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
                FROM experience_event e
                WHERE e.project_id = ?
                ORDER BY e.id ASC`,
@@ -321,6 +386,8 @@ export class SqliteExperienceStore implements ExperienceStore {
       confidence: computeConfidence(baseConfidence, successCount, failureCount),
       successCount,
       failureCount,
+      hitCount: Number(row.hit_count ?? 0),
+      lastHitAt: row.last_hit_at == null ? null : Number(row.last_hit_at),
       lifecycle: row.lifecycle as ExperienceLifecycle,
       reason: row.reason ?? null,
       projectId: row.project_id,
@@ -409,6 +476,10 @@ export class SqliteExperienceStore implements ExperienceStore {
         external_id: input.externalId,
         success_count: 0,
         failure_count: 0,
+        hit_count: 0,
+        last_hit_at: null,
+        last_confidence_change_at: 0,
+        promoted_at_hit_count: 0,
       };
     } catch (error) {
       this.#db.exec("ROLLBACK");
@@ -419,7 +490,7 @@ export class SqliteExperienceStore implements ExperienceStore {
   #byExternalId(externalId: string): ExperienceRow | undefined {
     return this.#db
       .prepare(
-        `SELECT e.*, ${COUNT_COLUMNS}
+        `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
          FROM experience_event e
          WHERE e.external_id = ?
          LIMIT 1`,
@@ -430,12 +501,111 @@ export class SqliteExperienceStore implements ExperienceStore {
   #head(experienceId: string): ExperienceRow | undefined {
     return this.#db
       .prepare(
-        `SELECT e.*, ${COUNT_COLUMNS}
+        `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
          FROM experience_event e
          WHERE e.experience_id = ? AND ${experienceHeadClause("e")}
          ORDER BY e.id DESC LIMIT 1`,
       )
       .get(experienceId) as unknown as ExperienceRow | undefined;
+  }
+
+  #ensureHitColumns(): void {
+    const columns = this.#db
+      .prepare("PRAGMA table_info(experience_hit)")
+      .all()
+      .map((column) => String(column.name));
+    const additions: [string, string][] = [
+      ["last_confidence_change_at", "ALTER TABLE experience_hit ADD COLUMN last_confidence_change_at INTEGER"],
+      ["promoted_at_hit_count", "ALTER TABLE experience_hit ADD COLUMN promoted_at_hit_count INTEGER NOT NULL DEFAULT 0"],
+    ];
+    for (const [name, sql] of additions) {
+      if (!columns.includes(name)) this.#db.exec(sql);
+    }
+  }
+
+  #recordHit(experienceId: string, at: number): void {
+    this.#db
+      .prepare(
+        `INSERT INTO experience_hit(experience_id, hit_count, last_hit_at)
+         VALUES (?, 1, ?)
+         ON CONFLICT(experience_id) DO UPDATE SET
+           hit_count = hit_count + 1,
+           last_hit_at = excluded.last_hit_at`,
+      )
+      .run(experienceId, at);
+  }
+
+  #setBaseConfidence(
+    row: ExperienceRow,
+    baseConfidence: number,
+    at: number,
+    promotedAtHitCount: number,
+  ): void {
+    this.#db
+      .prepare("UPDATE experience_event SET base_confidence = ? WHERE id = ?")
+      .run(baseConfidence, row.id);
+    this.#db
+      .prepare(
+        `INSERT INTO experience_hit(experience_id, hit_count, last_hit_at, last_confidence_change_at, promoted_at_hit_count)
+         VALUES (?, 0, NULL, ?, ?)
+         ON CONFLICT(experience_id) DO UPDATE SET
+           last_confidence_change_at = excluded.last_confidence_change_at,
+           promoted_at_hit_count = excluded.promoted_at_hit_count`,
+      )
+      .run(row.experience_id, at, promotedAtHitCount);
+  }
+
+  #rowById(id: number): ExperienceRow | undefined {
+    return this.#db
+      .prepare(
+        `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
+         FROM experience_event e
+         WHERE e.id = ?`,
+      )
+      .get(id) as unknown as ExperienceRow | undefined;
+  }
+
+  #bySituation(situation: string, projectId: string | null): ExperienceRow | undefined {
+    const key = normalizeSituation(situation);
+    if (key === "") return undefined;
+    const rows = this.#db
+      .prepare(
+        `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
+         FROM experience_event e
+         WHERE e.lifecycle = 'active'
+           AND e.project_id IS ?
+           AND ${experienceHeadClause("e")}
+         ORDER BY e.id ASC`,
+      )
+      .all(projectId) as unknown as ExperienceRow[];
+    return rows.find((row) => normalizeSituation(row.situation) === key);
+  }
+
+  #mergeDuplicate(row: ExperienceRow, draft: ExperienceDraft): ExperienceEvent {
+    const sourceRefs = normalizeList([
+      ...parseList(row.source_refs_json),
+      ...(draft.sourceRefs ?? []),
+    ]);
+    const tags = normalizeList([...parseList(row.tags_json), ...(draft.tags ?? [])]);
+    const conditions = normalizeList([
+      ...parseList(row.conditions_json),
+      ...(draft.conditions ?? []),
+    ]);
+    const eventTime = Math.max(Number(row.event_time), draft.eventTime ?? this.#now());
+    this.#db
+      .prepare(
+        `UPDATE experience_event
+         SET source_refs_json = ?, tags_json = ?, conditions_json = ?, event_time = ?
+         WHERE id = ?`,
+      )
+      .run(
+        JSON.stringify(sourceRefs),
+        JSON.stringify(tags),
+        JSON.stringify(conditions),
+        eventTime,
+        row.id,
+      );
+    return this.#view(this.#rowById(row.id) ?? row);
   }
 
   #counts(experienceId: string): { success: number; failure: number } {
@@ -454,6 +624,13 @@ export class SqliteExperienceStore implements ExperienceStore {
 const COUNT_COLUMNS = `
   (SELECT COUNT(*) FROM experience_feedback f WHERE f.experience_id = e.experience_id AND f.success = 1) AS success_count,
   (SELECT COUNT(*) FROM experience_feedback f WHERE f.experience_id = e.experience_id AND f.success = 0) AS failure_count
+`;
+
+const HIT_COLUMNS = `
+  (SELECT h.hit_count FROM experience_hit h WHERE h.experience_id = e.experience_id) AS hit_count,
+  (SELECT h.last_hit_at FROM experience_hit h WHERE h.experience_id = e.experience_id) AS last_hit_at,
+  (SELECT h.last_confidence_change_at FROM experience_hit h WHERE h.experience_id = e.experience_id) AS last_confidence_change_at,
+  (SELECT h.promoted_at_hit_count FROM experience_hit h WHERE h.experience_id = e.experience_id) AS promoted_at_hit_count
 `;
 
 function normalizeList(values: readonly string[] | undefined): string[] {
@@ -483,6 +660,15 @@ function parseList(json: string | null | undefined): string[] {
   } catch {
     return [];
   }
+}
+
+function normalizeSituation(situation: string): string {
+  return situation
+    .normalize("NFKC")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .slice(0, 200);
 }
 
 function clamp(value: number): number {

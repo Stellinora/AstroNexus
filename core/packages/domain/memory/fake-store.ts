@@ -139,7 +139,7 @@ export class FakeMemoryStore implements MemoryStore {
   }
 
   async maintenance(options: MaintenanceOptions = {}): Promise<MaintenanceResult> {
-    const plan = planMaintenance(this.#heads(), options);
+    const plan = planMaintenance(this.#heads(), options, this.#access);
     for (const action of plan.actions) {
       await this.transition(action.memoryId, action.to);
     }

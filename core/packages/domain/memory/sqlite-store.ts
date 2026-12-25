@@ -266,7 +266,20 @@ export class SqliteMemoryStore implements MemoryStore {
          ORDER BY e.id ASC`,
       )
       .all() as unknown as EventRow[];
-    const plan = planMaintenance(heads.map(toEvent), options);
+    const accessRows = this.#db
+      .prepare("SELECT memory_id, access_count, last_accessed_at FROM memory_access")
+      .all() as unknown as {
+      memory_id: string;
+      access_count: number;
+      last_accessed_at: number;
+    }[];
+    const accessStats = new Map(
+      accessRows.map((row) => [
+        row.memory_id,
+        { count: Number(row.access_count), last: Number(row.last_accessed_at) },
+      ]),
+    );
+    const plan = planMaintenance(heads.map(toEvent), options, accessStats);
     for (const action of plan.actions) {
       await this.transition(action.memoryId, action.to);
     }

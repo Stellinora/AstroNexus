@@ -15,6 +15,10 @@ export interface ExperienceEvent {
   readonly confidence: number;
   readonly successCount: number;
   readonly failureCount: number;
+  /** Number of search hits recorded for this experience. */
+  readonly hitCount?: number;
+  /** Timestamp of the most recent search hit, or null when never hit. */
+  readonly lastHitAt?: number | null;
   readonly lifecycle: ExperienceLifecycle;
   /** Why this version was written; set when an experience is forgotten. */
   readonly reason: string | null;
@@ -85,16 +89,33 @@ export interface ExperienceMaintenanceOptions {
   readonly minFeedback?: number;
   readonly minConfidence?: number;
   readonly archiveAfterMs?: number;
+  /** Active experiences not hit for this long have their base confidence decayed. */
+  readonly decayAfterMs?: number;
+  /** Base confidence step removed by each decay pass. */
+  readonly decayStep?: number;
+  /** Lower bound of the decayed base confidence. */
+  readonly decayFloor?: number;
+  /** Only decay when success + failure feedback is below this count. */
+  readonly decayMinFeedback?: number;
+  /** Hit count required to promote base confidence. */
+  readonly promotionHits?: number;
+  /** Base confidence step added by each promotion pass. */
+  readonly promotionStep?: number;
+  /** Upper bound of the promoted base confidence. */
+  readonly promotionCap?: number;
 }
 
 export interface ExperienceMaintenanceResult {
   readonly deprecated: number;
   readonly archived: number;
+  readonly decayed: number;
+  readonly promoted: number;
 }
 
 export interface ExperienceStore {
   remember(draft: ExperienceDraft): Promise<{ experience: ExperienceEvent; created: boolean }>;
   search(query: ExperienceSearchQuery): Promise<readonly ExperienceHit[]>;
+  searchSync(query: ExperienceSearchQuery): readonly ExperienceHit[];
   list(query?: ExperienceListQuery): Promise<readonly ExperienceEvent[]>;
   feedback(input: ExperienceFeedbackInput): Promise<ExperienceFeedbackResult>;
   transition(
