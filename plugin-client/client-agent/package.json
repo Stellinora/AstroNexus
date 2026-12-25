@@ -1,6 +1,6 @@
 {
   "name": "@astronexus/dsh-client-agent",
-  "version": "0.1.3",
+  "version": "0.1.5",
   "private": true,
   "description": "AstroNexus client agent for DSH NEXT: pairs this host with a cloud device endpoint and runs delegated tasks in isolated local agents.",
   "license": "MIT",

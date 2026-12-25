@@ -177,7 +177,7 @@ test("cloud release metadata keeps product version, release tag and DSH base sep
   const meta = META;
   assert.equal(meta.schemaVersion, 1);
   assert.equal(meta.line, "cloud");
-  assert.equal(meta.version, "0.1.3");
+  assert.equal(meta.version, "0.1.5");
   assert.equal(meta.prerelease, false);
   assert.equal(meta.channel, "stable");
   assert.equal(meta.tag, `cloud-v${meta.version}`);
@@ -199,7 +199,7 @@ test("cloud release metadata keeps product version, release tag and DSH base sep
   assert.equal(valid.status, 0, valid.stderr);
   assert.equal(valid.stdout.trim(), meta.tag);
 
-  const wrongTag = runNode(["meta", "--mode", "release", "--check-tag", "v0.1.3"]);
+  const wrongTag = runNode(["meta", "--mode", "release", "--check-tag", "v0.1.5"]);
   assert.notEqual(wrongTag.status, 0, "a generic v* tag must not be accepted as the cloud release tag");
   assert.match(wrongTag.stderr, /does not match/);
 
@@ -215,8 +215,8 @@ test("meta writes the expected GitHub Actions outputs", () => {
     const run = runNode(["meta", "--mode", "verification", "--github-output"], { GITHUB_OUTPUT: output });
     assert.equal(run.status, 0, run.stderr);
     const text = readFileSync(output, "utf8");
-    assert.match(text, /^PRODUCT_VERSION=0\.1\.3$/m);
-    assert.match(text, /^RELEASE_TAG=cloud-v0\.1\.3$/m);
+    assert.match(text, /^PRODUCT_VERSION=0\.1\.5$/m);
+    assert.match(text, /^RELEASE_TAG=cloud-v0\.1\.5$/m);
     assert.match(text, /^DSH_VERSION=0\.3\.0-rc\.4$/m);
     assert.match(text, /^RELEASE_MODE=verification$/m);
     assert.match(text, /^PRERELEASE=false$/m);

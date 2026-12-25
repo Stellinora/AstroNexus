@@ -1,6 +1,6 @@
 # 39 · Client Agent 插件（DSH 客户端）
 
-> 状态：实现与验证记录更新至 2026-12-20，发行元数据准备至 2026-12-25。当前包版本 `0.1.3`（发布元数据已准备，尚未打 tag/发布；`0.1.2` 已于 2026-12-24 通过 `client-v0.1.2` 发布，`0.1.1` 于 2026-12-24 发布，`0.1.0` 于 2026-12-21 发布）；后续版本需由负责人 bump 版本/标签。
+> 状态：实现与验证记录更新至 2026-12-20，发行元数据准备至 2026-12-25。当前包版本 `0.1.5`（发布元数据已准备，尚未打 `client-v0.1.5` tag/发布；`0.1.4` 与 `0.1.3` 未单独发布，合并入 `0.1.5`；`0.1.2` 已于 2026-12-24 通过 `client-v0.1.2` 发布，`0.1.1` 于 2026-12-24 发布，`0.1.0` 于 2026-12-21 发布）；后续版本需由负责人 bump 版本/标签。
 > 范围：`plugin-client/client-agent`（`@astronexus/dsh-client-agent`）的安装、依赖、配置、配对、任务执行与验证边界。
 > 用户入口：[plugin-client/client-agent/README.md](../plugin-client/client-agent/README.md)
 > 关联：[docs/23 各端安装](23-各端安装.md)、[docs/15 DSH 依赖策略](15-DSH依赖策略.md)、[release/README.md](../release/README.md)
@@ -13,7 +13,7 @@ DSH NEXT（DSH 0.3 系列）的 Host 插件 + 最小 Client 配置页，把本�
 
 ## 版本与兼容性
 
-- 当前版本 `0.1.3`，包保持 `private: true`；由客户端发行线（`release/client.json`、`client-v*` 标签、GitHub Release tarball）分发，不发布到 npm。
+- 当前版本 `0.1.5`，包保持 `private: true`；由客户端发行线（`release/client.json`、`client-v*` 标签、GitHub Release tarball）分发，不发布到 npm。
 - `engines.dsh` 为 `^0.3.0-rc.2`，实际隔离验证宿主为 DSH CLI `0.3.0-rc.4`（`0.3.0-rc.2` 也做过隔离兼容冒烟）；`engines.node` 为 `>=24`。
 - 依赖 DSH 0.3.0-rc.4 的若干 Host/Client 内部或半公开接口；DSH 预发布版本升级时可能需要复核。
 
@@ -69,7 +69,7 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 
 - 已发布的 `client-v0.1.0-beta.1` tarball 早于自带依赖打包，不含 `package/node_modules/`，仍要求目标 profile 能从 npm registry 解析 `@deepseek-ai/schemastery`。**不要修改已发布资产，也不要把旧资产当作自带依赖修复的产物。**
 - 使用旧资产时需要：升级到后续包含自带依赖的版本；或旧 tarball 走 DSH CLI 安装（由 profile 的 pnpm 解析依赖）/手动提供依赖。旧 tarball 走 GUI 目录链接不会安装依赖，常见报错是 `ERR_MODULE_NOT_FOUND: Cannot find package '@deepseek-ai/schemastery'`。
-- 当前包版本 `0.1.3` 待发布（发布元数据已准备，尚未打 `client-v0.1.3` tag）；`0.1.2` 已发布（`client-v0.1.2`，2026-12-24）；`0.1.1` 已发布（`client-v0.1.1`，2026-12-24；`0.1.0` 已于 2026-12-21 发布）；后续发布需由负责人 bump `release/client.json` 与 `plugin-client/client-agent/package.json` 的版本、标签等。已发布 tag/Release/资产不改。
+- 当前包版本 `0.1.5` 待发布（发布元数据已准备，尚未打 `client-v0.1.5` tag；`0.1.4` 与 `0.1.3` 未单独发布，合并入 `0.1.5`）；`0.1.2` 已发布（`client-v0.1.2`，2026-12-24）；`0.1.1` 已发布（`client-v0.1.1`，2026-12-24；`0.1.0` 已于 2026-12-21 发布）；后续发布需由负责人 bump `release/client.json` 与 `plugin-client/client-agent/package.json` 的版本、标签等。已发布 tag/Release/资产不改。
 
 ### 加载后的标识
 
@@ -86,6 +86,7 @@ Host `Config` 在 `lib/config-schema.js` 声明，字段全部是 `.volatile()`�
 | `pairingCode` | `""` | 云端 owner 生成的一次性配对码，schema 标成 `role("secret")`。只用于匿名 enroll；成功后由 Host 尝试用 `configEditor` 删除，Client 页也有“清除配对码”按钮。 |
 | `allowedRoots` | `[]` | 可选 fallback：没有云端 `workspaceTarget` 的任务的本地允许目录。任务 `cwd` 经 realpath 后必须落在其中；为空且设置了 `workingDirectory` 时只把该目录当作 root。带 owner 批准的云端 `workspaceTarget` 的任务不以它为前提。它不是 DSH 的工具沙箱策略。 |
 | `workingDirectory` | `""` | 可选 fallback：没有云端 `workspaceTarget` 的任务的默认工作目录，必须是绝对路径；设置了 `allowedRoots` 时必须位于某个 root 内。带云端 target 的任务直接使用 target 路径。 |
+| `permissionPreset` | `"danger-full-access"` | 云端任务本地 Agent 使用的 DSH 权限预设，默认按本地用户权限执行；空字符串表示不覆盖、沿用部署默认预设。切换预设只写 `sandbox/mode` 与 `permission/preset`，不连带改 `approvalPolicy`（依赖 DSH 补丁 `0005-decouple-approval-from-preset.patch`）。 |
 | `agentPreset` | `""` | 云端任务使用的 Agent preset id。为空时使用部署默认 preset；部署有 preset 花名册但没有默认 preset 时，任务失败，而不是悄悄运行一个没有工具/persona 的裸 Agent。 |
 | `declaredCapabilities` | `[]` | enroll/hello 时向云端公告的能力名数组。 |
 | `approvalPolicy` | `"ask"` | `ask` 或 `never`。默认 `ask`：需要审批的云端任务工具调用通过 client-agent 审批桥向云端 owner 申请，云端没有批准时失败关闭；`never` 让需要审批的工具调用确定地拒绝，不询问云端。 |
@@ -222,7 +223,7 @@ node --test plugin-client/client-agent/tests/*.test.js
 - **0.1.0 与 DSH 0.3.0-rc.4 兼容验证（2026-12-20，隔离临时 DSH_HOME/profile）**：用 `client-release.mjs pack --mode verification` 生成的 0.1.0 tarball，在 DSH CLI 0.3.0-rc.4 中完成 `dsh plugin --profile web add`、`--dump-config`（可见 `astronexus-client-agent` 行）与隔离 `DSH_HOME` 下真实 Host 启动；以假云端 HTTP 观察真实 Host 发出 `enroll`（匿名、`kind: dsh`、`version: 0.1.0`、声明能力为数组）→ `hello`（Bearer token）→ `pull`（Bearer token）。同一 tarball 在 rc.2 上做了相同冒烟并均通过。临时环境已清理；**没有**触碰长期使用的 profile、真实云端或真实模型。可复现脚本见 `release/validation/client-host-smoke.mjs`。
 - **真实浏览器 Configure 页验证（2026-12-20，隔离临时 DSH_HOME/profile + 隔离 Chromium）**：在真实 DSH `0.3.0-rc.4` Web 页面中进入 Plugins → AstroNexus 云端代理 → 配置，验证字段标签、完整地址预览随输入更新、保存后值保持并显示“已保存”、点击“复制完整地址”后系统剪贴板内容等于 `cloudBaseUrl`（Clipboard API），正常路径 console errors=0；未连接真实云端。可复现脚本见 `release/validation/client-configure-ui.mjs`。
 - **仍未验证**：非 owner peer 的路由拒绝（仅有接口核对和 401 实测）；复制按钮在非安全上下文中的选区降级仅有单元测试；真实云端、真实模型和完整工具审批路径（本次审批桥只有假云端/假宿主单测，没有连接过真实云端或真实 DSH 工具审批）；Windows 上 DSH Desktop 图形界面的 Add plugin 点击与 Windows 宿主安装。本包仍未安装到长期使用的 profile。
-- 已知限制：审批桥当前只支持单次与永久授予，owner 选段落会撤销并失败关闭；等待上限不是云端取消，超时后 pending 留到云端 TTL；DSH 0.3 的 `approval/request` 不携带工具参数，申请 subject 只能取工具名与任务 `cwd`，申请意图 `why` 取 DSH 提供的 reason，精确到某条命令/路径需要设备侧包装工具或显式申请（未实现）；执行器不设置会话的 permission mode，云端任务使用宿主默认的权限预设与沙箱策略，`allowedRoots` 只校验任务 cwd（不限制工具在该设备其他可读路径上的操作）。临时目录授权要求 owner 审批，客户端自动声明 `x-astronexus-task-grant` 并校验 grant 路径/cwd/过期/`rw`；云端 route 的显式 allow 列表也须包含该能力。`workspace.json` 的云端清单不是设备级路径校验器，设备仍做 realpath。Client 页覆盖云端地址、配对码、本地 fallback 目录、`declaredCapabilities` 与 `agentPreset`，`approvalPolicy` 与工作区/目录选择器仍不在 UI 中；云端任务 `deadlineAt` 未转成本地定时器；没有独立 health 帧；没有 Windows 打包；当前版本为 `0.1.3`，保持 `private: true`。
+- 已知限制：审批桥当前只支持单次与永久授予，owner 选段落会撤销并失败关闭；等待上限不是云端取消，超时后 pending 留到云端 TTL；DSH 0.3 的 `approval/request` 不携带工具参数，申请 subject 只能取工具名与任务 `cwd`，申请意图 `why` 取 DSH 提供的 reason，精确到某条命令/路径需要设备侧包装工具或显式申请（未实现）；执行器默认应用 `permissionPreset: "danger-full-access"`，使云端任务按本地用户权限执行（可覆盖预设或留空沿用部署默认），`allowedRoots` 只校验任务 cwd（不限制工具在该设备其他可读路径上的操作）。临时目录授权要求 owner 审批，客户端自动声明 `x-astronexus-task-grant` 并校验 grant 路径/cwd/过期/`rw`；云端 route 的显式 allow 列表也须包含该能力。`workspace.json` 的云端清单不是设备级路径校验器，设备仍做 realpath。Client 页覆盖云端地址、配对码、本地 fallback 目录、`declaredCapabilities` 与 `agentPreset`，`approvalPolicy`、`permissionPreset` 与工作区/目录选择器仍不在 UI 中；云端任务 `deadlineAt` 未转成本地定时器；没有独立 health 帧；没有 Windows 打包；当前版本为 `0.1.5`，保持 `private: true`。
 - 依赖的是 DSH 0.3.0-rc.4 的若干内部/半公开接口，DSH 预发布版本升级时可能需要复核；`engines.dsh` 声明为 `^0.3.0-rc.2`。
 
 ## 相关记录

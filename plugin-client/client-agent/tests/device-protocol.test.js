@@ -19,7 +19,7 @@ test("enroll is anonymous and sends the pairing request fields", async () => {
   }));
   try {
     const client = createDeviceProtocolClient();
-    const body = { code: "pair-code", kind: "dsh", declared: ["shell"], maxConcurrency: 1, version: "0.1.3" };
+    const body = { code: "pair-code", kind: "dsh", declared: ["shell"], maxConcurrency: 1, version: "0.1.5" };
     const response = await client.enroll(cloud.url, body);
     assert.deepEqual(response.result, {
       agentId: "agent-1",

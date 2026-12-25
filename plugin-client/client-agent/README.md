@@ -1,6 +1,6 @@
 # @astronexus/dsh-client-agent
 
-DSH NEXT（DSH 0.3）的 Host 插件 + Client 配置页：把本机 DSH 宿主变成 AstroNexus 云端的一台设备，在本地用隔离 Agent/session 执行云端委派的任务并回报结果。当前包版本 `0.1.3`（发布元数据已准备，尚未打 tag/发布；`0.1.2` 已发布）。
+DSH NEXT（DSH 0.3）的 Host 插件 + Client 配置页：把本机 DSH 宿主变成 AstroNexus 云端的一台设备，在本地用隔离 Agent/session 执行云端委派的任务并回报结果。当前包版本 `0.1.5`（发布元数据已准备，尚未打 `client-v0.1.5` tag/发布；`0.1.4` 与 `0.1.3` 未单独发布，合并入 `0.1.5`；`0.1.2` 已发布）。
 
 安装与使用入口就是这份 README；完整配置字段、协议、内部实现、测试覆盖与验证记录见仓库文档 [docs/39-Client-Agent插件.md](https://github.com/Stellinora/AstroNexus/blob/main/docs/39-Client-Agent%E6%8F%92%E4%BB%B6.md)。
 
@@ -51,6 +51,7 @@ dsh plugin --profile <profile> add "$env:USERPROFILE\astronexus-client\astronexu
 - `pairingCode`：云端 owner 生成的一次性配对码，默认约 10 分钟有效；配对成功后 Host 会尝试清除，页面也可手动清除。
 - `allowedRoots`（可选 fallback）：没有云端 workspace target 的任务可用的本机绝对目录列表，每行一个。带 owner 批准的云端 workspace target 的任务直接使用该 target（仍做本机存在性、目录、realpath 校验），不以这里为前提。
 - `workingDirectory`（可选 fallback）：没有云端 workspace target 的任务的默认目录，必须是已存在的绝对路径；设置了 `allowedRoots` 时它必须位于其中一个目录内。带云端 target 的任务使用 target 路径。
+- `permissionPreset`（云端任务权限预设，默认 `danger-full-access`）：云端任务本地 Agent 默认按本地用户权限执行；留空则沿用部署默认预设。切换预设不改 `approvalPolicy`（需 DSH 补丁 0005）。
 - 可选的 `declaredCapabilities`（每行一个额外能力名，enroll/hello 时公告给云端）与 `agentPreset`（云端任务使用的 Agent preset id，留空使用部署默认 preset）。
 - 内置的 `x-astronexus-task-grant` 支持标记始终自动公告，用于 owner 审批的临时目录授权（`workspace_task_grant`）。如果云端 route 使用显式 allow 列表，需要把这项目加入 allow；allow 为空时会自动允许全部 declared 能力。
 

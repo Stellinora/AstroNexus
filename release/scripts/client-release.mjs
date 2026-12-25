@@ -57,11 +57,11 @@ const USAGE = `client release metadata and asset builder
     --out <dir>                   Required; must be absent or empty
 
   Examples:
-    node release/scripts/client-release.mjs meta --mode release --check-tag client-v0.1.3 --github-output
+    node release/scripts/client-release.mjs meta --mode release --check-tag client-v0.1.5 --github-output
     node release/scripts/client-release.mjs pack --mode release --out /tmp/client-pack
     node release/scripts/client-release.mjs build --mode release --out /tmp/client-assets \\
-      --commit <40-hex> --source-ref refs/tags/client-v0.1.3 \\
-      --prebuilt-tarball /tmp/client-pack/astronexus-client-0.1.3.tgz
+      --commit <40-hex> --source-ref refs/tags/client-v0.1.5 \\
+      --prebuilt-tarball /tmp/client-pack/astronexus-client-0.1.5.tgz
 
   Prerequisites: pnpm (unless build uses --prebuilt-tarball) and GNU tar on PATH.
   The workflow pins pnpm 12.15.0.`

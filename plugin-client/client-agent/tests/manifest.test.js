@@ -18,7 +18,7 @@ const exists = (relative) => existsSync(new URL(`../${relative}`, import.meta.ur
 test("package manifest declares a DSH bundle and a minimal web client half", () => {
   const manifest = JSON.parse(read("package.json"));
   assert.equal(manifest.name, "@astronexus/dsh-client-agent");
-  assert.equal(manifest.version, "0.1.3");
+  assert.equal(manifest.version, "0.1.5");
   assert.equal(manifest.private, true);
   assert.equal(manifest.type, "module");
   assert.equal(manifest.engines.dsh, "^0.3.0-rc.2");
