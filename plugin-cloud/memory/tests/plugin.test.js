@@ -1483,3 +1483,234 @@ test("memory owner HTTP soft-deletes memory and experience with explicit errors"
     await h.close();
   }
 });
+
+function historyTurn(text, turn = 1) {
+  return [
+    { seq: 1, type: "turn/start", time: 10, data: { turn } },
+    {
+      seq: 2,
+      type: "user/message",
+      time: 11,
+      data: {
+        role: "user",
+        content: [{ type: "text", text }],
+        source: { kind: "user" },
+      },
+    },
+    {
+      seq: 3,
+      type: "assistant/message",
+      time: 12,
+      data: { message: { content: [{ type: "text", text: "好的，已经记录这条历史信息" }] } },
+    },
+    { seq: 4, type: "turn/end", time: 13, data: { turn } },
+  ];
+}
+
+function installSessionQuery(h, sessions) {
+  const ids = Object.keys(sessions);
+  h.ctx.services.set("sessionQuery", {
+    async listSessions() {
+      return ids.map((id) => ({
+        header: { id, createdAt: sessions[id].createdAt },
+        live: false,
+        persisted: true,
+        formatStatus: "current",
+      }));
+    },
+    async readSession(id) {
+      const entry = sessions[id];
+      if (!entry || entry.error) {
+        const error = new Error(`session "${id}" is unavailable`);
+        error.code = "SESSION_QUERY_SESSION_NOT_FOUND";
+        throw error;
+      }
+      return {
+        session: { id, createdAt: entry.createdAt },
+        inheritedEventCount: 0,
+        events: structuredClone(entry.events),
+      };
+    },
+  });
+}
+
+test("memory backfill replays historical sessions idempotently", async () => {
+  const h = await createMemoryHttpHarness();
+  try {
+    installSessionQuery(h, {
+      "session-backfill-a": {
+        createdAt: 1_000,
+        events: historyTurn("记住：历史会话回填端口是 3080"),
+      },
+      "session-backfill-b": {
+        createdAt: 2_000,
+        events: historyTurn("第二个历史会话也要回填到长期记忆"),
+      },
+    });
+    h.setPeer(OWNER_PEER);
+
+    const first = await h.call("POST", "/backfill", {});
+    assert.equal(first.status, 200);
+    assert.equal(first.body.ok, true);
+    assert.deepEqual(
+      {
+        sessions: first.body.sessions,
+        episodes: first.body.episodes,
+        facts: first.body.facts,
+        skipped: first.body.skipped,
+        errors: first.body.errors,
+      },
+      { sessions: 2, episodes: 2, facts: 2, skipped: 0, errors: 0 },
+    );
+
+    const episodes = parseJsonl((await h.call("GET", "/episode/export")).body.jsonl);
+    assert.equal(episodes.length, 2);
+    assert.deepEqual(
+      episodes.map((row) => row.sessionId).sort(),
+      ["session-backfill-a", "session-backfill-b"],
+    );
+    const facts = parseJsonl((await h.call("GET", "/export")).body.jsonl);
+    assert.equal(facts.length, 2);
+
+    const second = await h.call("POST", "/backfill", {});
+    assert.equal(second.status, 200);
+    assert.deepEqual(
+      {
+        sessions: second.body.sessions,
+        episodes: second.body.episodes,
+        facts: second.body.facts,
+        skipped: second.body.skipped,
+        errors: second.body.errors,
+      },
+      { sessions: 2, episodes: 0, facts: 0, skipped: 0, errors: 0 },
+    );
+    assert.equal(parseJsonl((await h.call("GET", "/episode/export")).body.jsonl).length, 2);
+    assert.equal(parseJsonl((await h.call("GET", "/export")).body.jsonl).length, 2);
+  } finally {
+    await h.close();
+  }
+});
+
+test("memory backfill honors limit and sinceMs", async () => {
+  const h = await createMemoryHttpHarness();
+  try {
+    installSessionQuery(h, {
+      "session-old": {
+        createdAt: 1_000,
+        events: historyTurn("旧会话的时间早于过滤门槛不应回填"),
+      },
+      "session-mid": {
+        createdAt: 2_000,
+        events: historyTurn("中间会话满足时间过滤条件可以回填"),
+      },
+      "session-new": {
+        createdAt: 3_000,
+        events: historyTurn("最新会话在限制一条时应当被选中回填"),
+      },
+    });
+    h.setPeer(OWNER_PEER);
+
+    const limited = await h.call("POST", "/backfill", { limit: 1 });
+    assert.equal(limited.status, 200);
+    assert.equal(limited.body.sessions, 1);
+    assert.equal(limited.body.episodes, 1);
+    assert.equal(limited.body.facts, 1);
+    const limitedEpisodes = parseJsonl((await h.call("GET", "/episode/export")).body.jsonl);
+    assert.deepEqual(limitedEpisodes.map((row) => row.sessionId), ["session-new"]);
+
+    const since = await h.call("POST", "/backfill", { sinceMs: 2_000 });
+    assert.equal(since.status, 200);
+    assert.deepEqual(
+      {
+        sessions: since.body.sessions,
+        episodes: since.body.episodes,
+        facts: since.body.facts,
+        skipped: since.body.skipped,
+        errors: since.body.errors,
+      },
+      { sessions: 2, episodes: 1, facts: 1, skipped: 0, errors: 0 },
+    );
+    const allEpisodes = parseJsonl((await h.call("GET", "/episode/export")).body.jsonl);
+    assert.deepEqual(
+      allEpisodes.map((row) => row.sessionId).sort(),
+      ["session-mid", "session-new"],
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("memory backfill skips empty and unreadable sessions", async () => {
+  const h = await createMemoryHttpHarness();
+  try {
+    installSessionQuery(h, {
+      "session-good": {
+        createdAt: 3_000,
+        events: historyTurn("可读的历史会话应当被完整回填入库"),
+      },
+      "session-empty": { createdAt: 2_000, events: [] },
+      "session-broken": { createdAt: 1_000, error: true },
+    });
+    h.setPeer(OWNER_PEER);
+
+    const result = await h.call("POST", "/backfill", { limit: 10 });
+    assert.equal(result.status, 200);
+    assert.deepEqual(
+      {
+        sessions: result.body.sessions,
+        episodes: result.body.episodes,
+        facts: result.body.facts,
+        skipped: result.body.skipped,
+        errors: result.body.errors,
+      },
+      { sessions: 1, episodes: 1, facts: 1, skipped: 2, errors: 1 },
+    );
+    const episodes = parseJsonl((await h.call("GET", "/episode/export")).body.jsonl);
+    assert.deepEqual(episodes.map((row) => row.sessionId), ["session-good"]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("memory owner HTTP backfill enforces owner access, method, service and parameter checks", async () => {
+  const h = await createMemoryHttpHarness();
+  try {
+    for (const peer of [
+      undefined,
+      { principal: { kind: "device" } },
+      { principal: { kind: "user" } },
+    ]) {
+      h.setPeer(peer);
+      const denied = await h.call("POST", "/backfill", {});
+      assert.equal(denied.status, 403);
+      assert.equal(denied.body.ok, false);
+    }
+
+    h.setPeer(OWNER_PEER);
+    const badMethod = await h.call("GET", "/backfill");
+    assert.equal(badMethod.status, 405);
+    assert.equal(badMethod.body.error.code, "METHOD_NOT_ALLOWED");
+
+    for (const body of [
+      { limit: 0 },
+      { limit: 101 },
+      { limit: "2" },
+      { limit: 1.5 },
+      { sinceMs: -1 },
+      { sinceMs: "yesterday" },
+      { sessionIds: "session-a" },
+      { sessionIds: [1] },
+      { sessionIds: [""] },
+    ]) {
+      const invalid = await h.call("POST", "/backfill", body);
+      assert.equal(invalid.status, 400, JSON.stringify(body));
+      assert.equal(invalid.body.error.code, "INVALID_BODY");
+    }
+
+    const unavailable = await h.call("POST", "/backfill", {});
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.body.error.code, "BACKFILL_UNAVAILABLE");
+  } finally {
+    await h.close();
+  }
+});

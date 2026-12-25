@@ -7,7 +7,13 @@ import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 import { MEMORY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
 
+import { backfillSessions } from "./backfill.js";
 import { installMemoryOwnerRoutes } from "./owner-routes.js";
+import {
+  createMemoryEventPipeline,
+  extractText,
+  isHumanUserMessage,
+} from "./pipeline.js";
 
 export const name = "astronexus-memory";
 export const inject = ["systemPrompt", "tools"];
@@ -18,80 +24,6 @@ const identityProject = (value, fallback) =>
   value === undefined || value === null || value === "" ? fallback : String(value);
 const KINDS = ["fact", "preference", "decision", "workflow", "blocker", "reflection"];
 const EXPERIENCE_LIFECYCLES = ["active", "deprecated", "archived", "soft_deleted"];
-
-/**
- * DSH labels every user-role message with its source. Only `kind: "user"` is a direct human
- * prompt; injected rows (runtime-context, skill-catalog, time-context, goal, schedule, ...) each
- * declare their own kind and must not be captured as facts about the user. Messages without a
- * source are `unknown`, never assumed to be human.
- */
-function isHumanUserMessage(message) {
-  const source = message && message.source;
-  return Boolean(source && source.kind === "user");
-}
-
-/**
- * Map a DSH message source onto the durable episode provenance vocabulary. Missing/empty source
- * is `unknown`; any other declared synthetic kind is non-human.
- */
-function episodeSource(message) {
-  const kind = message && message.source && message.source.kind;
-  if (kind === "user") return "human";
-  if (kind === "goal") return "goal";
-  if (kind === "schedule") return "schedule";
-  if (kind === "tool" || kind === "tool-result") return "tool-result";
-  if (typeof kind === "string" && kind !== "") return "system";
-  return "unknown";
-}
-
-/** Compact description of turn/end reason; legacy turns without a reason stay null. */
-function endReasonOf(data) {
-  const reason = data && typeof data === "object" ? data.reason : undefined;
-  if (!reason || typeof reason !== "object") return null;
-  const kind = typeof reason.kind === "string" ? reason.kind : "";
-  if (kind === "") return null;
-  if (kind === "aborted") {
-    const detail = typeof reason.reason === "string" ? reason.reason.replace(/\s+/g, " ").trim() : "";
-    return detail ? `aborted: ${detail}`.slice(0, 300) : "aborted";
-  }
-  if (kind === "error") {
-    const error = reason.error && typeof reason.error === "object" ? reason.error : {};
-    const message = typeof error.message === "string" ? error.message.replace(/\s+/g, " ").trim() : "";
-    const code = typeof error.code === "string" && error.code !== "" ? `(${error.code})` : "";
-    const text = `${message}${message && code ? " " : ""}${code}`.trim();
-    return (text ? `error: ${text}` : "error").slice(0, 300);
-  }
-  return kind.slice(0, 100);
-}
-
-/** Reduce one tool/result event to a mechanical success/failure marker (never raw output). */
-function toolOutcomeOf(tool, data, message) {
-  const error = data && data.error && typeof data.error === "object" ? data.error : null;
-  const meta = data && data.meta && typeof data.meta === "object" ? data.meta : null;
-  const exitCodeRaw =
-    (error && (error.exitCode ?? error.exit_code)) ?? (meta && (meta.exitCode ?? meta.exit_code));
-  const exitCode =
-    typeof exitCodeRaw === "number" && Number.isFinite(exitCodeRaw) ? exitCodeRaw : undefined;
-  const okFlag =
-    data && Object.hasOwn(data, "ok") ? data.ok : meta && Object.hasOwn(meta, "ok") ? meta.ok : undefined;
-  const failed =
-    Boolean(error) ||
-    Boolean(message && message.isError === true) ||
-    okFlag === false ||
-    (exitCode !== undefined && exitCode !== 0);
-  const outcome = { tool: String(tool || "tool").slice(0, 100), ok: !failed };
-  const code =
-    (error && typeof error.code === "string" && error.code) ||
-    (meta && typeof meta.code === "string" && meta.code) ||
-    undefined;
-  if (code) outcome.code = code.slice(0, 100);
-  const errorText = error ? error.reason ?? error.message ?? error.name : undefined;
-  if (typeof errorText === "string" && errorText.trim() !== "") {
-    outcome.error = errorText.replace(/\s+/g, " ").trim().slice(0, 200);
-  }
-  if (exitCode !== undefined) outcome.exitCode = exitCode;
-  return outcome;
-}
 
 export function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME || join(homedir(), ".dsh");
@@ -142,13 +74,18 @@ export function apply(ctx, config = {}) {
   };
   ctx.effect(() => ctx.provide(MEMORY_SERVICE, memoryService));
   // Optional owner-only HTTP surface; absent webServer leaves the plugin unchanged.
-  installMemoryOwnerRoutes(ctx, { store, experience, episodes });
   let snapshot = store.boot({ tokenBudget, projectId });
   const refresh = () => {
     snapshot = store.boot({ tokenBudget, projectId });
   };
 
   const buffers = new Map();
+  const pipeline = createMemoryEventPipeline({
+    buffers,
+    stores: { store, episodes },
+    config: { projectId, visibility: defaultVisibility, maxMessageChars, minMessageChars },
+    refresh,
+  });
   const situations = new Map();
   const injectedExperience = new Map();
 
@@ -235,7 +172,9 @@ export function apply(ctx, config = {}) {
   ctx.effect(() =>
     ctx.on("session/event", (session, event) => {
       try {
-        handleEvent(session, event);
+        const effects = pipeline.handle(session, event);
+        for (const episode of effects.episodes) episode.result.catch(() => {});
+        for (const fact of effects.facts) fact.result.catch(() => {});
       } catch {
         // A malformed event must never break the session feed.
       }
@@ -274,110 +213,27 @@ export function apply(ctx, config = {}) {
     episodes.close().catch(() => {});
   });
 
-  function handleEvent(session, event) {
-    if (event.type === "turn/start") {
-      const turn = Number(event.data && event.data.turn);
-      if (!Number.isFinite(turn)) return;
-      buffers.set(session.id, {
-        turn,
-        startedAt: Number(event.time ?? Date.now()),
-        messages: [],
-        source: "unknown",
-        toolCalls: new Map(),
-        toolOutcomes: [],
-      });
-      return;
-    }
-
-    if (event.type === "turn/end") {
-      const buffer = buffers.get(session.id);
-      if (!buffer) return;
-      buffers.delete(session.id);
-      if (buffer.messages.length === 0) return;
-      episodes
-        .record({
-          sessionId: session.id,
-          turn: buffer.turn,
-          transcript: buffer.messages,
-          source: buffer.source,
-          projectId,
-          visibility: defaultVisibility,
-          startedAt: buffer.startedAt,
-          endedAt: Number(event.time ?? Date.now()),
-          endReason: endReasonOf(event.data),
-          toolOutcomes: buffer.toolOutcomes,
-        })
-        .catch(() => {});
-      return;
-    }
-
-    if (event.type === "tool/call") {
-      const buffer = buffers.get(session.id);
-      if (!buffer) return;
-      const data = event.data || {};
-      const name = typeof data.name === "string" && data.name !== "" ? data.name : "tool";
-      if (data.callId !== undefined && data.callId !== null) {
-        buffer.toolCalls.set(String(data.callId), name);
-      }
-      return;
-    }
-
-    if (event.type === "tool/result") {
-      const buffer = buffers.get(session.id);
-      if (!buffer) return;
-      const data = event.data || {};
-      const message = data.message && typeof data.message === "object" ? data.message : {};
-      const callId = message.toolCallId ?? data.callId;
-      const tool =
-        (callId !== undefined && callId !== null && buffer.toolCalls.get(String(callId))) ||
-        (typeof data.name === "string" && data.name !== "" ? data.name : undefined) ||
-        "tool";
-      if (callId !== undefined && callId !== null) buffer.toolCalls.delete(String(callId));
-      buffer.toolOutcomes.push(toolOutcomeOf(tool, data, message));
-      return;
-    }
-
-    if (event.type !== "user/message" && event.type !== "assistant/message") return;
-    const message =
-      event.type === "user/message" ? event.data : event.data && event.data.message;
-    const source = event.type === "user/message" ? episodeSource(message) : undefined;
-    const text = extractText(message)
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, maxMessageChars);
-    if (text.length < minMessageChars) return;
-    if (text.startsWith("/")) return;
-
-    const buffer = buffers.get(session.id);
-    if (buffer) {
-      buffer.messages.push({
-        role: event.type === "user/message" ? "user" : "assistant",
-        text,
-        seq: Number(event.seq),
-        ...(source === undefined ? {} : { source }),
-      });
-      if (event.type === "user/message") buffer.source = source;
-    }
-
-    if (event.type !== "user/message") return;
-    // Synthetic / unknown-provenance user messages stay in the episode transcript (with their
-    // source) but never become durable facts about the user.
-    if (source !== "human") return;
-    store
-      .ingest({
-        kind: "fact",
-        payload: { text },
-        searchText: text,
-        sourceRef: `${session.id}:${event.seq}`,
-        externalId: `dsh:${session.id}:${event.seq}`,
+  // Owner HTTP route uses this closure to read DSH session history and replay it through a fresh
+  // pipeline. Live buffers above are never shared with the backfill.
+  installMemoryOwnerRoutes(ctx, {
+    store,
+    experience,
+    episodes,
+    backfill: (options = {}) =>
+      backfillSessions({
+        ...options,
+        sessionQuery: typeof ctx.get === "function" ? ctx.get("sessionQuery") : undefined,
+        sessionPersistence:
+          typeof ctx.get === "function" ? ctx.get("sessionPersistence") : undefined,
+        store,
+        episodes,
         projectId,
         visibility: defaultVisibility,
-      })
-      .then((result) => {
-        if (result.created) refresh();
-      })
-      .catch(() => {});
-  }
+        maxMessageChars,
+        minMessageChars,
+        refresh,
+      }),
+  });
 }
 
 function memorySearchTool(store, defaultProjectId = null, resolveProject = identityProject) {
@@ -1015,17 +871,6 @@ function explicitOrToolSourceRef(explicit, exec) {
       ? undefined
       : String(explicit);
   return supplied ?? toolWriteSourceRef(exec);
-}
-
-function extractText(message) {
-  if (!message || !Array.isArray(message.content)) return "";
-  const parts = [];
-  for (const block of message.content) {
-    if (block && block.type === TEXT_BLOCK && typeof block.text === "string") {
-      parts.push(block.text);
-    }
-  }
-  return parts.join("\n").trim();
 }
 
 function lastUserText(messages) {

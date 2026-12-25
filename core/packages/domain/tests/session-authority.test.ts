@@ -60,9 +60,14 @@ test("production code has no legacy cloud session tables, sync store or sync rou
 });
 
 test("memory and reflect keep consuming the DSH 0.3 session/event feed", () => {
-  const memory = readFileSync(join(ROOT, "plugin-cloud/memory/index.js"), "utf8");
-  assert.match(memory, /ctx\.on\("session\/event",\s*\(session, event\)/);
-  assert.match(memory, /episodes\s*\.\s*record\(/);
+  const memoryIndex = readFileSync(join(ROOT, "plugin-cloud/memory/index.js"), "utf8");
+  const memoryPipeline = readFileSync(join(ROOT, "plugin-cloud/memory/pipeline.js"), "utf8");
+  // Recording was extracted out of index.js into the shared pipeline (live + backfill).
+  const memory = `${memoryIndex}\n${memoryPipeline}`;
+  assert.match(memoryIndex, /ctx\.on\("session\/event",\s*\(session, event\)/);
+  assert.match(memoryPipeline, /episodes\s*\.\s*record\(/);
+  // Memory writes go through the episode store, never by touching files directly.
+  assert.equal(/writeFileSync|appendFileSync|createWriteStream/.test(memory), false);
   const reflect = readFileSync(join(ROOT, "plugin-cloud/reflect/index.js"), "utf8");
   assert.match(reflect, /ctx\.on\("session\/event", onTurnEnd\)/);
   assert.match(reflect, /recentUnreflected\(/);

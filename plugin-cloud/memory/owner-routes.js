@@ -11,6 +11,7 @@ import { MAX_BODY_BYTES } from "@astronexus/dsh-domain/executor/protocol.ts";
 export const MEMORY_OWNER_PATH = "/_astronexus/memory";
 const DEFAULT_EXPORT_LIMIT = 50;
 const MAX_EXPORT_LIMIT = 500;
+const MAX_BACKFILL_LIMIT = 100;
 
 class RouteError extends Error {
   constructor(status, message, code) {
@@ -85,6 +86,59 @@ function recordOf(value) {
   return value;
 }
 
+function backfillOptions(input) {
+  const options = {};
+  if (input.limit !== undefined) {
+    const limit = input.limit;
+    if (
+      typeof limit !== "number" ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > MAX_BACKFILL_LIMIT
+    ) {
+      throw new RouteError(
+        400,
+        `limit must be an integer between 1 and ${MAX_BACKFILL_LIMIT}`,
+        "INVALID_BODY",
+      );
+    }
+    options.limit = limit;
+  }
+  if (input.sinceMs !== undefined) {
+    const sinceMs = input.sinceMs;
+    if (typeof sinceMs !== "number" || !Number.isFinite(sinceMs) || sinceMs < 0) {
+      throw new RouteError(400, "sinceMs must be a non-negative number", "INVALID_BODY");
+    }
+    options.sinceMs = sinceMs;
+  }
+  if (input.sessionIds !== undefined) {
+    const values = input.sessionIds;
+    if (!Array.isArray(values)) {
+      throw new RouteError(400, "sessionIds must be an array of non-empty strings", "INVALID_BODY");
+    }
+    const ids = [];
+    for (const value of values) {
+      if (typeof value !== "string" || value.trim() === "") {
+        throw new RouteError(
+          400,
+          "sessionIds must be an array of non-empty strings",
+          "INVALID_BODY",
+        );
+      }
+      ids.push(value.trim());
+    }
+    if (ids.length > MAX_BACKFILL_LIMIT) {
+      throw new RouteError(
+        400,
+        `sessionIds must contain at most ${MAX_BACKFILL_LIMIT} ids`,
+        "INVALID_BODY",
+      );
+    }
+    options.sessionIds = [...new Set(ids)];
+  }
+  return options;
+}
+
 function requiredText(input, field) {
   const value = input[field];
   if (typeof value !== "string" || value.trim() === "") {
@@ -113,7 +167,7 @@ async function collectJsonl(iterable, limit) {
   return lines;
 }
 
-export function createOwnerHandler({ store, experience, episodes }) {
+export function createOwnerHandler({ store, experience, episodes, backfill }) {
   async function exportRoute(res, kind, iterable, projectId, limit) {
     const lines = await collectJsonl(iterable, limit);
     sendJson(res, 200, {
@@ -222,6 +276,33 @@ export function createOwnerHandler({ store, experience, episodes }) {
           await forgetExperience(req, res);
           return;
         }
+        case "backfill": {
+          if (method !== "POST") {
+            res.setHeader?.("allow", "POST");
+            sendJson(res, 405, { ok: false, error: { message: "method not allowed", code: "METHOD_NOT_ALLOWED" } });
+            return;
+          }
+          const input = recordOf(await readJson(req));
+          const options = backfillOptions(input);
+          if (typeof backfill !== "function") {
+            throw new RouteError(503, "session backfill is unavailable", "BACKFILL_UNAVAILABLE");
+          }
+          let stats;
+          try {
+            stats = await backfill(options);
+          } catch (error) {
+            if (error?.code === "BACKFILL_UNAVAILABLE") {
+              throw new RouteError(
+                503,
+                "session query/persistence service is unavailable",
+                "BACKFILL_UNAVAILABLE",
+              );
+            }
+            throw error;
+          }
+          sendJson(res, 200, { ok: true, ...stats });
+          return;
+        }
         default:
           sendJson(res, 404, { ok: false, error: { message: "unknown route", code: "NOT_FOUND" } });
       }
@@ -235,13 +316,13 @@ export function createOwnerHandler({ store, experience, episodes }) {
   };
 }
 
-export function installMemoryOwnerRoutes(ctx, { store, experience, episodes }) {
+export function installMemoryOwnerRoutes(ctx, { store, experience, episodes, backfill }) {
   const install = (host) => {
     const webServer =
       host?.webServer ??
       (typeof ctx.get === "function" ? ctx.get("webServer") : undefined);
     if (!webServer || typeof webServer.register !== "function") return;
-    const handler = createOwnerHandler({ store, experience, episodes });
+    const handler = createOwnerHandler({ store, experience, episodes, backfill });
     const dispose = webServer.register({
       kind: "prefix",
       path: MEMORY_OWNER_PATH,
