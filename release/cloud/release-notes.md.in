@@ -51,6 +51,21 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 
 ## 本版要点（@PRODUCT_VERSION@）
 
+- **临时 API key 随任务下发**：`TaskEnvelope` 新增 `temporaryKey`，网关在每次 `claim` 时签发
+  任务级临时 key，并删除设备侧 `temporary-key` 查询协议；client-agent 直接使用随任务下发的
+  key，经 DSH `credentials` 注入本轮运行，任务成功/失败/取消后恢复或清除，设备侧不再依赖
+  DSH `0002-temporary-key-per-session` 补丁。旧云端不带 `temporaryKey` 时设备回退本地凭据。
+- **任务看板**：新增 `TaskStore.list`，网关提供 owner 可见的 `GET /_astronexus/tasks/list` 与
+  `/stream`；Web 设置页新增任务面板，展示任务状态与实时更新，并支持停止运行中的任务。
+- **审批浏览器通知**：新的待审批请求到达时向 owner 发送浏览器通知。
+- **设备管理增强**：Web 设备管理展示路由信息，并支持启用/禁用、设置主设备与清除覆盖。
+- **反思闭环**：经验命中回写、置信度衰减/晋升，memory 按访问感知衰减，并加入近似去重。
+- **历史会话回填**：新增 memory `pipeline.js` / `backfill.js` 与
+  `POST /_astronexus/memory/backfill`，可将历史会话回填为 episode 与事实。
+- **测试**：修正 `session-authority` 静态测试。
+
+## 0.1.2 基线要点
+
 - **会话删除**：DSH 补丁 `0003-session-delete` 在持久化层（JSONL/SQLite）新增删除能力、
   为 session controller 增加 `delete` 命令与 `session/removed` 事件；session-ops 完成接线，
   Web 会话右键菜单新增删除入口，补丁 `0004-remove-archive-hover-button` 移除会话行悬停归档

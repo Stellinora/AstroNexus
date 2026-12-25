@@ -8,7 +8,7 @@
 //   node release/validation/client-host-smoke.mjs <dsh-bin> <client-tarball> [label]
 // 例：
 //   node release/validation/client-host-smoke.mjs /path/to/dsh/bin/dsh \\
-//     /path/to/astronexus-client-0.1.2.tgz
+//     /path/to/astronexus-client-0.1.3.tgz
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

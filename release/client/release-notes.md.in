@@ -11,6 +11,16 @@
 
 ## 本版变化（@PRODUCT_VERSION@）
 
+- **临时 API key 改为随任务下发**：client-agent 不再调用云端 `temporary-key` 查询接口，直接
+  使用 `TaskEnvelope.temporaryKey`；任务级 key 经 DSH `credentials` 注入本轮运行（写入 provider
+  的 `apiKeyEnv` 引用并按请求解析），任务成功/失败/取消后恢复或 `unset`。参考 runner 将 key
+  传入 worker 子进程环境变量，不落盘；设备侧不再依赖 DSH `0002-temporary-key-per-session`
+  补丁（该补丁仍用于云端会话）。旧云端不带 `temporaryKey` 时回退设备本地 env/credentials。
+- 云端侧的任务看板、审批浏览器通知、设备管理增强、反思闭环与历史会话回填见同版本
+  `cloud-v@PRODUCT_VERSION@` Release notes。
+
+## 0.1.2 基线要点
+
 - **委派指定模型**：设备侧读取任务携带的 `model` / `provider`，在本地执行时按任务覆盖模型
   配置，runner 将云端委派的选择透传到本轮运行。
 - **临时 API key 设备下发**：任务级临时 key 由网关随任务下发，并在任务终态、取消或会话销毁时

@@ -222,7 +222,7 @@ test("client release metadata matches the client-agent package and rejects non-c
   assert.equal(META.schemaVersion, 1);
   assert.equal(META.line, "client");
   assert.equal(META.product, "AstroNexus Client Agent");
-  assert.equal(META.version, "0.1.2");
+  assert.equal(META.version, "0.1.3");
   assert.equal(META.prerelease, false);
   assert.equal(META.channel, "stable");
   assert.equal(META.tag, `client-v${META.version}`);
@@ -267,13 +267,13 @@ test("client release metadata matches the client-agent package and rejects non-c
     "the package must bundle @deepseek-ai/schemastery for directory installs",
   );
   assert.equal(PACKAGE.name, "@astronexus/dsh-client-agent");
-  assert.equal(PACKAGE.version, "0.1.2");
+  assert.equal(PACKAGE.version, "0.1.3");
 
   const valid = runNode(["meta", "--mode", "release", "--check-tag", META.tag, "--get", "RELEASE_TAG"]);
   assert.equal(valid.status, 0, valid.stderr);
   assert.equal(valid.stdout.trim(), META.tag);
 
-  for (const badTag of ["v0.1.2", `cloud-v${META.version}`]) {
+  for (const badTag of ["v0.1.3", `cloud-v${META.version}`]) {
     const bad = runNode(["meta", "--mode", "release", "--check-tag", badTag]);
     assert.notEqual(bad.status, 0, `${badTag} must not be accepted for the client release line`);
     assert.match(bad.stderr, /does not match/);
@@ -292,8 +292,8 @@ test("meta writes the expected GitHub Actions outputs", () => {
     assert.equal(run.status, 0, run.stderr);
     const text = readFileSync(output, "utf8");
     assert.match(text, /^PRODUCT=AstroNexus Client Agent$/m);
-    assert.match(text, /^PRODUCT_VERSION=0\.1\.2$/m);
-    assert.match(text, /^RELEASE_TAG=client-v0\.1\.2$/m);
+    assert.match(text, /^PRODUCT_VERSION=0\.1\.3$/m);
+    assert.match(text, /^RELEASE_TAG=client-v0\.1\.3$/m);
     assert.match(text, /^PACKAGE_NAME=@astronexus\/dsh-client-agent$/m);
     assert.match(text, /^DSH_COMPATIBILITY=\^0\.3\.0-rc\.2$/m);
     assert.match(text, /^DSH_VALIDATED=0\.3\.0-rc\.4$/m);
