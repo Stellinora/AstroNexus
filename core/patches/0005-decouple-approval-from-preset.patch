@@ -1,0 +1,233 @@
+--- a/node_modules/@deepseek-ai/dsh-permission-presets/src/index.ts
++++ b/node_modules/@deepseek-ai/dsh-permission-presets/src/index.ts
+@@ -1,7 +1,7 @@
+ /**
+  * User-facing permission presets over the independent sandbox-mode and
+  * approval-policy knobs. A switch records the selected preset, then writes
+- * changed knobs through their canonical setters. Execution, prompt narration,
++ * only the changed sandbox mode (approval policy stays independent). Execution, prompt narration,
+  * and replay keep reading their knob folds. The preset event preserves user
+  * intent when two presets share a bundle. The Auto review integration may
+  * publish one fixed, current-session-only preset with a synchronous admission
+@@ -66,7 +66,7 @@
+ export interface PresetSpec {
+   /** The `sandbox/mode` value the preset writes through. */
+   sandbox: SandboxMode
+-  /** The `approval/policy` value the preset writes through. */
++  /** The `approval/policy` value the preset matches for selection; switches leave it unchanged. */
+   approval: ApprovalPolicy
+   /** The display label a client shows for this preset; the raw table key when omitted. */
+   name?: string
+@@ -210,7 +210,7 @@
+       },
+       'danger-full-access': {
+         sandbox: 'danger-full-access', approval: 'never',
+-        name: 'danger-full-access', description: 'Full file access without approval prompts.',
++        name: 'danger-full-access', description: 'Full file access (approval policy unchanged).',
+       },
+     }),
+     defaultPreset: z.string().volatile(),
+@@ -279,7 +279,7 @@
+       commandCtx.commands.register({
+         definitionId: brandString<CommandDefinitionId>('@deepseek-ai/dsh-permission-presets'),
+         name: 'permission',
+-        description: 'Switch the permission preset (sandbox mode + approval policy)',
++        description: 'Switch the permission preset (sandbox mode; approval policy unchanged)',
+         input: { hint: '<preset>' },
+         // No settlement text labels its value with this command's own name: a
+         // surface that renders `name · text` (the web command row) would
+@@ -293,7 +293,7 @@
+             return { kind: 'error', text: `unknown preset "${name}" (available: ${this.names.join(', ')})` }
+           }
+           try {
+-            this.apply(agent.session, name, (policy) => { this.ctx.approval.setPolicy(agent, policy) })
++            this.apply(agent.session, name)
+             return { kind: 'success', text: `preset ${name}` }
+           } catch (error: unknown) {
+             // The write path is a dispatch (`sandbox/mode`, `approval/policy`),
+@@ -347,29 +347,22 @@
+    */
+   @Remote({ name: 'set' })
+   setPreset(request: PermissionPresetSetRequest): PermissionSelection {
+-    return this.switchPreset(request, (session, policy) => { setApprovalPolicy(session, policy) })
++    return this.switchPreset(request)
+   }
+ 
+   /**
+-   * Apply one preset switch, letting the caller own the approval write.
+-   *
+-   * A Remote parameter cannot carry an Agent, so a caller that holds the
+-   * target's Agent supplies a setter routing the approval knob through the
+-   * approval service; that caller then keeps the model-visible policy notice
+-   * its own switch produces. {@link setPreset} writes the knob directly.
++   * Apply one preset switch on the live target Session. The switch only
++   * writes the sandbox mode and records the selected preset; the approval
++   * policy is intentionally left unchanged.
+    * @param request - live target Session and the preset name to switch to.
+-   * @param setApproval - writes the approval policy on the resolved Session.
+    * @returns the Session's current selection after the switch.
+    * @throws {RemoteError} `gateway/bad-request` for an unknown preset name or a
+    * Session this process does not hold live; neither call writes.
+    */
+-  private switchPreset(
+-    request: PermissionPresetSetRequest,
+-    setApproval: (session: Session, policy: ApprovalPolicy) => void,
+-  ): PermissionSelection {
++  private switchPreset(request: PermissionPresetSetRequest): PermissionSelection {
+     const session = this.callSession(request.sessionId)
+     try {
+-      this.apply(session, request.preset, (policy) => { setApproval(session, policy) })
++      this.apply(session, request.preset)
+     } catch (error: unknown) {
+       throw new RemoteError('gateway/bad-request', failureMessage(error), {}, { cause: error })
+     }
+@@ -483,31 +476,29 @@
+   }
+ 
+   /**
+-   * Record a changed preset, then update each changed knob through its own
+-   * setter. Selecting the effective preset again appends nothing.
++   * Record a changed preset, then update the sandbox mode through its own
++   * setter. The approval policy is left unchanged. Selecting the effective
++   * preset again appends nothing.
+    * @param session - the session the switch belongs to.
+    * @param name - the preset to switch to; unknown names throw.
+    */
+   set(session: Session, name: string): void {
+-    this.apply(session, name, (policy) => { setApprovalPolicy(session, policy) })
++    this.apply(session, name)
+   }
+ 
+-  /** Apply one preset through its durable identity and canonical knob setters. */
+-  private apply(session: Session, name: string, setApproval: (policy: ApprovalPolicy) => void): void {
++  /**
++   * Apply one preset through its durable identity and sandbox setter. The
++   * approval policy is decoupled and stays unchanged.
++   */
++  private apply(session: Session, name: string): void {
+     const spec = this.resolve(name)
+     if (name === AUTO_PRESET) this.autoAdmit?.()
+     const current = this.current(session)
+     const knobs = this.permissionState(session)
+-    const updateKnobs = (): void => {
+-      if (spec.sandbox !== (knobs.sandbox ?? this.ctx.shell.sandboxMode)) {
+-        setSandboxMode(session, spec.sandbox)
+-      }
+-      if (spec.approval !== (knobs.approval ?? this.ctx.approval.config.policy ?? 'ask')) {
+-        setApproval(spec.approval)
+-      }
+-    }
+     if (current !== name) session.append('permission/preset', { preset: name })
+-    updateKnobs()
++    if (spec.sandbox !== (knobs.sandbox ?? this.ctx.shell.sandboxMode)) {
++      setSandboxMode(session, spec.sandbox)
++    }
+   }
+ 
+   /**
+--- a/node_modules/@deepseek-ai/dsh-permission-presets/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-permission-presets/lib/index.js
+@@ -180,7 +180,7 @@
+ 					sandbox: "danger-full-access",
+ 					approval: "never",
+ 					name: "danger-full-access",
+-					description: "Full file access without approval prompts."
++					description: "Full file access (approval policy unchanged)."
+ 				}
+ 			}),
+ 			defaultPreset: z.string().volatile()
+@@ -240,7 +240,7 @@
+ 				commandCtx.commands.register({
+ 					definitionId: brandString("@deepseek-ai/dsh-permission-presets"),
+ 					name: "permission",
+-					description: "Switch the permission preset (sandbox mode + approval policy)",
++					description: "Switch the permission preset (sandbox mode; approval policy unchanged)",
+ 					input: { hint: "<preset>" },
+ 					handler: ({ agent, rawInput }) => {
+ 						const name = rawInput.trim();
+@@ -253,9 +253,7 @@
+ 							text: `unknown preset "${name}" (available: ${this.names.join(", ")})`
+ 						};
+ 						try {
+-							this.apply(agent.session, name, (policy) => {
+-								this.ctx.approval.setPolicy(agent, policy);
+-							});
++							this.apply(agent.session, name);
+ 							return {
+ 								kind: "success",
+ 								text: `preset ${name}`
+@@ -307,29 +305,21 @@
+ 		* Session this process does not hold live; neither call writes.
+ 		*/
+ 		setPreset(request) {
+-			return this.switchPreset(request, (session, policy) => {
+-				setApprovalPolicy(session, policy);
+-			});
++			return this.switchPreset(request);
+ 		}
+ 		/**
+-		* Apply one preset switch, letting the caller own the approval write.
+-		*
+-		* A Remote parameter cannot carry an Agent, so a caller that holds the
+-		* target's Agent supplies a setter routing the approval knob through the
+-		* approval service; that caller then keeps the model-visible policy notice
+-		* its own switch produces. {@link setPreset} writes the knob directly.
++		* Apply one preset switch on the live target Session. The switch only
++		* writes the sandbox mode and records the selected preset; the approval
++		* policy is intentionally left unchanged.
+ 		* @param request - live target Session and the preset name to switch to.
+-		* @param setApproval - writes the approval policy on the resolved Session.
+ 		* @returns the Session's current selection after the switch.
+ 		* @throws {RemoteError} `gateway/bad-request` for an unknown preset name or a
+ 		* Session this process does not hold live; neither call writes.
+ 		*/
+-		switchPreset(request, setApproval) {
++		switchPreset(request) {
+ 			const session = this.callSession(request.sessionId);
+ 			try {
+-				this.apply(session, request.preset, (policy) => {
+-					setApproval(session, policy);
+-				});
++				this.apply(session, request.preset);
+ 			} catch (error) {
+ 				throw new RemoteError("gateway/bad-request", failureMessage(error), {}, { cause: error });
+ 			}
+@@ -432,28 +422,26 @@
+ 			};
+ 		}
+ 		/**
+-		* Record a changed preset, then update each changed knob through its own
+-		* setter. Selecting the effective preset again appends nothing.
++		* Record a changed preset, then update the sandbox mode through its own
++		* setter. The approval policy is left unchanged. Selecting the effective
++		* preset again appends nothing.
+ 		* @param session - the session the switch belongs to.
+ 		* @param name - the preset to switch to; unknown names throw.
+ 		*/
+ 		set(session, name) {
+-			this.apply(session, name, (policy) => {
+-				setApprovalPolicy(session, policy);
+-			});
++			this.apply(session, name);
+ 		}
+-		/** Apply one preset through its durable identity and canonical knob setters. */
+-		apply(session, name, setApproval) {
++		/**
++		* Apply one preset through its durable identity and sandbox setter. The
++		* approval policy is decoupled and stays unchanged.
++		*/
++		apply(session, name) {
+ 			const spec = this.resolve(name);
+ 			if (name === "auto") this.autoAdmit?.();
+ 			const current = this.current(session);
+ 			const knobs = this.permissionState(session);
+-			const updateKnobs = () => {
+-				if (spec.sandbox !== (knobs.sandbox ?? this.ctx.shell.sandboxMode)) setSandboxMode(session, spec.sandbox);
+-				if (spec.approval !== (knobs.approval ?? this.ctx.approval.config.policy ?? "ask")) setApproval(spec.approval);
+-			};
+ 			if (current !== name) session.append("permission/preset", { preset: name });
+-			updateKnobs();
++			if (spec.sandbox !== (knobs.sandbox ?? this.ctx.shell.sandboxMode)) setSandboxMode(session, spec.sandbox);
+ 		}
+ 		/**
+ 		* Fill every missing permission fact during Agent creation. A

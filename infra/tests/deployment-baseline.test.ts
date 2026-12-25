@@ -82,6 +82,35 @@ test("the frozen DSH cwd pass-through patch is registered for device delegation"
   assert.match(provider, /capabilities:\s*\{[\s\S]*\bcwd:\s*true\b/);
 });
 
+test("the frozen permission-preset switch leaves approval policy untouched", () => {
+  const patch = readFileSync(
+    new URL("../../core/patches/0005-decouple-approval-from-preset.patch", import.meta.url),
+    "utf8",
+  );
+  const registry = readFileSync(
+    new URL("../../core/patches/README.md", import.meta.url),
+    "utf8",
+  );
+  assert.match(registry, /0005-decouple-approval-from-preset\.patch/);
+  assert.match(patch, /b\/node_modules\/@deepseek-ai\/dsh-permission-presets\/lib\/index\.js/);
+  const added = patch
+    .split("\n")
+    .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+    .join("\n");
+  const removed = patch
+    .split("\n")
+    .filter((line) => line.startsWith("-") && !line.startsWith("---"))
+    .join("\n");
+  // The interactive switch drops every approval write; initial seeding keeps its two-knob write.
+  assert.match(removed, /setApproval\(spec\.approval\)/);
+  assert.match(removed, /this\.ctx\.approval\.setPolicy\(agent, policy\)/);
+  assert.match(removed, /setApprovalPolicy\(session, policy\)/);
+  assert.equal(/setApprovalPolicy/.test(added), false);
+  assert.match(added, /this\.apply\(agent\.session, name\);/);
+  assert.match(added, /this\.apply\(session, request\.preset\);/);
+  assert.equal(/setApproval\(/.test(added), false);
+});
+
 test("private deployment files are ignored while examples stay visible", () => {
   const ignore = readFileSync(new URL("../../.gitignore", import.meta.url), "utf8");
   for (const path of ["infra/docker/dsh.env", "infra/docker/cordis.patch.yml", "infra/docker/backups/"]) {
