@@ -45,6 +45,9 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 [`cloud-v0.1.6`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.1.6)。
 本次只发布 cloud 发行线，修复 0.1.5 的会话删除缺陷；client-agent 保持 `0.1.5`，无变更。
 
+`0.1.x` 功能冻结在 `0.1.6`；后续功能进入 `0.2.0`。若 `0.1.6` 出现回归，仍按补丁流程发布
+`0.1.7`。
+
 > **资产收敛（2026-12-20 起）**：后续 cloud Release 只发布部署包、manifest 和首次部署脚本；
 > client-agent Release 只发布插件 tarball 和 manifest。`0.1.0-beta.1` 仍保留其发布时的旧资产
 > 集合。具体见下方“Release 资产”。
