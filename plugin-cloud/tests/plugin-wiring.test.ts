@@ -22,6 +22,8 @@ const ROOT = new URL("../../", import.meta.url).pathname;
  */
 const DSH_SERVICES = [
   "agentDefaultModel", // 默认模型解析
+  "agents", // 会话 Agent 生命周期/步骤边界（identity/mode 使用）
+  "sessionProjections", // 会话投影注册（identity/mode 使用）
   "approval", // 人工审批
   "commands", // 斜杠命令
   "sessions", // 会话（权限插件用它监听用户消息、让单次授予失效）
@@ -36,6 +38,7 @@ const DSH_SERVICES = [
 /** The patch files that make up our profiles, most specific first. */
 const PATCH_FILES = [
   "plugin-cloud/bundle/cordis.patch.yml",
+  "plugin-cloud/web-bundle/cordis.patch.yml",
   "core/profiles/astronexus/cordis.patch.yml",
   "core/profiles/astronexus-web/cordis.patch.yml",
   "plugin-client/profile-worker/cordis.patch.yml",
@@ -44,6 +47,7 @@ const PATCH_FILES = [
 /** Profile layers that make up the cloud (the worker is an executor, not the cloud). */
 const CLOUD_PATCH_FILES = [
   "plugin-cloud/bundle/cordis.patch.yml",
+  "plugin-cloud/web-bundle/cordis.patch.yml",
   "core/profiles/astronexus/cordis.patch.yml",
   "core/profiles/astronexus-web/cordis.patch.yml",
 ];
@@ -378,11 +382,11 @@ test("the cloud composition mounts no plugin that exposes direct device, permiss
   );
 });
 
-test("profile-web keeps native local subagents and scheduling tools in the default preset", () => {
+test("web bundle keeps native local subagents and scheduling tools in the default preset", () => {
   // The Web profile disables the base delegation rows at top level because presets own tool
   // visibility; the standard preset must still enable the native spawn/fork tools. This is the
   // local half of D2: a local delegation entry remains, while the legacy agent_* row is gone.
-  const web = readFileSync(join(ROOT, "core/profiles/astronexus-web/cordis.patch.yml"), "utf8");
+  const web = readFileSync(join(ROOT, "plugin-cloud/web-bundle/cordis.patch.yml"), "utf8");
   const standard = web.slice(
     web.indexOf("- id: preset-standard"),
     web.indexOf("- id: preset-chat"),
@@ -426,7 +430,7 @@ test("scheduling stays on DSH native tools and the retired queue schedule origin
   // D6: recurring/long-running work is owned by DSH's native schedule/jobs/goal tools in the
   // Web presets. The cloud's own task queue (device delegation) has no self-built scheduler; its
   // `schedule` origin was never produced by a caller and is retired in the domain contract.
-  const web = readFileSync(join(ROOT, "core/profiles/astronexus-web/cordis.patch.yml"), "utf8");
+  const web = readFileSync(join(ROOT, "plugin-cloud/web-bundle/cordis.patch.yml"), "utf8");
   const blocks = [
     ["preset-standard", "preset-chat"],
     ["preset-ptc", "preset-minimal"],

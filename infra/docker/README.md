@@ -262,8 +262,9 @@ DSH 原生文件，不能靠 tar 得到同一时点的恢复级快照。因此 `
 root 属主的 `-wal`/`-shm` 文件（否则容器内 uid 10001 随后打开库会失败）。
 
 存档默认 0600；它不备份任意层级的 `cordis.patch.yml`、DSH_HOME 根的 `.env`/`.env.*`、
-`.credentials*`、`*.key`、`*.pem`。profile 级 `cordis.patch.yml` 在容器启动时由入口脚本从镜像
-重新同步，不需要手工恢复。根 `.env.*` 规则只匹配卷根，因此根目录下若有人放 `.env.example`
+`.credentials*`、`*.key`、`*.pem`。profile 级 `cordis.patch.yml` 是用户/Web UI 层，不在备份里；
+入口脚本只在缺失时播种空用户层，不会覆盖或恢复用户 provider。恢复后需通过 Web UI 重新配置，
+或从独立的配置备份放回。根 `.env.*` 规则只匹配卷根，因此根目录下若有人放 `.env.example`
 也会被跳过（示例非运行文件，不影响恢复；正常部署卷根没有它），而 profile 子目录里的 `.env`、
 `notes.env`、`dsh.env` 等普通文件名以及 `profiles/*/cordis.yml` 都不受影响。
 
@@ -296,8 +297,8 @@ ASTRO_IMAGE="$ASTRO_IMAGE" DSH_HOME_VOLUME="<新的空卷名>" \
    旧卷先保留不删。
 
 `.credentials.yaml`、DSH_HOME 的 `.env*` 与 `cordis.patch.yml` 都不在备份里；恢复后 owner
-cookie 的旧签名密钥不会回来，用户需要重新登录一次，provider key/proxy 环境与部署覆盖要从
-独立渠道放回；这是有意的凭据边界。备份含全部会话/记忆，异地保存前请加密，并只放到与生产
+cookie 的旧签名密钥不会回来，用户需要重新登录一次，provider key/proxy 环境、部署覆盖与
+profile 用户层的 provider/默认模型配置要从独立渠道放回或重新配置；这是有意的凭据边界。备份含全部会话/记忆，异地保存前请加密，并只放到与生产
 同级的访问控制渠道。
 
 ## 六、升级与回滚

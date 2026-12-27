@@ -87,6 +87,8 @@ function linkProfilePackages(profileDir) {
     ["@astronexus/dsh-plugin-permission", "plugin-cloud/permission"],
     ["@astronexus/dsh-plugin-reflect", "plugin-cloud/reflect"],
     ["@astronexus/dsh-plugin-session-ops", "plugin-cloud/session-ops"],
+    ["@astronexus/dsh-plugin-temporary-key", "plugin-cloud/temporary-key"],
+    ["@astronexus/dsh-plugin-identity", "plugin-cloud/identity"],
     ["@astronexus/dsh-plugin-workspace", "plugin-cloud/workspace"],
   ];
   for (const [name, relative] of packages) {

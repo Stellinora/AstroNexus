@@ -15,7 +15,11 @@
 
 ```text
 DSH 进程（profile: astronexus / astronexus-web）
-├─ bundle        品牌客户端 + C1 设备管理 settings.section（宿主入口是空函数；C1 UI 已提交/推送）
+├─ bundle        装配层：cordis.patch.yml + 空 host 入口（2026-12-27 拆分后只保留装配）
+├─ theme         主题/品牌 host 路由 + client 槽位（Web only）
+├─ ui            权限面板/设备管理/任务面板/会话删除 client UI（Web only）
+├─ temporary-key temporary-key 决策 + model_list/model_select（common）
+├─ identity      不可变身份快照 + 可变模式 plan/chat/build（common host + web client）
 ├─ memory        记忆/经验/episode 工具、注入、事件钩子 → astronexusMemory
 ├─ reflect       异步反思 Worker：episode → 知识 + 经验
 ├─ gateway       反向连接、队列/租约、设备注册表、设备方法钩子 → astronexusGateway
@@ -45,7 +49,12 @@ DSH 进程（profile: astronexus / astronexus-web）
 | **device-permission 插件** | `plugin-client/device-permission/` | 设备侧权限桥客户端：`permission_ask/wait/cancel/end` 显式工具、`permission.context` 段落义务注入、DSH 0.3 `approval/request` answerer；由 `plugin-client/profile-worker` 挂载 | 云端权限记录、owner API（由 permission 插件提供） |
 | **device-provider 插件** | `plugin-cloud/device-provider/` | subagent provider 到设备任务的适配（每设备一实例）：来源会话、有界记忆简报、设备目录预检/多设备路由、离线 waiter（C6，代码已提交/推送）、默认关闭的委派审批扩展点 | 任务队列本身 |
 | **domain 内核** | `core/packages/domain/` | 共享纯逻辑、契约、SQLite 存储、检索、权限/会话/执行器算法 | DSH 上下文、HTTP 传输 |
-| **bundle** | `plugin-cloud/bundle/` | 浏览器品牌、C1 设备管理 UI（`settings.section`，已提交/推送）、`cordis.patch.yml` 装配清单 | 插件业务逻辑；设备参考 runner 不在 bundle 内 |
+| **bundle** | `plugin-cloud/bundle/` | 云端公共装配 patch、去 DeepSeek 配置；2026-12-27 后只保留装配层 | 主题/UI/temporary-key 代码；设备参考 runner 不在 bundle 内 |
+| **web-bundle** | `plugin-cloud/web-bundle/` | Web 专属 preset/关闭项/theme-ui 插入的 bundle 层；用户设置留在 profile patch | 公共插件行；用户 provider/默认模型（在 profile 用户层） |
+| **theme** | `plugin-cloud/theme/` | 主题 token、运行时品牌配置/图标、侧栏 `BrandMark`/`BrandName`、标题/favicon/manifest；host 品牌路由 | 权限/设备/任务 UI；非品牌主题的通用 UI |
+| **ui** | `plugin-cloud/ui/` | 权限面板、设备管理、任务面板、会话删除菜单（均为 DSH 客户端 slot/contextMenus） | 品牌/主题；设备端 UI |
+| **temporary-key** | `plugin-cloud/temporary-key/` | 临时 API key 决策、`model_list`/`model_select` | 签发/吊销/审计（在 gateway） |
+| **identity** | `plugin-cloud/identity/` | 不可变会话身份快照、可变模式 `plan`/`chat`/`build`、`/mode` 命令、工具 guard；plan 复用 DSH plan mode | 多租户身份表、权限/审批/模型切换；自动记忆 ingest/reflect 暂停 |
 | **设备参考 runner** | `plugin-client/device/runner/runner.mjs` | 设备侧参考实现（独立脚本，不随仓库更新自动同步到设备）；Linux/Windows 部署示例在 `plugin-client/device/{linux,windows}/` | 插件业务逻辑、云端运行时 |
 | **旧本地客户端（已归档）** | [`plugin-client/archive/dsh-client/`](../plugin-client/archive/dsh-client) | 旧会话同步与聊天壳，仅作历史 | 当前路线 |
 | **协议占位** | `core/packages/{protocol,schema}/` | 占位（`schema` 冻结不做，见其 README） | 运行时代码 |
@@ -61,7 +70,7 @@ core/                          # 云端 DSH 基座与共享 core 包
 │  ├─ astronexus/              # profile 名 astronexus（headless）
 │  └─ astronexus-web/          # profile 名 astronexus-web（Web）
 ├─ brand/                      # favicon/manifest 等品牌资源
-├─ patches/                    # 补丁目录（现有 4 个：0001–0004，台账见 core/patches/README.md）
+├─ patches/                    # 补丁目录（现有 7 个：0001–0007，台账见 core/patches/README.md）
 ├─ tests/                      # profile 等 core 级测试
 ├─ .github/                    # 保留的 core workflow
 ├─ README.md
@@ -72,7 +81,7 @@ core/                          # 云端 DSH 基座与共享 core 包
 关联目录（不在 `core/` 内，完整映射见 [docs/38](../docs/38-仓库结构.md)）：
 
 ```text
-plugin-cloud/                  # 云端插件：bundle / memory / reflect / gateway / orchestrate / workspace / permission / session-ops / web-search / device-provider
+plugin-cloud/                  # 云端插件：bundle / web-bundle / theme / ui / temporary-key / identity / memory / reflect / gateway / orchestrate / workspace / permission / session-ops / web-search / device-provider
 plugin-client/profile-worker/  # profile 名 worker（设备执行器；不装 bundle）
 plugin-client/device/          # Linux/Windows 设备侧示例与打包；runner.mjs
 infra/docker/                  # Dockerfile / docker-entrypoint.sh / compose / 备份恢复
@@ -84,10 +93,10 @@ infra/{scripts,tests,mcp}/     # guard / deployment-baseline 测试 / MCP 说明
 
 ## DSH 与 profile
 
-- 版本：仓库代码与镜像定义固定 `@deepseek-ai/dsh@0.3.0-rc.4`；`infra/docker/Dockerfile` 的 `ARG DSH_VERSION` 与 `plugin-cloud/bundle/package.json` 的 `engines.dsh` 是同一个精确版本。**0.3 镜像已在本机构建并做容器冒烟；旧生产线上仍是 `0.2.1-rc.2`、无 cutover；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复）。** Node 要求 `^24.22.3 || >=26.13.1`（0.3 的 engines）；基础镜像按 digest 固定为 `node:24.22.3-bookworm-slim@sha256:873f586f…`（linux/amd64），`infra/docker/Dockerfile` 支持 `NODE_IMAGE` 可选覆盖、默认仍钉官方 digest，digest 来源与验证边界见其注释。升级必须先过 docs/15 §4 checklist 与 docs/32 的验证记录，不要未经说明升级；`core/patches/` 现有 4 个补丁（0001–0004），台账见 `core/patches/README.md`，Dockerfile 构建时按目录内 `.patch` 循环应用（非 no-op）。
+- 版本：仓库代码与镜像定义固定 `@deepseek-ai/dsh@0.3.0-rc.4`；`infra/docker/Dockerfile` 的 `ARG DSH_VERSION` 与 `plugin-cloud/bundle/package.json` 的 `engines.dsh` 是同一个精确版本。**0.3 镜像已在本机构建并做容器冒烟；旧生产线上仍是 `0.2.1-rc.2`、无 cutover；当前内网 beta 仍为旧镜像（不含 B3、C1 UI、D3–D6 及本轮安全修复）。** Node 要求 `^24.22.3 || >=26.13.1`（0.3 的 engines）；基础镜像按 digest 固定为 `node:24.22.3-bookworm-slim@sha256:873f586f…`（linux/amd64），`infra/docker/Dockerfile` 支持 `NODE_IMAGE` 可选覆盖、默认仍钉官方 digest，digest 来源与验证边界见其注释。升级必须先过 docs/15 §4 checklist 与 docs/32 的验证记录，不要未经说明升级；`core/patches/` 现有 7 个补丁（0001–0007），台账见 `core/patches/README.md`，Dockerfile 构建时按目录内 `.patch` 循环应用（非 no-op）。
 - profile：
   - `astronexus`（`core/profiles/astronexus`）= base + headless + bundle；
-  - `astronexus-web`（`core/profiles/astronexus-web`）= base + web-app + bundle；
+  - `astronexus-web`（`core/profiles/astronexus-web`）= base + web-app + bundle + web-bundle；
   - `worker`（`plugin-client/profile-worker`）= base + headless，设备执行器专用，不装 bundle、无品牌人格、无记忆/反思、禁委派与提问工具；挂载 `@astronexus/dsh-plugin-device-permission`。
 - 组合顺序：bundle 列表的 patch → profile 自己的 `cordis.patch.yml` → `$DSH_HOME/cordis.patch.yml` → `--patch`。插件行在 `plugin-cloud/bundle/cordis.patch.yml`，部署级配置（`agents`/`tokens`、provider 等）通常在 `$DSH_HOME/cordis.patch.yml`，两者不要混。
 - 插件零 DSH 依赖：工具用 JSON Schema 直写、配置自己校验，服务通过 `inject` 注入；`domain` 只 import Node 内置模块。
@@ -96,7 +105,7 @@ infra/{scripts,tests,mcp}/     # guard / deployment-baseline 测试 / MCP 说明
 ## Web
 
 - `astronexus-web` 用于云端界面，默认监听 3080；`astronexus` 用于 headless/CLI。
-- 隐私：`core/profiles/astronexus-web/cordis.patch.yml` 关闭 `session-log-deepseek`；compose 设置 `DSH_TELEMETRY_MODE=DISABLED`、`DSH_TELEMETRY_DISABLED=1`。
+- 隐私：`plugin-cloud/web-bundle/cordis.patch.yml` 关闭 `session-log-deepseek`；compose 设置 `DSH_TELEMETRY_MODE=DISABLED`、`DSH_TELEMETRY_DISABLED=1`。
 - 对外由 Caddy 终结 TLS（`infra/docker/Caddyfile`）；**先做单租户**。人的登录目标是 DSH 自带 owner 登录（0.3 登录链接 / QR 配对；OIDC 后置），生产线上仍在跑旧的登录部署（`0.2.1-rc.2`），0.3 的 owner 登录尚未验收/部署（按 docs/35 B4 收敛）；设备用自己的 bearer token，二者不能互相兼职，见 [docs/33](../docs/33-认证分层.md) 与 docs/35 B4。
 - 先做 Web、单租户；多用户、桌面 / 手机壳后置，见 docs/35 E 与 docs/16。
 

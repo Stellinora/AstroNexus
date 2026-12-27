@@ -214,11 +214,7 @@ importers:
 
   plugin-client/device-permission: {}
 
-  plugin-cloud/bundle:
-    dependencies:
-      '@astronexus/dsh-domain':
-        specifier: workspace:*
-        version: link:../../core/packages/domain
+  plugin-cloud/bundle: {}
 
   plugin-cloud/device-provider:
     dependencies:
@@ -261,6 +257,18 @@ importers:
       '@astronexus/dsh-domain':
         specifier: workspace:*
         version: link:../../core/packages/domain
+
+  plugin-cloud/temporary-key:
+    dependencies:
+      '@astronexus/dsh-domain':
+        specifier: workspace:*
+        version: link:../../core/packages/domain
+
+  plugin-cloud/theme: {}
+
+  plugin-cloud/ui: {}
+
+  plugin-cloud/web-search: {}
 
   plugin-cloud/workspace: {}
 

@@ -1,0 +1,33 @@
+--- a/node_modules/@deepseek-ai/dsh-session/src/known-event-types.ts
++++ b/node_modules/@deepseek-ai/dsh-session/src/known-event-types.ts
+@@ -20,6 +20,8 @@
+  * `.agents/notes/implemented/architecture/2026-08-30-retain-ignorable-external-session-events.md`.
+  */
+ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
++  // AstroNexus 0.2.0 downstream mode state; see core/patches/0007-session-mode-event.patch
++  'astronexus/mode',
+   'action-cards/decision',
+   'agent-preset/selected',
+   'agent/inbox/spliced',
+--- a/node_modules/@deepseek-ai/dsh-session/lib/types/known-event-types.js
++++ b/node_modules/@deepseek-ai/dsh-session/lib/types/known-event-types.js
+@@ -19,6 +19,8 @@
+  * `.agents/notes/implemented/architecture/2026-08-30-retain-ignorable-external-session-events.md`.
+  */
+ export const KNOWN_SESSION_EVENT_TYPES = new Set([
++    // AstroNexus 0.2.0 downstream mode state; see core/patches/0007-session-mode-event.patch
++    'astronexus/mode',
+     'action-cards/decision',
+     'agent-preset/selected',
+     'agent/inbox/spliced',
+--- a/node_modules/@deepseek-ai/dsh-session/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session/lib/index.js
+@@ -23,6 +23,8 @@
+ * `.agents/notes/implemented/architecture/2026-08-30-retain-ignorable-external-session-events.md`.
+ */
+ const KNOWN_SESSION_EVENT_TYPES = new Set([
++	// AstroNexus 0.2.0 downstream mode state; see core/patches/0007-session-mode-event.patch
++	'astronexus/mode',
+ 	"action-cards/decision",
+ 	"agent-preset/selected",
+ 	"agent/inbox/spliced",

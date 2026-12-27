@@ -1,0 +1,25 @@
+{
+  "name": "@astronexus/dsh-web-bundle",
+  "version": "0.0.0",
+  "private": true,
+  "description": "AstroNexus Web bundle layer: Web-only preset/UI/telemetry rows, applied before the user profile patch.",
+  "type": "module",
+  "license": "MIT",
+  "main": "lib/index.js",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.3.0-rc.4"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  }
+}

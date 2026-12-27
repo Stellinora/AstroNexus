@@ -1,0 +1,11 @@
+{
+  "name": "AstroNexus",
+  "title": "AstroNexus",
+  "notificationTitle": "AstroNexus 审批",
+  "mark": "favicon.svg",
+  "markDark": "favicon-dark.svg",
+  "favicon": "favicon.svg",
+  "faviconDark": "favicon-dark.svg",
+  "appleTouchIcon": "favicon.svg",
+  "manifest": "manifest.webmanifest"
+}

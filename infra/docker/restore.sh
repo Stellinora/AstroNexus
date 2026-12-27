@@ -10,7 +10,7 @@
 # 新卷、用临时容器/compose 验收，再显式切换 compose 的 DSH_HOME_VOLUME，脚本不删除卷。
 # 存档里的任意层级 cordis.patch.yml、根 .env/.env.* 与 .credentials* / *.key / *.pem 会被视为
 # 不允许项：部署配置、DSH 的 API key/proxy 环境、owner cookie 签名密钥与模型 key 必须从独立的
-# 密钥/配置渠道放回。profile 级 cordis.patch.yml 会由入口脚本在启动时从镜像重新同步。
+# 密钥/配置渠道放回。profile 级 cordis.patch.yml 是用户/Web UI 层，不在存档里；入口脚本只在缺失时播种空用户层，不会覆盖或恢复用户 provider。
 set -euo pipefail
 umask 077
 

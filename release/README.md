@@ -48,6 +48,11 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 `0.1.x` 功能冻结在 `0.1.6`；后续功能进入 `0.2.0`。若 `0.1.6` 出现回归，仍按补丁流程发布
 `0.1.7`。
 
+> **0.2.0 版本准备（2026-12-27，未提交/未发布）**：`release/cloud.json` 已切到
+> `0.2.0` / `cloud-v0.2.0`（stable）。本版准备内容为 Web UI/品牌/插件拆分、身份/模式、
+> provider 丢失修复；**多租户明确不做**；C7/D3/D5/D6、跨 DSH 回滚、真实 release `upgrade.sh`
+> 升级等仍为后续项，未随本次版本准备关闭。
+
 > **资产收敛（2026-12-20 起）**：后续 cloud Release 只发布部署包、manifest 和首次部署脚本；
 > client-agent Release 只发布插件 tarball 和 manifest。`0.1.0-beta.1` 仍保留其发布时的旧资产
 > 集合。具体见下方“Release 资产”。
@@ -59,11 +64,11 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 
 | 概念 | 唯一来源 | 当前值 | 说明 |
 |---|---|---|---|
-| 云端产品版本 | `release/cloud.json` 的 `version` | `0.1.6` | 只用于云端发行线、Release 标签、GHCR 标签与部署包 |
-| 云端 Release 标签 | `release/cloud.json` 的 `tag` | `cloud-v0.1.6` | 必须等于 `cloud-v<version>`；由工作流校验 |
+| 云端产品版本 | `release/cloud.json` 的 `version` | `0.2.0` | 只用于云端发行线、Release 标签、GHCR 标签与部署包 |
+| 云端 Release 标签 | `release/cloud.json` 的 `tag` | `cloud-v0.2.0` | 必须等于 `cloud-v<version>`；由工作流校验 |
 | 云端 DSH 基座版本 | `infra/docker/Dockerfile` 的 `ARG DSH_VERSION` | `0.3.0-rc.4` | 独立记录、独立升级；不随产品版本改名；升级记录见 docs/15 §十 |
 | 云端基座 Node 版本 | `infra/docker/Dockerfile` 的 `ARG NODE_IMAGE` | `24.22.3` | 发布元数据必须与 Dockerfile 一致 |
-| 云端镜像 | `release/cloud.json` 的 `image.repository` + Release 标签 | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.1.6`（固定到 manifest digest） | 不生成 `latest`；发布包固定到 `tag@digest` |
+| 云端镜像 | `release/cloud.json` 的 `image.repository` + Release 标签 | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.2.0`（固定到 manifest digest） | 不生成 `latest`；发布包固定到 `tag@digest` |
 | 客户端产品版本 | `release/client.json` 的 `version` | `0.1.5` | 只用于客户端发行线；必须与客户端包版本一致 |
 | 客户端 Release 标签 | `release/client.json` 的 `tag` | `client-v0.1.5` | 必须等于 `client-v<version>`；由工作流校验 |
 | 客户端 DSH 兼容范围 | `release/client.json` 的 `dsh.compatibility` | `^0.3.0-rc.2` | 必须与客户端包 `engines.dsh` 一致 |

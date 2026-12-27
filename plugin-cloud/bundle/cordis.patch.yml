@@ -1,17 +1,18 @@
 # AstroNexus bundle 层：叠加在 dsh-base / dsh-headless / dsh-web-app 之后的公共装配层。
-# 本包同时是浏览器 client 插件（dsh.client），lib/client.js 覆盖 --dsw-* token 与侧栏品牌槽位。
+# 本包只保留装配 patch；主题、UI、temporary-key 已拆成独立插件，Web 专属的主题/UI
+# 行在 @astronexus/dsh-web-bundle（plugin-cloud/web-bundle）中插入。
 #
 # 0.3 起，Web 专属的行（preset-* 人格、品牌关闭、账号/反馈/遥测 UI）不在这里：
 # bundle 也挂在 headless 的 astronexus profile 上，而 0.3 Loader 会对未命中的 patch
-# 目标报 "patch: entry ... not found"。这些覆盖放在 profile-web/cordis.patch.yml。
+# 目标报 "patch: entry ... not found"。这些覆盖放在 @astronexus/dsh-web-bundle（plugin-cloud/web-bundle）。
 # preset 的 config 仍是整段重述（patch 的 config 整体替换、不做深合并），生成方式见
-# profile-web：由该版本官方 web dump 生成后只改 persona.prefix。
+# Web bundle：由该版本官方 web dump 生成后只改 persona.prefix。
 #
 # 去 DeepSeek 化的共同行（账号/provider/上传/搜索/遥测等）也在这里，profile/worker 共用；
-# 只在 web 组合存在的行在 profile-web 关闭。
+# 只在 web 组合存在的行在 Web bundle 关闭。
 
 # 系统提示：去掉内置的 harness 身份行，再给部署级 persona。
-# Web 的 preset persona 会遮蔽这里的 personaPrefix；AstroNexus 的 preset 重述在 profile-web。
+# Web 的 preset persona 会遮蔽这里的 personaPrefix；AstroNexus 的 preset 重述在 Web bundle。
 - id: system-prompt
   config:
     includeHarnessIdentity: false
@@ -30,8 +31,8 @@
     fetchProvider: http
 
 - insert:
-    - id: astronexus-theme
-      name: '@astronexus/dsh-bundle'
+    - id: astronexus-temporary-key
+      name: '@astronexus/dsh-plugin-temporary-key'
       # 临时 API key 决策层配置：与下方 llm-pi-ai 共用同一份 opencode-go 模型列表
       # （YAML 锚点保证单一来源）。白名单为空或模型不在其中时一律不签发。
       config:
@@ -71,6 +72,14 @@
                 - id: muse-spark-1.2-contributor
                 - id: muse-spark-1.3-contributor
                 - id: subq-savant-1.4-free
+    - id: astronexus-identity
+      name: '@astronexus/dsh-plugin-identity'
+      # 部署级身份标签；会话内 cwd/sessionId 来自不可变 SessionHeader。
+      # workspaceId 目前没有 DSH 会话级绑定，留空表示未绑定。
+      config:
+        ownerId: owner
+        tenantId: ""
+        workspaceId: ""
     - id: astronexus-memory
       name: '@astronexus/dsh-plugin-memory'
     - id: astronexus-reflect
@@ -89,7 +98,7 @@
     - id: astronexus-gateway
       name: '@astronexus/dsh-plugin-gateway'
       config:
-        # 云端签发侧自己再验一次同一份模型白名单（与上面 astronexus-theme 共用锚点）。
+        # 云端签发侧自己再验一次同一份模型白名单（与上面 astronexus-temporary-key 共用锚点）。
         temporaryApiKey:
           providers:
             opencode-go:
@@ -132,7 +141,7 @@
 # 因此关掉所有「登录 DeepSeek」「把数据发给 DeepSeek」「DeepSeek 官方 provider」的插件。
 # 逐条对应组合里的行 id；新增上游行时这里会报 "entry not found"，正好提醒复核。
 # Web 专属的行（desktop-product-telemetry / product-analytics / 账号与反馈 UI /
-# deepseek-chat-import / ui-account-notifications）在 profile-web/cordis.patch.yml 关闭。
+# deepseek-chat-import / ui-account-notifications）在 Web bundle 关闭。
 # ============================================================================
 
 # 账号/登录：桌面端登入 DeepSeek 账号的整套东西
@@ -189,6 +198,6 @@
         apiKeyEnv: OPENCODE_API_KEY
         models: *opencodeGoModels
 
-# 反馈：web 的反馈界面在 profile-web 关闭；headless 里也保留 command-feedback 的关闭。
+# 反馈：web 的反馈界面在 Web bundle 关闭；headless 里也保留 command-feedback 的关闭。
 - id: command-feedback
   disabled: true

@@ -22,7 +22,7 @@ function loadClientModule() {
 				else globalThis.window = previousWindow;
 			}
 			assert.ok(loaded, "client.js did not register with window.__ModuleLoader__");
-			assert.equal(loaded.id, "@astronexus/dsh-bundle");
+			assert.equal(loaded.id, "@astronexus/dsh-plugin-ui");
 			assert.equal(typeof loaded.factory, "function");
 			const module = loaded.factory((id) => {
 				if (id === "react/jsx-runtime") {
@@ -161,7 +161,7 @@ test("客户端插件把任务面板注册到标准 settings.section 插槽并�
 			slots: {
 				inject(key, callback) {
 					injected.push(key);
-					if (key === "conversation.composer.dock" || key === "settings.section") return callback();
+					if (key === "conversation.session.panel.section" || key === "settings.section") return callback();
 					return undefined;
 				},
 				register(options, component) {
@@ -171,7 +171,7 @@ test("客户端插件把任务面板注册到标准 settings.section 插槽并�
 			},
 		});
 
-		assert.deepEqual(injected, ["sidebar.brand.mark", "conversation.composer.dock", "settings.section"]);
+		assert.deepEqual(injected, ["conversation.session.panel.section", "settings.section"]);
 		const tasks = registrations.find((entry) => entry.options.id === "astronexus-tasks");
 		assert.ok(tasks, "任务面板注册缺失");
 		assert.equal(tasks.options.name, "settings.section");
@@ -180,7 +180,11 @@ test("客户端插件把任务面板注册到标准 settings.section 插槽并�
 		assert.equal(typeof tasks.component, "function");
 		assert.ok(registrations.some((entry) => entry.options.id === "astronexus-devices"), "设备面板注册应保留");
 		assert.ok(registrations.some((entry) => entry.options.id === "astronexus-permissions"), "权限面板注册应保留");
-		const style = created.find((element) => element.dataset.plugin === "@astronexus/dsh-bundle");
+		const permissions = registrations.find((entry) => entry.options.id === "astronexus-permissions");
+		assert.equal(permissions.options.name, "conversation.session.panel.section");
+		assert.equal(permissions.options.label, "权限");
+		assert.equal(permissions.options.order, 300);
+		const style = created.find((element) => element.dataset.plugin === "@astronexus/dsh-plugin-ui");
 		assert.ok(style, "应注入客户端样式");
 		assert.match(style.textContent, /\.astronexus-task-root/);
 	} finally {

@@ -133,6 +133,95 @@ test("the frozen session-delete patch implements delete on the command controlle
   assert.ok(cancelIndex >= 0 && deleteIndex > cancelIndex, "compiled delete must follow the command controller's cancel");
 });
 
+test("the Web UI closeout patch and UI plugin keep the composer native and move custom UI to the session panel", () => {
+  const patch = readFileSync(
+    new URL("../../core/patches/0006-webui-advanced-title.patch", import.meta.url),
+    "utf8",
+  );
+  const registry = readFileSync(
+    new URL("../../core/patches/README.md", import.meta.url),
+    "utf8",
+  );
+  const client = readFileSync(
+    new URL("../../plugin-cloud/ui/lib/client.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(registry, /0006-webui-advanced-title\.patch/);
+  assert.match(patch, /conversation\.views/);
+  assert.match(patch, /target:"sessionHeader"/);
+  assert.match(patch, /conversationInstance\.actions\.setView/);
+  assert.match(patch, /hasEntryActions=false/);
+  assert.match(patch, /visibleTabs\.length>1/);
+  assert.match(patch, /SessionTitleEditor/);
+  assert.match(patch, /sessions\.using\(sessionId/);
+  assert.match(patch, /agent-bridge/);
+  assert.equal(patch.includes('region!=="conversation"'), false);
+  assert.equal(patch.includes('session.moreViews":`高级`'), false);
+  assert.equal(client.includes('name: "conversation.composer.dock"'), false);
+  assert.equal(client.includes('sidebar.brand.mark'), false);
+  assert.match(client, /name: "conversation\.session\.panel\.section"/);
+  assert.match(client, /id: "astronexus-permissions"/);
+  assert.match(client, /order: 300/);
+  assert.match(client, /astronexus-perm-root--panel/);
+});
+
+test("runtime brand config exposes configurable icons through anonymous routes", () => {
+  const brand = JSON.parse(
+    readFileSync(new URL("../../core/brand/brand.json", import.meta.url), "utf8"),
+  );
+  for (const key of [
+    "name",
+    "title",
+    "notificationTitle",
+    "mark",
+    "markDark",
+    "favicon",
+    "faviconDark",
+    "appleTouchIcon",
+    "manifest",
+  ]) {
+    assert.equal(typeof brand[key], "string", `brand.json.${key} must be a string`);
+  }
+  const host = readFileSync(
+    new URL("../../plugin-cloud/theme/lib/index.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(host, /\/_astronexus\/brand/);
+  assert.match(host, /ASTRONEXUS_BRAND_DIR/);
+  assert.match(host, /createBrandHandler/);
+  assert.match(host, /createBrandRedirectHandler/);
+  assert.match(host, /auth: "anonymous"/);
+  const client = readFileSync(
+    new URL("../../plugin-cloud/theme/lib/client.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(client, /BRAND_DEFAULTS/);
+  assert.match(client, /loadBrand/);
+  assert.match(client, /astronexus-brand-mark/);
+  const ui = readFileSync(
+    new URL("../../plugin-cloud/ui/lib/client.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(ui, /permissionNotificationTitle/);
+  assert.match(ui, /loadPermissionNotificationTitle/);
+});
+
+test("0007 registers the astronexus mode session event for durable mode state", () => {
+  const patch = readFileSync(
+    new URL("../../core/patches/0007-session-mode-event.patch", import.meta.url),
+    "utf8",
+  );
+  const registry = readFileSync(
+    new URL("../../core/patches/README.md", import.meta.url),
+    "utf8",
+  );
+  assert.match(registry, /0007-session-mode-event\.patch/);
+  assert.match(patch, /astronexus\/mode/);
+  assert.match(patch, /dsh-session\/src\/known-event-types\.ts/);
+  assert.match(patch, /dsh-session\/lib\/index\.js/);
+  assert.match(patch, /KNOWN_SESSION_EVENT_TYPES/);
+});
+
 test("private deployment files are ignored while examples stay visible", () => {
   const ignore = readFileSync(new URL("../../.gitignore", import.meta.url), "utf8");
   for (const path of ["infra/docker/dsh.env", "infra/docker/cordis.patch.yml", "infra/docker/backups/"]) {
@@ -739,6 +828,45 @@ test("the official entrypoint manages device routes as a patch overlay without e
     const script = readFileSync(new URL(relative, import.meta.url), "utf8");
     assert.match(script, /cli\.mjs doctor/, `${relative} must run the post-start device-route doctor`);
   }
+});
+
+test("provider preservation: the profile patch is user-owned and managed Web rows live in a bundle", () => {
+  const entrypoint = docker("docker-entrypoint.sh");
+  assert.match(
+    entrypoint,
+    /\[\[ -f "\$image_profile\/\$file" && ! -f "\$user_profile\/\$file" \]\]/,
+    "the entrypoint must only seed a missing profile patch, never overwrite a user-owned one",
+  );
+  assert.match(entrypoint, /profile-migrate\.mjs/);
+  assert.match(entrypoint, /web-bundle\/cordis\.patch\.yml/);
+  assert.match(entrypoint, /@astronexus\/dsh-web-bundle/);
+  assert.match(entrypoint, /\.astronexus-managed-web\.patch\.yml/);
+
+  const dockerfile = docker("Dockerfile");
+  assert.match(dockerfile, /COPY plugin-cloud\/web-bundle \.\/web-bundle/);
+  assert.match(dockerfile, /COPY infra\/docker\/profile-migrate\.mjs \/opt\/astronexus\/profile-migrate\.mjs/);
+  assert.match(dockerfile, /dsh plugin --profile astronexus-web add \/opt\/astronexus\/web-bundle/);
+  assert.match(dockerfile, /node_modules\/yaml/);
+
+  const userPatch = readFileSync(
+    new URL("../../core/profiles/astronexus-web/cordis.patch.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(userPatch, /\n\[\]\s*$/, "the Web profile patch must be the empty user layer");
+  assert.doesNotMatch(userPatch, /- id: preset-standard/);
+
+  const webBundle = readFileSync(
+    new URL("../../plugin-cloud/web-bundle/cordis.patch.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(webBundle, /- id: preset-standard/);
+  assert.match(webBundle, /- id: astronexus-theme/);
+
+  const profile = JSON.parse(readFileSync(
+    new URL("../../core/profiles/astronexus-web/package.json", import.meta.url),
+    "utf8",
+  ));
+  assert.ok(profile.dsh.profile.bundles.includes("@astronexus/dsh-web-bundle"));
 });
 
 test("B6: the entrypoint preloads the log redactor for the official DSH process", () => {

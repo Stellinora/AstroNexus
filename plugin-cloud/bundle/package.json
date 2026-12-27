@@ -2,7 +2,7 @@
   "name": "@astronexus/dsh-bundle",
   "version": "0.0.0",
   "private": true,
-  "description": "AstroNexus 的 DSH bundle 层：插件挂载 + 浏览器主题",
+  "description": "AstroNexus 云端装配层：bundle patch 与去 DeepSeek 配置；主题、UI 和 temporary-key 已拆为独立插件。",
   "type": "module",
   "license": "MIT",
   "main": "lib/index.js",
@@ -14,26 +14,12 @@
     "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "platform": "web",
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-renderer",
-        "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-ui-sidebar",
-        "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-settings-general"
-      ]
     }
   },
   "exports": {
     ".": "./lib/index.js",
-    "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
-  },
-  "dependencies": {
-    "@astronexus/dsh-domain": "workspace:*"
   }
 }

@@ -16,10 +16,13 @@ profile="${DSH_PROFILE:-astronexus-web}"
 args=(--profile "$profile")
 
 # $DSH_HOME 是卷。卷是构建时从镜像拷过去的副本，所以：
-#   1. 镜像里改了 profile 的 patch（增删插件行），卷上还是旧的；
+#   1. 镜像里改了 profile 的 bundle（增删插件行），卷上还是旧的；
 #   2. 镜像里新增的插件包，卷上的 profile 不认识。
-# 这里每次启动都把「我们自己的」profile 配置从镜像同步回卷，再补挂包。
-# 只同步我们烘焙的这两份配置，用户数据（会话、凭据、记忆库）一概不动。
+# 这里每次启动补齐 profile 包与链接，但**不再整份覆盖 profile 的 cordis.patch.yml**：
+# 该文件是用户/Web UI 写入的覆盖层（模型 provider、默认模型、插件设置等）。
+# 镜像管理的 Web 专属行在 @astronexus/dsh-web-bundle；旧卷上残留的镜像行由
+# profile-migrate.mjs 迁移：只删除与托管行/上一版托管基线完全相同的行，保留用户行。
+# 用户数据（会话、凭据、记忆库）一概不动。
 case "$profile" in
   *-web) image_profile="/opt/astronexus/profile-web" ;;
   worker) image_profile="/opt/astronexus/profile-worker" ;;
@@ -41,16 +44,39 @@ if [[ "$profile" == "worker" ]]; then
     dsh plugin --profile "$profile" add /opt/astronexus/device-permission >/dev/null 2>&1 || true
   fi
 else
-  if [[ -d "$image_profile" && -d "$user_profile" ]]; then
+  if [[ -d "$image_profile" ]]; then
+    mkdir -p "$user_profile"
+    [[ -f "$user_profile/package.json" ]] || cp "$image_profile/package.json" "$user_profile/package.json"
+    # Seed a missing profile patch only. An existing patch is the user/Web-UI layer and must
+    # never be replaced by the image copy; managed rows live in the web bundle instead.
     for file in cordis.yml cordis.patch.yml; do
-      [[ -f "$image_profile/$file" ]] && cp "$image_profile/$file" "$user_profile/$file"
+      [[ -f "$image_profile/$file" && ! -f "$user_profile/$file" ]] && cp "$image_profile/$file" "$user_profile/$file"
     done
   fi
 
-  for bundle in /opt/astronexus/bundle /opt/astronexus/workspace /opt/astronexus/gateway /opt/astronexus/reflect /opt/astronexus/memory /opt/astronexus/orchestrate /opt/astronexus/device-provider /opt/astronexus/permission /opt/astronexus/session-ops /opt/astronexus/web-search; do
+  for bundle in /opt/astronexus/bundle /opt/astronexus/temporary-key /opt/astronexus/identity /opt/astronexus/workspace /opt/astronexus/gateway /opt/astronexus/reflect /opt/astronexus/memory /opt/astronexus/orchestrate /opt/astronexus/device-provider /opt/astronexus/permission /opt/astronexus/session-ops /opt/astronexus/web-search; do
     [[ -d "$bundle" ]] || continue
     dsh plugin --profile "$profile" add "$bundle" >/dev/null 2>&1 || true
   done
+  if [[ "$profile" == *-web ]]; then
+    for bundle in /opt/astronexus/theme /opt/astronexus/ui /opt/astronexus/web-bundle; do
+      [[ -d "$bundle" ]] || continue
+      dsh plugin --profile "$profile" add "$bundle" >/dev/null 2>&1 || true
+    done
+    if [[ -f "$user_profile/cordis.patch.yml" ]] \
+      && [[ -f /opt/astronexus/web-bundle/cordis.patch.yml ]] \
+      && [[ -f /opt/astronexus/profile-migrate.mjs ]]; then
+      if node -e 'const fs=require("fs");const p=process.argv[1];const d=JSON.parse(fs.readFileSync(p,"utf8"));process.exit((d.dsh?.profile?.bundles??[]).includes("@astronexus/dsh-web-bundle")?0:1);' "$user_profile/package.json"; then
+        node /opt/astronexus/profile-migrate.mjs \
+          "$user_profile/cordis.patch.yml" \
+          /opt/astronexus/web-bundle/cordis.patch.yml \
+          "$user_profile/.astronexus-managed-web.patch.yml" \
+          || printf '[entrypoint] profile patch 迁移失败；保留现有配置并继续启动。\n' >&2
+      else
+        printf '[entrypoint] web bundle 未安装到 profile；跳过 profile patch 迁移，保留现有配置。\n' >&2
+      fi
+    fi
+  fi
 fi
 
 # 设备委派路由由设备库的 route 表现决定，而 DSH 的 subagent provider/tool 行在组合时就固定。

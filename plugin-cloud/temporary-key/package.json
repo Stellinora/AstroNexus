@@ -1,0 +1,20 @@
+{
+  "name": "@astronexus/dsh-plugin-temporary-key",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Conversation-scoped temporary API key decision layer and model_list/model_select tools.",
+  "type": "module",
+  "license": "MIT",
+  "main": "lib/index.js",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.3.0-rc.4"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@astronexus/dsh-domain": "workspace:*"
+  }
+}

@@ -22,7 +22,7 @@ function loadClientModule() {
 				else globalThis.window = previousWindow;
 			}
 			assert.ok(loaded, "client.js did not register with window.__ModuleLoader__");
-			assert.equal(loaded.id, "@astronexus/dsh-bundle");
+			assert.equal(loaded.id, "@astronexus/dsh-plugin-ui");
 			assert.equal(typeof loaded.factory, "function");
 			const module = loaded.factory((id) => {
 				if (id === "react/jsx-runtime") {

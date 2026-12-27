@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { apply as applyGateway } from "@astronexus/dsh-plugin-gateway";
 
-import { apply as applyBundle } from "../bundle/lib/index.js";
+import { apply as applyTemporaryKey } from "../temporary-key/lib/index.js";
 
 const ENV_NAME = "ASTRONEXUS_TEMPORARY_KEY_TEST_ENV";
 const providerConfig = {
@@ -70,7 +70,7 @@ function createHost() {
   };
 }
 
-test("bundle issue-request reaches the gateway across two plugin contexts and issues one key", () => {
+test("temporary-key issue-request reaches the gateway across two plugin contexts and issues one key", () => {
   const previous = process.env[ENV_NAME];
   delete process.env[ENV_NAME];
   const host = createHost();
@@ -84,10 +84,10 @@ test("bundle issue-request reaches the gateway across two plugin contexts and is
     const gateway = host.services.get("astronexusGateway");
     assert.ok(gateway, "gateway service is provided");
 
-    // A separate plugin context: bundle's emit must reach the gateway's on listener.
-    const bundleContext = host.createContext();
-    assert.notEqual(bundleContext, gatewayContext);
-    applyBundle(bundleContext, { temporaryApiKey: providerConfig });
+    // A separate plugin context: the temporary-key plugin's emit must reach the gateway's on listener.
+    const temporaryKeyContext = host.createContext();
+    assert.notEqual(temporaryKeyContext, gatewayContext);
+    applyTemporaryKey(temporaryKeyContext, { temporaryApiKey: providerConfig });
 
     // The host broadcasts the session event that starts the conversation.
     host.createContext().emit(

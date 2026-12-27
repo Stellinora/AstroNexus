@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AstroNexus identity and mode",
+    "description": "Immutable session identity snapshot and mutable session mode (plan / chat / build)."
+  }
+}

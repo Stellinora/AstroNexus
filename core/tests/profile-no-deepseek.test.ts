@@ -12,7 +12,7 @@ const ROOT = new URL("../../", import.meta.url).pathname;
 const PROFILE_PATCHES = {
   bundle: "plugin-cloud/bundle/cordis.patch.yml",
   "profile-worker": "plugin-client/profile-worker/cordis.patch.yml",
-  "profile-web": "core/profiles/astronexus-web/cordis.patch.yml",
+  "profile-web": "plugin-cloud/web-bundle/cordis.patch.yml",
 } as const;
 
 const profiles = ["bundle", "profile-worker"] as const;
@@ -36,7 +36,7 @@ const FORBIDDEN_ROWS = [
 ];
 
 /**
- * 这些行只存在于 0.3 的 Web 组合；bundle/headless/worker 里没有它们，因此由 profile-web 关闭。
+ * 这些行只存在于 0.3 的 Web 组合；bundle/headless/worker 里没有它们，因此由 Web bundle 层关闭。
  * 其中 deepseek-chat-import 与 ui-account-notifications 是 0.3 新增的行。
  */
 const WEB_ONLY_FORBIDDEN_ROWS = [
@@ -69,7 +69,7 @@ for (const profile of profiles) {
   });
 }
 
-test("profile-web: web 专属的 DeepSeek/账号/反馈/遥测行都被禁用", () => {
+test("web bundle: web 专属的 DeepSeek/账号/反馈/遥测行都被禁用", () => {
   const patch = readFileSync(join(ROOT, PROFILE_PATCHES["profile-web"]), "utf8");
   for (const row of WEB_ONLY_FORBIDDEN_ROWS) {
     const pattern = new RegExp(`- id: ${row}\\n\\s+disabled: true`);

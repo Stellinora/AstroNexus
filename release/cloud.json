@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "line": "cloud",
   "product": "AstroNexus Cloud",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "channel": "stable",
   "prerelease": false,
-  "tag": "cloud-v0.1.6",
+  "tag": "cloud-v0.2.0",
   "repository": "Stellinora/AstroNexus",
   "image": {
     "repository": "ghcr.io/stellinora/astronexus-dsh",
