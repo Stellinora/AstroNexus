@@ -40,6 +40,12 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 [`client-v0.1.5`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.5)。
 `0.1.4` 与 `0.1.3` 没有单独发布，改动合并入 `0.1.5`。发布步骤仍按下文执行。
 
+云端发行线的 **`0.2.0` 正式版**已于 2026-12-27 发布（`cloud-v0.2.0`，`channel: stable`、
+`prerelease: false`）：
+[`cloud-v0.2.0`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.2.0)。
+镜像 `ghcr.io/stellinora/astronexus-dsh:cloud-v0.2.0@sha256:e3a6f4737dfd28e85160c5d3e79c5fc424a626297438a92402281ece173c6889`；
+本版只发布 cloud 发行线，client-agent 保持 `0.1.5`，无变更。
+
 云端发行线的 **`0.1.6` 正式版**已于 2026-12-25 发布（`cloud-v0.1.6`，`channel: stable`、
 `prerelease: false`）：
 [`cloud-v0.1.6`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.1.6)。
@@ -48,10 +54,9 @@ build workflow 只构建并上传本次构建物；对应 release workflow 在�
 `0.1.x` 功能冻结在 `0.1.6`；后续功能进入 `0.2.0`。若 `0.1.6` 出现回归，仍按补丁流程发布
 `0.1.7`。
 
-> **0.2.0 版本准备（2026-12-27，未提交/未发布）**：`release/cloud.json` 已切到
-> `0.2.0` / `cloud-v0.2.0`（stable）。本版准备内容为 Web UI/品牌/插件拆分、身份/模式、
-> provider 丢失修复；**多租户明确不做**；C7/D3/D5/D6、跨 DSH 回滚、真实 release `upgrade.sh`
-> 升级等仍为后续项，未随本次版本准备关闭。
+> **0.2.0 已发布（2026-12-27）**：`cloud-v0.2.0`（stable）；本版内容为 Web UI/品牌/插件拆分、
+> 身份/模式、provider 丢失修复；**多租户明确不做**；C7/D3/D5/D6、跨 DSH 回滚、真实 release
+> `upgrade.sh` 升级等仍为后续项，未随 0.2.0 关闭。
 
 > **资产收敛（2026-12-20 起）**：后续 cloud Release 只发布部署包、manifest 和首次部署脚本；
 > client-agent Release 只发布插件 tarball 和 manifest。`0.1.0-beta.1` 仍保留其发布时的旧资产
