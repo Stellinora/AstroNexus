@@ -1,5 +1,7 @@
 # AstroNexus
 
+云端 DSH 基座与插件仓库：云端只运行一个 DSH 进程，记忆、反思、编排、设备连接与权限以独立插件包共享 `ctx` 与一个 SQLite 连接。
+
 ## 快速开始
 
 需要 Node `>=24.22.3` 与 `pnpm@12.15.0`。
@@ -9,21 +11,14 @@ pnpm install
 pnpm run check        # typecheck + 依赖规则 + 测试 + workspace 脚本测试
 ```
 
-命令入口是仓库根的 `package.json` / `pnpm-workspace.yaml` / `pnpm-lock.yaml`，不再先 `cd core`。
+## 文档
 
-## 目录设计
+- [core/README.md](core/README.md) — 云端 DSH 基座、固定版本与安全边界
+- [core/DSH.md](core/DSH.md) — DSH 宿主、profile 与装配
+- [docs/README.md](docs/README.md) — 设计、安全与部署文档
+- [infra/docker/README.md](infra/docker/README.md) — 部署、备份与恢复
 
-| 目录 | 内容 |
-|---|---|
-| [`core/`](core/) | 云端 DSH 基座与共享 core 包（`domain` / `protocol` / `schema`、profiles、brand、patches、tests）；见 [core/README.md](core/README.md) 与 [core/DSH.md](core/DSH.md) |
-| [`plugin-cloud/`](plugin-cloud/) | 云端插件（bundle、memory、reflect、gateway、orchestrate、workspace、permission、session-ops、web-search、device-provider） |
-| [`plugin-client/`](plugin-client/) | 客户端插件与设备侧（device-permission、device runner、device/linux、device/windows、profile-worker、tests）；旧本地客户端归档在 [`plugin-client/archive/dsh-client/`](plugin-client/archive/dsh-client/) |
-| [`docs/`](docs/) | 设计与贡献者文档，见 [`docs/README.md`](docs/README.md) |
-| [`infra/`](infra/) | Docker（Dockerfile / entrypoint / compose / 备份恢复）、vendor、scripts、tests、mcp；见 [infra/docker/README.md](infra/docker/README.md) |
+## 发行
 
-## 下载
-
-| 发行线 | Release |
-|---|---|
-| AstroNexus Cloud | [`cloud-v0.1.6`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.1.6) |
-| AstroNexus Client Agent | [`client-v0.1.5`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.5) |
+- [AstroNexus Cloud 0.2.0](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.2.0)
+- [AstroNexus Client Agent 0.1.5](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.5)

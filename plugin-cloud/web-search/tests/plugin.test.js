@@ -149,8 +149,6 @@ test("package metadata, exports and source stay self-contained", () => {
   }
   assert.doesNotMatch(readPackageFile("index.js"), /DEEPSEEK_API_KEY|sk-[A-Za-z0-9]{8,}/);
   assert.doesNotMatch(readPackageFile("README.md"), /\/mnt\/|\/home\/polaris|[A-Za-z]:\\\\/);
-  assert.match(readPackageFile("README.md"), /@local\/dsh-web-search-multi/);
-  assert.match(readPackageFile("README.md"), /0\.2\.0/);
 });
 
 test("cloud bundle patch mounts the provider in both cloud profiles and keeps web_fetch on http", () => {

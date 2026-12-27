@@ -1,6 +1,6 @@
 # patches/ · DSH 上游补丁
 
-仅对**冻结版本**有效，判定门槛见 `docs/15-DSH依赖策略.md` §6。
+仅对冻结版本有效，判定门槛见 [docs/15-DSH依赖策略.md](../../docs/15-DSH依赖策略.md) §6。容器内由 `infra/docker/Dockerfile` 在从 `infra/vendor/dsh/` 安装后按目录内 `.patch` 应用；本地开发可 `git apply` / `patch -p1`。
 
 ## 生成
 
@@ -10,12 +10,7 @@ pnpm patch @deepseek-ai/dsh@0.3.0-rc.4
 pnpm patch-commit <临时目录>
 ```
 
-把产出的 `.patch` 复制到本目录。容器里由 `infra/docker/Dockerfile` 在从 `infra/vendor/dsh/` 安装后应用，
-本地开发可 `git apply` / `patch -p1`。
-
-## 登记
-
-每个 patch 必须在本表登记；没有登记的 patch 不允许合入：
+把产出的 `.patch` 复制到本目录并登记到下表；没有登记的 patch 不允许合入。
 
 | patch | 目标冻结版本 | 原因 | 影响面 | 移除条件 | 验证方式 |
 |---|---|---|---|---|---|
@@ -41,3 +36,4 @@ pnpm patch-commit <临时目录>
 - patch 只改 DSH 自身，不夹带业务逻辑。
 - 每次升级冻结版本：先删 patch 再跑 `pnpm run check` 与 `dsh --profile astronexus --dump-config`，通过则不要保留。
 - 移除条件写清楚：上游哪个版本修了、或我们换了实现。
+

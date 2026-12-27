@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Device gateway: one connection layer for every device-cloud link. Owns the device registry, the task queue, and the inbound protocol.",
+  "description": "Connects the cloud to devices and manages devices, tasks and messages.",
   "exports": {
     ".": "./index.js"
   },

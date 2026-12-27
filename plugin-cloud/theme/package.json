@@ -2,7 +2,7 @@
   "name": "@astronexus/dsh-plugin-theme",
   "version": "0.0.0",
   "private": true,
-  "description": "AstroNexus theme and runtime brand configuration: host brand routes plus web client brand slots, title, favicon and manifest.",
+  "description": "Themes AstroNexus and sets its title, icons, favicon and manifest.",
   "type": "module",
   "license": "MIT",
   "main": "lib/index.js",

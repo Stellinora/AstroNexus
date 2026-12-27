@@ -3,9 +3,9 @@
 > 产品版本 `@PRODUCT_VERSION@`　·　GitHub Release 标签 `@RELEASE_TAG@`　·　DSH 基座 `@DSH_VERSION@`（独立记录）
 > 发行渠道：@DISTRIBUTION_LABEL@　·　GitHub Release 为**@RELEASE_CHANNEL_LABEL@**，@RELEASE_CUTOVER_NOTE@。
 
-云端（cloud）发行线的版本化发行物。产品版本与 DSH 基座版本分开记录：`@PRODUCT_VERSION@`
-是产品版本，`@DSH_VERSION@` 是镜像内的 DSH 基座，二者不会互相改名。本 Release 只含云端
-镜像与云端部署资产，不含 Windows / client 发行线资产。
+云端（cloud）发行线的版本化发行物。产品版本与 DSH 基座版本分开记录：`@PRODUCT_VERSION@` 是产品
+版本，`@DSH_VERSION@` 是镜像内的 DSH 基座。本 Release 只含云端镜像与云端部署资产，不含 Windows /
+client 发行线资产。
 
 ## 版本信息
 
@@ -22,8 +22,8 @@
 | 构建时间（UTC） | `@GENERATED_AT@` |
 | 发行渠道 | `@DISTRIBUTION@` |
 
-镜像只使用不可变的产品标签 `cloud-v<产品版本>` 并固定到 digest；不生成也不使用 `latest`。
-同一版本镜像 tag 若已存在，发布工作流会拒绝覆盖，需要提升产品版本后重新走 tag 流程。
+镜像只使用不可变的产品标签 `cloud-v<产品版本>` 并固定到 digest；不生成也不使用 `latest`。同一版本
+镜像 tag 若已存在，发布工作流会拒绝覆盖，需要提升产品版本后重新走 tag 流程。
 
 ## Release 资产
 
@@ -42,100 +42,50 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 ```
 
 部署包 `@BUNDLE_ASSET@` 的 SHA-256 为 `@BUNDLE_SHA256@`；首次部署脚本内嵌该 SHA-256 校验，
-部署包内另有 `SHA256SUMS` 可校验包内文件。`release.json` 是版本清单。脚本只固定到本 Release
-的版本与镜像，不读取可变 main，也不会从设备或仓库生成密钥。首次部署会创建空配置骨架，需在
-主机上填写云端 provider key 后重新运行；详见包内 `README.md`。
+部署包内另有 `SHA256SUMS` 可校验包内文件。`release.json` 是版本清单。脚本只固定到本 Release 的
+版本与镜像，不读取可变 main，也不会从设备或仓库生成密钥。首次部署会创建空配置骨架，需在主机上
+填写云端 provider key 后重新运行；详见包内 `README.md`。
 
-本 Release 只发布部署包、manifest 和首次部署脚本；不再单独发布升级启动脚本、release notes
-文件或独立 `SHA256SUMS` 资产。release notes 仍显示在 GitHub Release 页面。
+本 Release 只发布部署包、manifest 和首次部署脚本；不再单独发布升级启动脚本、release notes 文件
+或独立 `SHA256SUMS` 资产。release notes 仍显示在 GitHub Release 页面。
 
 ## 本版要点（@PRODUCT_VERSION@）
 
-- **Web UI 工作台**：权限面板移到右侧会话面板；视图/“更多操作”菜单合并，会话标题支持 inline 编辑；轨迹视图保留“对话”入口；按 Open WebUI 风格补齐面板/标题细节。新增运行时品牌配置（`brand.json`、`/_astronexus/brand`），侧栏 mark/name、标题、favicon、manifest、通知标题可在不重建镜像的情况下替换；主题/品牌、剩余 UI、temporary-key 拆为独立插件包。
-- **身份与模式**：新增 `astronexusIdentity` 只读身份快照与 `astronexusMode`；模式为 `plan` / `chat` / `build`，默认 `build`。`plan` 复用 DSH plan-mode，`chat`/`build` 通过 `astronexus/mode` 会话事件与投影持久化；`/mode` 与 `/identity` 命令；plan/chat 下用全局工具 guard 拒绝写文件、shell、工作区变更、记忆写、委派等。新增 DSH 补丁 `0007-session-mode-event` 注册事件类型。
-- **Provider 丢失修复**：Web 专属 preset/关闭项/theme-ui 插入移入 `@astronexus/dsh-web-bundle`；profile 的 `cordis.patch.yml` 成为用户/Web UI 层；entrypoint 只播种缺失配置、不再整份覆盖；旧卷由 `profile-migrate.mjs` 按托管基线迁移，保留用户 provider/修改行。
-- **验证**：全量 `674 tests / 672 pass / 0 fail / 2 skipped`；workspace `52 passed`。本机容器验证了身份/模式 UI、provider 重启保留，以及同卷切换模拟下一版本镜像后的 provider 保留与托管行更新。
-- **发行范围**：本版只发布 cloud 发行线；client-agent 保持 `0.1.5`，无变更。**多租户明确不做**；人的登录/认证与反向代理/TLS 仍暂缓。
-
-## 0.1.5 基线要点
-
-- **设备权限对齐**：client-agent 新增 `permissionPreset`，默认 `danger-full-access`，设备任务
-  按本地用户权限执行；DSH 补丁 `0005-decouple-approval-from-preset.patch` 让切换权限预设只写
-  `sandbox/mode` 与 `permission/preset`，不再连带把 `approval/policy` 改成预设值，需要审批的
-  调用仍按 `approvalPolicy` 走。
-- **委派默认工作目录**：任务未显式携带 `workspaceTarget` 时，device-provider 使用设备登记的
-  主工作区根（`role=primary`、`mode=rw`）作为任务 `cwd`；`device_delegate` 的 roster/描述会
-  提示 `cwd` 与 `targetRef` 的用法。
-- **能力展示与委派可观测性**：gateway 的 capability 展示区分“未声明”与“被路由拒绝”；
-  device-provider 对离线设备快速失败，并让超时任务的返回结果携带 `taskId` 与 `state`，
-  避免把仍在运行的任务误报为完成。
-- **记忆污染治理**：问句与寒暄不再自动写入 fact；`memory_remember` 拒绝问句与超长内容；
-  memory boot 注入增加 `scopeStrict`，严格限定记忆作用域。
-- **测试输出**：workspace 测试 runner 输出 pass/fail/skip 统计。
-
-## 0.1.3 基线要点
-
-- **临时 API key 随任务下发**：`TaskEnvelope` 新增 `temporaryKey`，网关在每次 `claim` 时签发
-  任务级临时 key，并删除设备侧 `temporary-key` 查询协议；client-agent 直接使用随任务下发的
-  key，经 DSH `credentials` 注入本轮运行，任务成功/失败/取消后恢复或清除，设备侧不再依赖
-  DSH `0002-temporary-key-per-session` 补丁。旧云端不带 `temporaryKey` 时设备回退本地凭据。
-- **任务看板**：新增 `TaskStore.list`，网关提供 owner 可见的 `GET /_astronexus/tasks/list` 与
-  `/stream`；Web 设置页新增任务面板，展示任务状态与实时更新，并支持停止运行中的任务。
-- **审批浏览器通知**：新的待审批请求到达时向 owner 发送浏览器通知。
-- **设备管理增强**：Web 设备管理展示路由信息，并支持启用/禁用、设置主设备与清除覆盖。
-- **反思闭环**：经验命中回写、置信度衰减/晋升，memory 按访问感知衰减，并加入近似去重。
-- **历史会话回填**：新增 memory `pipeline.js` / `backfill.js` 与
-  `POST /_astronexus/memory/backfill`，可将历史会话回填为 episode 与事实。
-- **测试**：修正 `session-authority` 静态测试。
-
-## 0.1.2 基线要点
-
-- **会话删除**：DSH 补丁 `0003-session-delete` 在持久化层（JSONL/SQLite）新增删除能力、
-  为 session controller 增加 `delete` 命令与 `session/removed` 事件；session-ops 完成接线，
-  Web 会话右键菜单新增删除入口，补丁 `0004-remove-archive-hover-button` 移除会话行悬停归档
-  按钮（归档仍保留在右键菜单）。
-- **委派指定模型**：`TaskSubmit` / `TaskEnvelope` 携带 `model` / `provider`，device-provider
-  读取 `agentOptions`，设备侧按任务覆盖模型配置，runner 透传该选择。
-- **临时 API key 设备下发**：网关新增 temporary-key 协议与审计，在任务终态、取消或会话销毁时
-  回收临时 key；client-agent 获取任务级临时 key，并在设备本地无 provider key 时注入本轮运行
-  （本地已有 key 优先）。设备侧需应用 DSH 补丁 `0002-temporary-key-per-session`。
-- **经验与记忆 CLI**：新增 `experience` / `memory` 的 `list`、`export`、`forget` 命令。
-- **设备在线状态**：通过 SSE 向 Web 面板推送设备在线状态。
-- **B6 日志脱敏收口**：entrypoint 在最早的 `dsh plugin`/`render` 等命令前预加载脱敏器，规则
-  扩展到 URL/JSON/Bearer/键值/常见密钥前缀，并补齐格式矩阵与预加载顺序等测试。
-
-## 0.1.1 基线要点
-
-- **会话删除**：会话上下文菜单新增删除入口，经 DSH session controller 删除会话；会话行移除悬停归档按钮。
-- **模型选择**：新增 `model_list` / `model_select` 工具，可在会话内列出并切换模型。
-- **临时 API key**：新增单会话临时 key 的签发、云端模型白名单与 gateway 发放/审计；经 DSH
-  `llm-pi-ai` patch 按会话解析，并在会话销毁时撤销。
-- **记忆与反思**：owner 可经 HTTP 路由导出或软删除记忆、经验与 episode；episode 按项目与可见性
-  作用域隔离，`experience_remember` 增加 `sourceRefs`，新增 `experience_forget` 软删除工具；
-  记录工具结果与结束原因并输入反思，同时记录真实消息来源。
-- **审计**：新增 append-only 的会话审计、委派审计与 worker session id 记录。
-- **审批与执行器**：权限变更通过 SSE 推送到 Web 审批面板；新增 owner 任务取消端点，执行器心跳
-  携带取消信号并停止运行中的委派任务，`ExecutorClient` 增加 health 契约；设备请求增加超时，
-  避免网络故障导致 `pull` 无限挂起。
-- **文档与运维**：精简根 README 并将内部笔记移出仓库，更新发行文档；容器日志中脱敏 owner
-  引导 token。
-
-## 0.1.0 基线要点
-
-- **设备目录授权**：owner 可以在聊天中通过 workspace 工具维护设备目录；`workspace_root_add` /
-  `workspace_root_remove` / `workspace_delete` 与临时 `workspace_task_grant` 都必须经过 owner
-  在审批框同意，模型不能自批。
-- **设备端不再预设本地目录**：新版 client-agent 对带 owner 批准的 `workspaceTarget` 或临时
-  `taskGrant` 的任务直接使用云端授权，不再要求本机填写 `allowedRoots` / `workingDirectory`；
-  设备仍校验路径存在性、目录属性和 realpath。临时 grant 还需校验过期时间与 `rw` mode；
-  `mode=ro` 继续失败关闭。
+- **Web UI 工作台**：权限面板移到右侧会话面板；视图/“更多操作”菜单合并，会话标题支持 inline 编辑；
+  轨迹视图保留“对话”入口；按 Open WebUI 风格补齐面板/标题细节。新增运行时品牌配置（`brand.json`、
+  `/_astronexus/brand`），侧栏 mark/name、标题、favicon、manifest、通知标题可在不重建镜像的情况下
+  替换；主题/品牌、剩余 UI、temporary-key 拆为独立插件包。
+- **身份与模式**：新增 `astronexusIdentity` 只读身份快照与 `astronexusMode`；模式为 `plan` / `chat` /
+  `build`，默认 `build`。`plan` 复用 DSH plan-mode，`chat`/`build` 通过 `astronexus/mode` 会话事件与
+  投影持久化；`/mode` 与 `/identity` 命令；plan/chat 下用全局工具 guard 拒绝写文件、shell、工作区
+  变更、记忆写、委派等。新增 DSH 补丁 `0007-session-mode-event` 注册事件类型。
+- **Provider 丢失修复**：Web 专属 preset/关闭项/theme-ui 插入移入 `@astronexus/dsh-web-bundle`；
+  profile 的 `cordis.patch.yml` 成为用户/Web UI 层；entrypoint 只播种缺失配置、不再整份覆盖；旧卷由
+  `profile-migrate.mjs` 按托管基线迁移，保留用户 provider/修改行。
+- **验证**：全量 `674 tests / 672 pass / 0 fail / 2 skipped`；workspace `52 passed`。本机容器验证了
+  身份/模式 UI、provider 重启保留，以及同卷切换模拟下一版本镜像后的 provider 保留与托管行更新。
+- **发行范围**：本版只发布 cloud 发行线；client-agent 保持 `0.1.5`，无变更。**多租户明确不做**；
+  人的登录/认证与反向代理/TLS 仍暂缓。
 
 ## 本版范围与已知限制（@CHANNEL@）
 
-- **发行边界**：本版本为@RELEASE_CHANNEL_LABEL@；发行本身@RELEASE_CUTOVER_NOTE@。
-  当前镜像内 DSH 基座为 `@DSH_VERSION@`；旧生产线仍为 `0.2.1-rc.2`，本 Release 只发布前者对应的云端镜像。
-- **平台/租户**：仅 `@IMAGE_PLATFORM@` 镜像；**单租户**。**多租户明确不做**（2026-12-27 用户决定，不再列入后续交付项）；人的登录/认证与反向代理/TLS 仍按仓库决策暂缓。模板默认只绑回环或受控内网地址。
-- **B6 日志脱敏范围（本版已收口）**：entrypoint 在最早的 `dsh plugin`/`render` 等命令前预加载 `log-redactor.mjs`，脱敏 URL token/API key、JSON 凭据字段、`Bearer` 值、`key=value` 与常见密钥前缀，含凭据的原始行只写入容器内 0600 捕获文件。它只覆盖 Node/JS 进程写入 stdout/stderr 的行，不覆盖非 Node 子进程直写、绕过 stdout/stderr 的文件/syslog、历史日志或自定义编码值；这些路径仍需容器权限、卷访问控制与日志存储隔离约束。日志仍按敏感数据对待，禁止外发、集中采集或粘贴到工单/聊天/issue。
-- **真实环境验收**：0.2.0 的本机验证覆盖 Web UI/品牌、身份/模式、provider 重启保留与同卷模拟下一版本镜像升级；C7 stock 取消通道仍非即时（取消传播约一个心跳周期，实测约 60–80 秒，短任务可能先完成）；D3–D6 产品残余、跨 DSH 大版本回滚、真实 release `upgrade.sh` 的 0.2.0 升级仍未关闭，不在本版“已完成”范围内。0.1.5/0.1.6 的历史真实环境验收记录仍以仓库 `docs/40-发行与发布状态.md` 为准。
-- **升级/回滚**：provider 修复已验证同卷镜像切换；真实 release `upgrade.sh` 升级、跨 DSH 大版本回滚仍未演练；请先在隔离/预部署环境验证备份与恢复后再用于重要数据。B7 备份仍不包含 profile 用户层的 provider/默认模型配置，恢复后需重新配置或从独立配置备份放回。
-- **凭据边界**：发布包不含任何密钥或机器私有配置。owner/启动日志、`dsh.env`、设备凭据与配对码均按敏感数据处理；不要粘贴到聊天、工单或公开 issue。
+- **发行边界**：本版本为@RELEASE_CHANNEL_LABEL@；发行本身@RELEASE_CUTOVER_NOTE@。当前镜像内 DSH
+  基座为 `@DSH_VERSION@`；本 Release 只发布该基座对应的云端镜像。
+- **平台/租户**：仅 `@IMAGE_PLATFORM@` 镜像；**单租户**。**多租户明确不做**；人的登录/认证与反向
+  代理/TLS 仍按仓库决策暂缓。模板默认只绑回环或受控内网地址。
+- **B6 日志脱敏范围（本版已收口）**：entrypoint 在最早的 `dsh plugin`/`render` 等命令前预加载
+  `log-redactor.mjs`，脱敏 URL token/API key、JSON 凭据字段、`Bearer` 值、`key=value` 与常见密钥
+  前缀，含凭据的原始行只写入容器内 0600 捕获文件。它只覆盖 Node/JS 进程写入 stdout/stderr 的行，
+  不覆盖非 Node 子进程直写、绕过 stdout/stderr 的文件/syslog、历史日志或自定义编码值；这些路径
+  仍需容器权限、卷访问控制与日志存储隔离约束。日志仍按敏感数据对待，禁止外发、集中采集或粘贴到
+  工单/聊天/issue。
+- **真实环境验收**：0.2.0 的本机验证覆盖 Web UI/品牌、身份/模式、provider 重启保留与同卷模拟下一
+  版本镜像升级；C7 stock 取消通道仍非即时（取消传播约一个心跳周期，实测约 60–80 秒，短任务可能
+  先完成）；D3–D6 产品残余、跨 DSH 大版本回滚、真实 release `upgrade.sh` 的 0.2.0 升级仍未关闭，
+  不在本版“已完成”范围内。0.1.5/0.1.6 的历史真实环境验收记录仍以仓库
+  `docs/40-发行与发布状态.md` 为准。
+- **升级/回滚**：provider 修复已验证同卷镜像切换；真实 release `upgrade.sh` 升级、跨 DSH 大版本
+  回滚仍未演练；请先在隔离/预部署环境验证备份与恢复后再用于重要数据。B7 备份仍不包含 profile
+  用户层的 provider/默认模型配置，恢复后需重新配置或从独立配置备份放回。
+- **凭据边界**：发布包不含任何密钥或机器私有配置。owner/启动日志、`dsh.env`、设备凭据与配对码均
+  按敏感数据处理；不要粘贴到聊天、工单或公开 issue。

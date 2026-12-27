@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "AstroNexus cloud assembly layer",
-    "description": "AstroNexus cloud bundle assembly patch and DeepSeek-disable configuration; theme, UI and temporary-key are separate plugins."
+    "title": "AstroNexus cloud bundle",
+    "description": "Enables the AstroNexus cloud feature set and default model settings."
   }
 }

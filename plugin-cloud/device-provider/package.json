@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Subagent provider that delegates to a device over the reverse channel: one instance per device, so the cloud's native subagent tool can reach any machine that only dials out.",
+  "description": "Delegates subagent tasks to a device over its reverse connection.",
   "exports": { ".": "./index.js" },
   "dependencies": { "@astronexus/dsh-domain": "workspace:*" }
 }

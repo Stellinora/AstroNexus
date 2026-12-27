@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "AstroNexus Web 装配层",
-    "description": "Web 专属的 preset、UI、遥测关闭项与主题/UI 插件行；用户设置保留在 profile 的 cordis.patch.yml。"
+    "title": "AstroNexus Web 装配",
+    "description": "启用 AstroNexus Web 主题与界面扩展，并关闭遥测。"
   }
 }

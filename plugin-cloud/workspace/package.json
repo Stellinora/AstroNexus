@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Workspaces: a cloud trust root listing the directories each workspace may reach on every device.",
+  "description": "Lets workspaces reach directories across devices through a cloud trust root.",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",

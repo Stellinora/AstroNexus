@@ -2,7 +2,7 @@
   "name": "@astronexus/dsh-plugin-temporary-key",
   "version": "0.0.0",
   "private": true,
-  "description": "Conversation-scoped temporary API key decision layer and model_list/model_select tools.",
+  "description": "Requests a temporary model API key per conversation and provides model selection tools.",
   "type": "module",
   "license": "MIT",
   "main": "lib/index.js",

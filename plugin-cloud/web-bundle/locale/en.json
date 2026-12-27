@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "AstroNexus Web bundle layer",
-    "description": "Web-only presets, UI/telemetry disables and theme/UI plugin rows; user settings stay in the profile cordis.patch.yml."
+    "title": "AstroNexus Web bundle",
+    "description": "Enables the AstroNexus Web theme and UI extensions and turns off telemetry."
   }
 }

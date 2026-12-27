@@ -2,7 +2,7 @@
   "name": "@astronexus/dsh-web-bundle",
   "version": "0.0.0",
   "private": true,
-  "description": "AstroNexus Web bundle layer: Web-only preset/UI/telemetry rows, applied before the user profile patch.",
+  "description": "Enables AstroNexus Web theme, UI extensions and telemetry settings.",
   "type": "module",
   "license": "MIT",
   "main": "lib/index.js",

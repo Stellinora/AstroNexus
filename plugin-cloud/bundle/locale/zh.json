@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "AstroNexus 云端装配层",
-    "description": "AstroNexus 云端 bundle 装配 patch 与去 DeepSeek 配置；主题、UI 和 temporary-key 已拆为独立插件。"
+    "title": "AstroNexus 云端装配",
+    "description": "启用 AstroNexus 云端功能集与默认模型设置。"
   }
 }

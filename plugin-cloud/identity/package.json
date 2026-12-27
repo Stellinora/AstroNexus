@@ -2,7 +2,7 @@
   "name": "@astronexus/dsh-plugin-identity",
   "version": "0.0.0",
   "private": true,
-  "description": "Immutable session identity snapshot and mutable session mode (plan/chat/build) for AstroNexus.",
+  "description": "Provides session identity and plan / chat / build modes.",
   "type": "module",
   "license": "MIT",
   "main": "lib/index.js",
