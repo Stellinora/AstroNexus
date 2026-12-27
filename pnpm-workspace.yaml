@@ -4,8 +4,10 @@ storeDir: .pnpm-store
 # - core/packages/*：共享 domain 与协议占位
 # - plugin-cloud/*：云端插件包（含 bundle）
 # - plugin-client/device-permission：设备侧权限插件
+# - plugin-client/worker-bundle：执行器 profile 的托管装配层
 packages:
   - 'core/packages/*'
   - 'plugin-cloud/*'
   - 'plugin-client/client-agent'
   - 'plugin-client/device-permission'
+  - 'plugin-client/worker-bundle'

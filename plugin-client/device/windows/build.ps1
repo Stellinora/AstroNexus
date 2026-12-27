@@ -150,6 +150,8 @@ try {
   $runnerSource = Join-Path $repositoryRoot 'plugin-client\device\runner\runner.mjs'
   $profileSeedSource = Join-Path $repositoryRoot 'plugin-client\profile-worker'
   $pluginSource = Join-Path $repositoryRoot 'plugin-client\device-permission'
+  $workerBundleSource = Join-Path $repositoryRoot 'plugin-client\worker-bundle'
+  $migrateScriptSource = Join-Path $repositoryRoot 'infra\docker\profile-migrate.mjs'
   $payload = Join-Path $WorkDir 'payload'
   $setupDir = Join-Path $WorkDir 'setup'
 
@@ -338,6 +340,8 @@ for (const name of ['node-pty', 'koffi']) {
   Copy-Item -LiteralPath $runnerSource -Destination (Join-Path $payload 'device\runner.mjs') -Force
   Copy-Tree -Source $profileSeedSource -Destination (Join-Path $payload 'device\profile-worker') -Label 'worker profile seed'
   Copy-Tree -Source $pluginSource -Destination (Join-Path $payload 'device\device-permission') -Label 'device-permission plugin'
+  Copy-Tree -Source $workerBundleSource -Destination (Join-Path $payload 'device\worker-bundle') -Label 'worker bundle'
+  Copy-Item -LiteralPath $migrateScriptSource -Destination (Join-Path $payload 'device\profile-migrate.mjs') -Force
 
   $runtimeScripts = @('start-runner.ps1', 'stop-runner.ps1', 'diagnose.ps1', 'uninstall.ps1')
   foreach ($script in $runtimeScripts) {
@@ -362,6 +366,9 @@ for (const name of ['node-pty', 'koffi']) {
   if ($workerBundles -contains '@astronexus/dsh-bundle') {
     throw 'worker profile seed unexpectedly depends on the cloud bundle @astronexus/dsh-bundle'
   }
+  if (-not ($workerBundles -contains '@astronexus/dsh-worker-bundle')) {
+    throw 'worker profile seed is missing the managed @astronexus/dsh-worker-bundle layer'
+  }
   if (Test-Path -LiteralPath (Join-Path $payload 'runtime\node_modules\@astronexus')) {
     throw 'DSH runtime unexpectedly contains @astronexus packages; the device payload must not include the cloud bundle'
   }
@@ -377,6 +384,10 @@ for (const name of ['node-pty', 'koffi']) {
     'device/profile-worker/cordis.patch.yml',
     'device/device-permission/package.json',
     'device/device-permission/index.js',
+    'device/worker-bundle/package.json',
+    'device/worker-bundle/cordis.patch.yml',
+    'device/worker-bundle/lib/index.js',
+    'device/profile-migrate.mjs',
     'scripts/start-runner.ps1',
     'scripts/stop-runner.ps1',
     'scripts/diagnose.ps1',
@@ -484,77 +495,19 @@ RunProgram="node\\node.exe bootstrap.cjs"
   $readmeTemplate = @'
 # AstroNexusDeviceSetup {{PACKAGE_VERSION}} (win-x64)
 
-Unsigned prototype device installer. Built {{BUILD_TIME}} local time.
-It installs the AstroNexus device runtime for the current user; it does not install a
-Windows Service, does not require admin, and does not change the system PATH.
+AstroNexus 设备端安装包（未签名）。为当前用户安装；不安装 Windows 服务、不需要管理员、不修改系统 PATH。
 
-## Artifact
+## 安装
 
-- `{{EXE_NAME}}`
-  - size: {{EXE_SIZE}} bytes
-  - sha256: `{{EXE_SHA256}}`
-- `{{MANIFEST_NAME}}`
-  - sha256: `{{MANIFEST_SHA256}}`
-- Packaged components: portable Node.js {{NODE_VERSION}}, DSH {{DSH_VERSION}} (vendored), the
-  current reference `plugin-client/device/runner/runner.mjs`, the `profile-worker` seed, the
-  `device-permission` plugin, and PowerShell install/start/stop/diagnose/uninstall scripts.
-- The payload contains **no cloud bundle and no web UI**. It does not embed a device token
-  or provider key. The installer creates `config\device.env` from the example with
-  placeholders only.
+双击 `{{EXE_NAME}}`，按提示完成安装；默认安装到 `%LOCALAPPDATA%\AstroNexus`。
+安装后编辑 `config\device.env`，填写 `ASTRO_EXECUTOR_URL`、`ASTRO_AGENT_ID`、`ASTRO_TOKEN`（以及需要时的 provider key），然后运行 `scripts\start-runner.ps1`。诊断用 `scripts\diagnose.ps1`。
 
-## Install
+## 文件
 
-Double-click `{{EXE_NAME}}`. The 7-Zip Setup SFX prompts for confirmation, extracts a temporary
-payload, and runs `install.ps1` as the current user. The installer copies runtime files to
-`%LOCALAPPDATA%\AstroNexus` by default, seeds `dsh-home\profiles\worker`, links the
-device-permission plugin with the bundled `dsh`, verifies the worker profile composes with
-`--dump-config`, writes placeholders to `config\device.env`, and registers a log-on scheduled
-task (`AstroNexusDeviceRunner`) for the current user. A Startup shortcut is the fallback.
-
-Non-interactive install (skips the SFX confirmation): run `{{EXE_NAME}} -y`. To test without
-registering logon startup, pass `-NoTask` after `-y`; the arguments are forwarded to
-`install.ps1`. The default install target can also be overridden for tests with the
-`ASTRO_DEVICE_INSTALL_DIR` environment variable (see the repository packaging README).
-
-After installation, edit `%LOCALAPPDATA%\AstroNexus\config\device.env` and fill in
-`ASTRO_EXECUTOR_URL`, `ASTRO_AGENT_ID`, `ASTRO_TOKEN` and (if your provider requires it)
-`OPENCODE_API_KEY`. No credentials are generated or written by the installer. Then run
-`scripts\start-runner.ps1` (or sign out and back in).
-
-## Verification and diagnostics (from the repository)
-
-- `Get-FileHash -Algorithm SHA256 '{{EXE_NAME}}'` should match `SHA256SUMS`.
-- Installed runtime: use `node\node.exe runtime\node_modules\@deepseek-ai\dsh\lib\bin.js
-  --version` (expect `{{DSH_VERSION}}`), and run the worker dump-config check via
-  `scripts\diagnose.ps1`.
-- Native dependencies (`node-pty`, `koffi`) are built for win32-x64 in this payload. DSH is
-  tested for CLI startup and worker-profile composition on Windows; a full delegated task
-  through a real cloud+model was not part of this packaging round.
-
-## Known limitations / follow-ups
-
-- Windows SmartScreen will warn because the artifact is unsigned. There is no signtool or
-  certificate in the build environment.
-- The reference runner is bundled unchanged. It spawns `dsh` via `execFile` and splits
-  `ASTRO_DSH_ARGS` on whitespace; on Windows the launcher works around that with the
-  bundled `node.exe` and the DSH CLI entry plus 8.3 short paths for space-containing install
-  paths. A future runner should accept an explicit launcher argv without whitespace
-  splitting and kill its worker process tree via a Job Object.
-- C1 pairing/revocation/rotation and C2 device health/version reporting are not implemented;
-  the device token is a static per-user configuration value. The scheduled task starts at
-  logon for the current user only.
-- The 7-Zip Setup SFX stub (`7zSD.sfx` 23.01 from the official LZMA SDK) returns zero even
-  when `install.ps1` returns an error; check `logs\install.log` for failure details.
-- 7z.sfx installed with 7-Zip is an extractor-only stub and cannot run install commands;
-  this build uses the LZMA SDK's 7zSD.sfx instead.
-
-## Build
-
-Run `plugin-client\device\windows\build.ps1` on Windows. It needs PowerShell 5.1, 7-Zip
-(`7z.exe`), and network for nodejs.org, the npm registry, and 7-zip.org. Outputs default to
-`%TEMP%\astronexus-win-artifacts`; the build cache is `%TEMP%\astronexus-winbuild`.
-A clean build installs the bundled DSH runtime with the Windows Node/npm from the portable
-zip; host Node.js is not used.
+- `{{EXE_NAME}}`（sha256 `{{EXE_SHA256}}`）
+- `{{MANIFEST_NAME}}`（sha256 `{{MANIFEST_SHA256}}`）
+- 内置 Node.js {{NODE_VERSION}}、DSH {{DSH_VERSION}}、设备 runner、worker profile、worker-bundle 与 device-permission。
+- 不包含云端 bundle/Web UI，不内置设备 token 或 provider key。
 '@
   $readme = $readmeTemplate
   $readme = $readme.Replace('{{PACKAGE_VERSION}}', $PackageVersion)

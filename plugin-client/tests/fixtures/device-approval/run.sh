@@ -15,6 +15,7 @@ export DSH_PERMISSION_MODE=workspace-write
 
 mkdir -p "$DSH_HOME/profiles" /tmp/work
 cp -R /repo/plugin-client/profile-worker "$DSH_HOME/profiles/worker"
+dsh plugin --profile worker add /repo/plugin-client/worker-bundle >/dev/null 2>&1 || true
 dsh plugin --profile worker add /repo/plugin-client/device-permission >/dev/null 2>&1 || true
 dsh --profile worker --dump-config >/tmp/it/composed-worker.yml 2>/tmp/it/dump.err
 

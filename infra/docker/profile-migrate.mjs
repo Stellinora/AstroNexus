@@ -1,7 +1,8 @@
 /**
- * Move legacy image-managed Web profile rows out of the user profile patch.
+ * Move legacy image-managed profile rows out of the user profile patch.
  *
- * The managed Web rows now live in @astronexus/dsh-web-bundle. Older volumes still
+ * The managed Web rows now live in @astronexus/dsh-web-bundle and the worker rows in
+ * @astronexus/dsh-worker-bundle. Older volumes still
  * have those rows in their profile cordis.patch.yml (because the entrypoint used to
  * copy the image file over it), together with any user/Web-UI settings. This script
  * removes rows that match the current managed bundle patch or the previously stored
@@ -12,10 +13,31 @@
  * The pure text transform is exported for tests; the CLI writes atomically.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { isMap, isSeq, parseDocument } from "yaml";
+
+/**
+ * Resolve the YAML parser from the caller's environment or the bundled DSH install.
+ * The cloud image has /opt/astronexus/node_modules/yaml next to this script; device
+ * payloads have no top-level yaml package, so callers point us at the DSH package.json.
+ */
+function loadYaml() {
+  const anchors = [];
+  if (process.env.ASTRONEXUS_DSH_PACKAGE_JSON) anchors.push(process.env.ASTRONEXUS_DSH_PACKAGE_JSON);
+  anchors.push(import.meta.url);
+  for (const anchor of anchors) {
+    try {
+      return createRequire(anchor)("yaml");
+    } catch {
+      // Try the next anchor.
+    }
+  }
+  throw new Error("cannot resolve the yaml parser; set ASTRONEXUS_DSH_PACKAGE_JSON to the bundled DSH package.json");
+}
+
+const { isMap, isSeq, parseDocument } = loadYaml();
 
 const CUSTOM_TAGS = [{ tag: "tag:yaml.org,2002:js", resolve: (value) => value }];
 
@@ -69,10 +91,10 @@ function isManagedRow(node, managed, baseline) {
  */
 export function migrateProfilePatchText(input) {
   const userDocument = parsePatch(input.userText, "profile patch");
-  const managedDocument = parsePatch(input.managedText, "managed web patch");
+  const managedDocument = parsePatch(input.managedText, "managed patch");
   const baselineDocument = input.baselineText === undefined || input.baselineText === null
     ? undefined
-    : parsePatch(input.baselineText, "managed web baseline");
+    : parsePatch(input.baselineText, "managed baseline");
   const managed = collectRows(managedDocument);
   const baseline = baselineDocument === undefined ? undefined : collectRows(baselineDocument);
   const removed = [];
@@ -123,14 +145,14 @@ function writeAtomic(path, text, mode) {
 async function main() {
   const [userPath, managedPath, baselinePath] = process.argv.slice(2);
   if (userPath === undefined || managedPath === undefined || baselinePath === undefined) {
-    throw new Error("Usage: profile-migrate.mjs <profile-patch> <managed-web-patch> <baseline>");
+    throw new Error("Usage: profile-migrate.mjs <profile-patch> <managed-patch> <baseline>");
   }
   if (!existsSync(userPath)) {
     process.stderr.write(`[profile-migrate] profile patch not found: ${userPath}; nothing to migrate\n`);
     return;
   }
   if (!existsSync(managedPath)) {
-    throw new Error(`managed web patch not found: ${managedPath}`);
+    throw new Error(`managed patch not found: ${managedPath}`);
   }
   const userText = readFileSync(userPath, "utf8");
   const managedText = readFileSync(managedPath, "utf8");
@@ -140,7 +162,7 @@ async function main() {
     const mode = statSync(userPath).mode & 0o777;
     writeAtomic(userPath, result.userText, mode);
     process.stderr.write(
-      `[profile-migrate] removed ${result.removed.length} managed web row(s) from ${userPath}; user rows kept\n`,
+      `[profile-migrate] removed ${result.removed.length} managed row(s) from ${userPath}; user rows kept\n`,
     );
   }
   if (baselineText !== result.baselineText) {

@@ -135,12 +135,21 @@ if ((Test-Path -LiteralPath (Join-Path $pluginDir 'package.json') -PathType Leaf
 } else {
   Write-Fail "device-permission plugin is not linked into the worker profile: $pluginDir"
 }
+$bundleDir = Join-Path $profileDir 'node_modules\@astronexus\dsh-worker-bundle'
+if ((Test-Path -LiteralPath (Join-Path $bundleDir 'package.json') -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $bundleDir 'cordis.patch.yml') -PathType Leaf)) {
+  Write-Ok "worker bundle linked at $bundleDir"
+} else {
+  Write-Fail "worker bundle is not linked into the worker profile: $bundleDir"
+}
 if (Test-Path -LiteralPath $profilePackageJson -PathType Leaf) {
   try {
     $profileJson = Get-Content -LiteralPath $profilePackageJson -Raw | ConvertFrom-Json
     $bundles = @($profileJson.dsh.profile.bundles)
     if ($bundles -contains '@astronexus/dsh-bundle') {
       Write-Fail 'worker profile unexpectedly includes the cloud bundle @astronexus/dsh-bundle'
+    } elseif (-not ($bundles -contains '@astronexus/dsh-worker-bundle')) {
+      Write-Fail 'worker profile does not select @astronexus/dsh-worker-bundle'
     } else {
       Write-Ok ("worker profile bundles: " + ($bundles -join ', '))
     }
@@ -176,6 +185,8 @@ if (Test-Path -LiteralPath $dshBin -PathType Leaf) {
     else { Write-Fail 'astronexus-device-permission is missing from the composed worker config' }
     if ($dumpText -match 'id:\s*headless-runner') { Write-Ok 'headless-runner is present in the composed worker config' }
     else { Write-Fail 'headless-runner is missing from the composed worker config' }
+    if ($dumpText -match 'execution worker') { Write-Ok 'worker bundle persona is present in the composed worker config' }
+    else { Write-Fail 'worker bundle persona is missing from the composed worker config' }
   }
 }
 

@@ -163,6 +163,12 @@ function Assert-PortableSources {
         'app\profile-worker\cordis.patch.yml',
         'app\device-permission\package.json',
         'app\device-permission\index.js',
+        'app\worker-bundle\package.json',
+        'app\worker-bundle\cordis.patch.yml',
+        'app\worker-bundle\lib\index.js',
+        'app\worker-bundle\locale\en.json',
+        'app\worker-bundle\locale\zh.json',
+        'app\profile-migrate.mjs',
         'data\config\device.env.example'
     )
     foreach ($relative in $required) {
@@ -186,19 +192,63 @@ function Sync-DeviceConfig {
 function Sync-WorkerProfile {
     $profileDir = Join-Path $script:DshHomeDir 'profiles\worker'
     $pluginDir = Join-Path $profileDir 'node_modules\@astronexus\dsh-plugin-device-permission'
-    New-Item -ItemType Directory -Force -Path $profileDir, $pluginDir -ErrorAction Stop | Out-Null
-    $seeds = @(
-        @{ Source = (Join-Path $script:ProfileSeed 'package.json'); Destination = (Join-Path $profileDir 'package.json') },
-        @{ Source = (Join-Path $script:ProfileSeed 'cordis.patch.yml'); Destination = (Join-Path $profileDir 'cordis.patch.yml') },
+    $bundleDir = Join-Path $profileDir 'node_modules\@astronexus\dsh-worker-bundle'
+    New-Item -ItemType Directory -Force -Path $profileDir, $pluginDir, $bundleDir -ErrorAction Stop | Out-Null
+    foreach ($seedFile in @('package.json', 'cordis.patch.yml')) {
+        $source = Join-Path $script:ProfileSeed $seedFile
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+            throw ('worker profile seed is incomplete: ' + $source)
+        }
+        $destination = Join-Path $profileDir $seedFile
+        # Existing package.json/cordis.patch.yml is the user/device layer; only seed missing files.
+        if (-not (Test-Path -LiteralPath $destination -PathType Leaf)) {
+            Copy-Item -LiteralPath $source -Destination $destination -Force -ErrorAction Stop
+        }
+    }
+    $bundleSeed = Join-Path $script:RootDir 'app\worker-bundle'
+    foreach ($bundleFile in @('package.json', 'cordis.patch.yml', 'lib\index.js', 'locale\en.json', 'locale\zh.json')) {
+        $source = Join-Path $bundleSeed $bundleFile
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+            throw ('worker bundle seed is incomplete: ' + $source)
+        }
+        $destination = Join-Path $bundleDir $bundleFile
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) -ErrorAction Stop | Out-Null
+        Copy-Item -LiteralPath $source -Destination $destination -Force -ErrorAction Stop
+    }
+    $packagePath = Join-Path $profileDir 'package.json'
+    $package = Get-Content -LiteralPath $packagePath -Raw -ErrorAction Stop | ConvertFrom-Json
+    if ($null -eq $package.dsh -or $null -eq $package.dsh.profile) {
+        throw 'worker profile package.json is missing dsh.profile'
+    }
+    $bundles = @($package.dsh.profile.bundles)
+    if (-not ($bundles -contains '@astronexus/dsh-worker-bundle')) {
+        $package.dsh.profile.bundles = @($bundles + '@astronexus/dsh-worker-bundle')
+        $packageJson = $package | ConvertTo-Json -Depth 100
+        [System.IO.File]::WriteAllText($packagePath, $packageJson + [Environment]::NewLine, $script:Utf8NoBom)
+        Write-LauncherLog 'added @astronexus/dsh-worker-bundle to the worker profile bundle list'
+    }
+    $pluginSeeds = @(
         @{ Source = (Join-Path $script:PluginSeed 'package.json'); Destination = (Join-Path $pluginDir 'package.json') },
         @{ Source = (Join-Path $script:PluginSeed 'index.js'); Destination = (Join-Path $pluginDir 'index.js') }
     )
-    foreach ($seed in $seeds) {
+    foreach ($seed in $pluginSeeds) {
         if (-not (Test-Path -LiteralPath $seed.Source -PathType Leaf)) {
-            throw ('worker profile seed is incomplete: ' + $seed.Source)
+            throw ('device-permission seed is incomplete: ' + $seed.Source)
         }
         Copy-Item -LiteralPath $seed.Source -Destination $seed.Destination -Force -ErrorAction Stop
     }
+    $migrateScript = Join-Path $script:RootDir 'app\profile-migrate.mjs'
+    $managedPatch = Join-Path $bundleSeed 'cordis.patch.yml'
+    $baseline = Join-Path $profileDir '.astronexus-managed-worker.patch.yml'
+    $env:ASTRONEXUS_DSH_PACKAGE_JSON = Join-Path $script:RootDir 'runtime\node_modules\@deepseek-ai\dsh\package.json'
+    $migrateOutput = & $script:NodeExe $migrateScript (Join-Path $profileDir 'cordis.patch.yml') $managedPatch $baseline 2>&1
+    $migrateCode = $LASTEXITCODE
+    if ($migrateCode -ne 0) {
+        Write-LauncherLog ('worker profile patch migration failed; existing profile patch kept: ' + ($migrateOutput -join ' '))
+    } else {
+        Write-LauncherLog 'migrated legacy worker profile rows into the worker bundle layer'
+    }
+    Remove-Item Env:ASTRONEXUS_DSH_PACKAGE_JSON -ErrorAction SilentlyContinue
 }
 
 function Test-ConfigUsable {

@@ -20,8 +20,9 @@ args=(--profile "$profile")
 #   2. 镜像里新增的插件包，卷上的 profile 不认识。
 # 这里每次启动补齐 profile 包与链接，但**不再整份覆盖 profile 的 cordis.patch.yml**：
 # 该文件是用户/Web UI 写入的覆盖层（模型 provider、默认模型、插件设置等）。
-# 镜像管理的 Web 专属行在 @astronexus/dsh-web-bundle；旧卷上残留的镜像行由
-# profile-migrate.mjs 迁移：只删除与托管行/上一版托管基线完全相同的行，保留用户行。
+# 镜像管理的 Web/worker 专属行分别在 @astronexus/dsh-web-bundle /
+# @astronexus/dsh-worker-bundle；旧卷上残留的镜像行由 profile-migrate.mjs 迁移：
+# 只删除与托管行/上一版托管基线完全相同的行，保留用户行。
 # 用户数据（会话、凭据、记忆库）一概不动。
 case "$profile" in
   *-web) image_profile="/opt/astronexus/profile-web" ;;
@@ -31,17 +32,38 @@ esac
 user_profile="${DSH_HOME:-$HOME/.dsh}/profiles/$profile"
 
 if [[ "$profile" == "worker" ]]; then
-  # 执行器 profile 只挂设备侧权限插件，绝不挂云端 bundle。卷上的旧副本可能来自更早的镜像，
-  # 所以先由镜像源补齐/同步配置，再确保权限插件链接进 profile 的 node_modules。
+  # 执行器 profile 只挂 worker bundle 与设备侧权限插件，绝不挂云端 bundle。卷上的旧副本
+  # 可能来自更早的镜像，所以只补齐缺失文件，再确保 bundle/插件链接进 profile。
   if [[ -d "$image_profile" ]]; then
     mkdir -p "$user_profile"
     [[ -f "$user_profile/package.json" ]] || cp "$image_profile/package.json" "$user_profile/package.json"
+    # Seed a missing profile patch only. An existing patch is the user/device layer and must
+    # never be replaced by the image copy; managed worker rows live in the worker bundle.
     for file in cordis.yml cordis.patch.yml; do
-      [[ -f "$image_profile/$file" ]] && cp "$image_profile/$file" "$user_profile/$file"
+      [[ -f "$image_profile/$file" && ! -f "$user_profile/$file" ]] && cp "$image_profile/$file" "$user_profile/$file"
     done
+  fi
+  if [[ -d /opt/astronexus/worker-bundle ]]; then
+    dsh plugin --profile "$profile" add /opt/astronexus/worker-bundle >/dev/null 2>&1 || true
   fi
   if [[ -d /opt/astronexus/device-permission ]]; then
     dsh plugin --profile "$profile" add /opt/astronexus/device-permission >/dev/null 2>&1 || true
+  fi
+  # The worker bundle carries the executor persona and the privacy/delegation disables. Without
+  # it, an empty user layer would silently run a default headless profile, so fail closed.
+  if [[ ! -f "$user_profile/node_modules/@astronexus/dsh-worker-bundle/package.json" ]] \
+    || ! node -e 'const fs=require("fs");const p=process.argv[1];const d=JSON.parse(fs.readFileSync(p,"utf8"));process.exit((d.dsh?.profile?.bundles??[]).includes("@astronexus/dsh-worker-bundle")?0:1);' "$user_profile/package.json"; then
+    printf '[entrypoint] worker bundle 未安装到 profile；拒绝在缺少执行器人格/关闭项的情况下启动。\n' >&2
+    exit 1
+  fi
+  if [[ -f "$user_profile/cordis.patch.yml" ]] \
+    && [[ -f /opt/astronexus/worker-bundle/cordis.patch.yml ]] \
+    && [[ -f /opt/astronexus/profile-migrate.mjs ]]; then
+    node /opt/astronexus/profile-migrate.mjs \
+      "$user_profile/cordis.patch.yml" \
+      /opt/astronexus/worker-bundle/cordis.patch.yml \
+      "$user_profile/.astronexus-managed-worker.patch.yml" \
+      || printf '[entrypoint] worker profile patch 迁移失败；保留现有配置并继续启动。\n' >&2
   fi
 else
   if [[ -d "$image_profile" ]]; then

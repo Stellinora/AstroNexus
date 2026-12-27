@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AstroNexus 执行器 bundle 层",
+    "description": "执行器人格、隐私/委派关闭项与设备侧权限行；用户设置留在 profile 的 cordis.patch.yml。"
+  }
+}

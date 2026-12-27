@@ -41,6 +41,7 @@ const PATCH_FILES = [
   "plugin-cloud/web-bundle/cordis.patch.yml",
   "core/profiles/astronexus/cordis.patch.yml",
   "core/profiles/astronexus-web/cordis.patch.yml",
+  "plugin-client/worker-bundle/cordis.patch.yml",
   "plugin-client/profile-worker/cordis.patch.yml",
 ];
 
@@ -230,6 +231,7 @@ function discoverPluginEntries(): string[] {
   // The device-side permission plugin is still one of our plugins even though it is mounted by
   // the worker profile rather than the cloud bundle.
   walk(join(ROOT, "plugin-client/device-permission"));
+  walk(join(ROOT, "plugin-client/worker-bundle"));
   return entries.sort();
 }
 

@@ -869,6 +869,63 @@ test("provider preservation: the profile patch is user-owned and managed Web row
   assert.ok(profile.dsh.profile.bundles.includes("@astronexus/dsh-web-bundle"));
 });
 
+test("worker provider preservation: the worker profile patch is user-owned and managed rows live in a bundle", () => {
+  const entrypoint = docker("docker-entrypoint.sh");
+  const workerStart = entrypoint.indexOf('if [[ "$profile" == "worker" ]]; then');
+  const workerEnd = entrypoint.indexOf("\nelse\n", workerStart);
+  assert.ok(workerStart >= 0 && workerEnd > workerStart, "the worker profile branch was not found");
+  const workerBranch = entrypoint.slice(workerStart, workerEnd);
+  assert.match(
+    workerBranch,
+    /\[\[ -f "\$image_profile\/\$file" && ! -f "\$user_profile\/\$file" \]\]/,
+    "the worker branch must only seed a missing profile patch, never overwrite a user-owned one",
+  );
+  assert.doesNotMatch(
+    workerBranch,
+    /\[\[ -f "\$image_profile\/\$file" \]\] && cp/,
+    "the worker branch must not copy the image patch over an existing user patch",
+  );
+  assert.match(workerBranch, /profile-migrate\.mjs/);
+  assert.match(workerBranch, /worker-bundle\/cordis\.patch\.yml/);
+  assert.match(workerBranch, /@astronexus\/dsh-worker-bundle/);
+  assert.match(workerBranch, /\.astronexus-managed-worker\.patch\.yml/);
+  assert.match(workerBranch, /node_modules\/@astronexus\/dsh-worker-bundle\/package\.json/);
+
+  const dockerfile = docker("Dockerfile");
+  assert.match(dockerfile, /COPY plugin-client\/worker-bundle \.\/worker-bundle/);
+  assert.match(dockerfile, /dsh plugin --profile worker add \/opt\/astronexus\/worker-bundle/);
+  assert.match(
+    dockerfile,
+    /ln -sfn \/opt\/astronexus\/worker-bundle \/opt\/astronexus\/profile-worker\/node_modules\/@astronexus\/dsh-worker-bundle/,
+  );
+  assert.match(dockerfile, /'@astronexus\/dsh-worker-bundle':'link:\/opt\/astronexus\/worker-bundle'/);
+  assert.match(dockerfile, /grep -q 'execution worker' \/opt\/astronexus\/composed-worker\.yml/);
+
+  const userPatch = readFileSync(
+    new URL("../../plugin-client/profile-worker/cordis.patch.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(userPatch, /\n\[\]\s*$/, "the worker profile patch must be the empty user layer");
+  assert.doesNotMatch(userPatch, /- id:/, "managed rows must not be copied back into the user layer");
+
+  const workerBundle = readFileSync(
+    new URL("../../plugin-client/worker-bundle/cordis.patch.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(workerBundle, /- id: system-prompt/);
+  assert.match(workerBundle, /- id: astronexus-device-permission/);
+  assert.match(workerBundle, /- id: session-log-deepseek\n\s+disabled: true/);
+  assert.match(workerBundle, /- id: agent-default-model/);
+  assert.match(workerBundle, /- id: llm-pi-ai/);
+
+  const profile = JSON.parse(readFileSync(
+    new URL("../../plugin-client/profile-worker/package.json", import.meta.url),
+    "utf8",
+  ));
+  assert.ok(profile.dsh.profile.bundles.includes("@astronexus/dsh-worker-bundle"));
+  assert.equal(profile.dsh.profile.bundles.includes("@astronexus/dsh-bundle"), false);
+});
+
 test("B6: the entrypoint preloads the log redactor for the official DSH process", () => {
   const entrypoint = docker("docker-entrypoint.sh");
   assert.match(entrypoint, /log-redactor\.mjs/);

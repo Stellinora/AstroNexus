@@ -223,11 +223,25 @@ try {
     if (-not (Test-Path -LiteralPath $seedPath -PathType Leaf)) {
       throw "worker profile seed is missing $seedFile"
     }
-    Copy-Item -LiteralPath $seedPath -Destination (Join-Path $profileDir $seedFile) -Force
+    $targetPath = Join-Path $profileDir $seedFile
+    # An existing package.json/cordis.patch.yml is the user/device layer and must survive
+    # upgrades. Only seed a missing file; managed rows live in the worker bundle.
+    if (-not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
+      Copy-Item -LiteralPath $seedPath -Destination $targetPath -Force
+    }
   }
 
   $env:DSH_HOME = $dshHome
   $env:PATH = "$nodeDir;$runtimeDir;$env:PATH"
+  $bundleDir = Join-Path $InstallDir 'device\worker-bundle'
+  $bundleOut = Join-Path $logsDir 'worker-bundle-add.out.log'
+  $bundleErr = Join-Path $logsDir 'worker-bundle-add.err.log'
+  $bundleCode = Invoke-Captured -FilePath $nodeExe -Arguments @($dshBin, 'plugin', '--profile', 'worker', 'add', $bundleDir) -OutFile $bundleOut -ErrFile $bundleErr
+  if ($bundleCode -ne 0) {
+    throw "dsh plugin --profile worker add worker-bundle failed with exit $bundleCode (see $bundleOut and $bundleErr)"
+  }
+  Write-InstallLog 'linked worker bundle into worker profile' 'OK'
+
   $pluginDir = Join-Path $InstallDir 'device\device-permission'
   $pluginOut = Join-Path $logsDir 'plugin-add.out.log'
   $pluginErr = Join-Path $logsDir 'plugin-add.err.log'
@@ -241,6 +255,20 @@ try {
     throw "dsh plugin --profile worker add failed with exit $pluginCode (see $pluginOut and $pluginErr)"
   }
   Write-InstallLog 'linked device-permission into worker profile' 'OK'
+
+  $migrateScript = Join-Path $InstallDir 'device\profile-migrate.mjs'
+  $managedPatch = Join-Path $bundleDir 'cordis.patch.yml'
+  $baseline = Join-Path $profileDir '.astronexus-managed-worker.patch.yml'
+  $migrateOut = Join-Path $logsDir 'profile-migrate.out.log'
+  $migrateErr = Join-Path $logsDir 'profile-migrate.err.log'
+  $env:ASTRONEXUS_DSH_PACKAGE_JSON = Join-Path $runtimeDir 'node_modules\@deepseek-ai\dsh\package.json'
+  $migrateCode = Invoke-Captured -FilePath $nodeExe -Arguments @($migrateScript, (Join-Path $profileDir 'cordis.patch.yml'), $managedPatch, $baseline) -OutFile $migrateOut -ErrFile $migrateErr
+  if ($migrateCode -ne 0) {
+    Write-InstallLog 'worker profile patch migration failed; existing profile patch kept' 'WARN'
+  } else {
+    Write-InstallLog 'migrated legacy worker profile rows into the worker bundle layer' 'OK'
+  }
+  Remove-Item Env:ASTRONEXUS_DSH_PACKAGE_JSON -ErrorAction SilentlyContinue
 
   $dumpOut = Join-Path $dshHome 'composed-worker.yml'
   $dumpErr = Join-Path $logsDir 'dump-config.err.log'
@@ -258,6 +286,9 @@ try {
   }
   if ($composed -notmatch 'id:\s*headless-runner') {
     throw 'worker profile composes, but headless-runner is missing from it'
+  }
+  if ($composed -notmatch 'execution worker') {
+    throw 'worker profile composes, but the worker bundle persona is missing from it'
   }
   Write-InstallLog 'worker profile composes with exit 0 and no warnings' 'OK'
 

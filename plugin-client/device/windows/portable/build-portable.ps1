@@ -210,6 +210,8 @@ try {
     $runnerSource = Join-Path $repoRoot 'plugin-client\device\runner\runner.mjs'
     $profileSeedSource = Join-Path $repoRoot 'plugin-client\profile-worker'
     $pluginSource = Join-Path $repoRoot 'plugin-client\device-permission'
+    $workerBundleSource = Join-Path $repoRoot 'plugin-client\worker-bundle'
+    $migrateScriptSource = Join-Path $repoRoot 'infra\docker\profile-migrate.mjs'
     $launcherSource = Join-Path $PSScriptRoot 'launcher\AstroNexusDeviceLauncher.cs'
     $startScriptSource = Join-Path $PSScriptRoot 'start-portable.ps1'
     $configExampleSource = Join-Path $PSScriptRoot 'device.env.example'
@@ -219,7 +221,7 @@ try {
     $packageName = 'AstroNexusDevicePortable'
     $packageRoot = Join-Path $stageDir $packageName
 
-    foreach ($input in @($runnerSource, $startScriptSource, $configExampleSource, $launcherSource, $script:ReadmeTemplate, $profileSeedSource, $pluginSource, $scriptsSource, $vendorDir)) {
+    foreach ($input in @($runnerSource, $startScriptSource, $configExampleSource, $launcherSource, $script:ReadmeTemplate, $profileSeedSource, $pluginSource, $workerBundleSource, $migrateScriptSource, $scriptsSource, $vendorDir)) {
         if (-not (Test-Path -LiteralPath $input)) { throw "missing build input: $input" }
     }
     Assert-NoActiveConfigSecrets -Path $configExampleSource
@@ -353,12 +355,15 @@ for (const name of ['node-pty', 'koffi']) {
     # ---- stage ----------------------------------------------------------------------------
     if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $stageDir, $packageRoot | Out-Null
-    foreach ($dir in @('bin', 'app\profile-worker', 'app\device-permission', 'data\config', 'data\state', 'data\logs', 'data\work', 'data\dsh-home\profiles\worker\node_modules\@astronexus\dsh-plugin-device-permission', 'scripts')) {
+    foreach ($dir in @('bin', 'app\profile-worker', 'app\device-permission', 'app\worker-bundle', 'data\config', 'data\state', 'data\logs', 'data\work', 'data\dsh-home\profiles\worker\node_modules\@astronexus\dsh-plugin-device-permission', 'data\dsh-home\profiles\worker\node_modules\@astronexus\dsh-worker-bundle', 'scripts')) {
         New-Item -ItemType Directory -Force -Path (Join-Path $packageRoot $dir) | Out-Null
     }
     Copy-Tree -Source $nodeDir -Destination (Join-Path $packageRoot 'node') -Label 'Node.js runtime'
     Copy-Tree -Source $runtimeDir -Destination (Join-Path $packageRoot 'runtime') -Label 'DSH runtime'
     Copy-Item -LiteralPath $runnerSource -Destination (Join-Path $packageRoot 'app\runner.mjs') -Force
+    Copy-Item -LiteralPath $migrateScriptSource -Destination (Join-Path $packageRoot 'app\profile-migrate.mjs') -Force
+    Copy-Tree -Source $workerBundleSource -Destination (Join-Path $packageRoot 'app\worker-bundle') -Label 'worker bundle'
+    Copy-Tree -Source $workerBundleSource -Destination (Join-Path $packageRoot 'data\dsh-home\profiles\worker\node_modules\@astronexus\dsh-worker-bundle') -Label 'worker bundle seed'
     foreach ($file in @('package.json', 'cordis.patch.yml')) {
         Copy-Item -LiteralPath (Join-Path $profileSeedSource $file) -Destination (Join-Path $packageRoot "app\profile-worker\$file") -Force
         Copy-Item -LiteralPath (Join-Path $profileSeedSource $file) -Destination (Join-Path $packageRoot "data\dsh-home\profiles\worker\$file") -Force
@@ -366,6 +371,7 @@ for (const name of ['node-pty', 'koffi']) {
     $profilePackage = Get-Content -LiteralPath (Join-Path $packageRoot 'app\profile-worker\package.json') -Raw | ConvertFrom-Json
     $workerBundles = @($profilePackage.dsh.profile.bundles)
     if ($workerBundles -contains '@astronexus/dsh-bundle') { throw 'worker profile unexpectedly depends on the cloud bundle' }
+    if (-not ($workerBundles -contains '@astronexus/dsh-worker-bundle')) { throw 'worker profile is missing the managed worker bundle layer' }
     foreach ($file in @('package.json', 'index.js')) {
         Copy-Item -LiteralPath (Join-Path $pluginSource $file) -Destination (Join-Path $packageRoot "app\device-permission\$file") -Force
         Copy-Item -LiteralPath (Join-Path $pluginSource $file) -Destination (Join-Path $packageRoot "data\dsh-home\profiles\worker\node_modules\@astronexus\dsh-plugin-device-permission\$file") -Force
@@ -424,11 +430,18 @@ for (const name of ['node-pty', 'koffi']) {
         'app/profile-worker/cordis.patch.yml',
         'app/device-permission/package.json',
         'app/device-permission/index.js',
+        'app/worker-bundle/package.json',
+        'app/worker-bundle/cordis.patch.yml',
+        'app/worker-bundle/lib/index.js',
+        'app/profile-migrate.mjs',
         'data/config/device.env.example',
         'data/dsh-home/profiles/worker/package.json',
         'data/dsh-home/profiles/worker/cordis.patch.yml',
         'data/dsh-home/profiles/worker/node_modules/@astronexus/dsh-plugin-device-permission/package.json',
         'data/dsh-home/profiles/worker/node_modules/@astronexus/dsh-plugin-device-permission/index.js',
+        'data/dsh-home/profiles/worker/node_modules/@astronexus/dsh-worker-bundle/package.json',
+        'data/dsh-home/profiles/worker/node_modules/@astronexus/dsh-worker-bundle/cordis.patch.yml',
+        'data/dsh-home/profiles/worker/node_modules/@astronexus/dsh-worker-bundle/lib/index.js',
         'scripts/diagnose.ps1',
         'scripts/stop.ps1',
         'scripts/enable-login-start.ps1',

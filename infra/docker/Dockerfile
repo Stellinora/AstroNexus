@@ -43,6 +43,8 @@ COPY core/profiles/astronexus-web ./profile-web
 # 设备 runner 不在镜像里（只留在 plugin-client/device/runner），设备侧自行部署。
 # 只有 worker（每任务起一次 dsh）：常驻 acp 宿主那条通道已删除（ADR 0007 修订）。
 COPY plugin-client/profile-worker ./profile-worker
+# 执行器 profile 的托管装配层；worker profile 的 bundle 列表选择它。
+COPY plugin-client/worker-bundle ./worker-bundle
 COPY plugin-cloud/bundle ./bundle
 COPY plugin-cloud/web-bundle ./web-bundle
 COPY plugin-cloud/theme ./theme
@@ -147,12 +149,14 @@ RUN set -eux; \
     dsh plugin --profile astronexus add /opt/astronexus/web-search; \
     dsh plugin --profile astronexus-web add /opt/astronexus/web-search; \
     dsh plugin --profile worker add /opt/astronexus/device-permission; \
+    dsh plugin --profile worker add /opt/astronexus/worker-bundle; \
     dsh --profile astronexus --dump-config > /opt/astronexus/composed-headless.yml; \
     dsh --profile astronexus-web --dump-config > /opt/astronexus/composed-web.yml; \
     dsh --profile worker --dump-config > /opt/astronexus/composed-worker.yml; \
     grep -q 'headless-runner' /opt/astronexus/composed-headless.yml; \
     grep -q 'headless-runner' /opt/astronexus/composed-worker.yml; \
     grep -q 'astronexus-device-permission' /opt/astronexus/composed-worker.yml; \
+    grep -q 'execution worker' /opt/astronexus/composed-worker.yml; \
     grep -q 'webserver' /opt/astronexus/composed-web.yml; \
     grep -q 'astronexus-workspace' /opt/astronexus/composed-web.yml; \
     grep -q 'astronexus-session-ops' /opt/astronexus/composed-web.yml; \
@@ -165,12 +169,14 @@ RUN set -eux; \
     awk '/id: session-log-deepseek/{f=1} f&&/disabled: true/{found=1;exit} END{exit !found}' /opt/astronexus/composed-web.yml
 
 # 现有 client-entrypoint 直接把 /opt/astronexus/profile-worker 拷进各自容器的 DSH_HOME，
-# 不会调用 `dsh plugin add`。让这份“播种源”自带与镜像内 worker profile 相同的绝对插件链接：
-# 旧播种逻辑原样复制过去即可解析到 /opt/astronexus/device-permission，无需改运行中的容器。
+# 不会调用 `dsh plugin add`。让这份“播种源”自带与镜像内 worker profile 相同的绝对包链接：
+# 旧播种逻辑原样复制过去即可解析到 /opt/astronexus/device-permission 与 worker bundle，
+# 无需改运行中的容器。
 RUN set -eux; \
     mkdir -p /opt/astronexus/profile-worker/node_modules/@astronexus; \
     ln -sfn /opt/astronexus/device-permission /opt/astronexus/profile-worker/node_modules/@astronexus/dsh-plugin-device-permission; \
-    node -e "const fs=require('fs');const p='/opt/astronexus/profile-worker/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));d.dependencies={...(d.dependencies||{}),'@astronexus/dsh-plugin-device-permission':'link:/opt/astronexus/device-permission'};fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"
+    ln -sfn /opt/astronexus/worker-bundle /opt/astronexus/profile-worker/node_modules/@astronexus/dsh-worker-bundle; \
+    node -e "const fs=require('fs');const p='/opt/astronexus/profile-worker/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));d.dependencies={...(d.dependencies||{}),'@astronexus/dsh-plugin-device-permission':'link:/opt/astronexus/device-permission','@astronexus/dsh-worker-bundle':'link:/opt/astronexus/worker-bundle'};fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"
 
 RUN useradd --create-home --uid 10001 dsh \
  && chown -R dsh:dsh /opt/astronexus "${DSH_HOME}"

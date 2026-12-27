@@ -135,12 +135,17 @@ try {
         'app\profile-worker\cordis.patch.yml',
         'app\device-permission\package.json',
         'app\device-permission\index.js',
+        'app\worker-bundle\package.json',
+        'app\worker-bundle\cordis.patch.yml',
+        'app\worker-bundle\lib\index.js',
+        'app\profile-migrate.mjs',
         'data\config\device.env',
         'data\config\device.env.example',
         'data\dsh-home\profiles\worker\package.json',
         'data\dsh-home\profiles\worker\cordis.patch.yml',
         'data\dsh-home\profiles\worker\node_modules\@astronexus\dsh-plugin-device-permission\package.json',
         'data\dsh-home\profiles\worker\node_modules\@astronexus\dsh-plugin-device-permission\index.js',
+        'data\dsh-home\profiles\worker\node_modules\@astronexus\dsh-worker-bundle\package.json',
         'scripts\diagnose.ps1',
         'scripts\stop.ps1',
         'scripts\enable-login-start.ps1',
@@ -180,7 +185,8 @@ try {
         $dumpText = Get-Content -LiteralPath $dumpOut -Raw
         if ($dumpText -notmatch 'astronexus-device-permission') { throw 'worker config does not contain astronexus-device-permission' }
         if ($dumpText -notmatch 'headless-runner') { throw 'worker config does not contain headless-runner' }
-        Write-VerifyLog 'worker profile composes with headless-runner and astronexus-device-permission'
+        if ($dumpText -notmatch 'execution worker') { throw 'worker config does not contain the worker bundle persona' }
+        Write-VerifyLog 'worker profile composes with headless-runner, astronexus-device-permission and the worker bundle persona'
     } finally {
         if ($null -eq $previousDshHome) {
             [System.Environment]::SetEnvironmentVariable('DSH_HOME', $null, 'Process')

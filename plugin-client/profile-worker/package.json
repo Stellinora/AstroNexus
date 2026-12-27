@@ -2,13 +2,14 @@
   "name": "worker",
   "version": "0.0.0",
   "private": true,
-  "description": "AstroNexus 执行器 profile：dsh-base + dsh-headless，无品牌人格、无记忆插件（部署在远端机器上）",
+  "description": "在设备端执行云端委派任务的 DSH profile。",
   "dsh": {
     "manifestVersion": 1,
     "profile": {
       "bundles": [
         "@deepseek-ai/dsh-base",
-        "@deepseek-ai/dsh-headless"
+        "@deepseek-ai/dsh-headless",
+        "@astronexus/dsh-worker-bundle"
       ]
     }
   }

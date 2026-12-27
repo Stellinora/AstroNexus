@@ -26,6 +26,12 @@ const profileSources = [
 // 与 Docker 镜像构建时的 symlink farm 对齐：profile 通过 node_modules 解析仓库内插件包。
 const packages = [
   ["@astronexus/dsh-bundle", "plugin-cloud/bundle"],
+  ["@astronexus/dsh-web-bundle", "plugin-cloud/web-bundle"],
+  ["@astronexus/dsh-plugin-theme", "plugin-cloud/theme"],
+  ["@astronexus/dsh-plugin-ui", "plugin-cloud/ui"],
+  ["@astronexus/dsh-plugin-identity", "plugin-cloud/identity"],
+  ["@astronexus/dsh-plugin-temporary-key", "plugin-cloud/temporary-key"],
+  ["@astronexus/dsh-worker-bundle", "plugin-client/worker-bundle"],
   ["@astronexus/dsh-domain", "core/packages/domain"],
   ["@astronexus/dsh-plugin-device-provider", "plugin-cloud/device-provider"],
   ["@astronexus/dsh-plugin-gateway", "plugin-cloud/gateway"],

@@ -76,6 +76,9 @@ foreach ($relative in @(
     'app\runner.mjs',
     'app\profile-worker\package.json',
     'app\device-permission\index.js',
+    'app\worker-bundle\package.json',
+    'app\worker-bundle\cordis.patch.yml',
+    'app\profile-migrate.mjs',
     'data\config\device.env',
     'data\config\device.env.example'
 )) {

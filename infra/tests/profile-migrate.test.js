@@ -9,6 +9,13 @@ import { migrateProfilePatchText } from "../docker/profile-migrate.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const SCRIPT = join(ROOT, "infra/docker/profile-migrate.mjs");
+const workerManaged = readFileSync(join(ROOT, "plugin-client/worker-bundle/cordis.patch.yml"), "utf8");
+const workerUserProvider = `- id: llm-pi-ai
+  config:
+    providers:
+      acme:
+        apiKeyEnv: ACME_API_KEY
+`;
 const managed = `- id: preset-standard
   config:
     x: 1
@@ -70,6 +77,42 @@ test("managed insert rows are removed while user insert rows survive", () => {
   const result = migrateProfilePatchText({ userText: user, managedText: managed });
   assert.match(result.userText, /user-plugin/);
   assert.doesNotMatch(result.userText, /astronexus-theme/);
+});
+
+test("legacy worker managed rows are removed while a user provider override survives", () => {
+  const result = migrateProfilePatchText({
+    userText: workerManaged + workerUserProvider,
+    managedText: workerManaged,
+  });
+  assert.equal(result.changed, true);
+  assert.match(result.userText, /ACME_API_KEY/);
+  assert.doesNotMatch(result.userText, /- id: system-prompt/);
+  assert.doesNotMatch(result.userText, /astronexus-device-permission/);
+  assert.equal(result.baselineText, workerManaged);
+});
+
+test("a user-modified worker persona row is kept instead of being replaced by the bundle", () => {
+  const modified = workerManaged.replace("You are an execution worker", "You are a custom worker");
+  const result = migrateProfilePatchText({
+    userText: modified + workerUserProvider,
+    managedText: workerManaged,
+  });
+  assert.match(result.userText, /- id: system-prompt/);
+  assert.match(result.userText, /You are a custom worker/);
+  assert.doesNotMatch(result.userText, /astronexus-device-permission/);
+});
+
+test("the worker device-permission insert is removed while a user insert survives", () => {
+  const userInsert = `- insert:
+    - id: user-plugin
+      name: '@example/user'
+`;
+  const result = migrateProfilePatchText({
+    userText: workerManaged + userInsert,
+    managedText: workerManaged,
+  });
+  assert.match(result.userText, /user-plugin/);
+  assert.doesNotMatch(result.userText, /astronexus-device-permission/);
 });
 
 test("migration is idempotent once the baseline is current", () => {

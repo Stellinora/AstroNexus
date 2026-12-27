@@ -7,15 +7,15 @@ const ROOT = new URL("../../", import.meta.url).pathname;
 
 /**
  * The composed layers this deployment reads: the shared cloud bundle (mounted by the astronexus
- * profiles), the device-side worker profile, and the web profile overlay.
+ * profiles), the device-side worker bundle, and the web profile overlay.
  */
 const PROFILE_PATCHES = {
   bundle: "plugin-cloud/bundle/cordis.patch.yml",
-  "profile-worker": "plugin-client/profile-worker/cordis.patch.yml",
+  "worker-bundle": "plugin-client/worker-bundle/cordis.patch.yml",
   "profile-web": "plugin-cloud/web-bundle/cordis.patch.yml",
 } as const;
 
-const profiles = ["bundle", "profile-worker"] as const;
+const profiles = ["bundle", "worker-bundle"] as const;
 
 /**
  * This deployment does not use DeepSeek's hosted service. Every row that logs into DeepSeek,
