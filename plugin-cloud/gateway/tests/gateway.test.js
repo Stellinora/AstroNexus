@@ -222,6 +222,54 @@ test("heartbeat on a cancelled task returns an explicit cancel notice instead of
   }
 });
 
+test("cancel-wait delivers an owner cancel immediately instead of waiting for heartbeat", async () => {
+  const h = await harness();
+  try {
+    const task = await h.store.submit({ agentId: "phone", objective: "做事" });
+    const pulled = await h.call("pull", { capacity: 1 });
+    const { lease, taskId } = pulled.body.result.tasks[0];
+
+    const waiting = h.call("cancel-wait", { leaseId: lease.leaseId, taskId });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const started = Date.now();
+    await h.store.cancel(taskId, "owner stopped it", Date.now());
+    const result = await waiting;
+    const elapsed = Date.now() - started;
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body.result.cancel, { taskId, reason: "owner stopped it" });
+    assert.ok(elapsed < 1_000, `cancel-wait took ${elapsed}ms`);
+
+    const terminal = await h.call("cancel-wait", { leaseId: lease.leaseId, taskId });
+    assert.equal(terminal.status, 200);
+    assert.deepEqual(terminal.body.result.cancel, { taskId, reason: "owner stopped it" });
+  } finally {
+    await h.close();
+  }
+});
+
+test("cancel-wait rejects an unknown lease and ends on a terminal task", async () => {
+  const h = await harness();
+  try {
+    const unknown = await h.call("cancel-wait", { leaseId: "missing", taskId: "task-1" });
+    assert.equal(unknown.status, 400);
+
+    const task = await h.store.submit({ agentId: "phone", objective: "做事" });
+    const pulled = await h.call("pull", { capacity: 1 });
+    const { lease, taskId } = pulled.body.result.tasks[0];
+    await h.call("report", {
+      taskId,
+      leaseId: lease.leaseId,
+      outcome: { kind: "done", summary: "done" },
+    });
+    const finished = await h.call("cancel-wait", { leaseId: lease.leaseId, taskId });
+    assert.equal(finished.status, 200);
+    assert.equal(finished.body.result.cancel, null);
+    assert.equal(finished.body.result.terminal, true);
+  } finally {
+    await h.close();
+  }
+});
+
 test("events and rolling log lines are accepted for the live lease", async () => {
   const h = await harness();
   try {

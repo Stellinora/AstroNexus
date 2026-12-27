@@ -154,7 +154,7 @@ const outcome = await executor.execute(taskEnvelope, { signal, lease, settings }
 - 目标文本作为一条 user message 通过 `agent.followup` 提交；然后等待 `agent.whenIdle()`，并在 `ctx.subagents.waitForTreeWork(agent)` 仍有子代理树工作时继续等待。最后一条 `assistant/message` 中的文本块作为 `done.summary`，`turn/end` 的 reason 映射成 `done` / `failed` / `cancelled`。
 - 设置审批策略：有 `approval` 服务时调用 `approval.setPolicy(agent, approvalPolicy)`；默认 `ask`。当前版本不安装 `dsh-agent` 的可选模型切换提示监听器（`installModelSelection`），模型选择本身仍生效。
 - `cwd` 用本机 Node fs 的 `realpathSync` / `statSync` 校验。任务带有 owner 批准的 `workspaceTarget` 时，以 target 为云端目录授权：target 和任务 `cwd` 都必须是绝对路径、存在且为目录，realpath 后必须相等，target 的 `mode` 必须是 `rw`；这条路径不使用本机 `allowedRoots`/`workingDirectory` 作为前置。没有 target 的任务仍要求 `cwd` 落在本地 fallback 的 `allowedRoots`（或唯一 `workingDirectory`）内；没有 `cwd` 时 fallback 默认目录必须存在。`taskGrant` 目前**不参与**本机校验，设备侧临时授权协议尚未实现。错误文本不回显本机 root 路径。
-- 任务开始后，Host 按 `leaseTtlMs` 发送 `heartbeat`（至少 1000ms，取 TTL/3）；heartbeat 被拒或失败会中止本地 Agent。任务结束后清掉 timer，尝试 `sessions.flush(agent.session)`，最后在 `finally` 中 dispose 该任务的 Agent handle。
+- 任务开始后，Host 按 `leaseTtlMs` 发送 `heartbeat`（至少 1000ms，取 TTL/3）；heartbeat 被拒或失败会中止本地 Agent。同时 Host 发起 `/cancel-wait` 长轮询（服务端上限 10 秒，客户端超时大于该窗口），owner 取消时立即收到 `cancel` 并中止本地 Agent，不必等到下一次 heartbeat；旧云端返回 404/错误时 watcher 停止并回退到 heartbeat 路径。任务结束后清掉 timer 并中止 watcher，尝试 `sessions.flush(agent.session)`，最后在 `finally` 中 dispose 该任务的 Agent handle。
 - 会话关闭或配置变化导致当前 session 被中止时，正在执行的任务收到 abort，Agent 以 `{ kind: "hook" }` 取消；这类被中止的任务不再发 report，交给云端租约回收。云端的 `deadlineAt` 字段目前没有在本地转成定时器。
 - `hooks.prepareAgent` 仍保留：它拿到未发布的 `agentCtx`、`agent`、任务 envelope 和本次执行上下文，可做额外的 per-agent setup。`ask` 策略下执行器会在它之后，在 agent 作用域注册一个 `{ prepend: true }` 的终端 `approval/request` 答案者：有 `context.approvalBridge` 时转发给云端审批桥，没有时直接返回 `unavailable`；两者都不调用 `next()`，因此任务 Agent 及其子代理的审批不会被本地 Web/桌面 answerer 抢先回答。`never` 策略下不注册答案者（DSH 在分发前直接 `rejected`）。
 - 没有单独的 `health` 帧：空闲时靠 pull 长轮询刷新在线状态，执行中靠 lease heartbeat 刷新。
@@ -184,6 +184,7 @@ const outcome = await executor.execute(taskEnvelope, { signal, lease, settings }
 | `/hello` | POST | Bearer device token | `kind: "dsh"`, `declared`, `maxConcurrency: 1`, `version` |
 | `/pull` | POST | Bearer | `capacity: 1`（长轮询，超时 60 秒） |
 | `/heartbeat` | POST | Bearer | `leaseId` |
+| `/cancel-wait` | POST | Bearer | `leaseId`, `taskId`（长轮询，服务端上限 10 秒；返回 `cancel` 或 `{cancel:null, terminal?}`） |
 | `/report` | POST | Bearer | `taskId`, `leaseId`, `outcome` |
 
 实现按仓库当前 `plugin-cloud/gateway` 与 `core/packages/domain/executor/protocol.ts` 的协议形状编写；截至 2026-12-20 只用假云端 HTTP 服务验证过，没有连接过真实云端。
@@ -198,7 +199,7 @@ const outcome = await executor.execute(taskEnvelope, { signal, lease, settings }
 - `lib/config-schema.js`：Config 字段与默认值。
 - `lib/approval-bridge.js`：DSH `approval/request` → 云端 `permission.authorize/wait` 的失败关闭桥接。
 - `lib/plugin.js`：Host 接线（运行时启动、volatile 配置监听、owner-only 状态路由、settings 页声明）。
-- `lib/runtime.js`：配对、凭据解析、hello、pull、任务串行、heartbeat、report、rotation 与重连。
+- `lib/runtime.js`：配对、凭据解析、hello、pull、任务串行、heartbeat、cancel-wait、report、rotation 与重连。
 - `lib/local-agent-executor.js`：在本地 Agent/session 中执行任务与 cwd 校验。
 - `lib/device-protocol.js`：enroll/已认证调用的最小 HTTP 客户端。
 - `lib/device-credentials.js`：DSH credentials 记录存取。

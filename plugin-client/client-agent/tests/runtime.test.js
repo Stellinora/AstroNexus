@@ -333,6 +333,95 @@ test("a heartbeat cancel notice aborts only the running task and reports cancell
   }
 });
 
+test("a cancel-wait notice aborts the running task without a heartbeat cancel", { timeout: 10_000 }, async () => {
+  let pulled = false;
+  const cloud = await startFakeCloud((request) => {
+    if (request.url === "/enroll") {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          result: {
+            agentId: "agent-1",
+            token: "token-1",
+            tokenExpiresAt: null,
+            label: "Test device",
+            leaseTtlMs: 300,
+          },
+        },
+      };
+    }
+    if (request.url === "/hello") {
+      return {
+        status: 200,
+        body: { ok: true, result: { accepted: true, granted: [], leaseTtlMs: 300 } },
+      };
+    }
+    if (request.url === "/pull") {
+      if (!pulled) {
+        pulled = true;
+        return { status: 200, body: { ok: true, result: { tasks: [taskEnvelope] } } };
+      }
+      return { status: 200, body: { ok: true, result: { tasks: [] } } };
+    }
+    if (request.url === "/cancel-wait") {
+      return {
+        status: 200,
+        body: { ok: true, result: { cancel: { taskId: "task-1", reason: "owner stopped it" } } },
+      };
+    }
+    if (request.url === "/heartbeat") {
+      return { status: 200, body: { ok: true, result: { accepted: true, expiresAt: 999999 } } };
+    }
+    if (request.url === "/report") {
+      return { status: 200, body: { ok: true, result: { accepted: true, state: "cancelled" } } };
+    }
+    return { status: 404, body: { ok: false, error: { message: "unknown" } } };
+  });
+
+  const { config, state } = makeConfig({
+    cloudBaseUrl: cloud.url,
+    pairingCode: "pair-code",
+    allowedRoots: ["/local/host/root"],
+    workingDirectory: "/local/host/root/work",
+  });
+  const logger = makeLogger();
+  const executor = {
+    async execute(task, context) {
+      return await new Promise((resolve) => {
+        const done = () => resolve({ kind: "cancelled", reason: "aborted by cloud" });
+        if (context.signal.aborted) done();
+        else context.signal.addEventListener("abort", done, { once: true });
+      });
+    },
+  };
+  const runtime = makeRuntime({
+    ctx: { logger },
+    config,
+    credentials: makeCredentialStore(),
+    configEditor: makeConfigEditor(state),
+    entry: { id: "astronexus-client-agent" },
+    executor,
+  });
+
+  try {
+    runtime.start();
+    await waitFor(() => cloud.requests.some((request) => request.url === "/report"), {
+      label: "report request",
+    });
+    assert.ok(cloud.requests.some((request) => request.url === "/cancel-wait"));
+    const report = cloud.requests.find((request) => request.url === "/report");
+    assert.equal(report.body.taskId, "task-1");
+    assert.equal(report.body.outcome.kind, "cancelled");
+    const logText = logger.messages.map((message) => message.text).join("\n");
+    assert.match(logText, /cancelled by its owner/);
+    assert.ok(!logText.includes("lease heartbeat failed"));
+  } finally {
+    await runtime.stop();
+    await cloud.close();
+  }
+});
+
 test("passes a per-task cloud approval bridge to the executor", { timeout: 10_000 }, async () => {
   let pulled = false;
   const cloud = await startFakeCloud((request) => {

@@ -6,7 +6,7 @@
  *   1. the device registry — who exists, what they can do, whether they are reachable;
  *   2. the task queue — one SQLite store, one writer, leases and reaping;
  *   3. device identity — durable devices, one-time pairing, token revocation and rotation;
- *   4. the inbound protocol — enroll / hello / pull / health / heartbeat / report / event / log.
+ *   4. the inbound protocol — enroll / hello / pull / health / heartbeat / cancel-wait / report / event / log.
  *
  * Device identity no longer lives only in deployment config. At startup the old `tokens` /
  * `agents` rows are imported once into the device store; after that every bearer token is looked
@@ -68,6 +68,7 @@ const BUILTIN_DEVICE_METHODS = new Set([
   "pull",
   "health",
   "heartbeat",
+  "cancel-wait",
   "report",
   "event",
   "log",
@@ -1033,6 +1034,9 @@ function inbound(options) {
           case "heartbeat":
             result = await heartbeat(agentId, stringField(body, "leaseId"));
             break;
+          case "cancel-wait":
+            result = await cancelWait(agentId, body, req, revalidate);
+            break;
           case "report": {
             const report = parseReport(body);
             if (report.taskId === "" || report.leaseId === "") {
@@ -1084,7 +1088,7 @@ function inbound(options) {
       // hosts whose embedded registry has no change subscription.
       if (
         typeof onDeviceActivity === "function" &&
-        (method === "hello" || method === "pull" || method === "health" || method === "heartbeat")
+        (method === "hello" || method === "pull" || method === "health" || method === "heartbeat" || method === "cancel-wait")
       ) {
         onDeviceActivity();
       }
@@ -1332,14 +1336,10 @@ function inbound(options) {
       if (record !== undefined && record.agentId === agentId) {
         const task = await tasks.get(record.taskId);
         if (task?.state === "cancelled") {
-          const reason =
-            task.outcome?.kind === "cancelled" && task.outcome.reason !== ""
-              ? task.outcome.reason
-              : "task cancelled";
           return {
             accepted: false,
             reason: "task cancelled",
-            cancel: { taskId: task.taskId, reason },
+            cancel: cancelNotice(task),
           };
         }
       }
@@ -1353,6 +1353,59 @@ function inbound(options) {
     // staleAfterMs. It happens only after the ownership check and a successful lease extension.
     agents.markSeen(agentId, now);
     return { accepted: true, expiresAt: lease.expiresAt };
+  }
+
+  /**
+   * Hold a device's cancellation watch open for one task. A new runner calls this while the
+   * local task runs, so an owner cancel reaches it without waiting for the next heartbeat.
+   * Old gateways answer "unknown method"; old runners never call it and keep the heartbeat
+   * path. The request is authorized by the device token and the exact lease/task pair.
+   */
+  async function cancelWait(agentId, body, req, revalidate) {
+    const leaseId = stringField(body, "leaseId");
+    const taskId = stringField(body, "taskId");
+    const record = await tasks.getLeaseRecord(leaseId);
+    if (!record) throw new ProtocolError("leaseId", "lease does not exist");
+    if (record.agentId !== agentId) throw new ProtocolError("leaseId", "lease does not belong to this device");
+    if (record.taskId !== taskId) throw new ProtocolError("leaseId", "lease does not belong to this task");
+    agents.markSeen(agentId, clock());
+    // Keep the watch shorter than the default client request timeout; the runner loops on a
+    // normal timeout. This avoids a timeout race when both defaults are 15s.
+    const deadline = clock() + Math.min(pullTimeoutMs, 10_000);
+    let closed = false;
+    req.on("close", () => {
+      closed = true;
+    });
+
+    for (;;) {
+      if (!revalidate()) {
+        throw new DeviceStoreError("token-revoked", "device token is no longer valid");
+      }
+      const task = await tasks.get(taskId);
+      if (!task) throw new Error(`task not found: ${taskId}`);
+      if (task.state === "cancelled") {
+        return { cancel: cancelNotice(task) };
+      }
+      if (task.state === "done" || task.state === "failed") {
+        return { cancel: null, terminal: true };
+      }
+      // A released/expired lease is no longer this runner's task; the heartbeat path owns
+      // that decision (and can still observe a later cancellation). Do not turn it into a
+      // second cancel signal here.
+      const live = await tasks.getLease(leaseId);
+      if (!live) return { cancel: null, terminal: true };
+      if (closed || clock() >= deadline) return { cancel: null };
+      await sleep(Math.min(pollMs, Math.max(0, deadline - clock())));
+      if (closed) return { cancel: null };
+    }
+  }
+
+  function cancelNotice(task) {
+    const reason =
+      task.outcome?.kind === "cancelled" && task.outcome.reason !== ""
+        ? task.outcome.reason
+        : "task cancelled";
+    return { taskId: task.taskId, reason };
   }
 
   /**

@@ -529,13 +529,31 @@ export function createClientAgentRuntime(options = {}) {
     const sessionSignal = session.controller.signal;
     const heartbeatController = new AbortController();
     const cancelController = new AbortController();
+    const cancelWatchController = new AbortController();
     const combined = AbortSignal.any([
       sessionSignal,
       heartbeatController.signal,
       cancelController.signal,
     ]);
+    const cancelWatchSignal = AbortSignal.any([combined, cancelWatchController.signal]);
     let heartbeatTimer;
     let heartbeatInFlight = false;
+    const applyCancel = (cancel) => {
+      if (
+        cancel === null ||
+        typeof cancel !== "object" ||
+        cancel.taskId !== taskId ||
+        cancelController.signal.aborted
+      ) {
+        return false;
+      }
+      const reason =
+        typeof cancel.reason === "string" && cancel.reason !== "" ? cancel.reason : "cancelled";
+      log.info(`task ${taskId} was cancelled by its owner: ${redactor.redact(reason)}`);
+      // Abort only this task's execution signal; the heartbeat/session signals stay healthy.
+      cancelController.abort();
+      return true;
+    };
     const beat = async () => {
       if (heartbeatInFlight || combined.aborted) return;
       heartbeatInFlight = true;
@@ -547,20 +565,7 @@ export function createClientAgentRuntime(options = {}) {
           { signal: combined, timeoutMs: requestTimeoutMs },
         );
         const result = response.result;
-        const cancel = result?.cancel;
-        if (
-          cancel !== null &&
-          typeof cancel === "object" &&
-          cancel.taskId === taskId &&
-          !cancelController.signal.aborted
-        ) {
-          const reason =
-            typeof cancel.reason === "string" && cancel.reason !== "" ? cancel.reason : "cancelled";
-          log.info(`task ${taskId} was cancelled by its owner: ${redactor.redact(reason)}`);
-          // Abort only this task's execution signal; the heartbeat/session signals stay healthy.
-          cancelController.abort();
-          return;
-        }
+        if (applyCancel(result?.cancel)) return;
         if (result?.accepted === false) {
           log.warn(
             `lease for task ${taskId} was rejected: ${redactor.redact(String(response.result.reason ?? "unknown"))}`,
@@ -580,6 +585,36 @@ export function createClientAgentRuntime(options = {}) {
       void beat();
     }, Math.max(heartbeatFloorMs, Math.floor(leaseTtlMs / 3)));
     heartbeatTimer.unref?.();
+
+    // New runners watch for an owner cancellation over a long poll, so stop latency is not
+    // tied to the heartbeat interval. Old cloud gateways return 404; the heartbeat path below
+    // remains the compatibility fallback. A terminal/expired lease also ends the watch.
+    const watchCancel = async () => {
+      while (!cancelWatchSignal.aborted) {
+        try {
+          const response = await authedCall(
+            baseUrl,
+            "cancel-wait",
+            { leaseId, taskId },
+            {
+              signal: cancelWatchSignal,
+              // Must outlast the gateway's capped cancel-wait window, even when the normal
+              // request timeout is shorter than pullTimeoutMs.
+              timeoutMs: Math.max(requestTimeoutMs, pullTimeoutMs) + 5_000,
+            },
+          );
+          if (applyCancel(response.result?.cancel)) return;
+          if (response.result?.terminal === true) return;
+        } catch (error) {
+          if (cancelWatchSignal.aborted) return;
+          log.info(
+            `cancel-wait unavailable for task ${taskId}; using heartbeat fallback: ${redactor.redact(messageOf(error))}`,
+          );
+          return;
+        }
+      }
+    };
+    void watchCancel();
 
     let outcome;
     try {
@@ -608,6 +643,7 @@ export function createClientAgentRuntime(options = {}) {
       outcome = { kind: "failed", error: messageOf(error), retryable: isRetryableError(error) };
     } finally {
       clearInterval(heartbeatTimer);
+      cancelWatchController.abort();
     }
 
     if (stopped || sessionSignal.aborted) {
