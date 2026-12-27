@@ -342,6 +342,7 @@ test("no model permission tools, new service shape, device methods and required-
       "pending",
       "requests",
       "grants",
+      "usage",
       "closeSession",
       "onUserMessage",
       "getRequest",
@@ -887,7 +888,7 @@ test("owner SSE stream sends an initial snapshot, pushes only changes and cleans
     assert.equal(res.headers["cache-control"], "no-cache, no-transform");
     const initial = streamDataEvents(res.text);
     assert.equal(initial.length, 1);
-    assert.deepEqual(initial[0], { pending: [], grants: [], requests: [] });
+    assert.deepEqual(initial[0], { pending: [], grants: [], requests: [], usage: [] });
 
     const { task, lease } = await h.startTask();
     const pending = await h.callDevice(
@@ -913,6 +914,167 @@ test("owner SSE stream sends an initial snapshot, pushes only changes and cleans
     assert.equal(answered.status, 200);
     await new Promise((resolve) => setTimeout(resolve, 40));
     assert.equal(res.text.split("event: permissions").length - 1, 2);
+  } finally {
+    await h.close();
+  }
+});
+
+test("owner SSE stream pushes when a standing grant is used without a new request", async () => {
+  const h = await harness({ config: { streamPollMs: 5, streamHeartbeatMs: 100_000 } });
+  try {
+    const { task, lease } = await h.startTask();
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        clientRequestId: "stream-first",
+        requested: "permanent",
+      }),
+    );
+    assert.equal(pending.status, "pending");
+    const answered = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
+    });
+    assert.equal(answered.status, 200);
+    const delivered = await h.callDevice("permission.wait", "example-pc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+    });
+    assert.equal(delivered.status, "granted");
+    assert.equal(h.services.get("astronexusPermissions").usage("session-1").length, 1);
+
+    const handler = h.routes[0].handler;
+    const res = new FakeStreamResponse();
+    await handler(
+      { url: `${OWNER_PATH}/stream?sessionId=session-1`, method: "GET" },
+      res,
+      OWNER_PEER,
+    );
+    const initial = streamDataEvents(res.text);
+    assert.equal(initial.length, 1);
+    assert.equal(initial[0].usage.length, 1);
+    assert.equal(initial[0].pending.length, 0);
+    assert.equal(initial[0].grants.length, 1);
+    assert.equal(initial[0].requests.length, 1);
+
+    h.advance(10);
+    const used = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        clientRequestId: "stream-second",
+        requested: "permanent",
+      }),
+    );
+    assert.equal(used.status, "granted");
+    await waitUntil(() => streamDataEvents(res.text).length === 2);
+    const changed = streamDataEvents(res.text)[1];
+    assert.equal(changed.usage.length, 2);
+    assert.equal(changed.usage[0].clientRequestId, "stream-second");
+    assert.equal(changed.usage[0].requestId, null);
+    assert.equal(changed.pending.length, 0, "a standing-grant use creates no new request");
+    assert.equal(changed.grants.length, 1);
+    assert.equal(changed.requests.length, 1);
+    res.emit("close");
+  } finally {
+    await h.close();
+  }
+});
+
+test("owner usage route is owner-only, session-scoped, filterable and bounded", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask();
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        clientRequestId: "usage-first",
+        requested: "permanent",
+      }),
+    );
+    const answered = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
+    });
+    assert.equal(answered.status, 200);
+    const delivered = await h.callDevice("permission.wait", "example-pc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+    });
+    assert.equal(delivered.status, "granted");
+    h.advance(10);
+    const used = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        clientRequestId: "usage-second",
+        callId: "call-2",
+        requested: "permanent",
+      }),
+    );
+    assert.equal(used.status, "granted");
+
+    const response = await h.owner("GET", "/usage?sessionId=session-1");
+    assert.equal(response.status, 200);
+    assert.equal(response.body.ok, true);
+    assert.equal(response.body.usage.length, 2);
+    const [newest, oldest] = response.body.usage;
+    assert.equal(newest.clientRequestId, "usage-second");
+    assert.equal(newest.requestId, null);
+    assert.equal(newest.source, "authorize");
+    assert.equal(newest.callId, "call-2");
+    assert.equal(newest.grantId, oldest.grantId);
+    assert.equal(newest.deviceId, "example-pc");
+    assert.equal(newest.capability, "dsh.tool.bash");
+    assert.deepEqual(newest.scope, { cwd: "/srv/acme-api" });
+    assert.equal(newest.kind, "permanent");
+    assert.equal(newest.grantedBy, "owner");
+    assert.ok(newest.approvalId);
+    assert.equal(newest.taskId, task.taskId);
+    assert.equal(newest.leaseId, lease.leaseId);
+    assert.equal(oldest.clientRequestId, "usage-first");
+    assert.equal(oldest.requestId, pending.requestId);
+    assert.equal(oldest.source, "wait");
+    assert.equal(oldest.callId, "call-1");
+    assert.equal(oldest.usedAt, T0);
+    assert.equal(newest.usedAt, T0 + 10);
+
+    const limited = await h.owner("GET", "/usage?sessionId=session-1&limit=1");
+    assert.equal(limited.status, 200);
+    assert.equal(limited.body.usage.length, 1);
+    assert.equal(limited.body.usage[0].clientRequestId, "usage-second");
+
+    const byGrant = await h.owner(
+      "GET",
+      `/usage?sessionId=session-1&grantId=${encodeURIComponent(newest.grantId)}`,
+    );
+    assert.equal(byGrant.status, 200);
+    assert.equal(byGrant.body.usage.length, 2);
+
+    const byDevice = await h.owner("GET", "/usage?sessionId=session-1&deviceId=example-pc");
+    assert.equal(byDevice.status, 200);
+    assert.equal(byDevice.body.usage.length, 2);
+    const otherDevice = await h.owner("GET", "/usage?sessionId=session-1&deviceId=other-pc");
+    assert.equal(otherDevice.status, 200);
+    assert.equal(otherDevice.body.usage.length, 0);
+    const otherSession = await h.owner("GET", "/usage?sessionId=session-2");
+    assert.equal(otherSession.status, 200);
+    assert.equal(otherSession.body.usage.length, 0);
+
+    assert.equal((await h.owner("GET", "/usage")).status, 400);
+    assert.equal((await h.owner("GET", "/usage?sessionId=session-1&limit=0")).status, 400);
+    assert.equal((await h.owner("GET", "/usage?sessionId=session-1&grantId=")).status, 400);
+    const wrongMethod = await h.owner("POST", "/usage?sessionId=session-1");
+    assert.equal(wrongMethod.status, 405);
+    assert.equal(wrongMethod.headers.get("allow"), "GET");
+
+    h.setPeer({ principal: { kind: "device" } });
+    assert.equal((await h.owner("GET", "/usage?sessionId=session-1")).status, 403);
+    h.setPeer(OWNER_PEER);
+
+    assert.equal(h.services.get("astronexusPermissions").usage("session-1").length, 2);
   } finally {
     await h.close();
   }

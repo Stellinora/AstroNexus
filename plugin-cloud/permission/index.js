@@ -96,6 +96,7 @@ function apply(ctx, config = {}) {
     pending: (sessionId) => store.pending(sessionId),
     requests: (sessionId, options) => store.requests(sessionId, options),
     grants: (sessionId, options) => store.grants(sessionId, options),
+    usage: (sessionId, options) => store.usage(sessionId, options),
     closeSession: (sessionId) => store.closeSession(sessionId),
     revokeDevice: (agentId, reason, now) => store.revokeDevice(agentId, reason, now),
     onUserMessage: (sessionId) => store.onUserMessage(sessionId),
@@ -606,6 +607,22 @@ function createOwnerHandler({
           sendJson(res, 200, { ok: true, grants });
           return;
         }
+        case "usage": {
+          if (method !== "GET") return methodNotAllowed(res, "GET");
+          const sessionId = queryField(route.query, "sessionId");
+          const limit = queryLimit(route.query);
+          const grantId = optionalQueryField(route.query, "grantId");
+          const deviceId = optionalQueryField(route.query, "deviceId");
+          const usage = store
+            .usage(sessionId, {
+              limit,
+              ...(grantId === undefined ? {} : { grantId }),
+              ...(deviceId === undefined ? {} : { deviceId }),
+            })
+            .map(usageView);
+          sendJson(res, 200, { ok: true, usage });
+          return;
+        }
         case "stream": {
           if (method !== "GET") return methodNotAllowed(res, "GET");
           const sessionId = queryField(route.query, "sessionId");
@@ -680,6 +697,7 @@ function ownerSnapshot({ store, clock, sessionId, limit }) {
     pending: store.pending(sessionId).map(requestView),
     grants: ownerGrants(store, sessionId, clock()),
     requests: store.requests(sessionId, { limit }).map(requestHistoryView),
+    usage: store.usage(sessionId, { limit }).map(usageView),
   };
 }
 
@@ -862,6 +880,28 @@ function grantView(grant, now) {
   };
 }
 
+function usageView(usage) {
+  return {
+    usageId: usage.usageId,
+    grantId: usage.grantId,
+    requestId: usage.requestId,
+    sessionId: usage.sessionId,
+    deviceId: usage.deviceId,
+    capability: usage.capability,
+    ...(usage.scope === undefined ? {} : { scope: usage.scope }),
+    kind: usage.kind,
+    ...(usage.stopWhen === undefined ? {} : { stopWhen: usage.stopWhen }),
+    grantedBy: usage.grantedBy,
+    approvalId: usage.approvalId,
+    taskId: usage.taskId,
+    leaseId: usage.leaseId,
+    clientRequestId: usage.clientRequestId,
+    callId: usage.callId,
+    usedAt: usage.usedAt,
+    source: usage.source,
+  };
+}
+
 function grantState(grant, now) {
   if (grant.revokedAt !== null) return "revoked";
   if (grant.kind === "single" && grant.usedAt !== null) return "consumed";
@@ -905,6 +945,13 @@ function optionalScope(value) {
 function queryField(query, field) {
   const value = query.get(field);
   if (value === null || value.trim() === "") throw new HttpError(400, `${field} is required`);
+  return value;
+}
+
+function optionalQueryField(query, field) {
+  const value = query.get(field);
+  if (value === null) return undefined;
+  if (value.trim() === "") throw new HttpError(400, `${field} must not be empty`);
   return value;
 }
 

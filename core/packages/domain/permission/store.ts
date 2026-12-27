@@ -315,6 +315,41 @@ export interface RequestListOptions {
   readonly limit?: number;
 }
 
+/** Which device-facing path recorded a use. */
+export type UsageSource = "authorize" | "wait" | "backfill";
+
+/** One successful device-facing use of a grant. Append-only; never updated or deleted. */
+export interface PermissionUsage {
+  readonly usageId: string;
+  readonly grantId: string;
+  /** The request that created the grant, when this use is its delivery. Direct standing-grant matches have no request. */
+  readonly requestId: string | null;
+  readonly sessionId: string;
+  readonly deviceId: string;
+  readonly capability: string;
+  readonly scope?: Record<string, unknown>;
+  readonly kind: GrantKind;
+  readonly stopWhen?: string;
+  readonly grantedBy: string;
+  readonly approvalId: string;
+  readonly taskId: string;
+  readonly leaseId: string;
+  readonly clientRequestId: string;
+  readonly callId: string | null;
+  readonly usedAt: number;
+  readonly source: UsageSource;
+}
+
+/** Options for reading a conversation's per-use grant ledger. */
+export interface UsageListOptions {
+  /** How many newest uses to return. Default 100; an integer in 1..500. */
+  readonly limit?: number;
+  /** Only uses of this grant. */
+  readonly grantId?: string;
+  /** Only uses by this device. */
+  readonly deviceId?: string;
+}
+
 export interface CloseSessionResult {
   readonly revokedGrants: number;
   readonly cancelledRequests: number;
@@ -435,6 +470,57 @@ CREATE UNIQUE INDEX IF NOT EXISTS permission_request_client_key
   WHERE task_id IS NOT NULL AND client_request_id IS NOT NULL;
 `;
 
+/**
+ * The per-use ledger. Requests and grants record decisions and lifecycle; this table records each
+ * time a device was allowed to act under a grant. It is append-only at the database boundary and
+ * uses the same `(task, lease, clientRequestId)` key as request creation so authorize/wait replays
+ * cannot double-count a use. Legacy v1 grants never reach it.
+ */
+const USAGE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS permission_usage (
+  usage_id TEXT PRIMARY KEY,
+  grant_id TEXT NOT NULL,
+  request_id TEXT,
+  session_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  capability TEXT NOT NULL,
+  scope_json TEXT,
+  kind TEXT NOT NULL,
+  stop_when TEXT,
+  granted_by TEXT NOT NULL,
+  approval_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  lease_id TEXT NOT NULL,
+  client_request_id TEXT NOT NULL,
+  call_id TEXT,
+  used_at INTEGER NOT NULL,
+  source TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS permission_usage_use_key
+  ON permission_usage(task_id, lease_id, client_request_id);
+
+CREATE INDEX IF NOT EXISTS permission_usage_session
+  ON permission_usage(session_id, used_at DESC, usage_id DESC);
+
+CREATE INDEX IF NOT EXISTS permission_usage_grant
+  ON permission_usage(grant_id, used_at DESC);
+
+CREATE INDEX IF NOT EXISTS permission_usage_device
+  ON permission_usage(device_id, used_at DESC);
+
+CREATE INDEX IF NOT EXISTS permission_usage_request
+  ON permission_usage(request_id);
+
+-- Append-only: the ledger rejects updates and deletes at the database boundary.
+CREATE TRIGGER IF NOT EXISTS permission_usage_no_update
+  BEFORE UPDATE ON permission_usage
+  BEGIN SELECT RAISE(ABORT, 'permission_usage is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS permission_usage_no_delete
+  BEFORE DELETE ON permission_usage
+  BEGIN SELECT RAISE(ABORT, 'permission_usage is append-only'); END;
+`;
+
 export interface SqlitePermissionStoreOptions {
   readonly now?: () => number;
   /** TTL of an unanswered pending request. Default 10 minutes. */
@@ -463,6 +549,7 @@ export class SqlitePermissionStore {
     this.#db.exec(TABLES);
     this.#migrate();
     this.#db.exec(INDEXES);
+    this.#db.exec(USAGE_SCHEMA);
     this.#now = options.now ?? (() => Date.now());
     const requestTtlMs = options.requestTtlMs ?? DEFAULTS.requestTtlMs;
     const singleMaxAgeMs = options.singleMaxAgeMs ?? DEFAULTS.singleMaxAgeMs;
@@ -555,11 +642,27 @@ export class SqlitePermissionStore {
         // that a human gave after the original authorize response was lost. It just took the
         // decision, so mark that specific answered request delivered. A single is never delivered
         // here: only `wait` can consume it.
+        let deliveredOwn = false;
         if (existing !== undefined && existing.status === "answered" && existing.decision === "grant") {
           const ownGrant = this.#grantByRequest(existing.requestId);
           if (ownGrant !== undefined && ownGrant.kind !== "single" && isEffectiveGrant(ownGrant, now)) {
-            this.#markDelivered(existing.requestId, now);
+            deliveredOwn = this.#markDelivered(existing.requestId, now);
           }
+        }
+        // A use is one device-facing grant decision, not one poll. A delivered request is a
+        // replay; a fresh direct match (or the first delivery of an answered request) is a use.
+        // The unique (task, lease, clientRequestId) key also dedupes concurrent retries.
+        if (existing === undefined || existing.status !== "delivered") {
+          this.#recordUsage({
+            grant: toGrant(matching),
+            requestId: deliveredOwn && existing !== undefined ? existing.requestId : null,
+            taskId,
+            leaseId,
+            clientRequestId,
+            callId: input.callId ?? existing?.callId ?? null,
+            now,
+            source: "authorize",
+          });
         }
         return {
           status: "granted",
@@ -767,6 +870,16 @@ export class SqlitePermissionStore {
         if (Number(claimed.changes) !== 1) {
           return this.#waitFailedClaim(requestId, grant.grantId, now);
         }
+        this.#recordUsage({
+          grant,
+          requestId,
+          taskId,
+          leaseId,
+          clientRequestId: requireId(request.clientRequestId, "clientRequestId"),
+          callId: request.callId,
+          now,
+          source: "wait",
+        });
         this.#markDelivered(requestId, now);
         return {
           status: "granted",
@@ -783,7 +896,19 @@ export class SqlitePermissionStore {
       if (grant.expiresAt !== null && grant.expiresAt <= now) {
         return { status: "expired", requestId };
       }
-      this.#markDelivered(requestId, now);
+      const delivered = this.#markDelivered(requestId, now);
+      if (delivered) {
+        this.#recordUsage({
+          grant,
+          requestId,
+          taskId,
+          leaseId,
+          clientRequestId: requireId(request.clientRequestId, "clientRequestId"),
+          callId: request.callId,
+          now,
+          source: "wait",
+        });
+      }
       return {
         status: "granted",
         requestId,
@@ -1118,6 +1243,30 @@ export class SqlitePermissionStore {
   }
 
   /**
+   * Per-use ledger of one origin conversation, newest first. This is a read path: it neither
+   * consumes, delivers, revokes nor records a use.
+   * @param sessionId - the origin cloud conversation.
+   * @param options - row limit (default 100, maximum 500), optional grant/device filter.
+   */
+  usage(sessionId: string, options: UsageListOptions = {}): readonly PermissionUsage[] {
+    const session = requireId(sessionId, "sessionId");
+    const limit = historyLimit(options.limit);
+    const grantId = options.grantId === undefined ? null : requireId(options.grantId, "grantId");
+    const deviceId = options.deviceId === undefined ? null : requireId(options.deviceId, "deviceId");
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM permission_usage
+         WHERE session_id = ?
+           AND (? IS NULL OR grant_id = ?)
+           AND (? IS NULL OR device_id = ?)
+         ORDER BY used_at DESC, usage_id DESC
+         LIMIT ?`,
+      )
+      .all(session, grantId, grantId, deviceId, deviceId, limit) as unknown as UsageRow[];
+    return rows.map(toUsage);
+  }
+
+  /**
    * Distinct origin conversations that have any request or grant row. The lifecycle owners use
    * this for the startup sweep of conversations that are closed or no longer exist.
    * @returns origin session ids in lexical order.
@@ -1263,13 +1412,68 @@ export class SqlitePermissionStore {
     return { status: "expired", requestId };
   }
 
-  #markDelivered(requestId: string, now: number): void {
+  /**
+   * Append one use. Runs inside the caller's transaction so a failed ledger write rolls back the
+   * grant decision; the unique key makes authorize/wait replays a no-op.
+   */
+  #recordUsage(input: {
+    readonly grant: Grant;
+    readonly requestId: string | null;
+    readonly taskId: string;
+    readonly leaseId: string;
+    readonly clientRequestId: string;
+    readonly callId: string | null;
+    readonly now: number;
+    readonly source: UsageSource;
+  }): void {
+    const grantedBy = input.grant.grantedBy;
+    const approvalId = input.grant.approvalId;
+    if (
+      grantedBy === null ||
+      grantedBy.trim() === "" ||
+      approvalId === null ||
+      approvalId.trim() === ""
+    ) {
+      throw new Error(`permission usage needs a human-approved grant: ${input.grant.grantId}`);
+    }
     this.#db
+      .prepare(
+        `INSERT INTO permission_usage
+           (usage_id, grant_id, request_id, session_id, device_id, capability, scope_json, kind,
+            stop_when, granted_by, approval_id, task_id, lease_id, client_request_id, call_id,
+            used_at, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(task_id, lease_id, client_request_id) DO NOTHING`,
+      )
+      .run(
+        randomId("usage"),
+        input.grant.grantId,
+        input.requestId,
+        input.grant.sessionId,
+        input.grant.deviceId,
+        input.grant.capability,
+        scopeKeyOf(input.grant.scope),
+        input.grant.kind,
+        input.grant.stopWhen ?? null,
+        grantedBy,
+        approvalId,
+        requireId(input.taskId, "taskId"),
+        requireId(input.leaseId, "leaseId"),
+        requireId(input.clientRequestId, "clientRequestId"),
+        input.callId,
+        input.now,
+        input.source,
+      );
+  }
+
+  #markDelivered(requestId: string, now: number): boolean {
+    const result = this.#db
       .prepare(
         `UPDATE permission_request SET status = 'delivered', delivered_at = ?
          WHERE request_id = ? AND status = 'answered'`,
       )
       .run(now, requestId);
+    return Number(result.changes) === 1;
   }
 
   #markRequestStatus(requestId: string, status: "expired" | "cancelled"): void {
@@ -1377,6 +1581,26 @@ interface ContextRow extends GrantRow {
   request_intent_json: string;
 }
 
+interface UsageRow {
+  usage_id: string;
+  grant_id: string;
+  request_id: string | null;
+  session_id: string;
+  device_id: string;
+  capability: string;
+  scope_json: string | null;
+  kind: string;
+  stop_when: string | null;
+  granted_by: string;
+  approval_id: string;
+  task_id: string;
+  lease_id: string;
+  client_request_id: string;
+  call_id: string | null;
+  used_at: number;
+  source: string;
+}
+
 function toRequest(row: RequestRow): PermissionRequest {
   return {
     requestId: row.request_id,
@@ -1423,6 +1647,28 @@ function toGrant(row: GrantRow): Grant {
     revokedBy: row.revoked_by,
     approvalId: row.approval_id,
     expiresAt: row.expires_at === null ? null : Number(row.expires_at),
+  };
+}
+
+function toUsage(row: UsageRow): PermissionUsage {
+  return {
+    usageId: row.usage_id,
+    grantId: row.grant_id,
+    requestId: row.request_id,
+    sessionId: row.session_id,
+    deviceId: row.device_id,
+    capability: row.capability,
+    ...(row.scope_json === null ? {} : { scope: JSON.parse(row.scope_json) as Record<string, unknown> }),
+    kind: row.kind as GrantKind,
+    ...(row.stop_when === null ? {} : { stopWhen: row.stop_when }),
+    grantedBy: row.granted_by,
+    approvalId: row.approval_id,
+    taskId: row.task_id,
+    leaseId: row.lease_id,
+    clientRequestId: row.client_request_id,
+    callId: row.call_id,
+    usedAt: Number(row.used_at),
+    source: row.source as UsageSource,
   };
 }
 

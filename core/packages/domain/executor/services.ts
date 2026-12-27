@@ -39,9 +39,11 @@ import type {
   Grant,
   GrantListOptions,
   PermissionRequest,
+  PermissionUsage,
   RequestListOptions,
   RevokeDeviceResult,
   RevokeInput,
+  UsageListOptions,
   WaitInput,
   WaitResult,
 } from "../permission/store.ts";
@@ -305,6 +307,8 @@ export interface PermissionService {
   requests(sessionId: string, options?: RequestListOptions): readonly PermissionRequest[];
   /** Effective grants of one session by default; `includeInactive` for the audit view. */
   grants(sessionId: string, options?: GrantListOptions): readonly Grant[];
+  /** Per-use ledger of one origin conversation, newest first. */
+  usage(sessionId: string, options?: UsageListOptions): readonly PermissionUsage[];
   /** The origin conversation ended: revoke its grants and cancel undelivered requests. */
   closeSession(sessionId: string): CloseSessionResult;
   /** A device was revoked: withdraw all its grants and cancel its undelivered requests. */

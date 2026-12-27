@@ -1357,6 +1357,262 @@ test("reading request history neither consumes nor delivers a single grant", () 
   }
 });
 
+test("permanent grant uses are recorded per authorize and retries do not double count", () => {
+  const { store, advance } = memoryStore();
+  try {
+    const request = authorize(store);
+    const grant = answer(store, request.requestId!, { kind: "permanent" })!;
+    assert.equal(store.usage("session-1").length, 0, "the answer is a decision, not a use");
+    assert.equal(wait(store, request.requestId!).status, "granted");
+
+    let uses = store.usage("session-1");
+    assert.equal(uses.length, 1);
+    assert.equal(uses[0]!.grantId, grant.grantId);
+    assert.equal(uses[0]!.requestId, request.requestId);
+    assert.equal(uses[0]!.kind, "permanent");
+    assert.equal(uses[0]!.source, "wait");
+    assert.equal(uses[0]!.taskId, "task-1");
+    assert.equal(uses[0]!.leaseId, "lease-1");
+    assert.equal(uses[0]!.clientRequestId, "client-1");
+    assert.equal(uses[0]!.callId, "call-1");
+    assert.deepEqual(uses[0]!.scope, DEFAULT_SCOPE);
+    assert.equal(uses[0]!.grantedBy, HUMAN.actor);
+    assert.equal(uses[0]!.approvalId, HUMAN.approvalId);
+    assert.equal(uses[0]!.usedAt, T0);
+
+    advance(10);
+    assert.equal(
+      authorize(store, { clientRequestId: "client-2", callId: "call-2" }).status,
+      "granted",
+    );
+    uses = store.usage("session-1");
+    assert.equal(uses.length, 2);
+    assert.equal(uses[0]!.requestId, null, "a direct standing-grant match has no request");
+    assert.equal(uses[0]!.source, "authorize");
+    assert.equal(uses[0]!.clientRequestId, "client-2");
+    assert.equal(uses[0]!.callId, "call-2");
+    assert.equal(uses[0]!.usedAt, T0 + 10);
+
+    // Replaying the same authorize key is the same use, even when the response was lost.
+    assert.equal(
+      authorize(store, { clientRequestId: "client-2", callId: "call-2" }).status,
+      "granted",
+    );
+    assert.equal(store.usage("session-1").length, 2);
+
+    // A new key is a new use.
+    assert.equal(authorize(store, { clientRequestId: "client-3" }).status, "granted");
+    assert.equal(store.usage("session-1").length, 3);
+
+    // Uses never consume a standing grant or write the lifecycle `used_at` column.
+    assert.equal(store.getGrant(grant.grantId)!.usedAt, null);
+    assert.equal(store.grants("session-1").length, 1);
+  } finally {
+    store.close();
+  }
+});
+
+test("paragraph uses are recorded on authorize while context and end are not uses", () => {
+  const { store, advance } = memoryStore();
+  try {
+    const request = authorize(store, { requested: "paragraph", stopWhen: "迁移完成" });
+    const grant = answer(store, request.requestId!, { kind: "paragraph", stopWhen: "迁移完成" })!;
+    assert.equal(wait(store, request.requestId!).status, "granted");
+    assert.equal(store.usage("session-1").length, 1);
+
+    assert.equal(store.context({ sessionId: "session-1", deviceId: "example-pc" }).length, 1);
+    assert.equal(store.context({ sessionId: "session-1", deviceId: "example-pc" }).length, 1);
+    assert.equal(store.usage("session-1").length, 1, "context is an obligation read, not a use");
+
+    advance(10);
+    assert.equal(authorize(store, { clientRequestId: "client-2" }).status, "granted");
+    const uses = store.usage("session-1");
+    assert.equal(uses.length, 2);
+    assert.equal(uses[0]!.kind, "paragraph");
+    assert.equal(uses[0]!.stopWhen, "迁移完成");
+    assert.equal(uses[0]!.requestId, null);
+
+    store.end({
+      grantId: grant.grantId,
+      sessionId: "session-1",
+      deviceId: "example-pc",
+      reason: "迁移完成",
+    });
+    assert.equal(store.usage("session-1").length, 2, "end is lifecycle, not a use");
+  } finally {
+    store.close();
+  }
+});
+
+test("single consumption records exactly one use and replays do not add", () => {
+  const { store } = memoryStore();
+  try {
+    const request = authorize(store, { requested: "single" });
+    const grant = answer(store, request.requestId!, { kind: "single" })!;
+    assert.equal(store.usage("session-1").length, 0, "creating the grant is not a use");
+
+    assert.equal(wait(store, request.requestId!).status, "granted");
+    assert.equal(wait(store, request.requestId!).status, "consumed");
+    assert.equal(authorize(store, { requested: "single" }).status, "consumed");
+
+    const uses = store.usage("session-1");
+    assert.equal(uses.length, 1);
+    assert.equal(uses[0]!.kind, "single");
+    assert.equal(uses[0]!.source, "wait");
+    assert.equal(uses[0]!.grantId, grant.grantId);
+    assert.equal(uses[0]!.requestId, request.requestId);
+    assert.equal(uses[0]!.usedAt, T0);
+  } finally {
+    store.close();
+  }
+});
+
+test("deny, expiry, cancel, revoke and lifecycle operations do not record uses", () => {
+  const { store, advance } = memoryStore();
+  try {
+    const denied = authorize(store, { clientRequestId: "deny-1" });
+    answer(store, denied.requestId!, { decision: "deny" });
+    assert.equal(wait(store, denied.requestId!).status, "denied");
+
+    const expired = authorize(store, { clientRequestId: "expire-1" });
+    advance(REQUEST_TTL_MS + 1);
+    assert.equal(wait(store, expired.requestId!).status, "expired");
+
+    const cancelled = authorize(store, { clientRequestId: "cancel-1" });
+    store.cancel({ requestId: cancelled.requestId!, taskId: "task-1", leaseId: "lease-1" });
+    assert.equal(wait(store, cancelled.requestId!).status, "cancelled");
+
+    const answered = authorize(store, {
+      clientRequestId: "answered-1",
+      capability: "cap.answer-only",
+    });
+    answer(store, answered.requestId!, { kind: "permanent" });
+
+    const revokedRequest = authorize(store, { clientRequestId: "revoke-1" });
+    const revokedGrant = answer(store, revokedRequest.requestId!, { kind: "permanent" })!;
+    store.revoke({ grantId: revokedGrant.grantId, actor: "owner", reason: "test" });
+
+    const closed = authorize(store, {
+      clientRequestId: "close-1",
+      sessionId: "session-2",
+      deviceId: "other-pc",
+    });
+    answer(store, closed.requestId!, { kind: "permanent" });
+    store.closeSession("session-2");
+
+    const deviceRequest = authorize(store, {
+      clientRequestId: "device-1",
+      sessionId: "session-3",
+      deviceId: "device-2",
+    });
+    answer(store, deviceRequest.requestId!, { kind: "single" });
+    store.revokeDevice("device-2", "revoked");
+
+    store.onUserMessage("session-1");
+    store.expire();
+    assert.equal(store.usage("session-1").length, 0);
+    assert.equal(store.usage("session-2").length, 0);
+    assert.equal(store.usage("session-3").length, 0);
+
+    // Read paths are side-effect free.
+    store.requests("session-1");
+    store.pending("session-1");
+    store.grants("session-1", { includeInactive: true });
+    store.usage("session-1");
+    assert.equal(store.usage("session-1").length, 0);
+  } finally {
+    store.close();
+  }
+});
+
+test("an authorize replay after delivery does not add a second use", () => {
+  const { store } = memoryStore();
+  try {
+    const request = authorize(store);
+    const grant = answer(store, request.requestId!, { kind: "permanent" })!;
+    assert.equal(wait(store, request.requestId!).status, "granted");
+    assert.equal(store.usage("session-1").length, 1);
+
+    assert.equal(authorize(store).status, "granted");
+    assert.equal(store.usage("session-1").length, 1);
+    assert.equal(store.getGrant(grant.grantId)!.usedAt, null);
+  } finally {
+    store.close();
+  }
+});
+
+test("usage() is newest-first, bounded, filterable and read-only", () => {
+  const { store, advance } = memoryStore();
+  try {
+    const request = authorize(store);
+    const grant = answer(store, request.requestId!, { kind: "permanent" })!;
+    assert.equal(wait(store, request.requestId!).status, "granted");
+    advance(5);
+    assert.equal(authorize(store, { clientRequestId: "client-2" }).status, "granted");
+    advance(5);
+    assert.equal(
+      authorize(store, { clientRequestId: "client-3", taskId: "task-2", leaseId: "lease-2" }).status,
+      "granted",
+    );
+
+    const all = store.usage("session-1");
+    assert.deepEqual(
+      all.map((row) => row.clientRequestId),
+      ["client-3", "client-2", "client-1"],
+    );
+    assert.equal(store.usage("session-1", { limit: 1 }).length, 1);
+    assert.equal(store.usage("session-1", { limit: 1 })[0]!.clientRequestId, "client-3");
+    assert.equal(store.usage("session-1", { grantId: grant.grantId }).length, 3);
+    assert.equal(store.usage("session-1", { deviceId: "example-pc" }).length, 3);
+    assert.equal(store.usage("session-1", { deviceId: "other-pc" }).length, 0);
+    assert.equal(store.usage("session-2").length, 0);
+    assert.throws(() => store.usage("session-1", { limit: 0 }), /limit/);
+    assert.throws(() => store.usage("session-1", { limit: 501 }), /limit/);
+
+    // Reading the ledger changes nothing.
+    assert.equal(store.usage("session-1").length, 3);
+    assert.equal(store.getGrant(grant.grantId)!.usedAt, null);
+    assert.equal(store.grants("session-1").length, 1);
+  } finally {
+    store.close();
+  }
+});
+
+test("permission_usage is append-only at the database boundary", () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-permission-"));
+  const path = join(dir, "memory.db");
+  const store = new SqlitePermissionStore(path, { now: () => T0, requestTtlMs: REQUEST_TTL_MS });
+  try {
+    const request = authorize(store);
+    answer(store, request.requestId!, { kind: "permanent" });
+    assert.equal(wait(store, request.requestId!).status, "granted");
+    const [usage] = store.usage("session-1");
+    assert.ok(usage);
+
+    const raw = new DatabaseSync(path);
+    try {
+      raw.exec("PRAGMA busy_timeout = 5000;");
+      assert.throws(
+        () =>
+          raw
+            .prepare("UPDATE permission_usage SET source = 'tampered' WHERE usage_id = ?")
+            .run(usage.usageId),
+        /append-only/,
+      );
+      assert.throws(
+        () => raw.prepare("DELETE FROM permission_usage WHERE usage_id = ?").run(usage.usageId),
+        /append-only/,
+      );
+    } finally {
+      raw.close();
+    }
+    assert.equal(store.usage("session-1").length, 1);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("concurrent human answers have exactly one winner over real SQLite connections", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-permission-"));
   const path = join(dir, "memory.db");
@@ -1447,6 +1703,7 @@ test("concurrent single waiters: exactly one takes the grant, the rest see consu
     assert.equal(setup.getGrant(grant.grantId)!.usedAt, T0);
     assert.equal(setup.getRequest(request.requestId!)!.status, "delivered");
     assert.equal(setup.getRequest(request.requestId!)!.deliveredAt, T0);
+    assert.equal(setup.usage("session-1").length, 1);
   } finally {
     setup.close();
     rmSync(dir, { recursive: true, force: true });
@@ -1475,6 +1732,69 @@ test("concurrent authorize calls with the same idempotency key create one pendin
     assert.equal(new Set(results.map((result) => result.requestId)).size, 1);
     assert.equal(setup.pending("session-1").length, 1);
     assert.equal(setup.grants("session-1", { includeInactive: true }).length, 0);
+    assert.equal(setup.usage("session-1").length, 0, "a pending request is not a use");
+  } finally {
+    setup.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("concurrent waiters for an answered permanent request record one use", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-permission-"));
+  const path = join(dir, "memory.db");
+  const setup = new SqlitePermissionStore(path, {
+    now: () => T0,
+    requestTtlMs: REQUEST_TTL_MS,
+    singleMaxAgeMs: SINGLE_TTL_MS,
+  });
+  try {
+    const request = setup.authorize(subject());
+    answer(setup, request.requestId!, { kind: "permanent" });
+    const specs: WorkerSpec[] = [
+      { op: "wait", args: { requestId: request.requestId!, taskId: "task-1", leaseId: "lease-1" } },
+      { op: "wait", args: { requestId: request.requestId!, taskId: "task-1", leaseId: "lease-1" } },
+      { op: "wait", args: { requestId: request.requestId!, taskId: "task-1", leaseId: "lease-1" } },
+    ];
+    const outcomes = await runWorkers(specs, path);
+    assert.ok(outcomes.every((outcome) => outcome.ok), JSON.stringify(outcomes));
+    const results = outcomes.map((outcome) => outcome.result as WaitResult);
+    assert.ok(results.every((result) => result.status === "granted"));
+    assert.equal(setup.getRequest(request.requestId!)!.status, "delivered");
+    const uses = setup.usage("session-1");
+    assert.equal(uses.length, 1);
+    assert.equal(uses[0]!.requestId, request.requestId);
+    assert.equal(uses[0]!.source, "wait");
+  } finally {
+    setup.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("concurrent standing-grant authorizes with one key record one use", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-permission-"));
+  const path = join(dir, "memory.db");
+  const setup = new SqlitePermissionStore(path, {
+    now: () => T0,
+    requestTtlMs: REQUEST_TTL_MS,
+    singleMaxAgeMs: SINGLE_TTL_MS,
+  });
+  try {
+    const request = setup.authorize(subject());
+    answer(setup, request.requestId!, { kind: "permanent" });
+    const args = subject({ clientRequestId: "race-standing" });
+    const specs: WorkerSpec[] = [
+      { op: "authorize", args },
+      { op: "authorize", args },
+      { op: "authorize", args },
+    ];
+    const outcomes = await runWorkers(specs, path);
+    assert.ok(outcomes.every((outcome) => outcome.ok), JSON.stringify(outcomes));
+    const results = outcomes.map((outcome) => outcome.result as AuthorizeResult);
+    assert.ok(results.every((result) => result.status === "granted"));
+    const uses = setup.usage("session-1");
+    assert.equal(uses.length, 1);
+    assert.equal(uses[0]!.clientRequestId, "race-standing");
+    assert.equal(uses[0]!.source, "authorize");
   } finally {
     setup.close();
     rmSync(dir, { recursive: true, force: true });
@@ -1551,6 +1871,19 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
       objective: string;
     };
     assert.equal(taskRow.objective, "仍在这里");
+    const usageTable = raw
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'permission_usage'")
+      .get();
+    assert.ok(usageTable, "opening a v1 file creates the usage ledger");
+    const usageTriggers = raw
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'permission_usage' ORDER BY name",
+      )
+      .all() as unknown as { name: string }[];
+    assert.deepEqual(
+      usageTriggers.map((trigger) => trigger.name),
+      ["permission_usage_no_delete", "permission_usage_no_update"],
+    );
     raw.close();
 
     // Old pending request: readable, but inert (no task, no TTL, old model-facing path retired).
@@ -1605,6 +1938,10 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
       }).status,
       "granted",
     );
+    const migratedUses = store.usage("s1");
+    assert.equal(migratedUses.length, 1);
+    assert.equal(migratedUses[0]!.clientRequestId, "migration-after");
+    assert.equal(migratedUses[0]!.requestId, null);
 
     // Reopening must be a no-op migration (no ALTER error, no status rewrite).
     store.close();
@@ -1616,6 +1953,7 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
       const newGrant = reopened.getGrant(grant.grantId)!;
       assert.equal(newGrant.grantedBy, HUMAN.actor);
       assert.equal(reopened.getGrant(grant.grantId)!.revokedAt, null);
+      assert.equal(reopened.usage("s1").length, 1, "the ledger survives a reopen");
 
       // Device revocation on the migrated file also keeps v1 grants fail-closed.
       const cleanup = reopened.revokeDevice("example-pc", "device revoked", T0 + 10);
@@ -1624,6 +1962,7 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
       assert.equal(reopened.getGrant("grant_old")!.revokedBy, "device-revocation");
       assert.equal(reopened.getGrant("grant_old")!.revokeReason, "device revoked");
       assert.equal(reopened.grants("s1").length, 0, "legacy grant stays inert after device revocation");
+      assert.equal(reopened.usage("s1").length, 1, "device revocation keeps use history");
       assert.equal(
         authorize(reopened, {
           taskId: "task-new",
