@@ -1381,6 +1381,10 @@ function inbound(options) {
       if (!revalidate()) {
         throw new DeviceStoreError("token-revoked", "device token is no longer valid");
       }
+      // Read the lease before the task. A cancel releases the lease and marks the task
+      // cancelled in one transaction; reading the task after the lease closes the window
+      // where a cancel lands between the two reads and would otherwise look terminal.
+      const live = await tasks.getLease(leaseId);
       const task = await tasks.get(taskId);
       if (!task) throw new Error(`task not found: ${taskId}`);
       if (task.state === "cancelled") {
@@ -1392,7 +1396,6 @@ function inbound(options) {
       // A released/expired lease is no longer this runner's task; the heartbeat path owns
       // that decision (and can still observe a later cancellation). Do not turn it into a
       // second cancel signal here.
-      const live = await tasks.getLease(leaseId);
       if (!live) return { cancel: null, terminal: true };
       if (closed || clock() >= deadline) return { cancel: null };
       await sleep(Math.min(pollMs, Math.max(0, deadline - clock())));

@@ -256,6 +256,14 @@ test("cancel-wait rejects an unknown lease and ends on a terminal task", async (
     const task = await h.store.submit({ agentId: "phone", objective: "做事" });
     const pulled = await h.call("pull", { capacity: 1 });
     const { lease, taskId } = pulled.body.result.tasks[0];
+    const wrongTask = await h.call("cancel-wait", { leaseId: lease.leaseId, taskId: "not-this-task" });
+    assert.equal(wrongTask.status, 400);
+    const wrongDevice = await h.call(
+      "cancel-wait",
+      { leaseId: lease.leaseId, taskId },
+      "tablet-token",
+    );
+    assert.equal(wrongDevice.status, 400);
     await h.call("report", {
       taskId,
       leaseId: lease.leaseId,

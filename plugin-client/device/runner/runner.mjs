@@ -1026,12 +1026,21 @@ function sendBridgeJson(res, status, payload) {
 
 function startHeartbeat(lease) {
   const beat = setInterval(() => {
-    void call("heartbeat", { leaseId: lease.leaseId }, { timeoutMs: HEARTBEAT_TIMEOUT_MS }).catch(
-      (error) => {
+    void call("heartbeat", { leaseId: lease.leaseId }, { timeoutMs: HEARTBEAT_TIMEOUT_MS })
+      .then((result) => {
+        const cancel = result?.cancel;
+        if (cancel && cancel.taskId === lease.taskId) {
+          log(`task ${lease.taskId} cancelled by owner: ${cancel.reason ?? "cancelled"}`);
+          if (currentChild) terminateChild(currentChild);
+        } else if (result?.accepted === false) {
+          log(`lease lost: ${result.reason ?? "heartbeat refused"}`);
+          if (currentChild) terminateChild(currentChild);
+        }
+      })
+      .catch((error) => {
         log(`lease lost: ${error.message}`);
         if (currentChild) terminateChild(currentChild);
-      },
-    );
+      });
   }, Math.max(1000, Math.floor(leaseTtlMs / 3)));
   beat.unref?.();
   return beat;

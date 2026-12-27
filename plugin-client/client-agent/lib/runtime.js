@@ -590,6 +590,8 @@ export function createClientAgentRuntime(options = {}) {
     // tied to the heartbeat interval. Old cloud gateways return 404; the heartbeat path below
     // remains the compatibility fallback. A terminal/expired lease also ends the watch.
     const watchCancel = async () => {
+      let retryDelay = retryBase;
+      let warned = false;
       while (!cancelWatchSignal.aborted) {
         try {
           const response = await authedCall(
@@ -603,14 +605,40 @@ export function createClientAgentRuntime(options = {}) {
               timeoutMs: Math.max(requestTimeoutMs, pullTimeoutMs) + 5_000,
             },
           );
+          retryDelay = retryBase;
           if (applyCancel(response.result?.cancel)) return;
           if (response.result?.terminal === true) return;
         } catch (error) {
           if (cancelWatchSignal.aborted) return;
-          log.info(
-            `cancel-wait unavailable for task ${taskId}; using heartbeat fallback: ${redactor.redact(messageOf(error))}`,
-          );
-          return;
+          if (!isRetryableError(error)) {
+            log.info(
+              `cancel-wait unavailable for task ${taskId}; using heartbeat fallback: ${redactor.redact(messageOf(error))}`,
+            );
+            return;
+          }
+          if (!warned) {
+            log.warn(
+              `cancel-wait transient failure for task ${taskId}; retrying: ${redactor.redact(messageOf(error))}`,
+            );
+            warned = true;
+          }
+          await new Promise((resolve) => {
+            if (cancelWatchSignal.aborted) {
+              resolve();
+              return;
+            }
+            const onAbort = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+            const timer = setTimeout(() => {
+              cancelWatchSignal.removeEventListener("abort", onAbort);
+              resolve();
+            }, retryDelay);
+            timer.unref?.();
+            cancelWatchSignal.addEventListener("abort", onAbort, { once: true });
+          });
+          retryDelay = Math.min(retryMax, retryDelay * 2);
         }
       }
     };
