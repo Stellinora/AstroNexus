@@ -326,6 +326,20 @@ export async function reflectOnce(ctx, stores, options = {}) {
     };
   }
 
+  // The owner may have forgotten an episode while this batch was being distilled. Writing any
+  // part of this output would persist knowledge derived from a transcript that is now a tombstone,
+  // so abandon the whole batch without marking attempts or reflected; the next tick re-reads the
+  // surviving episodes and distils them without the forgotten member.
+  const unforgotten = new Set(await stores.episodes.unforgottenIds(episodeIds));
+  if (unforgotten.size !== episodeIds.length) {
+    if (options.debug) {
+      console.error(
+        `[astronexus-reflect] ${episodeIds.length - unforgotten.size} episode(s) forgotten mid-batch; batch left for retry`,
+      );
+    }
+    return { episodes: batch.length, knowledge: 0, experience: 0, skipped: "forgotten" };
+  }
+
   const projectId = options.projectId ?? null;
   const visibility = options.visibility ?? (projectId ? "project" : "private");
 

@@ -95,6 +95,99 @@ test("reflectOnce distills knowledge and experience from episodes", async () => 
   }
 });
 
+test("reflectOnce excludes forgotten episodes and keeps already-distilled records", async () => {
+  const stores = await createStores();
+  try {
+    const first = await stores.episodes.record({
+      sessionId: "session-forget-a",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      transcript: [
+        { role: "user", text: "部署后端口冲突了", seq: 1 },
+        { role: "assistant", text: "先查占用端口的进程", seq: 2 },
+      ],
+    });
+    const reflected = await reflectOnce(fakeContext(chunked(OUTPUT)), stores);
+    assert.equal(reflected.knowledge, 1);
+    assert.equal(reflected.experience, 1);
+    const memoryBefore = (await stores.memory.list({ limit: 100 })).length;
+    const experienceBefore = (await stores.experience.list({ limit: 100 })).length;
+
+    await stores.episodes.forget(first.episodeId, { reason: "owner cleanup" });
+    assert.equal((await stores.episodes.get(first.episodeId))?.lifecycle, "soft_deleted");
+    // Forget only removes the raw transcript; derived records have independent lifecycles.
+    assert.equal((await stores.memory.list({ limit: 100 })).length, memoryBefore);
+    assert.equal((await stores.experience.list({ limit: 100 })).length, experienceBefore);
+
+    const pending = await stores.episodes.record({
+      sessionId: "session-forget-b",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      transcript: [{ role: "user", text: "这条还没有反思", seq: 1, source: "human" }],
+    });
+    await stores.episodes.forget(pending.episodeId);
+
+    const after = await reflectOnce(fakeContext(chunked(OUTPUT)), stores);
+    assert.equal(after.episodes, 0);
+    assert.equal(after.knowledge, 0);
+    assert.equal(after.experience, 0);
+    assert.equal((await stores.memory.list({ limit: 100 })).length, memoryBefore);
+    assert.equal((await stores.experience.list({ limit: 100 })).length, experienceBefore);
+  } finally {
+    await stores.memory.close();
+    await stores.experience.close();
+    await stores.episodes.close();
+  }
+});
+
+test("reflectOnce abandons a batch when an episode is forgotten mid-flight", async () => {
+  const stores = await createStores();
+  try {
+    const episode = await stores.episodes.record({
+      sessionId: "session-race",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      transcript: [
+        { role: "user", text: "部署后端口冲突了", seq: 1 },
+        { role: "assistant", text: "先查占用端口的进程", seq: 2 },
+      ],
+    });
+    const episodes = new Proxy(stores.episodes, {
+      get(target, property) {
+        if (property === "recentUnreflected") {
+          return async (...args) => {
+            const batch = await target.recentUnreflected(...args);
+            for (const row of batch) {
+              await target.forget(row.episodeId, { reason: "forgotten while reflecting" });
+            }
+            return batch;
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    const result = await reflectOnce(fakeContext(chunked(OUTPUT)), { ...stores, episodes });
+    assert.equal(result.skipped, "forgotten");
+    assert.equal(result.knowledge, 0);
+    assert.equal(result.experience, 0);
+    assert.equal((await stores.memory.list({ limit: 10 })).length, 0);
+    assert.equal((await stores.experience.list({ limit: 10 })).length, 0);
+    const tombstone = await stores.episodes.get(episode.episodeId);
+    assert.equal(tombstone?.lifecycle, "soft_deleted");
+    assert.equal(tombstone?.reflectedAt, null);
+    assert.equal(tombstone?.attempts, 0);
+  } finally {
+    await stores.memory.close();
+    await stores.experience.close();
+    await stores.episodes.close();
+  }
+});
+
 test("reflectOnce attributes knowledge and experience to source episodes and project scope", async () => {
   const stores = await createStores();
   try {

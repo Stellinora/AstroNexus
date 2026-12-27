@@ -100,7 +100,7 @@ export function extractText(message) {
  * @param {object} options
  * @param {Map<string, object>} [options.buffers] per-session turn buffers; owned by the caller.
  * @param {{ store: any, episodes: any }} options.stores memory and episode stores.
- * @param {{ projectId?: string|null, visibility?: string, maxMessageChars?: number, minMessageChars?: number }} options.config
+ * @param {{ projectId?: string|null, visibility?: string, maxMessageChars?: number, minMessageChars?: number, forgottenTurns?: Set<string> }} options.config
  * @param {() => void} [options.refresh] called after a fact is newly ingested.
  */
 export function createMemoryEventPipeline({
@@ -114,6 +114,8 @@ export function createMemoryEventPipeline({
   const minMessageChars = config.minMessageChars ?? 8;
   const projectId = config.projectId ?? null;
   const visibility = config.visibility ?? (projectId ? "project" : "private");
+  // Replay only: turns whose episode was forgotten must not recreate episodes or facts.
+  const forgottenTurns = config.forgottenTurns instanceof Set ? config.forgottenTurns : null;
 
   /**
    * Feed one session event. Buffers mutate synchronously; store writes start immediately and are
@@ -133,6 +135,7 @@ export function createMemoryEventPipeline({
         source: "unknown",
         toolCalls: new Map(),
         toolOutcomes: [],
+        forgotten: forgottenTurns?.has(`${session.id}:${turn}`) === true,
       });
       return none;
     }
@@ -141,7 +144,7 @@ export function createMemoryEventPipeline({
       const buffer = buffers.get(session.id);
       if (!buffer) return none;
       buffers.delete(session.id);
-      if (buffer.messages.length === 0) return none;
+      if (buffer.forgotten || buffer.messages.length === 0) return none;
       const input = {
         sessionId: session.id,
         turn: buffer.turn,
@@ -162,7 +165,7 @@ export function createMemoryEventPipeline({
 
     if (event.type === "tool/call") {
       const buffer = buffers.get(session.id);
-      if (!buffer) return none;
+      if (!buffer || buffer.forgotten) return none;
       const data = event.data || {};
       const name = typeof data.name === "string" && data.name !== "" ? data.name : "tool";
       if (data.callId !== undefined && data.callId !== null) {
@@ -173,7 +176,7 @@ export function createMemoryEventPipeline({
 
     if (event.type === "tool/result") {
       const buffer = buffers.get(session.id);
-      if (!buffer) return none;
+      if (!buffer || buffer.forgotten) return none;
       const data = event.data || {};
       const message = data.message && typeof data.message === "object" ? data.message : {};
       const callId = message.toolCallId ?? data.callId;
@@ -198,6 +201,7 @@ export function createMemoryEventPipeline({
     if (text.startsWith("/")) return none;
 
     const buffer = buffers.get(session.id);
+    if (buffer?.forgotten) return none;
     if (buffer) {
       buffer.messages.push({
         role: event.type === "user/message" ? "user" : "assistant",

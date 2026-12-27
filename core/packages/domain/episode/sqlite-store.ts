@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import type {
   Episode,
+  EpisodeForgetOptions,
+  EpisodeForgetResult,
   EpisodeInput,
   EpisodeMessage,
   EpisodeScope,
@@ -33,7 +35,9 @@ CREATE TABLE IF NOT EXISTS episode (
   visibility TEXT NOT NULL DEFAULT 'project',
   external_id TEXT,
   end_reason TEXT,
-  tool_outcomes_json TEXT NOT NULL DEFAULT '[]' 
+  tool_outcomes_json TEXT NOT NULL DEFAULT '[]',
+  forgotten_at INTEGER,
+  forgotten_reason TEXT
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS episode_external
@@ -57,6 +61,8 @@ interface EpisodeRow {
   visibility: string | null;
   end_reason: string | null;
   tool_outcomes_json: string | null;
+  forgotten_at: number | null;
+  forgotten_reason: string | null;
 }
 
 export interface SqliteEpisodeStoreOptions {
@@ -74,6 +80,7 @@ export class SqliteEpisodeStore implements EpisodeStore {
     this.#db.exec("PRAGMA busy_timeout = 5000;");
     this.#db.exec(EPISODE_SCHEMA_SQL);
     this.#ensureColumns();
+    this.#db.exec("CREATE INDEX IF NOT EXISTS episode_forgotten ON episode(forgotten_at)");
     this.#now = options.now ?? (() => Date.now());
   }
 
@@ -109,6 +116,13 @@ export class SqliteEpisodeStore implements EpisodeStore {
     return toEpisode(row);
   }
 
+  async get(episodeId: number): Promise<Episode | undefined> {
+    const row = this.#db
+      .prepare("SELECT * FROM episode WHERE id = ?")
+      .get(episodeId) as unknown as EpisodeRow | undefined;
+    return row === undefined ? undefined : toEpisode(row);
+  }
+
   async recentUnreflected(
     limit = 20,
     maxAttempts = 5,
@@ -125,7 +139,7 @@ export class SqliteEpisodeStore implements EpisodeStore {
     const rows = this.#db
       .prepare(
         `SELECT * FROM episode
-         WHERE reflected_at IS NULL AND attempts < ?
+         WHERE reflected_at IS NULL AND attempts < ? AND forgotten_at IS NULL
          ${scopeClause}
          ORDER BY id ASC
          LIMIT ?`,
@@ -135,41 +149,94 @@ export class SqliteEpisodeStore implements EpisodeStore {
   }
 
   async markReflected(episodeIds: readonly number[]): Promise<void> {
-    const statement = this.#db.prepare("UPDATE episode SET reflected_at = ? WHERE id = ?");
+    const statement = this.#db.prepare(
+      "UPDATE episode SET reflected_at = ? WHERE id = ? AND forgotten_at IS NULL",
+    );
     const at = this.#now();
     for (const episodeId of episodeIds) statement.run(at, episodeId);
   }
 
   async markAttempt(episodeIds: readonly number[]): Promise<void> {
-    const statement = this.#db.prepare("UPDATE episode SET attempts = attempts + 1 WHERE id = ?");
+    const statement = this.#db.prepare(
+      "UPDATE episode SET attempts = attempts + 1 WHERE id = ? AND forgotten_at IS NULL",
+    );
     for (const episodeId of episodeIds) statement.run(episodeId);
   }
 
   async countAbandoned(maxAttempts = 5): Promise<number> {
     const row = this.#db
-      .prepare("SELECT COUNT(*) AS n FROM episode WHERE reflected_at IS NULL AND attempts >= ?")
+      .prepare(
+        "SELECT COUNT(*) AS n FROM episode WHERE reflected_at IS NULL AND forgotten_at IS NULL AND attempts >= ?",
+      )
       .get(maxAttempts) as unknown as { n: number };
     return Number(row.n);
+  }
+
+  async forget(
+    episodeId: number,
+    options: EpisodeForgetOptions = {},
+  ): Promise<EpisodeForgetResult> {
+    const current = this.#db
+      .prepare("SELECT * FROM episode WHERE id = ?")
+      .get(episodeId) as unknown as EpisodeRow | undefined;
+    if (current === undefined) throw new Error(`episode not found: ${episodeId}`);
+    if (current.forgotten_at !== null) {
+      return { episode: toEpisode(current), alreadyForgotten: true };
+    }
+    const result = this.#db
+      .prepare(
+        `UPDATE episode
+         SET forgotten_at = ?, forgotten_reason = ?, transcript_json = '[]',
+             tool_outcomes_json = '[]', end_reason = NULL
+         WHERE id = ? AND forgotten_at IS NULL`,
+      )
+      .run(this.#now(), normalizeForgetReason(options.reason), episodeId);
+    const row = this.#db
+      .prepare("SELECT * FROM episode WHERE id = ?")
+      .get(episodeId) as unknown as EpisodeRow | undefined;
+    if (row === undefined) throw new Error(`episode not found: ${episodeId}`);
+    return { episode: toEpisode(row), alreadyForgotten: Number(result.changes) === 0 };
+  }
+
+  async unforgottenIds(episodeIds: readonly number[]): Promise<readonly number[]> {
+    if (episodeIds.length === 0) return [];
+    const placeholders = episodeIds.map(() => "?").join(", ");
+    const rows = this.#db
+      .prepare(
+        `SELECT id FROM episode WHERE id IN (${placeholders}) AND forgotten_at IS NULL`,
+      )
+      .all(...episodeIds) as unknown as { id: number }[];
+    const active = new Set(rows.map((row) => Number(row.id)));
+    return episodeIds.filter((episodeId) => active.has(episodeId));
   }
 
   async pruneReflected(olderThanMs: number, now = this.#now()): Promise<number> {
     if (!(olderThanMs > 0)) return 0;
     const cutoff = now - olderThanMs;
     const result = this.#db
-      .prepare("DELETE FROM episode WHERE reflected_at IS NOT NULL AND reflected_at < ?")
+      .prepare(
+        "DELETE FROM episode WHERE reflected_at IS NOT NULL AND forgotten_at IS NULL AND reflected_at < ?",
+      )
       .run(cutoff);
     return Number(result.changes);
   }
 
-  async *exportJsonl(query?: { readonly projectId?: string | null }): AsyncIterable<string> {
+  async *exportJsonl(query?: {
+    readonly projectId?: string | null;
+    readonly includeForgotten?: boolean;
+  }): AsyncIterable<string> {
     const projectId = query?.projectId;
-    const rows = (
-      projectId === undefined || projectId === null
-        ? this.#db.prepare("SELECT * FROM episode ORDER BY id ASC").all()
-        : this.#db
-            .prepare("SELECT * FROM episode WHERE project_id = ? ORDER BY id ASC")
-            .all(projectId)
-    ) as unknown as EpisodeRow[];
+    const conditions: string[] = [];
+    const parameters: (string | number)[] = [];
+    if (projectId !== undefined && projectId !== null) {
+      conditions.push("project_id = ?");
+      parameters.push(projectId);
+    }
+    if (query?.includeForgotten !== true) conditions.push("forgotten_at IS NULL");
+    const where = conditions.length === 0 ? "" : `WHERE ${conditions.join(" AND ")}`;
+    const rows = this.#db
+      .prepare(`SELECT * FROM episode ${where} ORDER BY id ASC`)
+      .all(...parameters) as unknown as EpisodeRow[];
     for (const row of rows) yield `${JSON.stringify(toEpisode(row))}\n`;
   }
 
@@ -205,6 +272,13 @@ export class SqliteEpisodeStore implements EpisodeStore {
     if (!columns.includes("tool_outcomes_json")) {
       this.#db.exec("ALTER TABLE episode ADD COLUMN tool_outcomes_json TEXT NOT NULL DEFAULT '[]'");
     }
+    // Legacy rows predate owner forget: they are active episodes with no tombstone.
+    if (!columns.includes("forgotten_at")) {
+      this.#db.exec("ALTER TABLE episode ADD COLUMN forgotten_at INTEGER");
+    }
+    if (!columns.includes("forgotten_reason")) {
+      this.#db.exec("ALTER TABLE episode ADD COLUMN forgotten_reason TEXT");
+    }
   }
 }
 
@@ -221,12 +295,21 @@ function toEpisode(row: EpisodeRow): Episode {
     endedAt: Number(row.ended_at),
     reflectedAt: row.reflected_at === null ? null : Number(row.reflected_at),
     attempts: Number(row.attempts ?? 0),
+    lifecycle: row.forgotten_at === null ? "active" : "soft_deleted",
+    forgottenAt: row.forgotten_at === null ? null : Number(row.forgotten_at),
+    forgottenReason: row.forgotten_reason ?? null,
     endReason: normalizeEndReason(row.end_reason),
     toolOutcomes: parseToolOutcomes(row.tool_outcomes_json),
   };
 }
 
 function normalizeEndReason(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/\s+/g, " ").trim();
+  return text === "" ? null : text.slice(0, 500);
+}
+
+function normalizeForgetReason(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const text = value.replace(/\s+/g, " ").trim();
   return text === "" ? null : text.slice(0, 500);

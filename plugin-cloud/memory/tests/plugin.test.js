@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.ts";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
+import { SqliteSessionOpsAuditStore } from "@astronexus/dsh-domain/session-ops/audit-store.ts";
 import { apply } from "@astronexus/dsh-plugin-memory";
 
 const OWNER_PATH = "/_astronexus/memory";
@@ -1384,7 +1385,7 @@ async function createMemoryHttpHarness(config = {}) {
   async function seedEpisode(sessionId, turn, projectId) {
     const episodes = new SqliteEpisodeStore(dbPath);
     try {
-      await episodes.record({
+      return await episodes.record({
         sessionId,
         turn,
         transcript: [{ role: "user", text: `episode ${sessionId}`, seq: 1, source: "human" }],
@@ -1401,6 +1402,7 @@ async function createMemoryHttpHarness(config = {}) {
 
   return {
     ctx,
+    dbPath,
     routes,
     call,
     seedMemory,
@@ -1444,6 +1446,7 @@ test("memory owner HTTP route is registered with required auth and rejects non-o
         ["GET", "/episode/export"],
         ["POST", "/forget", { memoryId: "m1" }],
         ["POST", "/experience/forget", { experienceId: "e1" }],
+        ["POST", "/episode/forget", { episodeId: 1 }],
       ]) {
         const result = await h.call(method, route, body);
         assert.equal(result.status, 403, `${method} ${route}`);
@@ -1593,6 +1596,103 @@ test("memory owner HTTP soft-deletes memory and experience with explicit errors"
   }
 });
 
+test("memory owner HTTP forgets an episode, purges its transcript, and audits the action", async () => {
+  const h = await createMemoryHttpHarness();
+  try {
+    h.setPeer(OWNER_PEER);
+    const episode = await h.seedEpisode("session-a", 1, "p1");
+
+    const forgotten = await h.call("POST", "/episode/forget", {
+      episodeId: episode.episodeId,
+      reason: "owner cleanup",
+    });
+    assert.equal(forgotten.status, 200);
+    assert.equal(forgotten.body.ok, true);
+    assert.equal(forgotten.body.episodeId, episode.episodeId);
+    assert.equal(forgotten.body.lifecycle, "soft_deleted");
+    assert.equal(typeof forgotten.body.forgottenAt, "number");
+    assert.equal(forgotten.body.reason, "owner cleanup");
+
+    const exported = await h.call("GET", "/episode/export");
+    assert.equal(exported.status, 200);
+    assert.equal(exported.body.lines, 0);
+    const withForgotten = await h.call("GET", "/episode/export?includeForgotten=1");
+    assert.equal(withForgotten.status, 200);
+    const rows = parseJsonl(withForgotten.body.jsonl);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].lifecycle, "soft_deleted");
+    assert.equal(rows[0].forgottenReason, "owner cleanup");
+    assert.deepEqual(rows[0].transcript, []);
+    const badFlag = await h.call("GET", "/episode/export?includeForgotten=maybe");
+    assert.equal(badFlag.status, 400);
+    assert.equal(badFlag.body.error.code, "INVALID_QUERY");
+
+    const repeated = await h.call("POST", "/episode/forget", {
+      episodeId: episode.episodeId,
+    });
+    assert.equal(repeated.status, 409);
+    assert.equal(repeated.body.error.code, "EPISODE_ALREADY_DELETED");
+    const unknown = await h.call("POST", "/episode/forget", { episodeId: 999_999 });
+    assert.equal(unknown.status, 404);
+    assert.equal(unknown.body.error.code, "EPISODE_NOT_FOUND");
+    for (const body of [
+      {},
+      { episodeId: "1" },
+      { episodeId: 0 },
+      { episodeId: 1.5 },
+      { episodeId: episode.episodeId, reason: "" },
+      { episodeId: episode.episodeId, reason: "x".repeat(501) },
+    ]) {
+      const result = await h.call("POST", "/episode/forget", body);
+      assert.equal(result.status, 400, JSON.stringify(body));
+      assert.equal(result.body.error.code, "INVALID_BODY");
+    }
+    const badMethod = await h.call("GET", "/episode/forget");
+    assert.equal(badMethod.status, 405);
+
+    // The owner action is auditable through the shared session-ops table, without transcript text.
+    const audit = new SqliteSessionOpsAuditStore(h.dbPath);
+    try {
+      const entries = audit.list({ limit: 20 });
+      const ok = entries.find(
+        (entry) => entry.action === "episode.forget" && entry.outcome === "ok",
+      );
+      assert.ok(ok);
+      assert.equal(ok.actor, "owner");
+      assert.equal(ok.sessionId, "session-a");
+      assert.equal(ok.reason, "owner cleanup");
+      assert.equal(ok.detail.episodeId, episode.episodeId);
+      assert.equal(ok.detail.transcriptMessages, 1);
+      assert.equal(JSON.stringify(ok.detail).includes("episode session-a"), false);
+      assert.equal(
+        entries.some(
+          (entry) =>
+            entry.action === "episode.forget" &&
+            entry.outcome === "conflict" &&
+            entry.sessionId === "session-a",
+        ),
+        true,
+      );
+      assert.equal(
+        entries.some(
+          (entry) =>
+            entry.action === "episode.forget" &&
+            entry.outcome === "denied" &&
+            entry.reason === "episode not found: 999999",
+        ),
+        true,
+      );
+    } finally {
+      await audit.close();
+    }
+
+    // Raw episode transcripts are owner-only; the model gets no episode forget tool.
+    assert.equal(h.ctx.tools.defs.get("episode_forget"), undefined);
+  } finally {
+    await h.close();
+  }
+});
+
 function historyTurn(text, turn = 1) {
   return [
     { seq: 1, type: "turn/start", time: 10, data: { turn } },
@@ -1695,6 +1795,61 @@ test("memory backfill replays historical sessions idempotently", async () => {
     );
     assert.equal(parseJsonl((await h.call("GET", "/episode/export")).body.jsonl).length, 2);
     assert.equal(parseJsonl((await h.call("GET", "/export")).body.jsonl).length, 2);
+  } finally {
+    await h.close();
+  }
+});
+
+test("memory backfill skips turns whose episode was forgotten", async () => {
+  const h = await createMemoryHttpHarness();
+  try {
+    const forgotten = await h.seedEpisode("session-forgotten", 1, "p1");
+    h.setPeer(OWNER_PEER);
+    const forgot = await h.call("POST", "/episode/forget", {
+      episodeId: forgotten.episodeId,
+      reason: "do not replay",
+    });
+    assert.equal(forgot.status, 200);
+
+    installSessionQuery(h, {
+      "session-forgotten": {
+        createdAt: 1_000,
+        events: historyTurn("记住：这段历史已经被主人遗忘"),
+      },
+      "session-active": {
+        createdAt: 2_000,
+        events: historyTurn("记住：这段历史仍然可以回填"),
+      },
+    });
+
+    const result = await h.call("POST", "/backfill", {});
+    assert.equal(result.status, 200);
+    assert.deepEqual(
+      {
+        sessions: result.body.sessions,
+        episodes: result.body.episodes,
+        facts: result.body.facts,
+        skipped: result.body.skipped,
+        errors: result.body.errors,
+      },
+      { sessions: 2, episodes: 1, facts: 1, skipped: 0, errors: 0 },
+    );
+    const activeEpisodes = parseJsonl((await h.call("GET", "/episode/export")).body.jsonl);
+    assert.deepEqual(
+      activeEpisodes.map((row) => row.sessionId),
+      ["session-active"],
+    );
+    const allEpisodes = parseJsonl(
+      (await h.call("GET", "/episode/export?includeForgotten=1")).body.jsonl,
+    );
+    assert.deepEqual(
+      allEpisodes.map((row) => row.sessionId),
+      ["session-forgotten", "session-active"],
+    );
+    const facts = parseJsonl((await h.call("GET", "/export")).body.jsonl);
+    assert.equal(facts.length, 1);
+    assert.equal(facts[0].searchText.includes("这段历史仍然可以回填"), true);
+    assert.equal(facts[0].searchText.includes("这段历史已经被主人遗忘"), false);
   } finally {
     await h.close();
   }

@@ -12,6 +12,8 @@ export const MEMORY_OWNER_PATH = "/_astronexus/memory";
 const DEFAULT_EXPORT_LIMIT = 50;
 const MAX_EXPORT_LIMIT = 500;
 const MAX_BACKFILL_LIMIT = 100;
+const MAX_FORGET_REASON_CHARS = 500;
+const OWNER_ACTOR = "owner";
 
 class RouteError extends Error {
   constructor(status, message, code) {
@@ -60,6 +62,19 @@ function queryProjectId(query) {
   if (raw === null) return undefined;
   const value = raw.trim();
   return value === "" ? undefined : value;
+}
+
+function queryIncludeForgotten(query) {
+  const raw = query.get("includeForgotten");
+  if (raw === null) return false;
+  const value = raw.trim().toLowerCase();
+  if (value === "1" || value === "true") return true;
+  if (value === "0" || value === "false") return false;
+  throw new RouteError(
+    400,
+    "includeForgotten must be true/false or 1/0",
+    "INVALID_QUERY",
+  );
 }
 
 async function readJson(req, maxBytes = MAX_BODY_BYTES) {
@@ -147,6 +162,14 @@ function requiredText(input, field) {
   return value.trim();
 }
 
+function requiredEpisodeId(input) {
+  const value = input.episodeId;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+    throw new RouteError(400, "episodeId must be a positive integer", "INVALID_BODY");
+  }
+  return value;
+}
+
 function optionalText(input, field) {
   const value = input[field];
   if (value === undefined || value === null) return undefined;
@@ -167,7 +190,16 @@ async function collectJsonl(iterable, limit) {
   return lines;
 }
 
-export function createOwnerHandler({ store, experience, episodes, backfill }) {
+export function createOwnerHandler({ store, experience, episodes, backfill, audit }) {
+  const recordAudit = (entry) => {
+    if (typeof audit !== "function") return;
+    try {
+      audit(entry);
+    } catch {
+      // The forget has already been decided; an audit failure must not rewrite the response.
+    }
+  };
+
   async function exportRoute(res, kind, iterable, projectId, limit) {
     const lines = await collectJsonl(iterable, limit);
     sendJson(res, 200, {
@@ -225,6 +257,96 @@ export function createOwnerHandler({ store, experience, episodes, backfill }) {
     });
   }
 
+  async function forgetEpisode(req, res) {
+    const input = recordOf(await readJson(req));
+    const episodeId = requiredEpisodeId(input);
+    const reason = optionalText(input, "reason");
+    if (reason !== undefined && reason.length > MAX_FORGET_REASON_CHARS) {
+      throw new RouteError(
+        400,
+        `reason must be at most ${MAX_FORGET_REASON_CHARS} characters`,
+        "INVALID_BODY",
+      );
+    }
+    const current = await episodes.get(episodeId);
+    if (current === undefined) {
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "episode.forget",
+        outcome: "denied",
+        reason: `episode not found: ${episodeId}`,
+        detail: { episodeId },
+      });
+      throw new RouteError(404, `episode not found: ${episodeId}`, "EPISODE_NOT_FOUND");
+    }
+    if (current.lifecycle === "soft_deleted") {
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "episode.forget",
+        sessionId: current.sessionId,
+        outcome: "conflict",
+        reason: `episode already deleted: ${episodeId}`,
+        detail: { episodeId },
+      });
+      throw new RouteError(
+        409,
+        `episode already deleted: ${episodeId}`,
+        "EPISODE_ALREADY_DELETED",
+      );
+    }
+    let result;
+    try {
+      result = await episodes.forget(episodeId, reason === undefined ? {} : { reason });
+    } catch (error) {
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "episode.forget",
+        sessionId: current.sessionId,
+        outcome: "error",
+        reason: error instanceof Error ? error.message : "episode forget failed",
+        detail: { episodeId },
+      });
+      throw error;
+    }
+    if (result.alreadyForgotten) {
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "episode.forget",
+        sessionId: current.sessionId,
+        outcome: "conflict",
+        reason: `episode already deleted: ${episodeId}`,
+        detail: { episodeId },
+      });
+      throw new RouteError(
+        409,
+        `episode already deleted: ${episodeId}`,
+        "EPISODE_ALREADY_DELETED",
+      );
+    }
+    recordAudit({
+      actor: OWNER_ACTOR,
+      action: "episode.forget",
+      sessionId: current.sessionId,
+      outcome: "ok",
+      ...(reason === undefined ? {} : { reason }),
+      detail: {
+        episodeId,
+        turn: current.turn,
+        reflected: current.reflectedAt !== null,
+        transcriptMessages: current.transcript.length,
+        transcriptBytes: Buffer.byteLength(JSON.stringify(current.transcript)),
+      },
+    });
+    const episode = result.episode;
+    sendJson(res, 200, {
+      ok: true,
+      episodeId: episode.episodeId,
+      lifecycle: episode.lifecycle,
+      forgottenAt: episode.forgottenAt,
+      ...(episode.forgottenReason === null ? {} : { reason: episode.forgottenReason }),
+    });
+  }
+
   return async (req, res, peer) => {
     try {
       if (peer?.principal?.kind !== "owner") {
@@ -249,12 +371,24 @@ export function createOwnerHandler({ store, experience, episodes, backfill }) {
           const limit = queryLimit(route.query);
           const projectId = queryProjectId(route.query);
           const query = projectId === undefined ? undefined : { projectId };
+          const includeForgotten =
+            route.tail === "episode/export" ? queryIncludeForgotten(route.query) : false;
           if (route.tail === "export") {
             await exportRoute(res, "memory", store.exportJsonl(query), projectId, limit);
           } else if (route.tail === "experience/export") {
             await exportRoute(res, "experience", experience.exportJsonl(query), projectId, limit);
           } else {
-            await exportRoute(res, "episode", episodes.exportJsonl(query), projectId, limit);
+            const episodeQuery = {
+              ...(projectId === undefined ? {} : { projectId }),
+              ...(includeForgotten ? { includeForgotten: true } : {}),
+            };
+            await exportRoute(
+              res,
+              "episode",
+              episodes.exportJsonl(episodeQuery),
+              projectId,
+              limit,
+            );
           }
           return;
         }
@@ -274,6 +408,15 @@ export function createOwnerHandler({ store, experience, episodes, backfill }) {
             return;
           }
           await forgetExperience(req, res);
+          return;
+        }
+        case "episode/forget": {
+          if (method !== "POST") {
+            res.setHeader?.("allow", "POST");
+            sendJson(res, 405, { ok: false, error: { message: "method not allowed", code: "METHOD_NOT_ALLOWED" } });
+            return;
+          }
+          await forgetEpisode(req, res);
           return;
         }
         case "backfill": {
@@ -316,13 +459,13 @@ export function createOwnerHandler({ store, experience, episodes, backfill }) {
   };
 }
 
-export function installMemoryOwnerRoutes(ctx, { store, experience, episodes, backfill }) {
+export function installMemoryOwnerRoutes(ctx, { store, experience, episodes, backfill, audit }) {
   const install = (host) => {
     const webServer =
       host?.webServer ??
       (typeof ctx.get === "function" ? ctx.get("webServer") : undefined);
     if (!webServer || typeof webServer.register !== "function") return;
-    const handler = createOwnerHandler({ store, experience, episodes, backfill });
+    const handler = createOwnerHandler({ store, experience, episodes, backfill, audit });
     const dispose = webServer.register({
       kind: "prefix",
       path: MEMORY_OWNER_PATH,

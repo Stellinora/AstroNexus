@@ -6,6 +6,7 @@ import { selectExperienceForInjection } from "@astronexus/dsh-domain/experience/
 import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-store.ts";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 import { MEMORY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+import { SqliteSessionOpsAuditStore } from "@astronexus/dsh-domain/session-ops/audit-store.ts";
 
 import { backfillSessions } from "./backfill.js";
 import { MAX_MEMORY_TEXT_CHARS, isQuestionLike } from "./filters.js";
@@ -67,6 +68,21 @@ export function apply(ctx, config = {}) {
   const store = new SqliteMemoryStore(dbPath);
   const experience = new SqliteExperienceStore(dbPath);
   const episodes = new SqliteEpisodeStore(dbPath);
+  let auditStore;
+  const recordAudit = (entry) => {
+    try {
+      if (auditStore === undefined) auditStore = new SqliteSessionOpsAuditStore(dbPath);
+      auditStore.record(entry);
+    } catch (error) {
+      // The operation has already been decided; audit failure must not change its response.
+      if (config.debug === true) {
+        console.error(
+          "[astronexus-memory] audit write failed:",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
+  };
 
   // Read-mostly handle for sibling plugins (device-provider builds delegation briefs from it).
   // One store instance, so the single-writer rule still holds.
@@ -217,6 +233,7 @@ export function apply(ctx, config = {}) {
     store.close().catch(() => {});
     experience.close().catch(() => {});
     episodes.close().catch(() => {});
+    if (auditStore !== undefined) auditStore.close().catch(() => {});
   });
 
   // Owner HTTP route uses this closure to read DSH session history and replay it through a fresh
@@ -225,6 +242,7 @@ export function apply(ctx, config = {}) {
     store,
     experience,
     episodes,
+    audit: recordAudit,
     backfill: (options = {}) =>
       backfillSessions({
         ...options,

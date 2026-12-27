@@ -111,16 +111,21 @@ async function readSessionEvents(id, { sessionQuery, sessionPersistence }) {
 }
 
 async function loadKnownEpisodeKeys(episodes) {
-  const keys = new Set();
-  if (!episodes || typeof episodes.exportJsonl !== "function") return keys;
+  const known = new Set();
+  const forgotten = new Set();
+  if (!episodes || typeof episodes.exportJsonl !== "function") return { known, forgotten };
   try {
-    for await (const line of episodes.exportJsonl()) {
+    for await (const line of episodes.exportJsonl({ includeForgotten: true })) {
       const text = String(line).trim();
       if (text === "") continue;
       try {
         const row = JSON.parse(text);
         if (row && row.sessionId !== undefined && row.turn !== undefined) {
-          keys.add(`${row.sessionId}:${row.turn}`);
+          const key = `${row.sessionId}:${row.turn}`;
+          known.add(key);
+          if (row.lifecycle === "soft_deleted" || row.forgottenAt != null) {
+            forgotten.add(key);
+          }
         }
       } catch {
         // Ignore malformed export lines; unique storage still protects against duplicates.
@@ -129,7 +134,7 @@ async function loadKnownEpisodeKeys(episodes) {
   } catch {
     // Counting may fall back to attempts if the export surface is unavailable.
   }
-  return keys;
+  return { known, forgotten };
 }
 
 /**
@@ -193,7 +198,7 @@ export async function backfillSessions({
   });
   const selected = candidates.slice(0, effectiveLimit);
 
-  const knownEpisodes = await loadKnownEpisodeKeys(episodes);
+  const { known: knownEpisodes, forgotten: forgottenTurns } = await loadKnownEpisodeKeys(episodes);
   const stats = { sessions: 0, episodes: 0, facts: 0, skipped: 0, errors: 0 };
   const pipelineConfig = {
     projectId,
@@ -221,7 +226,7 @@ export async function backfillSessions({
     // with another historical session.
     const pipeline = createMemoryEventPipeline({
       stores: { store, episodes },
-      config: pipelineConfig,
+      config: { ...pipelineConfig, forgottenTurns },
       refresh,
     });
     for (const event of events) {

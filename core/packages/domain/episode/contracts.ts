@@ -13,6 +13,9 @@ export type EpisodeSource =
   | "tool-result"
   | "unknown";
 
+/** A forgotten episode keeps its row as a content-free tombstone. */
+export type EpisodeLifecycle = "active" | "soft_deleted";
+
 export const EPISODE_SOURCES: readonly EpisodeSource[] = [
   "human",
   "goal",
@@ -76,6 +79,12 @@ export interface Episode {
   readonly reflectedAt: number | null;
   /** Reflexion attempts already spent on this episode; unreflected episodes stop being retried at the cap. */
   readonly attempts: number;
+  /** `soft_deleted` tombstones retain metadata but their transcript has been purged. */
+  readonly lifecycle: EpisodeLifecycle;
+  /** When the owner forgot this episode, or null while active. */
+  readonly forgottenAt: number | null;
+  /** Owner-supplied forget reason, or null. */
+  readonly forgottenReason: string | null;
   /** Why the turn ended (completed/aborted/error with compact detail); null for legacy rows. */
   readonly endReason?: string | null;
   /** Mechanical tool call outcomes for the turn; empty for legacy rows. */
@@ -103,10 +112,22 @@ export interface EpisodeScope {
   readonly projectId?: string | null;
 }
 
+export interface EpisodeForgetOptions {
+  readonly reason?: string | null;
+}
+
+export interface EpisodeForgetResult {
+  readonly episode: Episode;
+  /** True when the episode was already forgotten; the first tombstone is left untouched. */
+  readonly alreadyForgotten: boolean;
+}
+
 export interface EpisodeStore {
   record(input: EpisodeInput): Promise<Episode>;
+  /** Read one episode, including a forgotten tombstone. */
+  get(episodeId: number): Promise<Episode | undefined>;
   /**
-   * Episodes awaiting reflection, oldest first.
+   * Episodes awaiting reflection, oldest first. Forgotten episodes are never returned.
    * @param limit maximum rows to return.
    * @param maxAttempts episodes with this many failed attempts are skipped, so one unusable
    * transcript cannot block the queue forever.
@@ -120,17 +141,34 @@ export interface EpisodeStore {
   markReflected(episodeIds: readonly number[]): Promise<void>;
   /** Record one failed distillation attempt without consuming the episode. */
   markAttempt(episodeIds: readonly number[]): Promise<void>;
-  /** Unreflected episodes that already hit the attempt cap and will not be retried. */
+  /** Unreflected, unforgotten episodes that already hit the attempt cap and will not be retried. */
   countAbandoned(maxAttempts?: number): Promise<number>;
+  /**
+   * Forget one episode: keep its metadata row as a tombstone and purge its transcript, tool
+   * outcomes and end reason. Repeating the call is a no-op that reports `alreadyForgotten`.
+   * Missing ids throw. The stored reason is trimmed and bounded; a later repeat cannot rewrite it.
+   */
+  forget(episodeId: number, options?: EpisodeForgetOptions): Promise<EpisodeForgetResult>;
+  /** Return the subset of ids that still exist and are not forgotten. */
+  unforgottenIds(episodeIds: readonly number[]): Promise<readonly number[]>;
   /**
    * Drop reflected transcripts older than the cutoff. Unreflected episodes are never touched:
    * they are still the only copy of something the reflection pipeline has not consumed yet.
+   * Forgotten tombstones are never pruned: they carry no content and prevent a later session
+   * backfill from recreating the episode.
    * @param olderThanMs - retention window; a non-positive window disables pruning.
    * @param now - cloud time.
    * @returns how many rows were removed.
    */
   pruneReflected(olderThanMs: number, now?: number): Promise<number>;
-  /** Export every episode (optionally scoped to one project) as JSONL, oldest first. */
-  exportJsonl(query?: { readonly projectId?: string | null }): AsyncIterable<string>;
+  /**
+   * Export episodes (optionally scoped to one project) as JSONL, oldest first. Forgotten
+   * tombstones are omitted unless `includeForgotten` is set; they then export with empty
+   * transcripts and their forget metadata.
+   */
+  exportJsonl(query?: {
+    readonly projectId?: string | null;
+    readonly includeForgotten?: boolean;
+  }): AsyncIterable<string>;
   close(): Promise<void>;
 }

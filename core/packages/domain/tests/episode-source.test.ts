@@ -106,6 +106,14 @@ test("episode records true provenance and treats legacy rows as unknown", async 
     assert.equal(pending[0]?.transcript[0]?.source, undefined);
     assert.equal(pending[0]?.endReason, null);
     assert.deepEqual(pending[0]?.toolOutcomes, []);
+    assert.equal(pending[0]?.lifecycle, "active");
+    assert.equal(pending[0]?.forgottenAt, null);
+    assert.equal(pending[0]?.forgottenReason, null);
+    // The additive migration is enough for an old row to be forgotten later.
+    const forgotten = await migrated.forget(pending[0].episodeId, { reason: "legacy cleanup" });
+    assert.equal(forgotten.episode.lifecycle, "soft_deleted");
+    assert.equal(forgotten.episode.forgottenReason, "legacy cleanup");
+    assert.deepEqual(forgotten.episode.transcript, []);
   } finally {
     await migrated.close();
     rmSync(dir, { recursive: true, force: true });
