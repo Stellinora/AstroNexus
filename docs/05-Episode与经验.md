@@ -9,3 +9,5 @@ Episode 是反思的最小单位：一条 DSH 会话的一个 turn 的原始转�
 - 数据运维：owner 可导出/遗忘 episode；见 [18 记忆最小闭环](18-记忆最小闭环.md)。
 
 相关：[02 记忆架构](02-记忆架构.md)。
+
+- 身份域：episode/experience 带 `domain_id`；reflect/backfill 按域处理，禁止混域。

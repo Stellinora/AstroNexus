@@ -1,6 +1,6 @@
 # 39 · Client Agent 插件
 
-`@astronexus/dsh-client-agent`：把本机 DSH 宿主接入云端成为设备，长轮询领取任务并在本地隔离 Agent/session 中执行、回报结果。当前版本 `0.1.6`（`client-v0.1.6`），`private: true`，由 GitHub Release tarball 分发；DSH `^0.3.0-rc.2`（验证 `0.3.0-rc.4`），Node `>=24`。
+`@astronexus/dsh-client-agent`：把本机 DSH 宿主接入云端成为设备，长轮询领取任务并在本地隔离 Agent/session 中执行、回报结果。当前版本 `0.2.0`（`client-v0.2.0`），`private: true`，由 GitHub Release tarball 分发；DSH `^0.3.0-rc.2`（验证 `0.3.0-rc.4`），Node `>=24`。
 
 ## 安装
 
@@ -35,6 +35,15 @@ Configure 页呈现 `cloudBaseUrl`、`pairingCode`、`allowedRoots`、`workingDi
 - 配对：`/enroll` 匿名 POST（`code`、`kind: "dsh"`、`declared`、`maxConcurrency: 1`、`version`）；成功后 token 写入 DSH credentials（键 `astronexus-client-agent/device`）。
 - 执行目录：owner 批准的 `workspaceTarget` 优先；无 target 时使用 `allowedRoots` / `workingDirectory` fallback；两者皆空时无 target 任务失败关闭，不自动创建目录。
 - 云端 owner 需显式启用委派路由（`route <agent-id> --enable`，必要时 `--primary`），否则模型侧没有 `device_delegate`。
+
+## 升级下发（0.2.0）
+
+- 0.2.0 是首个带 updater 的 client-agent；`0.1.5`/`0.1.6` 没有 updater，不能远程升级，首次升级需手动安装一次。
+- 更新协议：`update-wait`（空闲时设备 token 长轮询）、`update-report`/`update-status`（job token），有运行中任务时 drain，不并发更新。
+- 发布 manifest v2 使用 Ed25519 分离签名；云端和 helper 都校验精确字节、官方 URL、tarball SHA-256/size、DSH 兼容和最低版本。
+- Linux headless + systemd user 可安装独立 updater helper 自动更新；DSH Desktop 与 Windows 当前 manual-only。
+- 云端 owner API：`/_astronexus/devices/client-releases`、`client-releases-refresh`、`update`、`update-cancel`、`update-status`、`update-audit`；本版没有 owner 升级 UI/CLI。
+- 设备列表/SSE 返回安全的 `update` 摘要；不暴露 report token、URL 或命令。
 
 ## 设备协议
 
