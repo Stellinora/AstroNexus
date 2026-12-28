@@ -1,6 +1,6 @@
 # 发行线与发布
 
-cloud 与 client-agent 两条发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。当前已发布 cloud 0.2.1，client-agent 为 0.1.5；多租户明确不做。
+cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。手机端 Android 客户端将另开一条发布线（尚未实现）；iOS 不发布官方包，只保留源码与构建说明。当前已发布 cloud 0.2.1，client-agent 为 0.1.5；仓库目标 cloud 0.2.2（未发布）；多租户明确不做。
 
 ## 当前已发布
 
@@ -9,7 +9,7 @@ cloud 与 client-agent 两条发行线独立发布，分别使用 `cloud-v*`、`
 | cloud | 0.2.1 | [`cloud-v0.2.1`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.2.1) | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.2.1@sha256:e51bc0324a782bceca773d4c742e54e85167bd321690f5d2266018c5ed23f148` | 基座 `0.3.0-rc.4` | `24.22.3` |
 | client-agent | 0.1.5 | [`client-v0.1.5`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.5) | `@astronexus/dsh-client-agent`（GitHub Release tarball） | 兼容 `^0.3.0-rc.2`，已验证 `0.3.0-rc.4` | `>=24` |
 
-cloud 不生成 `latest` 镜像标签，发布包固定到 `tag@digest`。
+`release/cloud.json` 已切到 `0.2.2` / `cloud-v0.2.2`（未发布）；本表仍是当前已发布版本。cloud 不生成 `latest` 镜像标签，发布包固定到 `tag@digest`。
 
 Release 资产：
 
@@ -17,6 +17,14 @@ Release 资产：
 - client-agent：`astronexus-client-<版本>.tgz`、`astronexus-client-<版本>.manifest.json`（不发布 npm）。
 
 安装与部署见 [Client Agent 说明](../plugin-client/client-agent/README.md)、[云端部署说明](../infra/docker/README.md)。
+
+## 手机端发布策略（2026-12-28）
+
+手机端尚未实现；以下只记录发布策略，不代表已有产物。
+
+- **Android**：官方发布签名 APK，走 GitHub Releases。发布线标签待定（建议 `android-v*`）。release keystore、密码、alias 只放 GitHub Secrets，不进仓库；CI 构建、签名、校验并上传 APK 与 SHA-256。不强制上 Google Play；上架 Google Play 另行决策。
+- **iOS**：不发布官方 ipa、TestFlight 或 App Store 包；只保留 iOS 源码和 Xcode 构建说明，由部署者自行签名 / 构建。AN 不承担 Apple Developer Program、证书、描述文件、App Store Connect 与审核。
+- 官方只承诺 Android APK；自部署者可以自行构建 Android / iOS。以后若要官方 iOS 包，单独立项。
 
 ## 发布步骤
 

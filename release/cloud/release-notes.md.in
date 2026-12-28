@@ -51,20 +51,20 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 
 ## 本版要点（@PRODUCT_VERSION@）
 
-- **C7 即时停止**：设备新增 `/cancel-wait` 长轮询，owner 取消立即到达运行中的任务；旧设备/旧云端回退 heartbeat；reference runner 也处理取消。
-- **D3 episode owner forget**：owner `POST /_astronexus/memory/episode/forget` 生成无内容 tombstone；`/episode/export?includeForgotten=1`；reflect/backfill 排除已遗忘 episode；记录审计。
-- **D5 按次使用流水**：append-only `permission_usage`；single/permanent/paragraph 每次使用落库；owner `GET /_astronexus/permissions/usage` 与 SSE `usage`。
-- **worker profile 用户层**：`@astronexus/dsh-worker-bundle` 承载托管行；worker profile patch 变用户层；entrypoint/Windows 安装器 seed-only + 迁移，保留用户配置。
-- **文档与插件显示**：全仓 tracked 文档/README/发行模板/插件 README/locale/package description 精简；插件显示只保留最小功能简介。
-- **0.2.0 基础**：Web UI/品牌/插件拆分、身份/模式、provider 丢失修复继续保留。
-- **验证**：全量 `703 tests / 701 pass / 0 fail / 2 skipped`；workspace `52 passed`。D6 在 DSH `0.3.0-rc.4` Web profile 上真实运行 schedule（含重启/过期补投递）、jobs、goal 工具；0.2.0 已在 lenovocentre 完成 0.1.6→0.2.0 真实升级。
+- **AstroNexus 工作区**：新增 owner 设置页（标题 + subtitle），左侧“权限使用 / 记忆片段”两个页签；D5 权限流水支持会话选择、SSE 实时更新/轮询回退，D3 记忆片段支持分页、tombstone 展示和带确认/原因的遗忘操作。新增 owner `GET /_astronexus/memory/episode/list`。
+- **B6 日志脱敏闭环**：镜像入口改为 `log-supervisor.mjs`，拦截所有继承 stdout/stderr 的 Node 与非 Node 子进程输出；`log-redactor.mjs` 保留为 Node 进程内纵深防御；共享 `log-redaction-core.mjs`；原始命中行仍只写入容器内 0600 文件。
+- **手机端发布策略**：记录 Android 官方 APK、iOS 不发布官方包（只保留源码/构建说明）的策略；手机端尚未实现。
+- **0.2.1 基础**：C7 即时停止、D3 episode forget、D5 权限流水、worker profile bundle、文档/插件显示精简、D6 原生调度真实验证继续保留。
+- **验证**：全量 `717 tests / 715 pass / 0 fail / 2 skipped`；workspace `52 passed`；B6 容器级脱敏与 Workspace UI 测试通过；D6 在 DSH `0.3.0-rc.4` Web profile 上真实运行 schedule（含重启/过期补投递）、jobs、goal 工具。
 - **发行范围**：cloud 发行线；client-agent 保持 `0.1.5`；**多租户明确不做**。
 
 ## 本版范围与已知限制（@CHANNEL@）
 
 - **发行边界**：本版本为@RELEASE_CHANNEL_LABEL@；发行本身@RELEASE_CUTOVER_NOTE@。当前镜像内 DSH 基座为 `@DSH_VERSION@`；本 Release 只发布该基座对应的云端镜像。
 - **平台/租户**：仅 `@IMAGE_PLATFORM@` 镜像；**单租户**。**多租户明确不做**；人的登录/认证与反向代理/TLS 仍按仓库决策暂缓。模板默认只绑回环或受控内网地址。
-- **B6 日志脱敏范围（本版已收口）**：entrypoint 在最早的 `dsh plugin`/`render` 等命令前预加载 `log-redactor.mjs`，脱敏 URL token/API key、JSON 凭据字段、`Bearer` 值、`key=value` 与常见密钥前缀，含凭据的原始行只写入容器内 0600 捕获文件。它只覆盖 Node/JS 进程写入 stdout/stderr 的行，不覆盖非 Node 子进程直写、绕过 stdout/stderr 的文件/syslog、历史日志或自定义编码值；这些路径仍需容器权限、卷访问控制与日志存储隔离约束。日志仍按敏感数据对待，禁止外发、集中采集或粘贴到工单/聊天/issue。
-- **真实环境验收**：D6 已在本机 DSH `0.3.0-rc.4` Web profile 上真实运行 schedule（含重启/过期补投递）、jobs、goal 工具；0.2.0 已在 lenovocentre 完成 0.1.6→0.2.0 真实升级。C7 真实设备端验收、D3/D5 真实 DSH 运行验收、0.2.1 真实升级/回滚、Windows/client 正式发行仍未关闭。
-- **升级/回滚**：0.2.0 已完成真实升级；0.2.1 升级/回滚与跨 DSH 大版本回滚未演练；请先在隔离/预部署环境验证备份与恢复后再用于重要数据。B7 备份仍不包含 profile 用户层的 provider/默认模型配置，恢复后需重新配置或从独立配置备份放回。
+- **B6 日志脱敏范围**：容器级 supervisor 覆盖继承 stdout/stderr 的 Node 与非 Node 子进程；仍不覆盖子进程绕过 stdout/stderr 直写文件/syslog/`/proc/1/fd/1`、历史日志以及非 UTF-8/加密编码。这些路径靠容器权限、卷访问控制与日志存储隔离；日志仍按敏感数据对待，禁止外发、集中采集或粘贴到工单/聊天/issue。
+- **Workspace UI**：owner-only；非 owner 会看到服务端 403；本轮未做 i18n/locale（留到单独小版本）；`episode/list` 默认不返回 tombstone，UI 显式请求 `includeForgotten=1`。
+- **真实环境验收**：D6 已在本机真实运行；0.2.0 已在 lenovocentre 完成 0.1.6→0.2.0 真实升级。C7 真实设备端验收、D3/D5 真实 DSH 运行验收、0.2.1/0.2.2 真实升级/回滚、Windows/client 正式发行仍未关闭；client-agent 0.1.5 不含 C7 `cancel-wait` watcher，端到端即时取消需要新版客户端。
+- **升级/回滚**：0.2.0 已完成真实升级；0.2.1/0.2.2 升级/回滚与跨 DSH 大版本回滚未演练；请先在隔离/预部署环境验证备份与恢复后再用于重要数据。B7 备份仍不包含 profile 用户层的 provider/默认模型配置，恢复后需重新配置或从独立配置备份放回。
+- **后续范围**：身份/模式 v1 后续、i18n、Windows/portable 真实安装验证按用户决定延后；手机端尚未实现。
 - **凭据边界**：发布包不含任何密钥或机器私有配置。owner/启动日志、`dsh.env`、设备凭据与配对码均按敏感数据处理；不要粘贴到聊天、工单或公开 issue。
