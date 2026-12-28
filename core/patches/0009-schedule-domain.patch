@@ -1,0 +1,168 @@
+--- a/node_modules/@deepseek-ai/dsh-schedule/src/index.ts
++++ b/node_modules/@deepseek-ai/dsh-schedule/src/index.ts
+@@ -237,6 +237,9 @@
+       .default(DEFAULT_NEW_SESSION_INTERVAL_SECONDS),
+   })
+ 
++  /** AstroNexus 0.2.4: this build pre-binds schedule-created Sessions through `astronexusDomains`. */
++  readonly supportsSessionDomainInheritance: boolean = true
++
+   /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
+   private readonly limits: ScheduleRuntimeLimits
+   private readonly ready: Promise<Domain<typeof scheduleDomain>>
+@@ -435,6 +438,7 @@
+       signal?.throwIfAborted()
+       await this.validateTarget(target, signal)
+       signal?.throwIfAborted()
++      this.bindTaskDomain(id, actorSessionId, target)
+       const createdAt = new Date(now).toISOString()
+       const task = scheduleTaskSchema.parse({
+         record, target, involvedSessionIds: involved(actorSessionId, target, []), status: 'active',
+@@ -626,6 +630,7 @@
+         await this.validateTarget(effectiveTarget, signal)
+         signal?.throwIfAborted()
+       }
++      this.bindTaskDomain(request.id, actorSessionId, effectiveTarget)
+       const task = revisedTask(current, request.patch, target, actorSessionId, Date.now())
+       await tasks.put(request.id, task)
+       this.emitChanged()
+@@ -661,6 +666,40 @@
+   }
+ 
+   /**
++   * AstroNexus 0.2.4: bind a task to a real identity domain before its durable write.
++   * The domain service is optional; when mounted it must expose the schedule seam. An actor
++   * Session supplies its trusted domain, while a human caller falls back to the existing
++   * schedule binding, the target Session's binding, then the configured default domain.
++   */
++  private bindTaskDomain(
++    scheduleId: ScheduleId,
++    actorSessionId: SessionId | undefined,
++    target: ScheduleTarget | undefined,
++  ): void {
++    const domains = this.ctx.get('astronexusDomains')
++    if (domains === undefined) return
++    if (typeof domains.bindSchedule !== 'function') {
++      throw new Error('schedule: astronexusDomains.bindSchedule is unavailable; refusing to write a task without a domain binding')
++    }
++    let domainId: string | undefined
++    if (actorSessionId === undefined) {
++      const existing = typeof domains.scheduleDomain === 'function'
++        ? domains.scheduleDomain(scheduleId)
++        : undefined
++      if (existing !== undefined) {
++        domainId = existing.domainId
++      } else if (target?.kind === 'session') {
++        const targetBinding = typeof domains.sessionDomain === 'function'
++          ? domains.sessionDomain(target.sessionId)
++          : undefined
++        if (targetBinding !== undefined) domainId = targetBinding.domainId
++      }
++      if (domainId === undefined) domainId = domains.defaultDomainId
++    }
++    domains.bindSchedule(scheduleId, actorSessionId, domainId)
++  }
++
++  /**
+    * Resolve a requested destination without activating a Session.
+    *
+    * A `session` target must exist and must not belong to a delegated child: a live Agent answers through
+--- a/node_modules/@deepseek-ai/dsh-schedule/src/runtime.ts
++++ b/node_modules/@deepseek-ai/dsh-schedule/src/runtime.ts
+@@ -477,6 +477,15 @@
+       sessionId = task.pendingDelivery.targetSessionId
+       agent = await this.reservedAgent(sessionId)
+     }
++    // AstroNexus 0.2.4: a `new`/`new_once` Session has no parent, so pre-bind it from the task's
++    // domain before creation or delivery. A missing mapping fails closed instead of defaulting.
++    const domains = this.ctx.get('astronexusDomains')
++    if (domains !== undefined) {
++      if (typeof domains.inheritSchedule !== 'function') {
++        throw new Error('schedule: astronexusDomains.inheritSchedule is unavailable; refusing to create a Session without a domain binding')
++      }
++      domains.inheritSchedule(sessionId, task.record.id)
++    }
+     agent ??= await this.createAgent(sessionId, target.create)
+     await this.joinWorkspace(sessionId, target.create.cwd)
+     this.nameSession(agent, task)
+--- a/node_modules/@deepseek-ai/dsh-schedule/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-schedule/lib/index.js
+@@ -1588,6 +1588,13 @@
+ 			sessionId = task.pendingDelivery.targetSessionId;
+ 			agent = await this.reservedAgent(sessionId);
+ 		}
++		// AstroNexus 0.2.4: a `new`/`new_once` Session has no parent, so pre-bind it from the task's
++		// domain before creation or delivery. A missing mapping fails closed instead of defaulting.
++		const domains = this.ctx.get("astronexusDomains");
++		if (domains !== void 0) {
++			if (typeof domains.inheritSchedule !== "function") throw new Error("schedule: astronexusDomains.inheritSchedule is unavailable; refusing to create a Session without a domain binding");
++			domains.inheritSchedule(sessionId, task.record.id);
++		}
+ 		agent ??= await this.createAgent(sessionId, target.create);
+ 		await this.joinWorkspace(sessionId, target.create.cwd);
+ 		this.nameSession(agent, task);
+@@ -2224,6 +2231,8 @@
+ 		controllerChild;
+ 		operation;
+ 		stopping = false;
++		/** AstroNexus 0.2.4: this build pre-binds schedule-created Sessions through `astronexusDomains`. */
++		supportsSessionDomainInheritance = true;
+ 		/**
+ 		* @param ctx - Host services owning storage, dispatch, and Session restoration.
+ 		* @param config - Validated delivery-history retention and new-Session admission configuration.
+@@ -2378,6 +2387,7 @@
+ 				signal?.throwIfAborted();
+ 				await this.validateTarget(target, signal);
+ 				signal?.throwIfAborted();
++				this.bindTaskDomain(id, actorSessionId, target);
+ 				const createdAt = new Date(now).toISOString();
+ 				const task = scheduleTaskSchema.parse({
+ 					record,
+@@ -2569,6 +2579,7 @@
+ 					await this.validateTarget(effectiveTarget, signal);
+ 					signal?.throwIfAborted();
+ 				}
++				this.bindTaskDomain(request.id, actorSessionId, effectiveTarget);
+ 				const task = revisedTask(current, request.patch, target, actorSessionId, Date.now());
+ 				await tasks.put(request.id, task);
+ 				this.emitChanged();
+@@ -2597,6 +2608,28 @@
+ 			return this.ready;
+ 		}
+ 		/**
++		* AstroNexus 0.2.4: bind a task to a real identity domain before its durable write.
++		* The domain service is optional; when mounted it must expose the schedule seam. An actor
++		* Session supplies its trusted domain, while a human caller falls back to the existing
++		* schedule binding, the target Session's binding, then the configured default domain.
++		*/
++		bindTaskDomain(scheduleId, actorSessionId, target) {
++			const domains = this.ctx.get("astronexusDomains");
++			if (domains === void 0) return;
++			if (typeof domains.bindSchedule !== "function") throw new Error("schedule: astronexusDomains.bindSchedule is unavailable; refusing to write a task without a domain binding");
++			let domainId;
++			if (actorSessionId === void 0) {
++				const existing = typeof domains.scheduleDomain === "function" ? domains.scheduleDomain(scheduleId) : void 0;
++				if (existing !== void 0) domainId = existing.domainId;
++				else if (target?.kind === "session") {
++					const targetBinding = typeof domains.sessionDomain === "function" ? domains.sessionDomain(target.sessionId) : void 0;
++					if (targetBinding !== void 0) domainId = targetBinding.domainId;
++				}
++				if (domainId === void 0) domainId = domains.defaultDomainId;
++			}
++			domains.bindSchedule(scheduleId, actorSessionId, domainId);
++		}
++		/**
+ 		* Resolve a requested destination without activating a Session.
+ 		*
+ 		* A `session` target must exist and must not belong to a delegated child: a live Agent answers through
+--- a/node_modules/@deepseek-ai/dsh-schedule/lib/types/index.d.ts
++++ b/node_modules/@deepseek-ai/dsh-schedule/lib/types/index.d.ts
+@@ -60,6 +60,8 @@
+ export declare class ScheduleService extends TypertRemoteService {
+     static inject: string[];
+     static Config: z<Config>;
++    /** AstroNexus 0.2.4: this build pre-binds schedule-created Sessions through `astronexusDomains`. */
++    readonly supportsSessionDomainInheritance: boolean;
+     /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
+     private readonly limits;
+     private readonly ready;

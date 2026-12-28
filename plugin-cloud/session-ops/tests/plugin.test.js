@@ -595,3 +595,48 @@ test("audit stays append-only and scoped by session id", async () => {
     await h.close();
   }
 });
+
+test("session list exposes each session's domain and filters by domainId when composed", async () => {
+  const h = await harness();
+  try {
+    h.services.set("astronexusDomains", {
+      sessionDomain(sessionId) {
+        const domainId =
+          sessionId === "session-a"
+            ? "oss"
+            : sessionId === "session-b"
+              ? "closed"
+              : undefined;
+        if (domainId === undefined) return undefined;
+        return {
+          sessionId,
+          domainId,
+          source: "owner",
+          parentSessionId: null,
+          scheduleId: null,
+          createdAt: 1,
+          updatedAt: 1,
+        };
+      },
+    });
+    const all = await h.call("GET", "/list");
+    assert.equal(all.status, 200);
+    const byId = new Map(all.body.sessions.map((item) => [item.sessionId, item]));
+    assert.equal(byId.get("session-a").domainId, "oss");
+    assert.equal(byId.get("session-b").domainId, "closed");
+    assert.equal(byId.get("session-live").domainId, null);
+
+    const oss = await h.call("GET", "/list?domainId=oss");
+    assert.equal(oss.status, 200);
+    assert.deepEqual(oss.body.sessions.map((item) => item.sessionId), ["session-a"]);
+    const closed = await h.call("GET", "/list?domainId=closed");
+    assert.equal(closed.status, 200);
+    assert.deepEqual(closed.body.sessions.map((item) => item.sessionId), ["session-b"]);
+    const unknown = await h.call("GET", "/list?domainId=missing");
+    assert.equal(unknown.status, 200);
+    assert.deepEqual(unknown.body.sessions, []);
+    assert.equal((await h.call("GET", "/list?domainId=")).status, 400);
+  } finally {
+    await h.close();
+  }
+});

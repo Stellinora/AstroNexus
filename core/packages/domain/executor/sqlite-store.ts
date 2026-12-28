@@ -22,12 +22,15 @@ import type {
   TaskSubmit,
 } from "./contracts.ts";
 import type { TaskScopedGrant, WorkspaceRootTarget } from "./workspace-target.ts";
+import { DEFAULT_DOMAIN_ID, normalizeDomainId, resolveDomainQuery } from "../scope.ts";
+import { ensureDomainColumn } from "../identity/schema.ts";
 
 const TASK_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS task (
   task_id TEXT PRIMARY KEY,
   agent_id TEXT NOT NULL,
   project_id TEXT,
+  domain_id TEXT NOT NULL DEFAULT 'default',
   objective TEXT NOT NULL,
   requires_json TEXT NOT NULL DEFAULT '[]',
   -- Cloud session that delegated the task; NULL for tasks created before the column existed.
@@ -116,6 +119,7 @@ interface TaskRow {
   task_id: string;
   agent_id: string;
   project_id: string | null;
+  domain_id: string;
   objective: string;
   requires_json: string;
   origin_session_id: string | null;
@@ -168,6 +172,8 @@ export interface SqliteTaskStoreOptions {
   readonly now?: () => number;
   /** Default lease lifetime when a claim does not override it. */
   readonly leaseTtlMs?: number;
+  /** Domain used for omitted domain ids and the one-time legacy backfill. */
+  readonly defaultDomainId?: string;
 }
 
 /**
@@ -180,6 +186,7 @@ export class SqliteTaskStore implements TaskStore {
   readonly #db: DatabaseSync;
   readonly #now: () => number;
   readonly #leaseTtlMs: number;
+  readonly #defaultDomainId: string;
 
   constructor(path: string, options: SqliteTaskStoreOptions = {}) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -187,6 +194,7 @@ export class SqliteTaskStore implements TaskStore {
     this.#db.exec("PRAGMA journal_mode = WAL;");
     this.#db.exec("PRAGMA busy_timeout = 5000;");
     this.#db.exec("PRAGMA foreign_keys = ON;");
+    this.#defaultDomainId = normalizeDomainId(options.defaultDomainId, DEFAULT_DOMAIN_ID);
     this.#db.exec(TASK_SCHEMA_SQL);
     this.#migrate();
     this.#now = options.now ?? (() => Date.now());
@@ -203,6 +211,10 @@ export class SqliteTaskStore implements TaskStore {
     for (const column of TASK_ADDED_COLUMNS) {
       if (!columns.has(column.name)) this.#db.exec(column.sql);
     }
+    ensureDomainColumn(this.#db, "task", this.#defaultDomainId);
+    this.#db.exec(
+      "CREATE INDEX IF NOT EXISTS task_domain ON task(domain_id, created_at DESC)",
+    );
   }
 
   async submit(input: TaskSubmit): Promise<Task> {
@@ -211,6 +223,7 @@ export class SqliteTaskStore implements TaskStore {
       throw new Error("submit requires an assigned agentId; routing belongs to the registry");
     }
     const now = this.#now();
+    const domainId = this.#domainFor(input.domainId);
     const dedupeKey = input.dedupeKey ?? null;
     const origin = normalizeOrigin(input.origin);
     const model = normalizeOptionalLabel(input.model, "model");
@@ -225,12 +238,18 @@ export class SqliteTaskStore implements TaskStore {
              LIMIT 1`,
           )
           .get(agentId, dedupeKey) as unknown as TaskRow | undefined;
-        if (existing) return toTask(existing);
+        if (existing) {
+          if ((existing.domain_id ?? DEFAULT_DOMAIN_ID) !== domainId) {
+            throw new Error(`dedupeKey belongs to another domain: ${dedupeKey}`);
+          }
+          return toTask(existing);
+        }
       }
       const row: TaskRow = {
         task_id: randomUUID(),
         agent_id: agentId,
         project_id: input.projectId ?? null,
+        domain_id: domainId,
         objective: input.objective,
         requires_json: JSON.stringify(input.requires ?? []),
         origin_session_id: input.originSessionId ?? null,
@@ -258,8 +277,8 @@ export class SqliteTaskStore implements TaskStore {
                              origin_session_id, cwd, workspace_target_json, task_grant_json,
                              model, provider, state, attempts, max_attempts, dedupe_key, origin,
                              deadline_at, created_at, updated_at, started_at, ended_at,
-                             outcome_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                             outcome_json, domain_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           row.task_id,
@@ -284,6 +303,7 @@ export class SqliteTaskStore implements TaskStore {
           row.started_at,
           row.ended_at,
           row.outcome_json,
+          row.domain_id,
         );
       return toTask(row);
     });
@@ -456,6 +476,11 @@ export class SqliteTaskStore implements TaskStore {
 
     const clauses: string[] = [];
     const params: (string | number)[] = [];
+    const selection = resolveDomainQuery(query, this.#defaultDomainId);
+    if (selection.domainId !== null) {
+      clauses.push("domain_id = ?");
+      params.push(selection.domainId);
+    }
     if (query.states !== undefined) {
       const states = Array.isArray(query.states)
         ? [...new Set(query.states.filter((state): state is string => typeof state === "string"))]
@@ -637,6 +662,10 @@ export class SqliteTaskStore implements TaskStore {
       .get(taskId) as unknown as TaskRow | undefined;
   }
 
+  #domainFor(value: string | undefined): string {
+    return normalizeDomainId(value, this.#defaultDomainId);
+  }
+
   #liveLease(leaseId: string): LeaseRow | undefined {
     return this.#db
       .prepare("SELECT * FROM task_lease WHERE lease_id = ? AND released_at IS NULL LIMIT 1")
@@ -655,6 +684,7 @@ function toTask(row: TaskRow): Task {
     taskId: row.task_id,
     agentId: row.agent_id as AgentId,
     projectId: row.project_id,
+    domainId: row.domain_id ?? DEFAULT_DOMAIN_ID,
     objective: row.objective,
     requires: parseList(row.requires_json),
     state: row.state as TaskState,

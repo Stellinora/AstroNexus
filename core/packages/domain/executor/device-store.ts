@@ -89,6 +89,8 @@ export interface Device {
   readonly rotationRequestedAt: number | null;
   readonly lastSeenAt: number | null;
   readonly version: string | null;
+  /** DSH host version reported by hello, when the agent can obtain it reliably. */
+  readonly dshVersion: string | null;
   /** True while an unexpired pending rotation token exists. */
   readonly rotationPending: boolean;
   /** Metadata only; deliberately no token hashes and no raw values. */
@@ -116,6 +118,7 @@ export interface StaticDeviceAgent {
   readonly maxConcurrency?: number;
   readonly leaseTtlMs?: number;
   readonly version?: string;
+  readonly dshVersion?: string;
 }
 
 /** Accept the gateway's existing `{ rawToken: agentId }` map, or a Map with the same entries. */
@@ -162,6 +165,7 @@ export interface PairingReport {
   readonly maxConcurrency?: number;
   readonly leaseTtlMs?: number;
   readonly version?: string;
+  readonly dshVersion?: string;
 }
 
 /**
@@ -201,6 +205,8 @@ export interface HelloReport {
   readonly leaseTtlMs?: number;
   /** A missing version means "no news"; it does not erase the version already known. */
   readonly version?: string;
+  /** DSH host version; a missing value likewise leaves the previous one in place. */
+  readonly dshVersion?: string;
 }
 
 /**
@@ -249,7 +255,8 @@ CREATE TABLE IF NOT EXISTS device (
   revoke_reason TEXT,
   rotation_requested_at INTEGER,
   last_seen_at INTEGER,
-  version TEXT
+  version TEXT,
+  dsh_version TEXT
 );
 
 CREATE TABLE IF NOT EXISTS device_token (
@@ -305,6 +312,7 @@ const DEVICE_ADDED_COLUMNS: readonly { readonly name: string; readonly sql: stri
   { name: "rotation_requested_at", sql: "ALTER TABLE device ADD COLUMN rotation_requested_at INTEGER" },
   { name: "last_seen_at", sql: "ALTER TABLE device ADD COLUMN last_seen_at INTEGER" },
   { name: "version", sql: "ALTER TABLE device ADD COLUMN version TEXT" },
+  { name: "dsh_version", sql: "ALTER TABLE device ADD COLUMN dsh_version TEXT" },
 ];
 
 const TOKEN_ADDED_COLUMNS: readonly { readonly name: string; readonly sql: string }[] = [
@@ -358,6 +366,7 @@ interface DeviceRow {
   rotation_requested_at: number | null;
   last_seen_at: number | null;
   version: string | null;
+  dsh_version: string | null;
 }
 
 interface TokenRow {
@@ -488,13 +497,15 @@ export class SqliteDeviceStore {
         const maxConcurrency = positiveInteger("maxConcurrency", agent.maxConcurrency ?? 1);
         const leaseTtlMs = positiveInteger("leaseTtlMs", agent.leaseTtlMs ?? this.#leaseTtlMs);
         const version = agent.version === undefined ? null : requireString(agent.version, "version");
+        const dshVersion =
+          agent.dshVersion === undefined ? null : requireString(agent.dshVersion, "dshVersion");
         this.#db
           .prepare(
             `INSERT INTO device (agent_id, label, kind, declared_json, allow_json,
                                  max_concurrency, lease_ttl_ms, status, source,
                                  created_at, updated_at, revoked_at, revoke_reason,
-                                 rotation_requested_at, last_seen_at, version)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 'static', ?, ?, NULL, NULL, NULL, NULL, ?)`,
+                                 rotation_requested_at, last_seen_at, version, dsh_version)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 'static', ?, ?, NULL, NULL, NULL, NULL, ?, ?)`,
           )
           .run(
             agentId,
@@ -507,6 +518,7 @@ export class SqliteDeviceStore {
             now,
             now,
             version,
+            dshVersion,
           );
         created.push(agentId);
         createdSet.add(agentId);
@@ -609,6 +621,10 @@ export class SqliteDeviceStore {
         : positiveInteger("leaseTtlMs", report.leaseTtlMs);
     const reportVersion =
       report.version === undefined ? undefined : requireString(report.version, "version");
+    const reportDshVersion =
+      report.dshVersion === undefined
+        ? undefined
+        : requireString(report.dshVersion, "dshVersion");
 
     return this.#transaction(() => {
       const codeRow = this.#pairingCodeRow(codeHash);
@@ -663,6 +679,7 @@ export class SqliteDeviceStore {
         reportLeaseTtlMs ??
         (existing === undefined ? this.#leaseTtlMs : Number(existing.lease_ttl_ms));
       const version = reportVersion ?? existing?.version ?? null;
+      const dshVersion = reportDshVersion ?? existing?.dsh_version ?? null;
 
       if (existing) {
         this.#db
@@ -672,7 +689,7 @@ export class SqliteDeviceStore {
                max_concurrency = ?, lease_ttl_ms = ?,
                status = 'active', source = 'paired', updated_at = ?,
                revoked_at = NULL, revoke_reason = NULL, rotation_requested_at = NULL,
-               version = ?
+               version = ?, dsh_version = ?
              WHERE agent_id = ?`,
           )
           .run(
@@ -684,6 +701,7 @@ export class SqliteDeviceStore {
             leaseTtlMs,
             now,
             version,
+            dshVersion,
             agentId,
           );
       } else {
@@ -692,8 +710,8 @@ export class SqliteDeviceStore {
             `INSERT INTO device (agent_id, label, kind, declared_json, allow_json,
                                  max_concurrency, lease_ttl_ms, status, source,
                                  created_at, updated_at, revoked_at, revoke_reason,
-                                 rotation_requested_at, last_seen_at, version)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 'paired', ?, ?, NULL, NULL, NULL, NULL, ?)`,
+                                 rotation_requested_at, last_seen_at, version, dsh_version)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 'paired', ?, ?, NULL, NULL, NULL, NULL, ?, ?)`,
           )
           .run(
             agentId,
@@ -706,6 +724,7 @@ export class SqliteDeviceStore {
             now,
             now,
             version,
+            dshVersion,
           );
       }
 
@@ -1128,6 +1147,10 @@ export class SqliteDeviceStore {
         : positiveInteger("leaseTtlMs", report.leaseTtlMs);
     const version =
       report.version === undefined ? undefined : requireString(report.version, "version");
+    const dshVersion =
+      report.dshVersion === undefined
+        ? undefined
+        : requireString(report.dshVersion, "dshVersion");
 
     return this.#transaction(() => {
       const row = this.#deviceRow(id);
@@ -1145,7 +1168,7 @@ export class SqliteDeviceStore {
         .prepare(
           `UPDATE device SET
              declared_json = ?, allow_json = ?, max_concurrency = ?, lease_ttl_ms = ?,
-             version = ?, last_seen_at = ?, updated_at = ?
+             version = ?, dsh_version = ?, last_seen_at = ?, updated_at = ?
            WHERE agent_id = ?`,
         )
         .run(
@@ -1154,6 +1177,7 @@ export class SqliteDeviceStore {
           maxConcurrency ?? Number(row.max_concurrency),
           leaseTtlMs ?? Number(row.lease_ttl_ms),
           version ?? row.version,
+          dshVersion ?? row.dsh_version,
           now,
           now,
           id,
@@ -1315,6 +1339,7 @@ export class SqliteDeviceStore {
         row.rotation_requested_at === null ? null : Number(row.rotation_requested_at),
       lastSeenAt: row.last_seen_at === null ? null : Number(row.last_seen_at),
       version: row.version,
+      dshVersion: row.dsh_version,
       rotationPending: tokenViews.some((token) => token.state === "pending" && !token.expired),
       tokens: tokenViews,
     };

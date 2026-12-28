@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS experience_event (
   source_refs_json TEXT NOT NULL DEFAULT '[]',
   event_time INTEGER NOT NULL,
   ingested_at INTEGER NOT NULL,
-  external_id TEXT
+  external_id TEXT,
+  domain_id TEXT NOT NULL DEFAULT 'default'
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS experience_event_external

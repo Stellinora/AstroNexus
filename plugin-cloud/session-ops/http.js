@@ -78,6 +78,16 @@ export function queryField(query, field) {
   return value;
 }
 
+/** One optional non-empty query parameter. */
+export function optionalQueryField(query, field) {
+  const value = query.get(field);
+  if (value === null) return undefined;
+  if (value.trim() === "") {
+    throw new HttpError(400, `${field} must not be empty`, "INVALID_QUERY");
+  }
+  return value.trim();
+}
+
 /** A bounded integer query parameter. */
 export function queryLimit(query, fallback = 100, max = 500) {
   const raw = query.get("limit");

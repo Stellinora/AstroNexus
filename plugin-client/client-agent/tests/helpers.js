@@ -33,10 +33,10 @@ export async function startFakeCloud(handler) {
       } catch {
         body = undefined;
       }
-      const record = { method: req.method, url: req.url, headers: req.headers, body, raw };
+      const record = { method: req.method, url: req.url, headers: req.headers, body, raw, at: Date.now() };
       requests.push(record);
       void Promise.resolve()
-        .then(() => handler(record, requests))
+        .then(() => handler(record, requests, req))
         .then((result) => {
           if (res.writableEnded || res.destroyed) return;
           const status = typeof result?.status === "number" ? result.status : 200;

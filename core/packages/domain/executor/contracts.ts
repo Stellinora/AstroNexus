@@ -10,6 +10,7 @@
  */
 
 import type { TaskScopedGrant, WorkspaceRootTarget } from "./workspace-target.ts";
+import type { DomainQuery, DomainScoped } from "../scope.ts";
 
 /** Stable executor identity. Config-assigned, never derived from a connection. */
 export type AgentId = string;
@@ -88,6 +89,11 @@ export interface TaskSubmit {
   /** Capabilities the target must have; empty means "any online executor". */
   readonly requires?: readonly AgentCapability[];
   readonly projectId?: string | null;
+  /**
+   * Identity domain this task belongs to. The cloud resolves it from the origin session before
+   * submitting; omitted means the store's configured default domain.
+   */
+  readonly domainId?: string;
   /** At most one active task per (agentId, dedupeKey); replays return the existing task. */
   readonly dedupeKey?: string;
   readonly deadlineAt?: number;
@@ -155,7 +161,7 @@ export type TaskOutcome =
       readonly localSessionId?: string;
     };
 
-export interface Task {
+export interface Task extends DomainScoped {
   readonly taskId: string;
   readonly agentId: AgentId;
   readonly projectId: string | null;
@@ -317,7 +323,7 @@ export interface ClaimRequest {
  * - `reapExpired` turns an expired `running` lease back into `pending`, or into `failed`
  *   once `maxAttempts` is exhausted, and is safe to run concurrently with `claim`.
  */
-export interface TaskListQuery {
+export interface TaskListQuery extends DomainQuery {
   /** Restrict to these states; an empty array matches nothing. */
   readonly states?: readonly string[];
   readonly agentId?: AgentId;

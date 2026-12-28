@@ -27,7 +27,12 @@ import {
   REQUEST_HISTORY_DEFAULTS,
   SqlitePermissionStore,
 } from "@astronexus/dsh-domain/permission/store.ts";
-import { GATEWAY_SERVICE, PERMISSION_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+import {
+  GATEWAY_SERVICE,
+  PERMISSION_SERVICE,
+  readDomainService,
+} from "@astronexus/dsh-domain/executor/services.ts";
+import { DEFAULT_DOMAIN_ID, QUARANTINE_DOMAIN_ID, normalizeDomainId } from "@astronexus/dsh-domain/scope.ts";
 
 import { HttpError, readJson, sendJson, splitRoute } from "./http.js";
 
@@ -74,8 +79,68 @@ function apply(ctx, config = {}) {
   const streamPollMs = positiveNumber(config.streamPollMs, 1000);
   const streamHeartbeatMs = positiveNumber(config.streamHeartbeatMs, 15_000);
 
+  const initialDefaultDomainId = normalizeDomainId(
+    config.defaultDomainId ?? config.domainId,
+    readDomainService(ctx)?.defaultDomainId ?? DEFAULT_DOMAIN_ID,
+  );
+  const currentDefaultDomainId = () => {
+    const service = readDomainService(ctx);
+    const candidate =
+      service && typeof service.defaultDomainId === "string"
+        ? service.defaultDomainId.trim()
+        : "";
+    return candidate !== "" ? candidate : initialDefaultDomainId;
+  };
+  const resolveTaskDomain = (active) => {
+    const task = active && active.task ? active.task : undefined;
+    const explicit =
+      task && typeof task.domainId === "string" && task.domainId.trim() !== ""
+        ? task.domainId.trim()
+        : undefined;
+    if (explicit !== undefined) return explicit;
+    const service = readDomainService(ctx);
+    if (service !== undefined) {
+      let binding;
+      try {
+        binding =
+          typeof service.sessionDomain === "function"
+            ? service.sessionDomain(active.sessionId)
+            : undefined;
+      } catch {
+        binding = undefined;
+      }
+      const id =
+        binding && typeof binding.domainId === "string" ? binding.domainId.trim() : "";
+      if (id === "" || id === QUARANTINE_DOMAIN_ID) {
+        throw new Error("permission task origin session has no trusted identity domain");
+      }
+      return id;
+    }
+    const identity = readService(ctx, "astronexusIdentity");
+    if (identity !== undefined) {
+      let snapshot;
+      try {
+        snapshot =
+          typeof identity.get === "function"
+            ? identity.get({ id: active.sessionId })
+            : undefined;
+      } catch {
+        snapshot = undefined;
+      }
+      const id =
+        snapshot && typeof snapshot.domainId === "string"
+          ? snapshot.domainId.trim()
+          : "";
+      if (id === "" || id === QUARANTINE_DOMAIN_ID) {
+        throw new Error("permission task origin session has no trusted identity domain");
+      }
+      return id;
+    }
+    return undefined;
+  };
   const store = new SqlitePermissionStore(dbPath, {
     now: clock,
+    defaultDomainId: initialDefaultDomainId,
     ...(config.requestTtlMs === undefined ? {} : { requestTtlMs: Number(config.requestTtlMs) }),
     ...(config.singleMaxAgeMs === undefined ? {} : { singleMaxAgeMs: Number(config.singleMaxAgeMs) }),
   });
@@ -96,7 +161,13 @@ function apply(ctx, config = {}) {
     pending: (sessionId) => store.pending(sessionId),
     requests: (sessionId, options) => store.requests(sessionId, options),
     grants: (sessionId, options) => store.grants(sessionId, options),
-    usage: (sessionId, options) => store.usage(sessionId, options),
+    usage: (sessionId, options = {}) => {
+      const next = { ...options };
+      if (next.domainId === undefined && next.allDomains !== true) {
+        next.domainId = currentDefaultDomainId();
+      }
+      return store.usage(sessionId, next);
+    },
     closeSession: (sessionId) => store.closeSession(sessionId),
     revokeDevice: (agentId, reason, now) => store.revokeDevice(agentId, reason, now),
     onUserMessage: (sessionId) => store.onUserMessage(sessionId),
@@ -118,6 +189,7 @@ function apply(ctx, config = {}) {
     store,
     requireActiveTask,
     assertOriginSessionUsable,
+    resolveTaskDomain,
     clock,
     waitPollMs,
     waitDefaultMs,
@@ -191,6 +263,7 @@ function apply(ctx, config = {}) {
       streamHeartbeatMs,
       requireActiveTask,
       assertOriginSessionUsable,
+      defaultDomainId: currentDefaultDomainId,
     });
     const dispose = webServer.register({
       kind: "prefix",
@@ -264,6 +337,7 @@ function buildDeviceHandlers({
   store,
   requireActiveTask,
   assertOriginSessionUsable,
+  resolveTaskDomain,
   clock,
   waitPollMs,
   waitDefaultMs,
@@ -288,6 +362,7 @@ function buildDeviceHandlers({
 
     const active = await requireActiveTask(agentId, taskId, leaseId);
     await assertOriginSessionUsable(active.sessionId);
+    const domainId = resolveTaskDomain(active);
     return store.authorize({
       taskId,
       leaseId,
@@ -299,6 +374,7 @@ function buildDeviceHandlers({
       ...(scope === undefined ? {} : { scope }),
       intent,
       requested,
+      ...(domainId === undefined ? {} : { domainId }),
       ...(stopWhen === undefined ? {} : { stopWhen }),
       ...(active.task.deadlineAt === null || active.task.deadlineAt === undefined
         ? {}
@@ -331,7 +407,13 @@ function buildDeviceHandlers({
       // Re-check immediately before the claim: an archived or vanished origin must not let this
       // poll consume a single grant.
       await assertOriginSessionUsable(active.sessionId);
-      const result = store.wait({ requestId, taskId, leaseId });
+      const domainId = resolveTaskDomain(active);
+      const result = store.wait({
+        requestId,
+        taskId,
+        leaseId,
+        ...(domainId === undefined ? {} : { domainId }),
+      });
       if (result.status !== "pending") return result;
       const remaining = deadline - clock();
       if (remaining <= 0) return result;
@@ -570,6 +652,7 @@ function createOwnerHandler({
   streamHeartbeatMs,
   requireActiveTask,
   assertOriginSessionUsable,
+  defaultDomainId,
 }) {
   return async (req, res, peer) => {
     try {
@@ -613,11 +696,13 @@ function createOwnerHandler({
           const limit = queryLimit(route.query);
           const grantId = optionalQueryField(route.query, "grantId");
           const deviceId = optionalQueryField(route.query, "deviceId");
+          const domainScope = queryDomainScope(route.query, defaultDomainId);
           const usage = store
             .usage(sessionId, {
               limit,
               ...(grantId === undefined ? {} : { grantId }),
               ...(deviceId === undefined ? {} : { deviceId }),
+              ...domainScope,
             })
             .map(usageView);
           sendJson(res, 200, { ok: true, usage });
@@ -626,6 +711,7 @@ function createOwnerHandler({
         case "stream": {
           if (method !== "GET") return methodNotAllowed(res, "GET");
           const sessionId = queryField(route.query, "sessionId");
+          const domainScope = queryDomainScope(route.query, defaultDomainId);
           servePermissionStream(req, res, {
             store,
             clock,
@@ -633,6 +719,7 @@ function createOwnerHandler({
             limit: queryLimit(route.query),
             pollMs: streamPollMs,
             heartbeatMs: streamHeartbeatMs,
+            domainScope,
           });
           return;
         }
@@ -692,12 +779,12 @@ function ownerGrants(store, sessionId, now) {
     .map((grant) => grantView(grant, now));
 }
 
-function ownerSnapshot({ store, clock, sessionId, limit }) {
+function ownerSnapshot({ store, clock, sessionId, limit, domainScope }) {
   return {
     pending: store.pending(sessionId).map(requestView),
     grants: ownerGrants(store, sessionId, clock()),
     requests: store.requests(sessionId, { limit }).map(requestHistoryView),
-    usage: store.usage(sessionId, { limit }).map(usageView),
+    usage: store.usage(sessionId, { limit, ...domainScope }).map(usageView),
   };
 }
 
@@ -705,7 +792,11 @@ function ownerSnapshot({ store, clock, sessionId, limit }) {
  * Owner-authenticated SSE stream: an initial snapshot, then only changed snapshots, with
  * keep-alive comments. Each connection owns two timers, released when the response closes.
  */
-function servePermissionStream(req, res, { store, clock, sessionId, limit, pollMs, heartbeatMs }) {
+function servePermissionStream(
+  req,
+  res,
+  { store, clock, sessionId, limit, pollMs, heartbeatMs, domainScope },
+) {
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-cache, no-transform",
@@ -726,7 +817,7 @@ function servePermissionStream(req, res, { store, clock, sessionId, limit, pollM
   const pushSnapshot = (force) => {
     let data;
     try {
-      data = JSON.stringify(ownerSnapshot({ store, clock, sessionId, limit }));
+      data = JSON.stringify(ownerSnapshot({ store, clock, sessionId, limit, domainScope }));
     } catch {
       // A transient store read failure must not tear down the stream.
       return;
@@ -883,6 +974,7 @@ function grantView(grant, now) {
 function usageView(usage) {
   return {
     usageId: usage.usageId,
+    domainId: usage.domainId,
     grantId: usage.grantId,
     requestId: usage.requestId,
     sessionId: usage.sessionId,
@@ -953,6 +1045,32 @@ function optionalQueryField(query, field) {
   if (value === null) return undefined;
   if (value.trim() === "") throw new HttpError(400, `${field} must not be empty`);
   return value;
+}
+
+function queryAllDomains(query) {
+  const raw = query.get("allDomains");
+  if (raw === null) return false;
+  const value = raw.trim().toLowerCase();
+  if (value === "1" || value === "true") return true;
+  if (value === "0" || value === "false") return false;
+  throw new HttpError(400, "allDomains must be true/false or 1/0");
+}
+
+function queryDomainScope(query, defaultDomainId) {
+  const raw = query.get("domainId");
+  const domainId = raw === null || raw.trim() === "" ? undefined : raw.trim();
+  const allDomains = queryAllDomains(query);
+  if (allDomains && domainId !== undefined) {
+    throw new HttpError(400, "domainId and allDomains cannot be combined");
+  }
+  if (allDomains) return { allDomains: true };
+  const fallback =
+    typeof defaultDomainId === "function"
+      ? defaultDomainId()
+      : typeof defaultDomainId === "string" && defaultDomainId.trim() !== ""
+        ? defaultDomainId.trim()
+        : "default";
+  return { domainId: domainId ?? fallback };
 }
 
 function queryLimit(query) {

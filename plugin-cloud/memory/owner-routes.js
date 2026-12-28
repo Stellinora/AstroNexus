@@ -102,6 +102,74 @@ function queryProjectId(query) {
   return value === "" ? undefined : value;
 }
 
+function queryAllDomains(query) {
+  const raw = query.get("allDomains");
+  if (raw === null) return false;
+  const value = raw.trim().toLowerCase();
+  if (value === "1" || value === "true") return true;
+  if (value === "0" || value === "false") return false;
+  throw new RouteError(400, "allDomains must be true/false or 1/0", "INVALID_QUERY");
+}
+
+function queryDomainScope(query) {
+  const raw = query.get("domainId");
+  const domainId = raw === null || raw.trim() === "" ? undefined : raw.trim();
+  const allDomains = queryAllDomains(query);
+  if (allDomains && domainId !== undefined) {
+    throw new RouteError(400, "domainId and allDomains cannot be combined", "INVALID_QUERY");
+  }
+  return {
+    ...(domainId === undefined ? {} : { domainId }),
+    ...(allDomains ? { allDomains: true } : {}),
+  };
+}
+
+function bodyAllDomains(input) {
+  const value = input.allDomains;
+  if (value === undefined || value === null) return false;
+  if (value === true || value === 1 || value === "1" || value === "true") return true;
+  if (value === false || value === 0 || value === "0" || value === "false") return false;
+  throw new RouteError(400, "allDomains must be a boolean", "INVALID_BODY");
+}
+
+function bodyDomainScope(input) {
+  const raw = input.domainId;
+  if (raw !== undefined && raw !== null) {
+    if (typeof raw !== "string" || raw.trim() === "") {
+      throw new RouteError(400, "domainId must be a non-empty string", "INVALID_BODY");
+    }
+  }
+  const domainId = raw === undefined || raw === null ? undefined : raw.trim();
+  const allDomains = bodyAllDomains(input);
+  if (allDomains && domainId !== undefined) {
+    throw new RouteError(400, "domainId and allDomains cannot be combined", "INVALID_BODY");
+  }
+  return {
+    ...(domainId === undefined ? {} : { domainId }),
+    ...(allDomains ? { allDomains: true } : {}),
+  };
+}
+
+function scopeQuery(scope) {
+  if (scope.allDomains === true) return { allDomains: true };
+  if (scope.domainId !== undefined) return { domainId: scope.domainId };
+  return {};
+}
+
+function defaultDomainOf(value) {
+  if (typeof value === "function") {
+    const resolved = value();
+    if (typeof resolved === "string" && resolved.trim() !== "") return resolved.trim();
+    return "default";
+  }
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : "default";
+}
+
+function isCrossDomainScope(scope, defaultDomainId) {
+  if (scope.allDomains === true) return true;
+  return scope.domainId !== undefined && scope.domainId !== defaultDomainId;
+}
+
 function queryIncludeForgotten(query) {
   const raw = query.get("includeForgotten");
   if (raw === null) return false;
@@ -141,6 +209,9 @@ function recordOf(value) {
 
 function backfillOptions(input) {
   const options = {};
+  const scope = bodyDomainScope(input);
+  if (scope.domainId !== undefined) options.domainId = scope.domainId;
+  if (scope.allDomains === true) options.allDomains = true;
   if (input.limit !== undefined) {
     const limit = input.limit;
     if (
@@ -228,7 +299,14 @@ async function collectJsonl(iterable, limit) {
   return lines;
 }
 
-export function createOwnerHandler({ store, experience, episodes, backfill, audit }) {
+export function createOwnerHandler({
+  store,
+  experience,
+  episodes,
+  backfill,
+  audit,
+  defaultDomainId,
+}) {
   const recordAudit = (entry) => {
     if (typeof audit !== "function") return;
     try {
@@ -238,12 +316,30 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
     }
   };
 
-  async function exportRoute(res, kind, iterable, projectId, limit) {
+  async function exportRoute(res, kind, iterable, projectId, limit, scope, crossDomain) {
     const lines = await collectJsonl(iterable, limit);
+    if (crossDomain) {
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: `${kind}.export`,
+        outcome: "ok",
+        detail: {
+          ...(projectId === undefined ? {} : { projectId }),
+          ...scopeQuery(scope),
+          lines: lines.length,
+          limit,
+        },
+      });
+    }
     sendJson(res, 200, {
       ok: true,
       kind,
       ...(projectId === undefined ? {} : { projectId }),
+      ...(scope.allDomains === true
+        ? { allDomains: true }
+        : scope.domainId === undefined
+          ? {}
+          : { domainId: scope.domainId }),
       lines: lines.length,
       jsonl: lines.join("\n"),
     });
@@ -254,14 +350,51 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
     const memoryId = requiredText(input, "memoryId");
     // Memory events have no reason column; accept and validate the optional field for API symmetry.
     optionalText(input, "reason");
-    const current = await store.get(memoryId);
+    const scope = bodyDomainScope(input);
+    const defaultDomain = defaultDomainOf(defaultDomainId);
+    const crossDomain = isCrossDomainScope(scope, defaultDomain);
+    const current = await store.get(memoryId, {
+      ...(scope.allDomains === true ? { allDomains: true } : { domainId: scope.domainId ?? defaultDomain }),
+    });
     if (current === undefined) {
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "memory.forget",
+        outcome: "denied",
+        reason: `memory not found: ${memoryId}`,
+        detail: { memoryId, ...scopeQuery(scope), crossDomain },
+      });
       throw new RouteError(404, `memory not found: ${memoryId}`, "MEMORY_NOT_FOUND");
     }
     if (current.lifecycle === "soft_deleted") {
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "memory.forget",
+        outcome: "conflict",
+        reason: `memory already deleted: ${memoryId}`,
+        detail: {
+          memoryId,
+          domainId: current.domainId,
+          ...scopeQuery(scope),
+          crossDomain,
+        },
+      });
       throw new RouteError(409, `memory already deleted: ${memoryId}`, "MEMORY_ALREADY_DELETED");
     }
-    const event = await store.transition(memoryId, "soft_deleted");
+    const event = await store.transition(memoryId, "soft_deleted", {
+      domainId: current.domainId,
+    });
+    recordAudit({
+      actor: OWNER_ACTOR,
+      action: "memory.forget",
+      outcome: "ok",
+      detail: {
+        memoryId,
+        domainId: current.domainId,
+        ...scopeQuery(scope),
+        crossDomain,
+      },
+    });
     sendJson(res, 200, {
       ok: true,
       memoryId: event.memoryId,
@@ -274,18 +407,53 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
     const input = recordOf(await readJson(req));
     const experienceId = requiredText(input, "experienceId");
     const reason = optionalText(input, "reason");
-    const current = await experience.get(experienceId);
+    const scope = bodyDomainScope(input);
+    const defaultDomain = defaultDomainOf(defaultDomainId);
+    const crossDomain = isCrossDomainScope(scope, defaultDomain);
+    const current = await experience.get(experienceId, {
+      ...(scope.allDomains === true ? { allDomains: true } : { domainId: scope.domainId ?? defaultDomain }),
+    });
     if (current === undefined) {
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "experience.forget",
+        outcome: "denied",
+        reason: `experience not found: ${experienceId}`,
+        detail: { experienceId, ...scopeQuery(scope), crossDomain },
+      });
       throw new RouteError(404, `experience not found: ${experienceId}`, "EXPERIENCE_NOT_FOUND");
     }
     if (current.lifecycle === "soft_deleted") {
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "experience.forget",
+        outcome: "conflict",
+        reason: `experience already deleted: ${experienceId}`,
+        detail: {
+          experienceId,
+          domainId: current.domainId,
+          ...scopeQuery(scope),
+          crossDomain,
+        },
+      });
       throw new RouteError(409, `experience already deleted: ${experienceId}`, "EXPERIENCE_ALREADY_DELETED");
     }
     const event = await experience.transition(
       experienceId,
       "soft_deleted",
-      reason === undefined ? {} : { reason },
+      { domainId: current.domainId, ...(reason === undefined ? {} : { reason }) },
     );
+    recordAudit({
+      actor: OWNER_ACTOR,
+      action: "experience.forget",
+      outcome: "ok",
+      detail: {
+        experienceId,
+        domainId: current.domainId,
+        ...scopeQuery(scope),
+        crossDomain,
+      },
+    });
     sendJson(res, 200, {
       ok: true,
       experienceId: event.experienceId,
@@ -299,6 +467,9 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
     const input = recordOf(await readJson(req));
     const episodeId = requiredEpisodeId(input);
     const reason = optionalText(input, "reason");
+    const scope = bodyDomainScope(input);
+    const defaultDomain = defaultDomainOf(defaultDomainId);
+    const crossDomain = isCrossDomainScope(scope, defaultDomain);
     if (reason !== undefined && reason.length > MAX_FORGET_REASON_CHARS) {
       throw new RouteError(
         400,
@@ -306,14 +477,16 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
         "INVALID_BODY",
       );
     }
-    const current = await episodes.get(episodeId);
+    const current = await episodes.get(episodeId, {
+      ...(scope.allDomains === true ? { allDomains: true } : { domainId: scope.domainId ?? defaultDomain }),
+    });
     if (current === undefined) {
       recordAudit({
         actor: OWNER_ACTOR,
         action: "episode.forget",
         outcome: "denied",
         reason: `episode not found: ${episodeId}`,
-        detail: { episodeId },
+        detail: { episodeId, ...scopeQuery(scope), crossDomain },
       });
       throw new RouteError(404, `episode not found: ${episodeId}`, "EPISODE_NOT_FOUND");
     }
@@ -324,7 +497,7 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
         sessionId: current.sessionId,
         outcome: "conflict",
         reason: `episode already deleted: ${episodeId}`,
-        detail: { episodeId },
+        detail: { episodeId, domainId: current.domainId, ...scopeQuery(scope), crossDomain },
       });
       throw new RouteError(
         409,
@@ -334,7 +507,10 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
     }
     let result;
     try {
-      result = await episodes.forget(episodeId, reason === undefined ? {} : { reason });
+      result = await episodes.forget(episodeId, {
+        domainId: current.domainId,
+        ...(reason === undefined ? {} : { reason }),
+      });
     } catch (error) {
       recordAudit({
         actor: OWNER_ACTOR,
@@ -342,7 +518,7 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
         sessionId: current.sessionId,
         outcome: "error",
         reason: error instanceof Error ? error.message : "episode forget failed",
-        detail: { episodeId },
+        detail: { episodeId, domainId: current.domainId, ...scopeQuery(scope), crossDomain },
       });
       throw error;
     }
@@ -353,7 +529,7 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
         sessionId: current.sessionId,
         outcome: "conflict",
         reason: `episode already deleted: ${episodeId}`,
-        detail: { episodeId },
+        detail: { episodeId, domainId: current.domainId, ...scopeQuery(scope), crossDomain },
       });
       throw new RouteError(
         409,
@@ -369,6 +545,9 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
       ...(reason === undefined ? {} : { reason }),
       detail: {
         episodeId,
+        domainId: current.domainId,
+        ...scopeQuery(scope),
+        crossDomain,
         turn: current.turn,
         reflected: current.reflectedAt !== null,
         transcriptMessages: current.transcript.length,
@@ -408,17 +587,44 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
           }
           const limit = queryLimit(route.query);
           const projectId = queryProjectId(route.query);
-          const query = projectId === undefined ? undefined : { projectId };
+          const scope = queryDomainScope(route.query);
+          const defaultDomain = defaultDomainOf(defaultDomainId);
+          const crossDomain = isCrossDomainScope(scope, defaultDomain);
+          const query = {
+            ...(projectId === undefined ? {} : { projectId }),
+            ...(scope.allDomains === true
+              ? { allDomains: true }
+              : { domainId: scope.domainId ?? defaultDomain }),
+          };
           const includeForgotten =
             route.tail === "episode/export" ? queryIncludeForgotten(route.query) : false;
           if (route.tail === "export") {
-            await exportRoute(res, "memory", store.exportJsonl(query), projectId, limit);
+            await exportRoute(
+              res,
+              "memory",
+              store.exportJsonl(query),
+              projectId,
+              limit,
+              scope,
+              crossDomain,
+            );
           } else if (route.tail === "experience/export") {
-            await exportRoute(res, "experience", experience.exportJsonl(query), projectId, limit);
+            await exportRoute(
+              res,
+              "experience",
+              experience.exportJsonl(query),
+              projectId,
+              limit,
+              scope,
+              crossDomain,
+            );
           } else {
             const episodeQuery = {
               ...(projectId === undefined ? {} : { projectId }),
               ...(includeForgotten ? { includeForgotten: true } : {}),
+              ...(scope.allDomains === true
+                ? { allDomains: true }
+                : { domainId: scope.domainId ?? defaultDomain }),
             };
             await exportRoute(
               res,
@@ -426,6 +632,8 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
               episodes.exportJsonl(episodeQuery),
               projectId,
               limit,
+              scope,
+              crossDomain,
             );
           }
           return;
@@ -440,11 +648,16 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
           const beforeId = queryBeforeId(route.query);
           const projectId = queryProjectId(route.query);
           const includeForgotten = queryIncludeForgotten(route.query);
+          const scope = queryDomainScope(route.query);
+          const defaultDomain = defaultDomainOf(defaultDomainId);
           const page = await episodes.list({
             limit,
             ...(beforeId === undefined ? {} : { beforeId }),
             ...(projectId === undefined ? {} : { projectId }),
             ...(includeForgotten ? { includeForgotten: true } : {}),
+            ...(scope.allDomains === true
+              ? { allDomains: true }
+              : { domainId: scope.domainId ?? defaultDomain }),
           });
           sendJson(res, 200, {
             ok: true,
@@ -520,13 +733,23 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
   };
 }
 
-export function installMemoryOwnerRoutes(ctx, { store, experience, episodes, backfill, audit }) {
+export function installMemoryOwnerRoutes(
+  ctx,
+  { store, experience, episodes, backfill, audit, defaultDomainId },
+) {
   const install = (host) => {
     const webServer =
       host?.webServer ??
       (typeof ctx.get === "function" ? ctx.get("webServer") : undefined);
     if (!webServer || typeof webServer.register !== "function") return;
-    const handler = createOwnerHandler({ store, experience, episodes, backfill, audit });
+    const handler = createOwnerHandler({
+      store,
+      experience,
+      episodes,
+      backfill,
+      audit,
+      defaultDomainId,
+    });
     const dispose = webServer.register({
       kind: "prefix",
       path: MEMORY_OWNER_PATH,

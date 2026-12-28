@@ -232,10 +232,12 @@ async function harness(options = {}) {
       originSessionId = "session-1",
       deadlineAt,
       objective = "probe /srv/acme-api",
+      domainId,
     } = options;
     const task = await tasks.submit({
       agentId,
       objective,
+      ...(domainId === undefined ? {} : { domainId }),
       ...(originSessionId === null || originSessionId === undefined ? {} : { originSessionId }),
       ...(deadlineAt === undefined ? {} : { deadlineAt }),
     });
@@ -1989,6 +1991,74 @@ test("wait polls until its timeout and returns pending when nobody answered; an 
     const delivered = await waiting;
     assert.equal(delivered.status, "granted");
     assert.equal(delivered.kind, "permanent");
+  } finally {
+    await h.close();
+  }
+});
+
+test("device task domain flows into authorize/wait usage and owner domain filters", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask({ domainId: "oss" });
+    assert.equal((await h.tasks.get(task.taskId)).domainId, "oss");
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        clientRequestId: "domain-first",
+        requested: "permanent",
+        // Device-supplied domain is ignored: the task/origin session owns the domain.
+        domainId: "closed",
+      }),
+    );
+    assert.equal(pending.status, "pending");
+    const answered = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
+    });
+    assert.equal(answered.status, 200);
+    const delivered = await h.callDevice("permission.wait", "example-pc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+      domainId: "closed",
+    });
+    assert.equal(delivered.status, "granted");
+    h.advance(10);
+    const used = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        clientRequestId: "domain-second",
+        requested: "permanent",
+        domainId: "closed",
+      }),
+    );
+    assert.equal(used.status, "granted");
+
+    const scoped = await h.owner("GET", "/usage?sessionId=session-1&domainId=oss");
+    assert.equal(scoped.status, 200);
+    assert.equal(scoped.body.usage.length, 2);
+    for (const row of scoped.body.usage) {
+      assert.equal(row.domainId, "oss");
+    }
+    const defaultOnly = await h.owner("GET", "/usage?sessionId=session-1");
+    assert.equal(defaultOnly.status, 200);
+    assert.equal(defaultOnly.body.usage.length, 0);
+    const all = await h.owner("GET", "/usage?sessionId=session-1&allDomains=1");
+    assert.equal(all.status, 200);
+    assert.equal(all.body.usage.length, 2);
+    assert.equal(
+      (await h.owner("GET", "/usage?sessionId=session-1&domainId=oss&allDomains=1")).status,
+      400,
+    );
+    assert.equal(
+      (await h.owner("GET", "/usage?sessionId=session-1&allDomains=maybe")).status,
+      400,
+    );
+
+    const service = h.services.get("astronexusPermissions");
+    assert.equal(service.usage("session-1", { domainId: "oss" }).length, 2);
+    assert.equal(service.usage("session-1").length, 0);
   } finally {
     await h.close();
   }

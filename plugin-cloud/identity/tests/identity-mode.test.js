@@ -127,7 +127,7 @@ function createHost({ planAvailable = true } = {}) {
 
 async function host(options = {}) {
 	const state = createHost(options);
-	await apply(state.ctx, options.config ?? {});
+	await apply(state.ctx, { dbPath: ":memory:", ...(options.config ?? {}) });
 	const session = makeSession("session-1", options.header ?? {});
 	const agent = { id: session.id, session };
 	state.agents.byId.set(session.id, agent);
@@ -135,10 +135,13 @@ async function host(options = {}) {
 }
 
 test("identity is an immutable frozen session snapshot and mode changes do not alter it", async () => {
-	const { identity, mode, session, agent } = await host({
+	const { identity, mode, session, agent, agents } = await host({
 		config: { identityId: "id-1", ownerId: "alice", tenantId: "acme", workspaceId: "ws-1" },
 		header: { origin: "side", parentSession: "session-0", agentPreset: "standard" },
 	});
+	// A side conversation has a trusted parent; register it so its mode is known.
+	const parentSession = makeSession("session-0", { createdAt: 1_700_000_000_000 });
+	agents.byId.set(parentSession.id, { id: parentSession.id, session: parentSession });
 	const before = identity.get(session);
 	assert.equal(before.identityId, "id-1");
 	assert.equal(before.ownerId, "alice");

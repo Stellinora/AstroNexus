@@ -29,6 +29,13 @@ import type { TaskScopedGrant, WorkspaceRootTarget } from "./workspace-target.ts
 import type { BootRequest, BootSnapshot } from "../memory/contracts.ts";
 import type { ExperienceHit, ExperienceSearchQuery } from "../experience/contracts.ts";
 import type {
+  BindScheduleInput,
+  DomainConfig,
+  DomainDefinition,
+  ScheduleDomainBinding,
+  SessionDomainBinding,
+} from "../identity/contracts.ts";
+import type {
   AuthorizeInput,
   AuthorizeResult,
   CancelInput,
@@ -65,6 +72,12 @@ export const WORKSPACE_SERVICE = "astronexusWorkspaces";
 
 /** What the person has allowed the assistant to do, and for how long. */
 export const PERMISSION_SERVICE = "astronexusPermissions";
+
+/**
+ * The identity-domain service. Domains are owner-configured security/work scopes; bindings are
+ * plugin-owned rows in the shared memory.db, never DSH session events.
+ */
+export const DOMAIN_SERVICE = "astronexusDomains";
 
 /** A safe device view plus its current reachability. Never contains a token or hash. */
 export interface DeviceDirectoryEntry extends Device {
@@ -321,6 +334,33 @@ export interface PermissionService {
   getGrant(grantId: string): Grant | undefined;
 }
 
+/**
+ * What the identity plugin provides to its siblings and to the DSH fork/schedule patches.
+ *
+ * A consumer resolves the domain from the session/binding it already holds; model tools never
+ * accept a `domainId` argument. The fork patch calls `inheritFork` before creating the child
+ * session. The schedule patch pre-binds `new`/`new_once` through `bindSchedule` and uses
+ * `supportsSessionDomainInheritance` to decide whether a non-default domain may be scheduled.
+ */
+export interface DomainService {
+  /** The configured default domain id; legacy rows were backfilled to it on first enable. */
+  readonly defaultDomainId: string;
+  /** Normalized owner config, including the synthesized `default` domain. */
+  readonly config: DomainConfig;
+  /** Whether the composed schedule patch can inherit/pre-bind session domains. */
+  readonly supportsSessionDomainInheritance: boolean;
+  listDomains(): readonly DomainDefinition[];
+  getDomain(domainId: string): DomainDefinition | undefined;
+  /** Current binding for one session, or undefined when it has no trusted binding yet. */
+  sessionDomain(sessionId: string): SessionDomainBinding | undefined;
+  /** Current binding for one schedule, or undefined. */
+  scheduleDomain(scheduleId: string): ScheduleDomainBinding | undefined;
+  /** Fork seam: bind the child to the source session's domain before the child starts. */
+  inheritFork(childSessionId: string, sourceSessionId: string): SessionDomainBinding;
+  /** Schedule seam: bind a schedule before a `new`/`new_once` task is created. */
+  bindSchedule(input: BindScheduleInput): ScheduleDomainBinding;
+}
+
 /** The shape a Cordis plugin context has for our purposes; a subset, not DSH's type. */
 interface ServiceContext {
   get?(service: string): unknown;
@@ -387,6 +427,17 @@ export function readPermissionService(ctx: unknown): PermissionService | undefin
   const service = readOptional(ctx, PERMISSION_SERVICE);
   if (service === undefined || service === null) return undefined;
   return service as PermissionService;
+}
+
+/**
+ * The identity-domain service, or undefined when the profile has no identity plugin.
+ * @param ctx - plugin context.
+ * @returns the domain service, if composed.
+ */
+export function readDomainService(ctx: unknown): DomainService | undefined {
+  const service = readOptional(ctx, DOMAIN_SERVICE);
+  if (service === undefined || service === null) return undefined;
+  return service as DomainService;
 }
 
 /**

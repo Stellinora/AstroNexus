@@ -1,0 +1,24 @@
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/src/commands.ts
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/src/commands.ts
+@@ -300,6 +300,9 @@
+     try {
+       const { provider, model } = this.ctx.agentDefaultModel.currentSelection()
+       const agents = this.ctx.agents
++      // AstroNexus 0.2.4: pre-bind the child to the source session's identity domain before it
++      // exists. Ordinary forks omit `parentSession`, so the child header cannot identify the source.
++      this.ctx.get('astronexusDomains')?.inheritFork(childId, request.sessionId)
+       const child = await source.data.fork(childId, {
+         at: boundary,
+         meta: {
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -783,6 +783,9 @@
+ 			try {
+ 				const { provider, model } = this.ctx.agentDefaultModel.currentSelection();
+ 				const agents = this.ctx.agents;
++				// AstroNexus 0.2.4: pre-bind the child to the source session's identity domain before it
++				// exists. Ordinary forks omit `parentSession`, so the child header cannot identify the source.
++				this.ctx.get("astronexusDomains")?.inheritFork(childId, request.sessionId);
+ 				const child = await source.data.fork(childId, {
+ 					at: boundary,
+ 					meta: {

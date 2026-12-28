@@ -6,6 +6,7 @@
  */
 
 import { isQuestionLike, isSmallTalk } from "./filters.js";
+import { DEFAULT_DOMAIN_ID } from "@astronexus/dsh-domain/scope.ts";
 
 const TEXT_BLOCK = "text";
 
@@ -100,8 +101,8 @@ export function extractText(message) {
  * @param {object} options
  * @param {Map<string, object>} [options.buffers] per-session turn buffers; owned by the caller.
  * @param {{ store: any, episodes: any }} options.stores memory and episode stores.
- * @param {{ projectId?: string|null, visibility?: string, maxMessageChars?: number, minMessageChars?: number, forgottenTurns?: Set<string> }} options.config
- * @param {() => void} [options.refresh] called after a fact is newly ingested.
+ * @param {{ projectId?: string|null, visibility?: string, maxMessageChars?: number, minMessageChars?: number, forgottenTurns?: Set<string>, defaultDomainId?: string, domainId?: string, resolveDomain?: (session: object) => string|undefined }} options.config
+ * @param {(domainId?: string) => void} [options.refresh] called after a fact is newly ingested.
  */
 export function createMemoryEventPipeline({
   buffers = new Map(),
@@ -114,6 +115,24 @@ export function createMemoryEventPipeline({
   const minMessageChars = config.minMessageChars ?? 8;
   const projectId = config.projectId ?? null;
   const visibility = config.visibility ?? (projectId ? "project" : "private");
+  const defaultDomainId =
+    typeof config.defaultDomainId === "string" && config.defaultDomainId.trim() !== ""
+      ? config.defaultDomainId.trim()
+      : DEFAULT_DOMAIN_ID;
+  // A fixed domain is used by historical backfill (one session = one domain). The live feed
+  // resolves per session through the identity binding; undefined means "not capturable".
+  const fixedDomainId =
+    typeof config.domainId === "string" && config.domainId.trim() !== ""
+      ? config.domainId.trim()
+      : undefined;
+  const resolveDomain =
+    typeof config.resolveDomain === "function" ? config.resolveDomain : null;
+  const domainForSession = (session) => {
+    if (resolveDomain !== null) return resolveDomain(session);
+    return fixedDomainId ?? defaultDomainId;
+  };
+  const validDomain = (value) =>
+    typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
   // Replay only: turns whose episode was forgotten must not recreate episodes or facts.
   const forgottenTurns = config.forgottenTurns instanceof Set ? config.forgottenTurns : null;
 
@@ -130,6 +149,7 @@ export function createMemoryEventPipeline({
       if (!Number.isFinite(turn)) return none;
       buffers.set(session.id, {
         turn,
+        domainId: validDomain(domainForSession(session)),
         startedAt: Number(event.time ?? Date.now()),
         messages: [],
         source: "unknown",
@@ -144,9 +164,16 @@ export function createMemoryEventPipeline({
       const buffer = buffers.get(session.id);
       if (!buffer) return none;
       buffers.delete(session.id);
-      if (buffer.forgotten || buffer.messages.length === 0) return none;
+      if (
+        buffer.forgotten ||
+        buffer.messages.length === 0 ||
+        validDomain(buffer.domainId) === undefined
+      ) {
+        return none;
+      }
       const input = {
         sessionId: session.id,
+        domainId: buffer.domainId,
         turn: buffer.turn,
         transcript: buffer.messages,
         source: buffer.source,
@@ -165,7 +192,7 @@ export function createMemoryEventPipeline({
 
     if (event.type === "tool/call") {
       const buffer = buffers.get(session.id);
-      if (!buffer || buffer.forgotten) return none;
+      if (!buffer || buffer.forgotten || validDomain(buffer.domainId) === undefined) return none;
       const data = event.data || {};
       const name = typeof data.name === "string" && data.name !== "" ? data.name : "tool";
       if (data.callId !== undefined && data.callId !== null) {
@@ -176,7 +203,7 @@ export function createMemoryEventPipeline({
 
     if (event.type === "tool/result") {
       const buffer = buffers.get(session.id);
-      if (!buffer || buffer.forgotten) return none;
+      if (!buffer || buffer.forgotten || validDomain(buffer.domainId) === undefined) return none;
       const data = event.data || {};
       const message = data.message && typeof data.message === "object" ? data.message : {};
       const callId = message.toolCallId ?? data.callId;
@@ -202,6 +229,11 @@ export function createMemoryEventPipeline({
 
     const buffer = buffers.get(session.id);
     if (buffer?.forgotten) return none;
+    const domainId =
+      buffer !== undefined
+        ? validDomain(buffer.domainId)
+        : validDomain(domainForSession(session));
+    if (domainId === undefined) return none;
     if (buffer) {
       buffer.messages.push({
         role: event.type === "user/message" ? "user" : "assistant",
@@ -221,6 +253,7 @@ export function createMemoryEventPipeline({
     // knowledge. minMessageChars has already dropped very short messages.
     if (isQuestionLike(text) || isSmallTalk(text)) return none;
     const input = {
+      domainId,
       kind: "fact",
       payload: { text },
       searchText: text,
@@ -236,7 +269,7 @@ export function createMemoryEventPipeline({
           key: input.externalId,
           input,
           result: store.ingest(input).then((result) => {
-            if (result.created) refresh();
+            if (result.created) refresh(input.domainId);
             return result;
           }),
         },

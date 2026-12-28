@@ -13,6 +13,7 @@ import type {
   TaskLogKind,
   TaskOutcome,
 } from "./contracts.ts";
+import type { UpdateReportInput, UpdateReportState } from "./update-types.ts";
 
 /** Rejection of one protocol frame, carrying enough detail for a JSON-RPC error reply. */
 export class ProtocolError extends Error {
@@ -53,18 +54,25 @@ export function bearerToken(header: string | undefined): string | undefined {
  * @param raw - decoded JSON body.
  * @returns the normalized hello.
  */
-export function parseHello(raw: unknown): ExecutorHello {
+export type ParsedHello = ExecutorHello & { readonly dshVersion?: string };
+
+export function parseHello(raw: unknown): ParsedHello {
   const body = record(raw);
   const maxConcurrency = positiveInt(body["maxConcurrency"], "maxConcurrency", 1);
   const declared = capabilityList(body["declared"], "declared");
   const version = optionalString(body["version"], "version");
   const agentId = optionalNonEmptyString(body["agentId"], "agentId");
+  const dshVersion = optionalString(body["dshVersion"], "dshVersion");
+  if (dshVersion !== undefined && dshVersion.length > 128) {
+    throw new ProtocolError("dshVersion", "expected at most 128 characters");
+  }
   return {
     ...(agentId === undefined ? {} : { agentId }),
     kind: agentKind(body["kind"]),
     declared,
     maxConcurrency,
     ...(version === undefined ? {} : { version }),
+    ...(dshVersion === undefined ? {} : { dshVersion }),
   };
 }
 
@@ -131,6 +139,7 @@ const ENROLL_FIELDS = new Set([
   "maxConcurrency",
   "leaseTtlMs",
   "version",
+  "dshVersion",
 ]);
 const MAX_CAPABILITY_NAMES = 64;
 const MAX_CAPABILITY_NAME_LENGTH = 128;
@@ -146,7 +155,9 @@ const MAX_ENROLL_LEASE_TTL_MS = 24 * 60 * 60 * 1000;
  * @param raw - decoded JSON body.
  * @returns the normalized enrollment request.
  */
-export function parseEnrollRequest(raw: unknown): ExecutorEnrollRequest {
+export type ParsedEnrollRequest = ExecutorEnrollRequest & { readonly dshVersion?: string };
+
+export function parseEnrollRequest(raw: unknown): ParsedEnrollRequest {
   const body = record(raw);
   for (const key of Object.keys(body)) {
     if (!ENROLL_FIELDS.has(key)) throw new ProtocolError(key, "unexpected field");
@@ -169,6 +180,10 @@ export function parseEnrollRequest(raw: unknown): ExecutorEnrollRequest {
   if (version !== undefined && version.length > MAX_ENROLL_VERSION_LENGTH) {
     throw new ProtocolError("version", "expected at most 128 characters");
   }
+  const dshVersion = optionalString(body["dshVersion"], "dshVersion");
+  if (dshVersion !== undefined && dshVersion.length > MAX_ENROLL_VERSION_LENGTH) {
+    throw new ProtocolError("dshVersion", "expected at most 128 characters");
+  }
   return {
     code,
     ...(kind === undefined ? {} : { kind }),
@@ -176,7 +191,107 @@ export function parseEnrollRequest(raw: unknown): ExecutorEnrollRequest {
     ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
     ...(leaseTtlMs === undefined ? {} : { leaseTtlMs }),
     ...(version === undefined ? {} : { version }),
+    ...(dshVersion === undefined ? {} : { dshVersion }),
   };
+}
+
+/** `update-wait` is an empty idle poll: the device token is the only input. */
+export interface UpdateWaitRequest {}
+
+/**
+ * Validate one `update-wait` frame. Unknown fields are rejected so no URL, command, profile, or
+ * manifest can be smuggled into the update path.
+ */
+export function parseUpdateWait(raw: unknown): UpdateWaitRequest {
+  const body = record(raw);
+  for (const key of Object.keys(body)) {
+    throw new ProtocolError(key, "unexpected field");
+  }
+  return {};
+}
+
+const UPDATE_REPORT_FIELDS = new Set([
+  "jobId",
+  "state",
+  "reason",
+  "error",
+  "fromVersion",
+  "toVersion",
+  "at",
+]);
+const MAX_UPDATE_REASON_LENGTH = 500;
+const MAX_UPDATE_ERROR_LENGTH = 1000;
+const MAX_UPDATE_VERSION_LENGTH = 128;
+
+/**
+ * Validate one `update-report` frame. `succeeded` is deliberately not a reportable state: only
+ * the device's next hello can confirm success.
+ */
+export function parseUpdateReport(raw: unknown): UpdateReportInput {
+  const body = record(raw);
+  for (const key of Object.keys(body)) {
+    if (!UPDATE_REPORT_FIELDS.has(key)) throw new ProtocolError(key, "unexpected field");
+  }
+  const jobId = optionalNonEmptyString(body["jobId"], "jobId");
+  if (jobId !== undefined && jobId.length > 200) {
+    throw new ProtocolError("jobId", "expected at most 200 characters");
+  }
+  const rawState = requiredString(body["state"], "state");
+  if (rawState === "succeeded") {
+    throw new ProtocolError("state", "success is confirmed by hello, not reported");
+  }
+  const state = rawState as UpdateReportState;
+  if (
+    state !== "accepted" &&
+    state !== "downloading" &&
+    state !== "verified" &&
+    state !== "installing" &&
+    state !== "restart_pending" &&
+    state !== "failed" &&
+    state !== "rolled_back"
+  ) {
+    throw new ProtocolError("state", "unknown update state");
+  }
+  const reason = optionalString(body["reason"], "reason");
+  if (reason !== undefined && reason.length > MAX_UPDATE_REASON_LENGTH) {
+    throw new ProtocolError("reason", `expected at most ${MAX_UPDATE_REASON_LENGTH} characters`);
+  }
+  const error = optionalString(body["error"], "error");
+  if (error !== undefined && error.length > MAX_UPDATE_ERROR_LENGTH) {
+    throw new ProtocolError("error", `expected at most ${MAX_UPDATE_ERROR_LENGTH} characters`);
+  }
+  const fromVersion = optionalString(body["fromVersion"], "fromVersion");
+  if (fromVersion !== undefined && fromVersion.length > MAX_UPDATE_VERSION_LENGTH) {
+    throw new ProtocolError("fromVersion", "expected at most 128 characters");
+  }
+  const toVersion = optionalString(body["toVersion"], "toVersion");
+  if (toVersion !== undefined && toVersion.length > MAX_UPDATE_VERSION_LENGTH) {
+    throw new ProtocolError("toVersion", "expected at most 128 characters");
+  }
+  if (body["at"] !== undefined && body["at"] !== null) {
+    nonNegativeInt(body["at"], "at");
+  }
+  return {
+    ...(jobId === undefined ? {} : { jobId }),
+    state,
+    ...(reason === undefined ? {} : { reason }),
+    ...(error === undefined ? {} : { error }),
+    ...(fromVersion === undefined ? {} : { fromVersion }),
+    ...(toVersion === undefined ? {} : { toVersion }),
+  };
+}
+
+/** Validate one `update-status` frame: the job token is the credential; the job id is optional. */
+export function parseUpdateStatus(raw: unknown): { readonly jobId?: string } {
+  const body = record(raw);
+  for (const key of Object.keys(body)) {
+    if (key !== "jobId") throw new ProtocolError(key, "unexpected field");
+  }
+  const jobId = optionalNonEmptyString(body["jobId"], "jobId");
+  if (jobId !== undefined && jobId.length > 200) {
+    throw new ProtocolError("jobId", "expected at most 200 characters");
+  }
+  return jobId === undefined ? {} : { jobId };
 }
 
 /**

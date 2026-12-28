@@ -8,6 +8,7 @@ function event(overrides: Partial<ExperienceEvent> = {}): ExperienceEvent {
   return {
     eventId: 1,
     experienceId: "e1",
+    domainId: "default",
     supersedesId: null,
     situation: "部署后端口冲突",
     action: "查占用进程",

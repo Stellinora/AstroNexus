@@ -93,21 +93,29 @@ function normalizeMemoryLines(text: string, maxChars: number, seen: Set<string>)
  * @param memory - the cloud memory handle, when composed.
  * @param objective - the model's own brief.
  * @param projectId - explicit deployment scope; falls back to the memory service's own scope.
+ * @param domainId - trusted identity domain of the origin session; omitted lets the memory
+ *   service apply its configured default domain.
  * @returns the objective, optionally prefixed with a bounded context block.
  */
 export function buildDelegationBrief(
   memory: DelegationMemory | null | undefined,
   objective: string,
   projectId?: string | null,
+  domainId?: string | null,
 ): string {
   if (!memory || typeof memory.boot !== "function") return objective;
   // An explicit caller scope wins; otherwise the memory plugin's deployment project applies.
   // The memory service applies its own project/visibility filter to both reads below.
   const scope = projectId ?? memory.projectId ?? null;
+  const domain = typeof domainId === "string" && domainId.trim() !== "" ? domainId.trim() : undefined;
   const parts: string[] = [];
   const seen = new Set<string>();
   try {
-    const knowledge = memory.boot({ tokenBudget: MEMORY_TOKEN_BUDGET, projectId: scope });
+    const knowledge = memory.boot({
+      tokenBudget: MEMORY_TOKEN_BUDGET,
+      projectId: scope,
+      ...(domain === undefined ? {} : { domainId: domain }),
+    });
     if (knowledge && typeof knowledge.text === "string" && knowledge.text.trim() !== "") {
       const lines = normalizeMemoryLines(
         redactCredentialText(knowledge.text),
@@ -126,6 +134,7 @@ export function buildDelegationBrief(
             situation: objective,
             limit: MEMORY_SEARCH_LIMIT,
             ...(scope ? { projectId: scope } : {}),
+            ...(domain === undefined ? {} : { domainId: domain }),
           })
         : [];
     const picked = selectExperienceForInjection(hits, {

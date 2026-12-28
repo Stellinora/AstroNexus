@@ -946,3 +946,194 @@ test("reflectOnce includes mechanical end reason and tool outcomes in the prompt
     await Promise.all([memory.close(), experience.close(), episodes.close()]);
   }
 });
+
+function reflectDomainService({ domains = [], defaultDomainId = "default" } = {}) {
+  const definitions = new Map();
+  for (const domain of [{ id: "default", autoMemory: true }, ...domains]) {
+    definitions.set(domain.id, {
+      id: domain.id,
+      label: domain.id,
+      description: "",
+      defaultMode: "build",
+      allowedModes: ["plan", "chat", "build"],
+      agentPreset: null,
+      permissionPreset: null,
+      approvalPolicy: null,
+      workspaceRoots: [],
+      tools: { allow: [], deny: [] },
+      autoMemory: domain.autoMemory !== false,
+      archived: false,
+    });
+  }
+  return {
+    defaultDomainId,
+    config: { defaultDomainId, domains: [...definitions.values()] },
+    listDomains: () => [...definitions.values()],
+    getDomain: (domainId) => definitions.get(domainId),
+    sessionDomain: () => undefined,
+  };
+}
+
+function reflectDomainContext(service, prompts) {
+  return {
+    agentDefaultModel: { currentSelection: () => ({ provider: "mock", model: "mock-model" }) },
+    llm: {
+      stream(options) {
+        prompts.push(options.messages[0].content[0].text);
+        return (async function* () {
+          for (const chunk of chunked(OUTPUT)) yield chunk;
+        })();
+      },
+    },
+    get(name) {
+      return name === "astronexusDomains" ? service : undefined;
+    },
+  };
+}
+
+test("reflectOnce processes one domain per batch, never mixes transcripts, and writes with that domain", async () => {
+  const stores = await createStores();
+  try {
+    await stores.episodes.record({
+      sessionId: "s-oss",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      domainId: "oss",
+      transcript: [{ role: "user", text: "OSS 专属内容", seq: 1, source: "human" }],
+    });
+    await stores.episodes.record({
+      sessionId: "s-closed",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      domainId: "closed",
+      transcript: [{ role: "user", text: "CLOSED 专属内容", seq: 1, source: "human" }],
+    });
+    const service = reflectDomainService({
+      domains: [{ id: "oss" }, { id: "closed" }],
+    });
+    const prompts = [];
+    const ctx = reflectDomainContext(service, prompts);
+
+    const oss = await reflectOnce(ctx, stores, { domainId: "oss" });
+    assert.equal(oss.episodes, 1);
+    assert.equal(oss.knowledge, 1);
+    assert.equal(oss.experience, 1);
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /OSS 专属内容/);
+    assert.doesNotMatch(prompts[0], /CLOSED 专属内容/);
+    assert.equal((await stores.memory.list({ domainId: "oss" })).length, 1);
+    assert.equal((await stores.memory.list({ domainId: "closed" })).length, 0);
+    assert.equal((await stores.experience.list({ domainId: "oss" })).length, 1);
+    assert.equal((await stores.experience.list({ domainId: "closed" })).length, 0);
+    assert.equal(
+      (await stores.episodes.recentUnreflected(10, 5, { domainId: "closed" })).length,
+      1,
+    );
+
+    const closed = await reflectOnce(ctx, stores, { domainId: "closed" });
+    assert.equal(closed.episodes, 1);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /CLOSED 专属内容/);
+    assert.doesNotMatch(prompts[1], /OSS 专属内容/);
+    assert.equal((await stores.memory.list({ domainId: "closed" })).length, 1);
+    assert.equal(
+      (await stores.episodes.recentUnreflected(10, 5, { domainId: "closed" })).length,
+      0,
+    );
+  } finally {
+    await Promise.all([
+      stores.memory.close(),
+      stores.experience.close(),
+      stores.episodes.close(),
+    ]);
+  }
+});
+
+test("reflectOnce auto-selects one eligible domain instead of mixing queues", async () => {
+  const stores = await createStores();
+  try {
+    await stores.episodes.record({
+      sessionId: "s-oss",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      domainId: "oss",
+      transcript: [{ role: "user", text: "OSS 自动选择", seq: 1, source: "human" }],
+    });
+    await stores.episodes.record({
+      sessionId: "s-closed",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      domainId: "closed",
+      transcript: [{ role: "user", text: "CLOSED 自动选择", seq: 1, source: "human" }],
+    });
+    const service = reflectDomainService({
+      domains: [{ id: "oss" }, { id: "closed" }],
+    });
+    const prompts = [];
+    const result = await reflectOnce(reflectDomainContext(service, prompts), stores, {});
+    assert.equal(result.episodes, 1);
+    assert.equal(prompts.length, 1);
+    assert.equal(
+      prompts[0].includes("OSS 自动选择") || prompts[0].includes("CLOSED 自动选择"),
+      true,
+    );
+    assert.equal(
+      prompts[0].includes("OSS 自动选择") && prompts[0].includes("CLOSED 自动选择"),
+      false,
+    );
+    assert.equal(
+      (await stores.episodes.recentUnreflected(10, 5, { allDomains: true })).length,
+      1,
+    );
+  } finally {
+    await Promise.all([
+      stores.memory.close(),
+      stores.experience.close(),
+      stores.episodes.close(),
+    ]);
+  }
+});
+
+test("reflectOnce skips domains with autoMemory:false", async () => {
+  const stores = await createStores();
+  try {
+    await stores.episodes.record({
+      sessionId: "s-secrets",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      domainId: "secrets",
+      transcript: [{ role: "user", text: "密钥域不应自动反思", seq: 1, source: "human" }],
+    });
+    const service = reflectDomainService({
+      domains: [{ id: "oss" }, { id: "secrets", autoMemory: false }],
+    });
+    const prompts = [];
+    const ctx = reflectDomainContext(service, prompts);
+
+    const explicit = await reflectOnce(ctx, stores, { domainId: "secrets" });
+    assert.equal(explicit.episodes, 0);
+    assert.equal(explicit.skipped, "auto-memory-disabled");
+    assert.equal(prompts.length, 0);
+    assert.equal((await stores.memory.list({ domainId: "secrets" })).length, 0);
+    assert.equal((await stores.experience.list({ domainId: "secrets" })).length, 0);
+
+    const automatic = await reflectOnce(ctx, stores, {});
+    assert.equal(automatic.episodes, 0);
+    assert.equal(prompts.length, 0);
+    assert.equal(
+      (await stores.episodes.recentUnreflected(10, 5, { domainId: "secrets" })).length,
+      1,
+    );
+  } finally {
+    await Promise.all([
+      stores.memory.close(),
+      stores.experience.close(),
+      stores.episodes.close(),
+    ]);
+  }
+});

@@ -28,6 +28,7 @@ import {
   GATEWAY_SERVICE,
   readGatewayService,
   readMemoryService,
+  readDomainService,
   readWorkspaceServiceOptional,
 } from "@astronexus/dsh-domain/executor/services.ts";
 import {
@@ -41,6 +42,10 @@ import {
   parseWorkspaceTargetRef,
   WORKSPACE_TASK_GRANT_CAPABILITY,
 } from "@astronexus/dsh-domain/executor/workspace-target.ts";
+import {
+  targetWithinWorkspaceRoots,
+  workspaceRootsUsable,
+} from "@astronexus/dsh-domain/identity/workspace-roots.ts";
 
 /** Stable Loader identity. */
 const name = "astronexus-device-provider";
@@ -199,6 +204,11 @@ function apply(ctx, config = {}) {
         "device-provider requires request.parent.id: the spawning cloud session owns the delegation",
       );
     }
+    // The task's identity domain follows the origin session's trusted binding. With the domain
+    // service composed an unbound or quarantined session fails closed before any grant is
+    // consumed or task is queued. Legacy profiles without the service keep their default domain.
+    const delegation = resolveDelegationDomain(ctx, originSessionId, config, memory);
+    const domainId = delegation.id;
     // A workspace target is supplied as a virtual reference in DSH's per-call `cwd` (see
     // @astronexus/dsh-domain/executor/workspace-target). It is a lookup key, never a directory
     // to forward: resolve it through the cloud trust root and, if it is a task grant, ensure the
@@ -251,6 +261,34 @@ function apply(ctx, config = {}) {
         resolvedTarget = { target: primary };
       }
     }
+    // Identity-domain workspace roots constrain the device directory as well as cloud session
+    // cwds. The target is now either an explicit workspace/grant target or the device's primary
+    // writable root. With no resolvable target the device would fall back to its own default
+    // directory, which the cloud cannot verify, so a restricted domain fails closed.
+    const workspaceRoots = Array.isArray(delegation.domain?.workspaceRoots)
+      ? delegation.domain.workspaceRoots
+      : [];
+    if (workspaceRoots.length > 0) {
+      if (!workspaceRootsUsable(workspaceRoots)) {
+        throw new Error(
+          `device delegation domain "${domainId}" has a workspaceRoots entry that is not an absolute path; no task was queued`,
+        );
+      }
+      if (resolvedTarget === undefined) {
+        throw new Error(
+          `device delegation domain "${domainId}" restricts workspaceRoots, but no device target could be resolved; pass a workspace target reference; no task was queued`,
+        );
+      }
+      const targetPath = resolvedTarget.target.path;
+      if (
+        typeof targetPath !== "string" ||
+        !targetWithinWorkspaceRoots(workspaceRoots, targetPath)
+      ) {
+        throw new Error(
+          `device delegation target ${resolvedTarget.target.device}:${String(targetPath)} is outside the workspaceRoots of domain "${domainId}"; no task was queued`,
+        );
+      }
+    }
     // A task-scoped grant needs device support beyond its ordinary allowedRoots boundary. The
     // client advertises x-astronexus-task-grant when it can enforce the grant; the device route's
     // allow list must also include that capability, so an unsupported target still fails closed.
@@ -301,7 +339,9 @@ function apply(ctx, config = {}) {
     const prompt = textOf(request.prompt);
     // Bounded memory floor shared with the other delegation path. The helper is optional-service
     // safe: without memory (or with `injectMemory: false`) the objective is the prompt as-is.
-    const objective = injectMemory ? buildDelegationBrief(memory, prompt, projectId) : prompt;
+    const objective = injectMemory
+      ? buildDelegationBrief(memory, prompt, projectId, domainId ?? undefined)
+      : prompt;
     onObjective(objective);
     const deadlineAt = Date.now() + timeoutMs;
     // DSH's tool-subagent resolves the model-facing `provider`/`model`/`reasoning_effort`
@@ -324,6 +364,7 @@ function apply(ctx, config = {}) {
       objective,
       requires,
       originSessionId,
+      ...(domainId === null ? {} : { domainId }),
       ...(taskModel === "" ? {} : { model: taskModel }),
       ...(taskProvider === "" ? {} : { provider: taskProvider }),
       ...(resolvedTarget === undefined
@@ -690,6 +731,92 @@ function waitForTargetRoutable(gateway, agentId, requires, { signal, offlineWait
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Resolve the trusted identity domain for one delegation.
+ *
+ * @returns `{ id, domain }`: the bound real domain id and its configured definition. `id` is
+ *   null when no domain service is composed and no explicit default was configured (the task
+ *   store then applies its own default); `domain` is undefined in that legacy composition.
+ * @throws when the domain service is composed but the origin session has no trusted binding or
+ *   is quarantined, or when the bound domain cannot be read. A delegation must never silently
+ *   cross into the default domain or skip workspaceRoots enforcement.
+ */
+function resolveDelegationDomain(ctx, sessionId, config, memory) {
+  const service = readDomainService(ctx);
+  if (service !== undefined) {
+    let binding;
+    try {
+      binding =
+        typeof service.sessionDomain === "function"
+          ? service.sessionDomain(sessionId)
+          : undefined;
+    } catch {
+      binding = undefined;
+    }
+    const id =
+      binding && typeof binding.domainId === "string" ? binding.domainId.trim() : "";
+    if (id === "" || id === "quarantine") {
+      throw new Error(
+        "device delegation requires a trusted identity domain for the spawning session; no task was queued",
+      );
+    }
+    // workspaceRoots are part of the domain policy, so a binding whose configured domain cannot
+    // be read must not be delegated as if it had no roots.
+    if (typeof service.getDomain !== "function") {
+      throw new Error(
+        "device delegation requires the identity-domain service to resolve workspaceRoots; no task was queued",
+      );
+    }
+    let domain;
+    try {
+      domain = service.getDomain(id);
+    } catch {
+      domain = undefined;
+    }
+    if (domain === undefined || domain === null) {
+      throw new Error(
+        `device delegation requires a configured identity domain for the spawning session (${id}); no task was queued`,
+      );
+    }
+    return { id, domain };
+  }
+  // A composition with the identity service but without the domain handle still carries the
+  // trusted binding on the immutable snapshot. Null/quarantine fails closed like above, and
+  // without the domain definition workspaceRoots cannot be enforced, so delegation fails closed.
+  const identity = readOptionalService(ctx, "astronexusIdentity");
+  if (identity !== undefined) {
+    let snapshot;
+    try {
+      snapshot =
+        typeof identity.get === "function" ? identity.get({ id: sessionId }) : undefined;
+    } catch {
+      snapshot = undefined;
+    }
+    const id =
+      snapshot && typeof snapshot.domainId === "string" ? snapshot.domainId.trim() : "";
+    if (id === "" || id === "quarantine") {
+      throw new Error(
+        "device delegation requires a trusted identity domain for the spawning session; no task was queued",
+      );
+    }
+    throw new Error(
+      "device delegation requires the identity-domain service to resolve workspaceRoots; no task was queued",
+    );
+  }
+  const configured = [config.defaultDomainId, config.domainId]
+    .filter((value) => typeof value === "string" && value.trim() !== "")
+    .map((value) => value.trim())[0];
+  if (configured !== undefined) return { id: configured, domain: undefined };
+  const memoryDefault =
+    memory && typeof memory.defaultDomainId === "string"
+      ? memory.defaultDomainId.trim()
+      : "";
+  if (memoryDefault !== "" && memoryDefault !== "default") {
+    return { id: memoryDefault, domain: undefined };
+  }
+  return { id: null, domain: undefined };
 }
 
 /** Read a host service without declaring it as a hard dependency. */

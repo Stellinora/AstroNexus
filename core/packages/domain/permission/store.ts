@@ -32,6 +32,9 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { DEFAULT_DOMAIN_ID, normalizeDomainId, resolveDomainQuery } from "../scope.ts";
+import type { DomainQuery } from "../scope.ts";
+import { ensureDomainColumn } from "../identity/schema.ts";
 
 /** The three kinds a requester may ask for. `deny` is an answer, not a grant. */
 export type GrantKind = "permanent" | "single" | "paragraph";
@@ -206,6 +209,8 @@ export interface AuthorizeInput {
   readonly scope?: Record<string, unknown>;
   readonly intent: GrantIntent;
   readonly requested: GrantKind;
+  /** Identity domain of the task; omitted means the store's configured default domain. */
+  readonly domainId?: string;
   readonly stopWhen?: string;
   /** Absolute upper bound (e.g. the task deadline); the shorter of this and the store TTL wins. */
   readonly expiresAt?: number;
@@ -249,6 +254,8 @@ export interface WaitInput {
   readonly requestId: string;
   readonly taskId: string;
   readonly leaseId: string;
+  /** Identity domain of the task; omitted means the store's configured default domain. */
+  readonly domainId?: string;
 }
 
 export type WaitStatus = "pending" | "granted" | "denied" | "consumed" | "expired" | "cancelled";
@@ -321,6 +328,7 @@ export type UsageSource = "authorize" | "wait" | "backfill";
 /** One successful device-facing use of a grant. Append-only; never updated or deleted. */
 export interface PermissionUsage {
   readonly usageId: string;
+  readonly domainId: string;
   readonly grantId: string;
   /** The request that created the grant, when this use is its delivery. Direct standing-grant matches have no request. */
   readonly requestId: string | null;
@@ -341,7 +349,7 @@ export interface PermissionUsage {
 }
 
 /** Options for reading a conversation's per-use grant ledger. */
-export interface UsageListOptions {
+export interface UsageListOptions extends DomainQuery {
   /** How many newest uses to return. Default 100; an integer in 1..500. */
   readonly limit?: number;
   /** Only uses of this grant. */
@@ -494,7 +502,8 @@ CREATE TABLE IF NOT EXISTS permission_usage (
   client_request_id TEXT NOT NULL,
   call_id TEXT,
   used_at INTEGER NOT NULL,
-  source TEXT NOT NULL
+  source TEXT NOT NULL,
+  domain_id TEXT NOT NULL DEFAULT 'default'
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS permission_usage_use_key
@@ -527,6 +536,8 @@ export interface SqlitePermissionStoreOptions {
   readonly requestTtlMs?: number;
   /** TTL of an answered-but-unclaimed single grant. Default 15 minutes. */
   readonly singleMaxAgeMs?: number;
+  /** Domain used for omitted domain ids and the one-time legacy backfill. */
+  readonly defaultDomainId?: string;
 }
 
 /**
@@ -540,16 +551,19 @@ export class SqlitePermissionStore {
   readonly #now: () => number;
   readonly #requestTtlMs: number;
   readonly #singleMaxAgeMs: number;
+  readonly #defaultDomainId: string;
 
   constructor(path: string, options: SqlitePermissionStoreOptions = {}) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.#db = new DatabaseSync(path);
     this.#db.exec("PRAGMA journal_mode = WAL;");
     this.#db.exec("PRAGMA busy_timeout = 5000;");
+    this.#defaultDomainId = normalizeDomainId(options.defaultDomainId, DEFAULT_DOMAIN_ID);
     this.#db.exec(TABLES);
     this.#migrate();
     this.#db.exec(INDEXES);
     this.#db.exec(USAGE_SCHEMA);
+    this.#migrateUsage();
     this.#now = options.now ?? (() => Date.now());
     const requestTtlMs = options.requestTtlMs ?? DEFAULTS.requestTtlMs;
     const singleMaxAgeMs = options.singleMaxAgeMs ?? DEFAULTS.singleMaxAgeMs;
@@ -588,9 +602,29 @@ export class SqlitePermissionStore {
     }
   }
 
+  /**
+   * Add `domain_id` to the append-only usage ledger once. The no-update trigger must be dropped
+   * for the one-time legacy backfill and recreated immediately; the ledger stays append-only.
+   */
+  #migrateUsage(): void {
+    if (!this.#columns("permission_usage").has("domain_id")) {
+      this.#db.exec("DROP TRIGGER IF EXISTS permission_usage_no_update");
+      this.#db.exec("DROP TRIGGER IF EXISTS permission_usage_no_delete");
+      ensureDomainColumn(this.#db, "permission_usage", this.#defaultDomainId);
+      this.#db.exec(USAGE_SCHEMA);
+    }
+    this.#db.exec(
+      "CREATE INDEX IF NOT EXISTS permission_usage_domain ON permission_usage(domain_id, session_id, used_at DESC, usage_id DESC)",
+    );
+  }
+
   #columns(table: string): Set<string> {
     const rows = this.#db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
     return new Set(rows.map((row) => String(row.name)));
+  }
+
+  #domainFor(value: string | undefined): string {
+    return normalizeDomainId(value, this.#defaultDomainId);
   }
 
   #transaction<T>(fn: () => T): T {
@@ -623,6 +657,7 @@ export class SqlitePermissionStore {
     const sessionId = requireId(input.sessionId, "sessionId");
     const deviceId = requireId(input.deviceId, "deviceId");
     const capability = requireId(input.capability, "capability");
+    const domainId = this.#domainFor(input.domainId);
     const intent = normalizeIntent(input.intent);
     validateRequested(input.requested, input.stopWhen);
     if (input.callId !== undefined) requireId(input.callId, "callId");
@@ -656,6 +691,7 @@ export class SqlitePermissionStore {
           this.#recordUsage({
             grant: toGrant(matching),
             requestId: deliveredOwn && existing !== undefined ? existing.requestId : null,
+            domainId,
             taskId,
             leaseId,
             clientRequestId,
@@ -815,6 +851,7 @@ export class SqlitePermissionStore {
     const requestId = requireId(input.requestId, "requestId");
     const taskId = requireId(input.taskId, "taskId");
     const leaseId = requireId(input.leaseId, "leaseId");
+    const domainId = this.#domainFor(input.domainId);
 
     return this.#transaction(() => {
       const now = this.#now();
@@ -873,6 +910,7 @@ export class SqlitePermissionStore {
         this.#recordUsage({
           grant,
           requestId,
+          domainId,
           taskId,
           leaseId,
           clientRequestId: requireId(request.clientRequestId, "clientRequestId"),
@@ -901,6 +939,7 @@ export class SqlitePermissionStore {
         this.#recordUsage({
           grant,
           requestId,
+          domainId,
           taskId,
           leaseId,
           clientRequestId: requireId(request.clientRequestId, "clientRequestId"),
@@ -1253,16 +1292,27 @@ export class SqlitePermissionStore {
     const limit = historyLimit(options.limit);
     const grantId = options.grantId === undefined ? null : requireId(options.grantId, "grantId");
     const deviceId = options.deviceId === undefined ? null : requireId(options.deviceId, "deviceId");
+    const selection = resolveDomainQuery(options, this.#defaultDomainId);
     const rows = this.#db
       .prepare(
         `SELECT * FROM permission_usage
          WHERE session_id = ?
            AND (? IS NULL OR grant_id = ?)
            AND (? IS NULL OR device_id = ?)
+           AND (? IS NULL OR domain_id = ?)
          ORDER BY used_at DESC, usage_id DESC
          LIMIT ?`,
       )
-      .all(session, grantId, grantId, deviceId, deviceId, limit) as unknown as UsageRow[];
+      .all(
+        session,
+        grantId,
+        grantId,
+        deviceId,
+        deviceId,
+        selection.domainId,
+        selection.domainId,
+        limit,
+      ) as unknown as UsageRow[];
     return rows.map(toUsage);
   }
 
@@ -1419,6 +1469,7 @@ export class SqlitePermissionStore {
   #recordUsage(input: {
     readonly grant: Grant;
     readonly requestId: string | null;
+    readonly domainId: string;
     readonly taskId: string;
     readonly leaseId: string;
     readonly clientRequestId: string;
@@ -1441,8 +1492,8 @@ export class SqlitePermissionStore {
         `INSERT INTO permission_usage
            (usage_id, grant_id, request_id, session_id, device_id, capability, scope_json, kind,
             stop_when, granted_by, approval_id, task_id, lease_id, client_request_id, call_id,
-            used_at, source)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            used_at, source, domain_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(task_id, lease_id, client_request_id) DO NOTHING`,
       )
       .run(
@@ -1463,6 +1514,7 @@ export class SqlitePermissionStore {
         input.callId,
         input.now,
         input.source,
+        requireId(input.domainId, "domainId"),
       );
   }
 
@@ -1583,6 +1635,7 @@ interface ContextRow extends GrantRow {
 
 interface UsageRow {
   usage_id: string;
+  domain_id: string;
   grant_id: string;
   request_id: string | null;
   session_id: string;
@@ -1653,6 +1706,7 @@ function toGrant(row: GrantRow): Grant {
 function toUsage(row: UsageRow): PermissionUsage {
   return {
     usageId: row.usage_id,
+    domainId: row.domain_id ?? DEFAULT_DOMAIN_ID,
     grantId: row.grant_id,
     requestId: row.request_id,
     sessionId: row.session_id,

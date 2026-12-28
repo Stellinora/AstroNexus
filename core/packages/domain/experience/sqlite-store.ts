@@ -5,7 +5,15 @@ import { DatabaseSync } from "node:sqlite";
 
 import { computeConfidence } from "./confidence.ts";
 import { planSituation } from "../search/lexical.ts";
-import { isVisible } from "../scope.ts";
+import {
+  DEFAULT_DOMAIN_ID,
+  isProjectVisible,
+  isVisible,
+  normalizeDomainId,
+  resolveDomainQuery,
+} from "../scope.ts";
+import type { DomainQuery } from "../scope.ts";
+import { ensureDomainColumn } from "../identity/schema.ts";
 import type {
   ExperienceDraft,
   ExperienceEvent,
@@ -45,6 +53,7 @@ interface ExperienceRow {
   event_time: number;
   ingested_at: number;
   external_id: string | null;
+  domain_id: string;
   success_count: number;
   failure_count: number;
   hit_count?: number;
@@ -56,17 +65,21 @@ interface ExperienceRow {
 
 export interface SqliteExperienceStoreOptions {
   readonly now?: () => number;
+  /** Domain used for omitted domain ids and the one-time legacy backfill. */
+  readonly defaultDomainId?: string;
 }
 
 export class SqliteExperienceStore implements ExperienceStore {
   readonly #db: DatabaseSync;
   readonly #now: () => number;
+  readonly #defaultDomainId: string;
 
   constructor(path: string, options: SqliteExperienceStoreOptions = {}) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.#db = new DatabaseSync(path);
     this.#db.exec("PRAGMA journal_mode = WAL;");
     this.#db.exec("PRAGMA busy_timeout = 5000;");
+    this.#defaultDomainId = normalizeDomainId(options.defaultDomainId, DEFAULT_DOMAIN_ID);
     this.#db.exec(EXPERIENCE_SCHEMA_SQL);
     const columns = this.#db
       .prepare("PRAGMA table_info(experience_event)")
@@ -74,6 +87,13 @@ export class SqliteExperienceStore implements ExperienceStore {
     if (!columns.some((column) => column.name === "reason")) {
       this.#db.exec("ALTER TABLE experience_event ADD COLUMN reason TEXT");
     }
+    ensureDomainColumn(this.#db, "experience_event", this.#defaultDomainId);
+    this.#db.exec(
+      "CREATE INDEX IF NOT EXISTS experience_event_domain ON experience_event(domain_id, lifecycle, id)",
+    );
+    this.#db.exec(
+      "CREATE INDEX IF NOT EXISTS experience_event_domain_experience ON experience_event(domain_id, experience_id, id)",
+    );
     this.#ensureHitColumns();
     this.#now = options.now ?? (() => Date.now());
   }
@@ -81,12 +101,18 @@ export class SqliteExperienceStore implements ExperienceStore {
   async remember(
     draft: ExperienceDraft,
   ): Promise<{ experience: ExperienceEvent; created: boolean }> {
+    const domainId = this.#domainFor(draft.domainId);
     if (draft.externalId) {
       const existing = this.#byExternalId(draft.externalId);
-      if (existing) return { experience: this.#view(existing), created: false };
+      if (existing) {
+        if (existing.domain_id !== domainId) {
+          throw new Error(`externalId belongs to another domain: ${draft.externalId}`);
+        }
+        return { experience: this.#view(existing), created: false };
+      }
     }
     if (!draft.experienceId) {
-      const existing = this.#bySituation(draft.situation, draft.projectId ?? null);
+      const existing = this.#bySituation(draft.situation, draft.projectId ?? null, domainId);
       if (existing) {
         return { experience: this.#mergeDuplicate(existing, draft), created: false };
       }
@@ -94,12 +120,16 @@ export class SqliteExperienceStore implements ExperienceStore {
     const experienceId = draft.experienceId ?? randomUUID();
     let supersedesId: number | null = null;
     if (draft.experienceId) {
-      const head = this.#head(draft.experienceId);
+      const head = this.#head(draft.experienceId, domainId);
+      if (!head && this.#experienceExistsInOtherDomain(draft.experienceId, domainId)) {
+        throw new Error(`experienceId belongs to another domain: ${draft.experienceId}`);
+      }
       if (!head) throw new Error(`experience not found: ${draft.experienceId}`);
       supersedesId = head.id;
     }
     const row = this.#insert({
       experienceId,
+      domainId,
       supersedesId,
       situation: draft.situation.trim(),
       action: (draft.action ?? "").trim(),
@@ -133,8 +163,17 @@ export class SqliteExperienceStore implements ExperienceStore {
     const tags = normalizeList(query.tags);
     const limit = query.limit ?? 10;
     const lifecycles = query.includeDeprecated ? ["active", "deprecated"] : ["active"];
+    const selection = resolveDomainQuery(query, this.#defaultDomainId);
     const placeholders = lifecycles.map(() => "?").join(", ");
     const params: (string | number)[] = [...lifecycles];
+    const conditions = [
+      `e.lifecycle IN (${placeholders})`,
+      experienceHeadClause("e"),
+    ];
+    if (selection.domainId !== null) {
+      conditions.push("e.domain_id = ?");
+      params.push(selection.domainId);
+    }
     let sql: string;
 
     if (plan.kind === "fts") {
@@ -142,15 +181,13 @@ export class SqliteExperienceStore implements ExperienceStore {
              FROM experience_event e
              JOIN experience_fts ON experience_fts.rowid = e.id
              WHERE experience_fts MATCH ?
-               AND e.lifecycle IN (${placeholders})
-               AND ${experienceHeadClause("e")}`;
+               AND ${conditions.join(" AND ")}`;
       params.unshift(plan.expression);
     } else {
       sql = `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
              FROM experience_event e
              WHERE e.search_text LIKE ? ESCAPE '\\'
-               AND e.lifecycle IN (${placeholders})
-               AND ${experienceHeadClause("e")}`;
+               AND ${conditions.join(" AND ")}`;
       params.unshift(plan.pattern);
     }
 
@@ -158,7 +195,7 @@ export class SqliteExperienceStore implements ExperienceStore {
     const hits: ExperienceHit[] = [];
     for (const row of rows) {
       const event = this.#view(row);
-      if (!isVisible(event, query.projectId ?? null)) continue;
+      if (!matchesDomainVisibility(event, query, selection, this.#defaultDomainId)) continue;
       if (!tags.every((tag) => event.tags.includes(tag))) continue;
       const tagScore = tags.length === 0 ? 0 : tags.length / Math.max(1, event.tags.length);
       hits.push({
@@ -185,26 +222,36 @@ export class SqliteExperienceStore implements ExperienceStore {
     const lifecycles = query.lifecycle ?? ["active"];
     const tags = normalizeList(query.tags);
     const limit = query.limit ?? 50;
+    const selection = resolveDomainQuery(query, this.#defaultDomainId);
     const placeholders = lifecycles.map(() => "?").join(", ");
+    const conditions = [
+      `e.lifecycle IN (${placeholders})`,
+      experienceHeadClause("e"),
+    ];
+    const params: (string | number)[] = [...lifecycles];
+    if (selection.domainId !== null) {
+      conditions.push("e.domain_id = ?");
+      params.push(selection.domainId);
+    }
     const rows = this.#db
       .prepare(
         `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
          FROM experience_event e
-         WHERE e.lifecycle IN (${placeholders})
-           AND ${experienceHeadClause("e")}
+         WHERE ${conditions.join(" AND ")}
          ORDER BY e.event_time DESC
          LIMIT 200`,
       )
-      .all(...lifecycles) as unknown as ExperienceRow[];
+      .all(...params) as unknown as ExperienceRow[];
     return rows
       .map((row) => this.#view(row))
-      .filter((event) => isVisible(event, query.projectId ?? null))
+      .filter((event) => matchesDomainVisibility(event, query, selection, this.#defaultDomainId))
       .filter((event) => tags.every((tag) => event.tags.includes(tag)))
       .slice(0, limit);
   }
 
   async feedback(input: ExperienceFeedbackInput): Promise<ExperienceFeedbackResult> {
-    const head = this.#head(input.experienceId);
+    const domainId = this.#domainFor(input.domainId);
+    const head = this.#head(input.experienceId, domainId);
     if (!head) throw new Error(`experience not found: ${input.experienceId}`);
     this.#db
       .prepare(
@@ -230,11 +277,13 @@ export class SqliteExperienceStore implements ExperienceStore {
     to: ExperienceLifecycle,
     options: ExperienceTransitionOptions = {},
   ): Promise<ExperienceEvent> {
-    const head = this.#head(experienceId);
+    const domainId = this.#domainFor(options.domainId);
+    const head = this.#head(experienceId, domainId);
     if (!head) throw new Error(`experience not found: ${experienceId}`);
     if (head.lifecycle === to) return this.#view(head);
     const row = this.#insert({
       experienceId,
+      domainId: head.domain_id,
       supersedesId: head.id,
       situation: head.situation,
       action: head.action,
@@ -255,8 +304,9 @@ export class SqliteExperienceStore implements ExperienceStore {
   }
 
   /** Current head event for one experience id, or undefined when it does not exist. */
-  async get(experienceId: string): Promise<ExperienceEvent | undefined> {
-    const head = this.#head(experienceId);
+  async get(experienceId: string, options?: DomainQuery): Promise<ExperienceEvent | undefined> {
+    const selection = resolveDomainQuery(options, this.#defaultDomainId);
+    const head = this.#head(experienceId, selection.domainId);
     return head ? this.#view(head) : undefined;
   }
 
@@ -264,6 +314,7 @@ export class SqliteExperienceStore implements ExperienceStore {
     options: ExperienceMaintenanceOptions = {},
   ): Promise<ExperienceMaintenanceResult> {
     const now = options.now ?? this.#now();
+    const domainId = this.#domainFor(options.domainId);
     const minFeedback = options.minFeedback ?? 5;
     const minConfidence = options.minConfidence ?? 0.3;
     const archiveAfterMs = options.archiveAfterMs ?? 180 * DAY_MS;
@@ -278,10 +329,10 @@ export class SqliteExperienceStore implements ExperienceStore {
       .prepare(
         `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
          FROM experience_event e
-         WHERE ${experienceHeadClause("e")}
+         WHERE e.domain_id = ? AND ${experienceHeadClause("e")}
          ORDER BY e.id ASC`,
       )
-      .all() as unknown as ExperienceRow[];
+      .all(domainId) as unknown as ExperienceRow[];
 
     let deprecated = 0;
     let archived = 0;
@@ -294,12 +345,12 @@ export class SqliteExperienceStore implements ExperienceStore {
       const baseConfidence = Number(row.base_confidence);
       const confidence = computeConfidence(baseConfidence, successCount, failureCount);
       if (row.lifecycle === "active" && total >= minFeedback && confidence < minConfidence) {
-        await this.transition(row.experience_id, "deprecated");
+        await this.transition(row.experience_id, "deprecated", { domainId });
         deprecated += 1;
         continue;
       }
       if (row.lifecycle === "deprecated" && now - Number(row.event_time) > archiveAfterMs) {
-        await this.transition(row.experience_id, "archived");
+        await this.transition(row.experience_id, "archived", { domainId });
         archived += 1;
         continue;
       }
@@ -345,26 +396,30 @@ export class SqliteExperienceStore implements ExperienceStore {
     this.#db.close();
   }
 
-  async *exportJsonl(query?: { readonly projectId?: string | null }): AsyncIterable<string> {
+  async *exportJsonl(
+    query?: { readonly projectId?: string | null } & DomainQuery,
+  ): AsyncIterable<string> {
     const projectId = query?.projectId;
-    const rows = (
-      projectId === undefined || projectId === null
-        ? this.#db
-            .prepare(
-              `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
-               FROM experience_event e
-               ORDER BY e.id ASC`,
-            )
-            .all()
-        : this.#db
-            .prepare(
-              `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
-               FROM experience_event e
-               WHERE e.project_id = ?
-               ORDER BY e.id ASC`,
-            )
-            .all(projectId)
-    ) as unknown as ExperienceRow[];
+    const selection = resolveDomainQuery(query, this.#defaultDomainId);
+    const conditions: string[] = [];
+    const params: (string | number)[] = [];
+    if (projectId !== undefined && projectId !== null) {
+      conditions.push("e.project_id = ?");
+      params.push(projectId);
+    }
+    if (selection.domainId !== null) {
+      conditions.push("e.domain_id = ?");
+      params.push(selection.domainId);
+    }
+    const where = conditions.length === 0 ? "" : `WHERE ${conditions.join(" AND ")}`;
+    const rows = this.#db
+      .prepare(
+        `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
+         FROM experience_event e
+         ${where}
+         ORDER BY e.id ASC`,
+      )
+      .all(...params) as unknown as ExperienceRow[];
     for (const row of rows) yield `${JSON.stringify(this.#view(row))}\n`;
   }
 
@@ -375,6 +430,7 @@ export class SqliteExperienceStore implements ExperienceStore {
     return {
       eventId: Number(row.id),
       experienceId: row.experience_id,
+      domainId: row.domain_id ?? DEFAULT_DOMAIN_ID,
       supersedesId: row.supersedes_id === null ? null : Number(row.supersedes_id),
       situation: row.situation,
       action: row.action,
@@ -401,6 +457,7 @@ export class SqliteExperienceStore implements ExperienceStore {
 
   #insert(input: {
     experienceId: string;
+    domainId: string;
     supersedesId: number | null;
     situation: string;
     action: string;
@@ -426,8 +483,9 @@ export class SqliteExperienceStore implements ExperienceStore {
           `INSERT INTO experience_event
              (experience_id, supersedes_id, situation, action, outcome, lesson,
               conditions_json, tags_json, search_text, base_confidence, lifecycle, reason,
-              project_id, visibility, source_refs_json, event_time, ingested_at, external_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              project_id, visibility, source_refs_json, event_time, ingested_at, external_id,
+              domain_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           input.experienceId,
@@ -448,6 +506,7 @@ export class SqliteExperienceStore implements ExperienceStore {
           input.eventTime,
           ingestedAt,
           input.externalId,
+          input.domainId,
         );
       const eventId = Number(result.lastInsertRowid);
       this.#db
@@ -457,6 +516,7 @@ export class SqliteExperienceStore implements ExperienceStore {
       return {
         id: eventId,
         experience_id: input.experienceId,
+        domain_id: input.domainId,
         supersedes_id: input.supersedesId,
         situation: input.situation,
         action: input.action,
@@ -498,15 +558,17 @@ export class SqliteExperienceStore implements ExperienceStore {
       .get(externalId) as unknown as ExperienceRow | undefined;
   }
 
-  #head(experienceId: string): ExperienceRow | undefined {
+  #head(experienceId: string, domainId: string | null): ExperienceRow | undefined {
+    const domainClause = domainId === null ? "" : "AND e.domain_id = ?";
+    const params = domainId === null ? [experienceId] : [experienceId, domainId];
     return this.#db
       .prepare(
         `SELECT e.*, ${COUNT_COLUMNS}, ${HIT_COLUMNS}
          FROM experience_event e
-         WHERE e.experience_id = ? AND ${experienceHeadClause("e")}
+         WHERE e.experience_id = ? ${domainClause} AND ${experienceHeadClause("e")}
          ORDER BY e.id DESC LIMIT 1`,
       )
-      .get(experienceId) as unknown as ExperienceRow | undefined;
+      .get(...params) as unknown as ExperienceRow | undefined;
   }
 
   #ensureHitColumns(): void {
@@ -565,7 +627,11 @@ export class SqliteExperienceStore implements ExperienceStore {
       .get(id) as unknown as ExperienceRow | undefined;
   }
 
-  #bySituation(situation: string, projectId: string | null): ExperienceRow | undefined {
+  #bySituation(
+    situation: string,
+    projectId: string | null,
+    domainId: string,
+  ): ExperienceRow | undefined {
     const key = normalizeSituation(situation);
     if (key === "") return undefined;
     const rows = this.#db
@@ -574,10 +640,11 @@ export class SqliteExperienceStore implements ExperienceStore {
          FROM experience_event e
          WHERE e.lifecycle = 'active'
            AND e.project_id IS ?
+           AND e.domain_id = ?
            AND ${experienceHeadClause("e")}
          ORDER BY e.id ASC`,
       )
-      .all(projectId) as unknown as ExperienceRow[];
+      .all(projectId, domainId) as unknown as ExperienceRow[];
     return rows.find((row) => normalizeSituation(row.situation) === key);
   }
 
@@ -618,6 +685,19 @@ export class SqliteExperienceStore implements ExperienceStore {
       )
       .get(experienceId) as unknown as { success: number | null; failure: number | null };
     return { success: Number(row?.success ?? 0), failure: Number(row?.failure ?? 0) };
+  }
+
+  #domainFor(value: string | undefined): string {
+    return normalizeDomainId(value, this.#defaultDomainId);
+  }
+
+  #experienceExistsInOtherDomain(experienceId: string, domainId: string): boolean {
+    const row = this.#db
+      .prepare(
+        "SELECT 1 AS found FROM experience_event WHERE experience_id = ? AND domain_id <> ? LIMIT 1",
+      )
+      .get(experienceId, domainId) as unknown as { found: number } | undefined;
+    return row !== undefined;
   }
 }
 
@@ -673,4 +753,14 @@ function normalizeSituation(situation: string): string {
 
 function clamp(value: number): number {
   return Math.min(1, Math.max(0, value));
+}
+
+function matchesDomainVisibility(
+  event: Pick<ExperienceEvent, "domainId" | "projectId" | "visibility">,
+  query: { readonly projectId?: string | null },
+  selection: { readonly domainId: string | null; readonly allDomains: boolean },
+  defaultDomainId: string,
+): boolean {
+  if (selection.allDomains) return isProjectVisible(event, query.projectId ?? null);
+  return isVisible(event, query.projectId ?? null, selection.domainId ?? defaultDomainId);
 }

@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS memory_event (
   project_id TEXT,
   visibility TEXT NOT NULL DEFAULT 'private',
   source_ref TEXT,
-  external_id TEXT
+  external_id TEXT,
+  domain_id TEXT NOT NULL DEFAULT 'default'
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS memory_event_external

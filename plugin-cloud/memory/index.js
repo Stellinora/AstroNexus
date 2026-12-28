@@ -6,6 +6,11 @@ import { selectExperienceForInjection } from "@astronexus/dsh-domain/experience/
 import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-store.ts";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 import { MEMORY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+import {
+  DEFAULT_DOMAIN_ID,
+  QUARANTINE_DOMAIN_ID,
+  normalizeDomainId,
+} from "@astronexus/dsh-domain/scope.ts";
 import { SqliteSessionOpsAuditStore } from "@astronexus/dsh-domain/session-ops/audit-store.ts";
 
 import { backfillSessions } from "./backfill.js";
@@ -21,11 +26,129 @@ export const name = "astronexus-memory";
 export const inject = ["systemPrompt", "tools"];
 
 const TEXT_BLOCK = "text";
+const DOMAIN_SERVICE = "astronexusDomains";
+const IDENTITY_SERVICE = "astronexusIdentity";
 /** Fallback resolver for callers that mount the tool factories directly in tests. */
 const identityProject = (value, fallback) =>
   value === undefined || value === null || value === "" ? fallback : String(value);
+/** Safe fallback only when no domain/identity service is composed (legacy profiles/tests). */
+const fallbackToolDomain = () => DEFAULT_DOMAIN_ID;
 const KINDS = ["fact", "preference", "decision", "workflow", "blocker", "reflection"];
 const EXPERIENCE_LIFECYCLES = ["active", "deprecated", "archived", "soft_deleted"];
+
+function readOptionalService(ctx, name) {
+  if (ctx === null || ctx === undefined) return undefined;
+  try {
+    if (typeof ctx.get === "function") {
+      const found = ctx.get(name);
+      if (found !== undefined && found !== null) return found;
+    }
+  } catch {
+    // Fall through to property-style hosts.
+  }
+  try {
+    return ctx[name];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Resolve a session's trusted identity domain.
+ *
+ * The domain is derived from the identity plugin's binding store (or its frozen identity
+ * snapshot when only that service is composed). It is never accepted from a model/tool argument.
+ * A session with no trusted binding (or a quarantined one) resolves to `undefined` so callers fail
+ * closed. Only when neither service is composed do we fall back to the configured/default domain
+ * for legacy profiles and tests.
+ */
+function createDomainAccess(ctx, fallbackDefault) {
+  const fallback =
+    typeof fallbackDefault === "string" && fallbackDefault.trim() !== ""
+      ? fallbackDefault.trim()
+      : DEFAULT_DOMAIN_ID;
+  const domainService = () => readOptionalService(ctx, DOMAIN_SERVICE);
+  const identityService = () => readOptionalService(ctx, IDENTITY_SERVICE);
+  const hasDomainLayer = () => domainService() !== undefined || identityService() !== undefined;
+  const defaultDomainId = () => {
+    const service = domainService();
+    const candidate =
+      service && typeof service.defaultDomainId === "string"
+        ? service.defaultDomainId.trim()
+        : "";
+    return candidate !== "" ? candidate : fallback;
+  };
+  const resolveSession = (sessionId, sessionLike) => {
+    const domain = domainService();
+    const identity = identityService();
+    if (domain === undefined && identity === undefined) return fallback;
+    if (typeof sessionId !== "string" || sessionId.trim() === "") return undefined;
+    if (domain !== undefined) {
+      let binding;
+      try {
+        binding =
+          typeof domain.sessionDomain === "function"
+            ? domain.sessionDomain(sessionId)
+            : undefined;
+      } catch {
+        return undefined;
+      }
+      const id =
+        binding && typeof binding.domainId === "string" ? binding.domainId.trim() : "";
+      if (id === "" || id === QUARANTINE_DOMAIN_ID) return undefined;
+      return id;
+    }
+    let snapshot;
+    try {
+      snapshot =
+        typeof identity.get === "function"
+          ? identity.get(sessionLike ?? { id: sessionId })
+          : undefined;
+    } catch {
+      return undefined;
+    }
+    const id =
+      snapshot && typeof snapshot.domainId === "string" ? snapshot.domainId.trim() : "";
+    if (id === "" || id === QUARANTINE_DOMAIN_ID) return undefined;
+    return id;
+  };
+  const isAutoMemoryEnabled = (domainId) => {
+    const service = domainService();
+    if (service === undefined) return true;
+    let definition;
+    try {
+      definition =
+        typeof service.getDomain === "function" ? service.getDomain(domainId) : undefined;
+    } catch {
+      return false;
+    }
+    return definition !== undefined && definition.autoMemory === true;
+  };
+  return { defaultDomainId, hasDomainLayer, resolveSession, isAutoMemoryEnabled };
+}
+
+function sessionOfAssembly(assembly) {
+  if (assembly === null || typeof assembly !== "object") return undefined;
+  if (assembly.session && typeof assembly.session === "object") return assembly.session;
+  if (
+    assembly.agent &&
+    typeof assembly.agent === "object" &&
+    assembly.agent.session &&
+    typeof assembly.agent.session === "object"
+  ) {
+    return assembly.agent.session;
+  }
+  return undefined;
+}
+
+function sessionIdOfAssembly(assembly) {
+  const session = sessionOfAssembly(assembly);
+  if (session && typeof session.id === "string") return session.id;
+  if (assembly && assembly.agent && typeof assembly.agent.id === "string") {
+    return assembly.agent.id;
+  }
+  return "";
+}
 
 export function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME || join(homedir(), ".dsh");
@@ -65,9 +188,44 @@ export function apply(ctx, config = {}) {
     );
   };
 
-  const store = new SqliteMemoryStore(dbPath);
-  const experience = new SqliteExperienceStore(dbPath);
-  const episodes = new SqliteEpisodeStore(dbPath);
+  // The store default only matters for legacy-row migration and omitted domain ids. When the
+  // identity plugin is composed its configured default wins; otherwise `config.defaultDomainId`
+  // (or the built-in `default`) keeps legacy profiles working without silently widening scope.
+  const initialDefaultDomainId = normalizeDomainId(
+    config.defaultDomainId ?? config.domainId,
+    readOptionalService(ctx, DOMAIN_SERVICE)?.defaultDomainId ?? DEFAULT_DOMAIN_ID,
+  );
+  const domainAccess = createDomainAccess(ctx, initialDefaultDomainId);
+  const resolveToolDomain = (exec) => {
+    const agent = exec && exec.agent ? exec.agent : undefined;
+    const session = agent && agent.session ? agent.session : undefined;
+    const sessionId =
+      session && typeof session.id === "string"
+        ? session.id
+        : agent && typeof agent.id === "string"
+          ? agent.id
+          : "";
+    const domainId = domainAccess.resolveSession(sessionId, session ?? agent);
+    if (domainId === undefined) {
+      throw new Error(
+        "No trusted identity domain is bound to this session; memory access is blocked until the session is bound to a domain.",
+      );
+    }
+    return domainId;
+  };
+  const captureDomain = (session) => {
+    const sessionId = session && typeof session.id === "string" ? session.id : "";
+    const domainId = domainAccess.resolveSession(sessionId, session);
+    if (domainId === undefined) return undefined;
+    if (!domainAccess.isAutoMemoryEnabled(domainId)) return undefined;
+    return domainId;
+  };
+
+  const store = new SqliteMemoryStore(dbPath, { defaultDomainId: initialDefaultDomainId });
+  const experience = new SqliteExperienceStore(dbPath, {
+    defaultDomainId: initialDefaultDomainId,
+  });
+  const episodes = new SqliteEpisodeStore(dbPath, { defaultDomainId: initialDefaultDomainId });
   let auditStore;
   const recordAudit = (entry) => {
     try {
@@ -91,21 +249,53 @@ export function apply(ctx, config = {}) {
     experience,
     episodes,
     projectId,
-    boot: (request) => store.boot(request),
-    searchSync: (query) => experience.searchSync(query),
+    get defaultDomainId() {
+      return domainAccess.defaultDomainId();
+    },
+    boot: (request = {}) => {
+      const next = { ...request };
+      if (next.domainId === undefined && next.allDomains !== true) {
+        next.domainId = domainAccess.defaultDomainId();
+      }
+      return store.boot(next);
+    },
+    searchSync: (query = {}) => {
+      const next = { ...query };
+      if (next.domainId === undefined && next.allDomains !== true) {
+        next.domainId = domainAccess.defaultDomainId();
+      }
+      return experience.searchSync(next);
+    },
   };
   ctx.effect(() => ctx.provide(MEMORY_SERVICE, memoryService));
   // Optional owner-only HTTP surface; absent webServer leaves the plugin unchanged.
-  let snapshot = store.boot({ tokenBudget, projectId, scopeStrict });
-  const refresh = () => {
-    snapshot = store.boot({ tokenBudget, projectId, scopeStrict });
+  // One boot snapshot per domain: a write in one domain must never evict or leak another's text.
+  const bootCache = new Map();
+  const snapshotFor = (domainId) => {
+    let snapshot = bootCache.get(domainId);
+    if (snapshot === undefined) {
+      snapshot = store.boot({ tokenBudget, projectId, scopeStrict, domainId });
+      bootCache.set(domainId, snapshot);
+    }
+    return snapshot;
+  };
+  const refresh = (domainId) => {
+    if (typeof domainId === "string" && domainId !== "") bootCache.delete(domainId);
+    else bootCache.clear();
   };
 
   const buffers = new Map();
   const pipeline = createMemoryEventPipeline({
     buffers,
     stores: { store, episodes },
-    config: { projectId, visibility: defaultVisibility, maxMessageChars, minMessageChars },
+    config: {
+      projectId,
+      visibility: defaultVisibility,
+      maxMessageChars,
+      minMessageChars,
+      defaultDomainId: initialDefaultDomainId,
+      resolveDomain: (session) => captureDomain(session),
+    },
     refresh,
   });
   const situations = new Map();
@@ -115,7 +305,12 @@ export function apply(ctx, config = {}) {
     ctx.systemPrompt.context({
       name: "astronexus-memory",
       order: 1200,
-      text: () => snapshot.text,
+      text: (assembly) => {
+        const session = sessionOfAssembly(assembly);
+        const domainId = domainAccess.resolveSession(sessionIdOfAssembly(assembly), session);
+        if (domainId === undefined) return "";
+        return snapshotFor(domainId).text;
+      },
       required: true,
     }),
   );
@@ -130,6 +325,8 @@ export function apply(ctx, config = {}) {
         // so keying experience on the Session id still matches the agent/pre-step situation key.
         const agentId = assembly?.session?.id;
         if (!agentId) return "";
+        const domainId = domainAccess.resolveSession(agentId, sessionOfAssembly(assembly));
+        if (domainId === undefined) return "";
         const situation = situations.get(agentId);
         if (!situation) return "";
         const state = injectedExperience.get(agentId);
@@ -151,6 +348,7 @@ export function apply(ctx, config = {}) {
           situation: situation.text,
           limit: 10,
           ...(projectId ? { projectId } : {}),
+          domainId,
         });
         const selected = selectExperienceForInjection(hits, {
           maxItems: experienceMaxItems,
@@ -203,31 +401,60 @@ export function apply(ctx, config = {}) {
     }),
   );
 
-  ctx.effect(() => ctx.tools.register(memorySearchTool(store, projectId, resolveProjectId)));
   ctx.effect(() =>
     ctx.tools.register(
-      memoryRememberTool(store, refresh, { projectId, visibility: defaultVisibility }, resolveProjectId),
+      memorySearchTool(store, projectId, resolveProjectId, resolveToolDomain),
     ),
   );
-  ctx.effect(() => ctx.tools.register(memoryCorrectTool(store, refresh, projectId, resolveProjectId)));
-  ctx.effect(() => ctx.tools.register(memoryListTool(store, projectId, resolveProjectId)));
-  ctx.effect(() => ctx.tools.register(memoryForgetTool(store, refresh)));
-  ctx.effect(() => ctx.tools.register(memoryExportTool(store)));
-  ctx.effect(() => ctx.tools.register(memoryStatsTool(store)));
-  ctx.effect(() => ctx.tools.register(experienceSearchTool(experience, projectId, resolveProjectId)));
+  ctx.effect(() =>
+    ctx.tools.register(
+      memoryRememberTool(
+        store,
+        refresh,
+        { projectId, visibility: defaultVisibility },
+        resolveProjectId,
+        resolveToolDomain,
+      ),
+    ),
+  );
+  ctx.effect(() =>
+    ctx.tools.register(
+      memoryCorrectTool(store, refresh, projectId, resolveProjectId, resolveToolDomain),
+    ),
+  );
+  ctx.effect(() =>
+    ctx.tools.register(memoryListTool(store, projectId, resolveProjectId, resolveToolDomain)),
+  );
+  ctx.effect(() =>
+    ctx.tools.register(memoryForgetTool(store, refresh, resolveToolDomain)),
+  );
+  ctx.effect(() => ctx.tools.register(memoryExportTool(store, resolveToolDomain)));
+  ctx.effect(() => ctx.tools.register(memoryStatsTool(store, resolveToolDomain)));
+  ctx.effect(() =>
+    ctx.tools.register(
+      experienceSearchTool(experience, projectId, resolveProjectId, resolveToolDomain),
+    ),
+  );
   ctx.effect(() =>
     ctx.tools.register(
       experienceRememberTool(
         experience,
         { projectId, visibility: defaultVisibility },
         resolveProjectId,
+        resolveToolDomain,
       ),
     ),
   );
-  ctx.effect(() => ctx.tools.register(experienceFeedbackTool(experience)));
-  ctx.effect(() => ctx.tools.register(experienceForgetTool(experience)));
-  ctx.effect(() => ctx.tools.register(experienceListTool(experience, projectId, resolveProjectId)));
-  ctx.effect(() => ctx.tools.register(experienceExportTool(experience)));
+  ctx.effect(() =>
+    ctx.tools.register(experienceFeedbackTool(experience, resolveToolDomain)),
+  );
+  ctx.effect(() => ctx.tools.register(experienceForgetTool(experience, resolveToolDomain)));
+  ctx.effect(() =>
+    ctx.tools.register(
+      experienceListTool(experience, projectId, resolveProjectId, resolveToolDomain),
+    ),
+  );
+  ctx.effect(() => ctx.tools.register(experienceExportTool(experience, resolveToolDomain)));
 
   ctx.effect(() => () => {
     store.close().catch(() => {});
@@ -243,6 +470,7 @@ export function apply(ctx, config = {}) {
     experience,
     episodes,
     audit: recordAudit,
+    defaultDomainId: () => domainAccess.defaultDomainId(),
     backfill: (options = {}) =>
       backfillSessions({
         ...options,
@@ -256,11 +484,19 @@ export function apply(ctx, config = {}) {
         maxMessageChars,
         minMessageChars,
         refresh,
+        defaultDomainId: domainAccess.defaultDomainId(),
+        resolveSessionDomain: (sessionId) => domainAccess.resolveSession(sessionId),
+        isAutoMemoryEnabled: (domainId) => domainAccess.isAutoMemoryEnabled(domainId),
       }),
   });
 }
 
-function memorySearchTool(store, defaultProjectId = null, resolveProject = identityProject) {
+function memorySearchTool(
+  store,
+  defaultProjectId = null,
+  resolveProject = identityProject,
+  resolveDomain = fallbackToolDomain,
+) {
   return {
     name: "memory_search",
     description: "Search knowledge (facts, preferences, decisions) in long-term memory.",
@@ -282,10 +518,12 @@ function memorySearchTool(store, defaultProjectId = null, resolveProject = ident
       ),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) => {
+    execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
       const projectId = resolveProject(args.projectId, defaultProjectId);
       const hits = await store.retrieve({
         text: String(args.query ?? ""),
+        domainId,
         ...(args.kind ? { kind: args.kind } : {}),
         ...(projectId ? { projectId } : {}),
         ...(args.limit ? { limit: Number(args.limit) } : {}),
@@ -303,7 +541,13 @@ function memorySearchTool(store, defaultProjectId = null, resolveProject = ident
   };
 }
 
-function memoryRememberTool(store, refresh, defaults = {}, resolveProject = identityProject) {
+function memoryRememberTool(
+  store,
+  refresh,
+  defaults = {},
+  resolveProject = identityProject,
+  resolveDomain = fallbackToolDomain,
+) {
   return {
     name: "memory_remember",
     description:
@@ -328,6 +572,7 @@ function memoryRememberTool(store, refresh, defaults = {}, resolveProject = iden
       render: (_args, value) => renderText(value),
     },
     execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
       const text = String(args.text ?? "").trim();
       if (text === "") throw new Error("memory_remember requires non-empty text");
       if (text.length > MAX_MEMORY_TEXT_CHARS) {
@@ -344,6 +589,7 @@ function memoryRememberTool(store, refresh, defaults = {}, resolveProject = iden
       const visibility = args.visibility ?? defaults.visibility ?? "private";
       const sourceRef = explicitOrToolSourceRef(args.sourceRef, exec);
       const result = await store.ingest({
+        domainId,
         kind: args.kind ?? "fact",
         payload: { text },
         searchText: text,
@@ -351,13 +597,19 @@ function memoryRememberTool(store, refresh, defaults = {}, resolveProject = iden
         projectId,
         visibility,
       });
-      if (result.created) refresh();
+      if (result.created) refresh(domainId);
       return { memoryId: result.event.memoryId, eventId: result.event.eventId };
     },
   };
 }
 
-function memoryCorrectTool(store, refresh, defaultProjectId = null, resolveProject = identityProject) {
+function memoryCorrectTool(
+  store,
+  refresh,
+  defaultProjectId = null,
+  resolveProject = identityProject,
+  resolveDomain = fallbackToolDomain,
+) {
   return {
     name: "memory_correct",
     description: "Replace a knowledge item with a corrected version; history is retained.",
@@ -384,11 +636,13 @@ function memoryCorrectTool(store, refresh, defaultProjectId = null, resolveProje
       ),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) => {
+    execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
       const text = String(args.text ?? "").trim();
       if (text === "") throw new Error("memory_correct requires non-empty text");
       const projectId = resolveProject(args.projectId, defaultProjectId);
       const result = await store.correct({
+        domainId,
         memoryId: String(args.memoryId),
         payload: { text },
         searchText: text,
@@ -396,7 +650,7 @@ function memoryCorrectTool(store, refresh, defaultProjectId = null, resolveProje
         ...(projectId ? { projectId } : {}),
         ...(args.visibility ? { visibility: args.visibility } : {}),
       });
-      refresh();
+      refresh(domainId);
       return {
         memoryId: result.event.memoryId,
         eventId: result.event.eventId,
@@ -406,7 +660,12 @@ function memoryCorrectTool(store, refresh, defaultProjectId = null, resolveProje
   };
 }
 
-function memoryListTool(store, defaultProjectId = null, resolveProject = identityProject) {
+function memoryListTool(
+  store,
+  defaultProjectId = null,
+  resolveProject = identityProject,
+  resolveDomain = fallbackToolDomain,
+) {
   return {
     name: "memory_list",
     description: "List knowledge entries, newest first.",
@@ -434,9 +693,11 @@ function memoryListTool(store, defaultProjectId = null, resolveProject = identit
       ),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) => {
+    execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
       const projectId = resolveProject(args.projectId, defaultProjectId);
       const events = await store.list({
+        domainId,
         ...(args.kind ? { kind: args.kind } : {}),
         ...(args.includeInactive
           ? { lifecycles: ["active", "decayed", "archived", "soft_deleted"] }
@@ -458,7 +719,7 @@ function memoryListTool(store, defaultProjectId = null, resolveProject = identit
   };
 }
 
-function memoryForgetTool(store, refresh) {
+function memoryForgetTool(store, refresh, resolveDomain = fallbackToolDomain) {
   return {
     name: "memory_forget",
     description: "Soft-delete a knowledge item. History is retained.",
@@ -479,9 +740,12 @@ function memoryForgetTool(store, refresh) {
       ),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) => {
-      const event = await store.transition(String(args.memoryId), "soft_deleted");
-      refresh();
+    execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
+      const event = await store.transition(String(args.memoryId), "soft_deleted", {
+        domainId,
+      });
+      refresh(domainId);
       return {
         memoryId: event.memoryId,
         eventId: event.eventId,
@@ -491,7 +755,7 @@ function memoryForgetTool(store, refresh) {
   };
 }
 
-function memoryExportTool(store) {
+function memoryExportTool(store, resolveDomain = fallbackToolDomain) {
   return {
     name: "memory_export",
     description: "Export the complete memory history as JSONL.",
@@ -513,7 +777,8 @@ function memoryExportTool(store) {
       ),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) => {
+    execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
       const limit = Math.min(Math.max(Number(args.limit ?? 50), 1), 500);
       const projectId =
         typeof args.projectId === "string" && args.projectId.trim() !== ""
@@ -521,7 +786,7 @@ function memoryExportTool(store) {
           : undefined;
       const lines = [];
       for await (const line of store.exportJsonl(
-        projectId === undefined ? undefined : { projectId },
+        { domainId, ...(projectId === undefined ? {} : { projectId }) },
       )) {
         lines.push(line.trim());
         if (lines.length >= limit) break;
@@ -531,7 +796,7 @@ function memoryExportTool(store) {
   };
 }
 
-function memoryStatsTool(store) {
+function memoryStatsTool(store, resolveDomain = fallbackToolDomain) {
   return {
     name: "memory_stats",
     description: "Show knowledge counts by kind and lifecycle.",
@@ -548,11 +813,16 @@ function memoryStatsTool(store) {
       ),
       render: (_args, value) => renderText(value),
     },
-    execute: async () => store.stats(),
+    execute: async (_args, exec) => store.stats({ domainId: resolveDomain(exec) }),
   };
 }
 
-function experienceSearchTool(store, defaultProjectId = null, resolveProject = identityProject) {
+function experienceSearchTool(
+  store,
+  defaultProjectId = null,
+  resolveProject = identityProject,
+  resolveDomain = fallbackToolDomain,
+) {
   return {
     name: "experience_search",
     description:
@@ -573,10 +843,12 @@ function experienceSearchTool(store, defaultProjectId = null, resolveProject = i
       schema: itemsSchema(experienceFields(), experienceRequired()),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) => {
+    execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
       const projectId = resolveProject(args.projectId, defaultProjectId);
       const hits = await store.search({
         situation: String(args.situation ?? ""),
+        domainId,
         ...(Array.isArray(args.tags) ? { tags: args.tags.map(String) } : {}),
         ...(projectId ? { projectId } : {}),
         ...(args.includeDeprecated ? { includeDeprecated: true } : {}),
@@ -587,7 +859,12 @@ function experienceSearchTool(store, defaultProjectId = null, resolveProject = i
   };
 }
 
-function experienceRememberTool(store, defaults = {}, resolveProject = identityProject) {
+function experienceRememberTool(
+  store,
+  defaults = {},
+  resolveProject = identityProject,
+  resolveDomain = fallbackToolDomain,
+) {
   return {
     name: "experience_remember",
     description:
@@ -623,6 +900,7 @@ function experienceRememberTool(store, defaults = {}, resolveProject = identityP
       render: (_args, value) => renderText(value),
     },
     execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
       const projectId = resolveProject(args.projectId, defaults.projectId ?? null);
       const visibility = args.visibility ?? defaults.visibility ?? "private";
       const explicitRefs = parseSourceRefs(args.sourceRefs);
@@ -634,6 +912,7 @@ function experienceRememberTool(store, defaults = {}, resolveProject = identityP
             ? undefined
             : [sourceRef];
       const result = await store.remember({
+        domainId,
         situation: String(args.situation ?? ""),
         lesson: String(args.lesson ?? ""),
         ...(args.experienceId ? { experienceId: String(args.experienceId) } : {}),
@@ -655,7 +934,7 @@ function experienceRememberTool(store, defaults = {}, resolveProject = identityP
   };
 }
 
-function experienceFeedbackTool(store) {
+function experienceFeedbackTool(store, resolveDomain = fallbackToolDomain) {
   return {
     name: "experience_feedback",
     description: "Record whether an applied experience worked; confidence moves with the result.",
@@ -683,8 +962,10 @@ function experienceFeedbackTool(store) {
       render: (_args, value) => renderText(value),
     },
     execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
       const sourceRef = explicitOrToolSourceRef(args.sourceRef, exec);
       return store.feedback({
+        domainId,
         experienceId: String(args.experienceId),
         success: args.success === true,
         ...(sourceRef === undefined ? {} : { sourceRef }),
@@ -693,7 +974,7 @@ function experienceFeedbackTool(store) {
   };
 }
 
-function experienceForgetTool(store) {
+function experienceForgetTool(store, resolveDomain = fallbackToolDomain) {
   return {
     name: "experience_forget",
     description: "Soft-delete an experience. History is retained.",
@@ -718,7 +999,8 @@ function experienceForgetTool(store) {
       ),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) => {
+    execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
       const reason =
         args.reason === undefined || args.reason === null
           ? undefined
@@ -726,7 +1008,7 @@ function experienceForgetTool(store) {
       const event = await store.transition(
         String(args.experienceId),
         "soft_deleted",
-        reason === undefined ? {} : { reason },
+        { domainId, ...(reason === undefined ? {} : { reason }) },
       );
       return {
         experienceId: event.experienceId,
@@ -738,7 +1020,12 @@ function experienceForgetTool(store) {
   };
 }
 
-function experienceListTool(store, defaultProjectId = null, resolveProject = identityProject) {
+function experienceListTool(
+  store,
+  defaultProjectId = null,
+  resolveProject = identityProject,
+  resolveDomain = fallbackToolDomain,
+) {
   return {
     name: "experience_list",
     description: "List experience entries, optionally by lifecycle and tags.",
@@ -756,9 +1043,11 @@ function experienceListTool(store, defaultProjectId = null, resolveProject = ide
       schema: itemsSchema(experienceFields(), experienceRequired()),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) => {
+    execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
       const projectId = resolveProject(args.projectId, defaultProjectId);
       const events = await store.list({
+        domainId,
         ...(Array.isArray(args.lifecycle) ? { lifecycle: args.lifecycle.map(String) } : {}),
         ...(Array.isArray(args.tags) ? { tags: args.tags.map(String) } : {}),
         ...(projectId ? { projectId } : {}),
@@ -769,7 +1058,7 @@ function experienceListTool(store, defaultProjectId = null, resolveProject = ide
   };
 }
 
-function experienceExportTool(store) {
+function experienceExportTool(store, resolveDomain = fallbackToolDomain) {
   return {
     name: "experience_export",
     description: "Export the complete experience history as JSONL.",
@@ -791,7 +1080,8 @@ function experienceExportTool(store) {
       ),
       render: (_args, value) => renderText(value),
     },
-    execute: async (args) => {
+    execute: async (args, exec) => {
+      const domainId = resolveDomain(exec);
       const limit = Math.min(Math.max(Number(args.limit ?? 50), 1), 500);
       const projectId =
         typeof args.projectId === "string" && args.projectId.trim() !== ""
@@ -799,7 +1089,7 @@ function experienceExportTool(store) {
           : undefined;
       const lines = [];
       for await (const line of store.exportJsonl(
-        projectId === undefined ? undefined : { projectId },
+        { domainId, ...(projectId === undefined ? {} : { projectId }) },
       )) {
         lines.push(line.trim());
         if (lines.length >= limit) break;

@@ -9,6 +9,7 @@
   },
   "files": [
     "*.ts",
+    "identity",
     "memory",
     "experience",
     "episode",

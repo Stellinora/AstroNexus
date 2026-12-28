@@ -5,7 +5,7 @@ import type {
   MemoryEvent,
   MemoryKind,
 } from "./contracts.ts";
-import { isVisible } from "../scope.ts";
+import { DEFAULT_DOMAIN_ID, isVisible } from "../scope.ts";
 
 const KIND_PRIORITY: Record<MemoryKind, number> = {
   preference: 0,
@@ -52,7 +52,9 @@ export function buildBootSnapshot(
 
   const candidates = events
     .filter((event) => event.lifecycle === "active")
-    .filter((event) => isVisible(event, request.projectId ?? null))
+    .filter((event) =>
+      isVisible(event, request.projectId ?? null, request.domainId ?? DEFAULT_DOMAIN_ID),
+    )
     .filter((event) => {
       if (request.scopeStrict !== true) return true;
       const projectId = request.projectId ?? null;

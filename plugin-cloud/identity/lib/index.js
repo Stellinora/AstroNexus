@@ -12,6 +12,20 @@
  * tool guard. The mode event is registered in DSH's known event vocabulary by
  * core/patches/0007-session-mode-event.patch.
  */
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+import { DOMAIN_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+
+import {
+  createDomainRuntime,
+  normalizeIdentityDomainConfig,
+  sessionIdOf,
+} from "./domains.js";
+import {
+  createDomainOwnerHandler,
+  DOMAIN_OWNER_PATH,
+} from "./owner-routes.js";
 
 export const name = "astronexus-identity";
 export const inject = ["tools", "systemPrompt", "sessionProjections", "agents"];
@@ -23,6 +37,8 @@ const MODE_PROJECTION = "astronexusMode";
 const MODES = Object.freeze(["plan", "chat", "build"]);
 const STORED_MODES = new Set(["chat", "build"]);
 const DEFAULT_MODE = "build";
+const MODE_RANK = Object.freeze({ build: 0, chat: 1, plan: 2 });
+const QUARANTINE_DOMAIN_ID = "quarantine";
 
 /**
  * Tools that can mutate files, processes, workspaces, memory, or delegate work.
@@ -74,12 +90,44 @@ function modeUnavailable(message = "Session mode state is unavailable.") {
   return error;
 }
 
+function modeError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function domainUnavailable(message = "Session domain is unavailable.") {
+  const error = new Error(message);
+  error.code = "DOMAIN_UNAVAILABLE";
+  return error;
+}
+
+function moreRestrictive(left, right) {
+  return (MODE_RANK[left] ?? 0) >= (MODE_RANK[right] ?? 0) ? left : right;
+}
+
+function readService(ctx, name) {
+  try {
+    if (ctx && typeof ctx.get === "function") {
+      const value = ctx.get(name);
+      if (value !== undefined && value !== null) return value;
+    }
+    return ctx ? ctx[name] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const stateSchema = {
   parse(value) {
     if (!value || typeof value !== "object" || !STORED_MODES.has(value.mode)) {
       throw modeUnavailable("Invalid astronexus mode state.");
     }
-    return { mode: value.mode };
+    return {
+      mode: value.mode,
+      sessionId: typeof value.sessionId === "string" ? value.sessionId : "",
+      domainId: typeof value.domainId === "string" && value.domainId !== "" ? value.domainId : null,
+    };
   },
 };
 
@@ -94,37 +142,92 @@ const viewSchema = {
     ) {
       throw modeUnavailable("Invalid astronexus mode view.");
     }
+    if (value.domainId !== undefined && value.domainId !== null && typeof value.domainId !== "string") {
+      throw modeUnavailable("Invalid astronexus mode view.");
+    }
+    if (value.domain !== undefined && value.domain !== null && typeof value.domain !== "object") {
+      throw modeUnavailable("Invalid astronexus mode view.");
+    }
     return value;
   },
 };
 
-const MODE_VIEWS = Object.freeze({
-  chat: Object.freeze({ mode: "chat", modes: MODES, readOnly: true }),
-  build: Object.freeze({ mode: "build", modes: MODES, readOnly: false }),
-});
+function domainViewInfo(domain) {
+  if (!domain) return null;
+  return Object.freeze({
+    id: domain.id,
+    label: domain.label,
+    description: domain.description,
+    defaultMode: domain.defaultMode,
+    allowedModes: domain.allowedModes,
+    autoMemory: domain.autoMemory,
+    archived: domain.archived,
+  });
+}
 
-const modeProjectionDefinition = {
-  key: MODE_PROJECTION,
-  stateSchema,
-  stateVersion: 1,
-  init: () => ({ mode: DEFAULT_MODE }),
-  apply(state, event) {
-    if (event.type !== MODE_EVENT) return state;
-    const mode = event.data && event.data.mode;
-    if (!STORED_MODES.has(mode)) {
-      throw modeUnavailable("Invalid astronexus/mode event payload.");
-    }
-    return state.mode === mode ? state : { mode };
-  },
-  wire: {
-    viewSchema,
-    view(state) {
-      const view = MODE_VIEWS[state.mode];
-      if (!view) throw modeUnavailable("Invalid astronexus mode state.");
-      return view;
+/**
+ * The `astronexusMode` projection. Operation modes stay plan/chat/build; the domain is
+ * read-only data carried in the same view so clients can show a domain badge and hide
+ * disallowed modes. The projection state carries the immutable binding's domain id and is
+ * refreshed on each mode event when a legacy/late binding appears.
+ */
+function createModeProjectionDefinition(domainRuntime) {
+  const views = new Map();
+  const viewFor = (state) => {
+    const key = `${state.mode}:${state.domainId ?? ""}`;
+    const cached = views.get(key);
+    if (cached !== undefined) return cached;
+    const domain = state.domainId === null || state.domainId === QUARANTINE_DOMAIN_ID
+      ? undefined
+      : domainRuntime.getDomain(state.domainId);
+    const allowedModes = domain ? domain.allowedModes : Object.freeze([]);
+    const view = Object.freeze({
+      mode: state.mode,
+      // Operation modes remain plan/chat/build; the domain's whitelist is exposed separately.
+      modes: MODES,
+      allowedModes,
+      readOnly: state.mode !== "build" || !allowedModes.includes(state.mode),
+      domainId: state.domainId ?? null,
+      domain: domainViewInfo(domain),
+    });
+    views.set(key, view);
+    return view;
+  };
+  return {
+    key: MODE_PROJECTION,
+    stateSchema,
+    stateVersion: 2,
+    init(header) {
+      const sessionId = header && typeof header.id === "string" ? header.id : "";
+      const binding = sessionId === "" ? undefined : domainRuntime.getSession(sessionId);
+      return {
+        mode: DEFAULT_MODE,
+        sessionId,
+        domainId: binding === undefined ? null : binding.domainId,
+      };
     },
-  },
-};
+    apply(state, event) {
+      if (event.type !== MODE_EVENT) return state;
+      const mode = event.data && event.data.mode;
+      if (!STORED_MODES.has(mode)) {
+        throw modeUnavailable("Invalid astronexus/mode event payload.");
+      }
+      const sessionId = typeof state.sessionId === "string" ? state.sessionId : "";
+      const binding = sessionId === ""
+        ? undefined
+        : domainRuntime.getSession(sessionId);
+      const domainId = binding === undefined ? state.domainId : binding.domainId;
+      if (state.mode === mode && state.domainId === domainId) return state;
+      return { mode, sessionId, domainId };
+    },
+    wire: {
+      viewSchema,
+      view(state) {
+        return viewFor(state);
+      },
+    },
+  };
+}
 
 function normalizeIdentityConfig(raw) {
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
@@ -146,11 +249,12 @@ function normalizeIdentityConfig(raw) {
   };
 }
 
-function sessionIdentity(session, config) {
+function sessionIdentity(session, config, domainId) {
   const header = session && session.header && typeof session.header === "object" ? session.header : {};
   return Object.freeze({
     identityId: config.identityId,
     sessionId: typeof session?.id === "string" ? session.id : "",
+    domainId: typeof domainId === "string" && domainId !== "" ? domainId : null,
     ownerId: config.ownerId,
     tenantId: config.tenantId,
     workspaceId: config.workspaceId,
@@ -197,7 +301,7 @@ function hasOpenTurn(ctx, session) {
   }
 }
 
-function createModeService(ctx, projection, config) {
+function createModeService(ctx, projection, config, domainRuntime) {
   const pendingModes = new WeakMap();
   const storedMode = (session) => {
     if (!projection || typeof projection.stateOf !== "function") throw modeUnavailable();
@@ -205,16 +309,131 @@ function createModeService(ctx, projection, config) {
     if (!state || !STORED_MODES.has(state.mode)) throw modeUnavailable();
     return state.mode;
   };
-  const committedMode = (agent) => {
+  const ownCommitted = (agent) => {
     const plan = planState(ctx, agent);
     if (plan && plan.active === true) return "plan";
     return storedMode(agent.session);
   };
-  const targetMode = (agent) => {
+  const ownTarget = (agent) => {
     const plan = planState(ctx, agent);
     if (plan && (plan.active === true || plan.pending === true)) return "plan";
     const pending = pendingModes.get(agent.session);
     return pending === undefined ? storedMode(agent.session) : pending;
+  };
+  const parentIdOf = (agent) => {
+    const header = agent && agent.session && agent.session.header;
+    const parent = header && header.parentSession;
+    return typeof parent === "string" && parent.trim() !== "" ? parent.trim() : null;
+  };
+  /**
+   * Most restrictive operation mode along the parentSession chain. A missing/unreadable
+   * ancestor is reported as unknown, never as the permissive build mode.
+   */
+  const ancestorCeiling = (agent, seen = new Set()) => {
+    const parentId = parentIdOf(agent);
+    if (parentId === null) return { mode: "build", unknown: false, parentId: null };
+    const sessionId = agent && agent.session && agent.session.id;
+    if (typeof sessionId === "string") {
+      if (seen.has(sessionId)) return { mode: null, unknown: true, parentId };
+      seen.add(sessionId);
+    }
+    if (seen.has(parentId)) return { mode: null, unknown: true, parentId };
+    const parentAgent = ctx.agents && typeof ctx.agents.get === "function"
+      ? ctx.agents.get(parentId)
+      : undefined;
+    if (!parentAgent || !parentAgent.session) {
+      return { mode: null, unknown: true, parentId };
+    }
+    let parentTarget;
+    try {
+      parentTarget = ownTarget(parentAgent);
+    } catch {
+      return { mode: null, unknown: true, parentId };
+    }
+    const upper = ancestorCeiling(parentAgent, seen);
+    if (upper.unknown) return { mode: null, unknown: true, parentId };
+    return {
+      mode: moreRestrictive(parentTarget, upper.mode),
+      unknown: false,
+      parentId,
+    };
+  };
+  const domainOfSession = (session) => {
+    const binding = domainRuntime.ensureBinding(session);
+    if (!binding || binding.domainId === QUARANTINE_DOMAIN_ID) {
+      throw domainUnavailable("Session has no trusted identity domain.");
+    }
+    const domain = domainRuntime.getDomain(binding.domainId);
+    if (!domain) throw domainUnavailable("Session identity domain is not configured.");
+    return domain;
+  };
+  const domainInfoOfSession = (session) => {
+    try {
+      const binding = domainRuntime.ensureBinding(session);
+      if (!binding) return { domainId: null, domain: undefined };
+      const domain = binding.domainId === QUARANTINE_DOMAIN_ID
+        ? undefined
+        : domainRuntime.getDomain(binding.domainId);
+      return { domainId: binding.domainId, domain };
+    } catch {
+      return { domainId: null, domain: undefined };
+    }
+  };
+  const assertAllowed = (agent, mode) => {
+    const domain = domainOfSession(agent.session);
+    if (!domain.allowedModes.includes(mode)) {
+      throw modeError(
+        "MODE_NOT_ALLOWED",
+        `Mode "${mode}" is not allowed in domain "${domain.id}".`,
+      );
+    }
+    const ceiling = ancestorCeiling(agent);
+    if (ceiling.unknown) {
+      if (mode !== "plan") {
+        throw modeError(
+          "MODE_ANCESTOR_UNAVAILABLE",
+          "An ancestor session mode is unavailable; only plan mode is allowed.",
+        );
+      }
+      return;
+    }
+    if (MODE_RANK[mode] < MODE_RANK[ceiling.mode]) {
+      throw modeError(
+        "MODE_ANCESTOR_CEILING",
+        `Mode "${mode}" is less restrictive than the ancestor session ceiling "${ceiling.mode}".`,
+      );
+    }
+  };
+  const evaluate = (agent) => {
+    const own = ownCommitted(agent);
+    const ownTargetMode = ownTarget(agent);
+    const ceiling = ancestorCeiling(agent);
+    if (ceiling.unknown) {
+      return {
+        own,
+        ownTarget: ownTargetMode,
+        ceiling: null,
+        ancestorUnknown: true,
+        effective: null,
+        effectiveTarget: null,
+      };
+    }
+    return {
+      own,
+      ownTarget: ownTargetMode,
+      ceiling: ceiling.mode,
+      ancestorUnknown: false,
+      effective: moreRestrictive(own, ceiling.mode),
+      effectiveTarget: moreRestrictive(ownTargetMode, ceiling.mode),
+    };
+  };
+  const commitPlan = async (agent) => {
+    const commands = readService(ctx, "commands");
+    if (!commands || typeof commands.execute !== "function") return false;
+    const execution = await commands.execute(agent, "/plan", [], new AbortController().signal);
+    if (!execution) return false;
+    if (execution.result && execution.result.kind === "error") return false;
+    return true;
   };
   const service = {
     get(agent) {
@@ -222,32 +441,67 @@ function createModeService(ctx, projection, config) {
       const stored = storedMode(agent.session);
       const plan = planState(ctx, agent);
       const pending = pendingModes.get(agent.session);
-      const mode = plan && (plan.active === true || plan.pending === true)
+      const ownMode = plan && (plan.active === true || plan.pending === true)
         ? "plan"
         : (pending === undefined ? stored : pending);
+      const ownCommittedMode = plan && plan.active === true ? "plan" : stored;
+      const ceiling = ancestorCeiling(agent);
+      const info = domainInfoOfSession(agent.session);
+      const effectiveMode = ceiling.unknown ? "plan" : moreRestrictive(ownMode, ceiling.mode);
+      const effectiveCommitted = ceiling.unknown
+        ? null
+        : moreRestrictive(ownCommittedMode, ceiling.mode);
       return {
-        mode,
-        committed: plan && plan.active === true ? "plan" : stored,
+        mode: effectiveMode,
+        committed: effectiveCommitted,
         stored,
         pending: pending === undefined ? null : pending,
         plan: plan === null ? null : { active: plan.active === true, pending: plan.pending === true },
+        ceiling: ceiling.unknown ? null : ceiling.mode,
+        ancestorUnknown: ceiling.unknown,
+        domainId: info.domainId,
+        domain: domainViewInfo(info.domain),
+        allowedModes: info.domain ? info.domain.allowedModes : null,
       };
     },
     committed(agent) {
       if (!agent || !agent.session) throw modeUnavailable();
-      return committedMode(agent);
+      const result = evaluate(agent);
+      if (result.ancestorUnknown) {
+        throw modeError(
+          "MODE_ANCESTOR_UNAVAILABLE",
+          "An ancestor session mode is unavailable; mutating tools are blocked.",
+        );
+      }
+      return result.effective;
     },
     target(agent) {
       if (!agent || !agent.session) throw modeUnavailable();
-      return targetMode(agent);
+      const result = evaluate(agent);
+      if (result.ancestorUnknown) return "plan";
+      return result.effectiveTarget;
+    },
+    evaluate(agent) {
+      if (!agent || !agent.session) throw modeUnavailable();
+      return evaluate(agent);
+    },
+    assertAllowed(agent, mode) {
+      if (!agent || !agent.session) throw modeUnavailable();
+      assertAllowed(agent, mode);
     },
     set(agent, mode) {
       if (!agent || !agent.session) throw modeUnavailable();
       if (!STORED_MODES.has(mode)) throw new Error(`Unknown AstroNexus mode: ${mode}`);
+      assertAllowed(agent, mode);
       const session = agent.session;
       const current = storedMode(session);
       const pending = pendingModes.get(session);
       if (mode === (pending === undefined ? current : pending)) {
+        if (pending !== undefined && !hasOpenTurn(ctx, session)) {
+          session.append(MODE_EVENT, { mode });
+          pendingModes.delete(session);
+          return "committed";
+        }
         return pending === undefined ? "noop" : "queued";
       }
       if (hasOpenTurn(ctx, session)) {
@@ -257,6 +511,33 @@ function createModeService(ctx, projection, config) {
       session.append(MODE_EVENT, { mode });
       pendingModes.delete(session);
       return "committed";
+    },
+    async applyDefault(agent, mode) {
+      if (!agent || !agent.session) throw modeUnavailable();
+      if (mode === "plan") {
+        assertAllowed(agent, "plan");
+        if (!(await commitPlan(agent))) {
+          throw modeUnavailable("Plan mode is unavailable in this deployment.");
+        }
+        pendingModes.delete(agent.session);
+        return "committed";
+      }
+      return service.set(agent, mode);
+    },
+    commitPlan(agent) {
+      return commitPlan(agent);
+    },
+    queueDefault(session, mode) {
+      if (!session || mode === "build") return;
+      if (mode !== "plan" && !STORED_MODES.has(mode)) return;
+      if (pendingModes.has(session)) return;
+      try {
+        const domain = domainOfSession(session);
+        if (!domain.allowedModes.includes(mode)) return;
+      } catch {
+        return;
+      }
+      pendingModes.set(session, mode);
     },
     pending(session) {
       return pendingModes.get(session);
@@ -271,12 +552,25 @@ function createModeService(ctx, projection, config) {
   return service;
 }
 
-function createIdentityService(config) {
+function createIdentityService(config, domainRuntime) {
   return {
     get(target) {
       const session = target && target.session ? target.session : target;
       if (!session) throw new Error("AstroNexus identity requires a session.");
-      return sessionIdentity(session, config);
+      let domainId = null;
+      try {
+        const sessionId = sessionIdOf(session);
+        let binding = sessionId === "" ? undefined : domainRuntime.getSession(sessionId);
+        if (binding === undefined && session.header && typeof session.header === "object") {
+          binding = domainRuntime.ensureBinding(session);
+        }
+        domainId = binding ? binding.domainId : null;
+      } catch {
+        // Identity is still readable when the binding cannot be resolved; consumers fail
+        // closed on the null domain rather than guessing a default.
+        domainId = null;
+      }
+      return sessionIdentity(session, config, domainId);
     },
   };
 }
@@ -294,7 +588,38 @@ export async function apply(ctx, rawConfig = {}) {
   }
   const config = rawConfig && typeof rawConfig === "object" && !Array.isArray(rawConfig) ? rawConfig : {};
   const identityConfig = normalizeIdentityConfig(config);
-  const projection = await ctx.sessionProjections.register(modeProjectionDefinition);
+  // Invalid owner security fields throw here and fail activation before any service is exposed.
+  const domainConfig = normalizeIdentityDomainConfig(config);
+  const clock = typeof config.now === "function" ? config.now : () => Date.now();
+  const home = process.env.DSH_HOME || join(homedir(), ".dsh");
+  const dbPath = typeof config.dbPath === "string" && config.dbPath.trim() !== ""
+    ? config.dbPath.trim()
+    : join(home, "memory", "memory.db");
+  const debug = config.debug === true;
+  const log = (...args) => {
+    if (debug) console.error("[astronexus-identity]", ...args);
+  };
+  const domainRuntime = createDomainRuntime({
+    config: domainConfig,
+    dbPath,
+    now: clock,
+    resolveLiveSession: (sessionId) => {
+      const agents = readService(ctx, "agents");
+      const agent = agents && typeof agents.get === "function" ? agents.get(sessionId) : undefined;
+      return agent && agent.session;
+    },
+    log,
+  });
+  registerEffect(ctx, () => () => {
+    try {
+      domainRuntime.close();
+    } catch {
+      // Disposal must not destabilize host shutdown.
+    }
+  });
+  const projection = await ctx.sessionProjections.register(
+    createModeProjectionDefinition(domainRuntime),
+  );
   registerEffect(ctx, () => () => {
     try {
       const result = projection && typeof projection.dispose === "function" ? projection.dispose() : undefined;
@@ -304,11 +629,12 @@ export async function apply(ctx, rawConfig = {}) {
     }
   });
 
-  const identityService = createIdentityService(identityConfig);
-  const modeService = createModeService(ctx, projection, identityConfig);
+  const identityService = createIdentityService(identityConfig, domainRuntime);
+  const modeService = createModeService(ctx, projection, identityConfig, domainRuntime);
   if (typeof ctx.provide === "function") {
     registerEffect(ctx, () => ctx.provide(IDENTITY_SERVICE, identityService));
     registerEffect(ctx, () => ctx.provide(MODE_SERVICE, modeService));
+    registerEffect(ctx, () => ctx.provide(DOMAIN_SERVICE, domainRuntime.service));
   }
 
   // Prompt guidance is a posture, not an authorization mechanism. The tool
@@ -339,7 +665,11 @@ export async function apply(ctx, rawConfig = {}) {
         try {
           const state = modeService.get(agent);
           const pending = state.pending === null ? "" : ` Switching to ${state.pending} at the next step.`;
-          return `Current AstroNexus mode: ${state.mode}.${pending}`;
+          const domain = state.domainId === null ? "unbound" : state.domainId;
+          const ancestor = state.ancestorUnknown
+            ? " Ancestor mode state is unavailable; mutating tools are blocked."
+            : "";
+          return `Current AstroNexus mode: ${state.mode}. Domain: ${domain}.${pending}${ancestor}`;
         } catch {
           return "Current AstroNexus mode: unavailable; mutating tools are blocked.";
         }
@@ -353,15 +683,75 @@ export async function apply(ctx, rawConfig = {}) {
     registerEffect(ctx, () => ctx.tools.guard((exec) => {
       const agent = exec && exec.agent;
       if (!agent) return undefined;
-      let mode;
+      // Identity-domain policy: an unresolved/quarantined domain, a domain's additive
+      // tools.deny and its non-empty tools.allow whitelist are hard denials. Deny wins over
+      // allow. DSH permission/approval/agent presets remain the authority for everything
+      // else; this guard never grants a tool.
+      const toolName = typeof exec.name === "string" ? exec.name : "";
+      let binding;
       try {
-        mode = modeService.committed(agent);
+        binding = domainRuntime.ensureBinding(agent.session);
+      } catch {
+        return {
+          reason: "Session identity domain is unavailable; this tool call is blocked.",
+          info: { name: exec.name, code: "DOMAIN_UNAVAILABLE" },
+        };
+      }
+      if (!binding || binding.domainId === QUARANTINE_DOMAIN_ID) {
+        return {
+          reason: "Session has no trusted identity domain; this tool call is blocked.",
+          info: { name: exec.name, code: "DOMAIN_UNRESOLVED" },
+        };
+      }
+      const domain = domainRuntime.getDomain(binding.domainId);
+      if (!domain) {
+        return {
+          reason: "Session identity domain is not configured; this tool call is blocked.",
+          info: { name: exec.name, code: "DOMAIN_UNRESOLVED" },
+        };
+      }
+      if (domain.tools.deny.includes(toolName)) {
+        const reason = `Domain "${domain.id}" does not allow tool "${toolName}".`;
+        return {
+          reason,
+          info: { name: exec.name, code: "DOMAIN_TOOL_DENIED", reason },
+        };
+      }
+      // An empty allow list is not a whitelist. A non-empty one admits only the listed tool
+      // names, and is checked before mode policy so an allow entry can never loosen chat/plan.
+      if (domain.tools.allow.length > 0 && !domain.tools.allow.includes(toolName)) {
+        const reason = `Domain "${domain.id}" restricts tools to its allow list; tool "${toolName}" is not allowed.`;
+        return {
+          reason,
+          info: { name: exec.name, code: "DOMAIN_TOOL_NOT_ALLOWED", reason },
+        };
+      }
+      let evaluation;
+      try {
+        evaluation = modeService.evaluate(agent);
       } catch {
         return {
           reason: "Session mode state is unavailable; this tool call is blocked.",
           info: { name: exec.name, code: "MODE_STATE_UNAVAILABLE" },
         };
       }
+      if (evaluation.ancestorUnknown) {
+        if (!DENY_TOOLS.has(exec.name)) return undefined;
+        const reason = "An ancestor session mode is unavailable; mutating tools are blocked.";
+        return {
+          reason,
+          info: { name: exec.name, code: "MODE_ANCESTOR_UNAVAILABLE", reason },
+        };
+      }
+      if (!domain.allowedModes.includes(evaluation.effective)) {
+        if (!DENY_TOOLS.has(exec.name)) return undefined;
+        const reason = `Mode "${evaluation.effective}" is not allowed in domain "${domain.id}".`;
+        return {
+          reason,
+          info: { name: exec.name, code: "MODE_NOT_ALLOWED", reason },
+        };
+      }
+      const mode = evaluation.effective;
       if (mode === "build" || !DENY_TOOLS.has(exec.name)) return undefined;
       const reason = `Mode "${mode}" does not allow tool "${exec.name}". Switch to build mode to use it.`;
       return {
@@ -375,13 +765,44 @@ export async function apply(ctx, rawConfig = {}) {
   // intentionally outside session/event publication; a failed append keeps the
   // pending switch for a later accepted step.
   if (typeof ctx.on === "function") {
+    // Bind the session at creation, before it becomes usable. Existing owner/schedule/fork
+    // pre-bindings are kept; a missing parent or an untrusted seeded session fails closed
+    // to quarantine. The domain comes only from immutable SessionHeader metadata and the
+    // plugin store, never from model/tool input.
+    ctx.on("session/created", (session) => {
+      try {
+        const sessionId = sessionIdOf(session);
+        if (sessionId === "") return;
+        const before = domainRuntime.getSession(sessionId);
+        const binding = domainRuntime.ensureBinding(session);
+        if (before !== undefined || binding === undefined) return;
+        if (binding.domainId === QUARANTINE_DOMAIN_ID) return;
+        const domain = domainRuntime.getDomain(binding.domainId);
+        if (!domain || domain.defaultMode === "build") return;
+        const fresh = session.seq === 0 ||
+          (Array.isArray(session.events) && session.events.length === 0);
+        if (fresh) modeService.queueDefault(session, domain.defaultMode);
+      } catch (error) {
+        log(`session/created domain binding failed: ${error instanceof Error ? error.message : String(error)}`);
+        // A session that cannot receive a trusted domain must not be admitted.
+        throw error;
+      }
+    }, { prepend: true });
     ctx.on("agent/pre-step", async ({ agent, signal }, next) => {
       const decision = await next();
       if (!agent || (decision && decision.kind === "reject") || (signal && signal.aborted)) return decision;
       const pending = modeService.pending(agent.session);
       if (pending === undefined) return decision;
       try {
-        agent.session.append(MODE_EVENT, { mode: pending });
+        if (pending === "plan") {
+          const applied = await modeService.commitPlan(agent);
+          if (!applied) {
+            log("pending plan default could not be applied; leaving it pending");
+            return decision;
+          }
+        } else {
+          agent.session.append(MODE_EVENT, { mode: pending });
+        }
         modeService.clearPending(agent.session);
       } catch (error) {
         try {
@@ -425,9 +846,10 @@ export async function apply(ctx, rawConfig = {}) {
         if (mode === "") {
           try {
             const state = modeService.get(agent);
+            const domain = state.domainId === null ? "unbound" : state.domainId;
             return {
               kind: "success",
-              text: `Current mode: ${state.mode}. Usage: /mode plan|chat|build`,
+              text: `Current mode: ${state.mode}. Domain: ${domain}. Usage: /mode plan|chat|build`,
             };
           } catch (error) {
             return { kind: "error", text: error instanceof Error ? error.message : String(error) };
@@ -441,6 +863,7 @@ export async function apply(ctx, rawConfig = {}) {
             ? invocation.signal
             : new AbortController().signal;
           if (mode === "plan") {
+            modeService.assertAllowed(agent, "plan");
             if (!commands || typeof commands.execute !== "function") {
               return { kind: "error", text: "Plan mode is unavailable in this deployment." };
             }
@@ -448,6 +871,9 @@ export async function apply(ctx, rawConfig = {}) {
             if (!execution) return { kind: "error", text: "Plan mode is unavailable in this deployment." };
             return execution.result;
           }
+          // Check the domain whitelist and ancestor ceiling before leaving plan; a rejected
+          // switch must not first drop the stricter plan state.
+          modeService.assertAllowed(agent, mode);
           const plan = planState(ctx, agent);
           if (plan && (plan.active === true || plan.pending === true)) {
             if (!commands || typeof commands.execute !== "function") {
@@ -478,6 +904,7 @@ export async function apply(ctx, rawConfig = {}) {
             "Session identity",
             `identityId: ${identity.identityId}`,
             `sessionId: ${identity.sessionId}`,
+            `domainId: ${identity.domainId || "(unbound)"}`,
             `ownerId: ${identity.ownerId}`,
             `tenantId: ${identity.tenantId || "(unset)"}`,
             `workspaceId: ${identity.workspaceId || "(unbound)"}`,
@@ -491,9 +918,32 @@ export async function apply(ctx, rawConfig = {}) {
       },
     }));
   };
+  const installDomainOwnerRoutes = (host) => {
+    const webServer = (host && host.webServer) || readService(ctx, "webServer");
+    if (!webServer || typeof webServer.register !== "function") return;
+    const owner = createDomainOwnerHandler({
+      ctx,
+      domainRuntime,
+      modeService,
+      clock,
+      dbPath,
+      log,
+    });
+    const dispose = webServer.register({
+      kind: "prefix",
+      path: DOMAIN_OWNER_PATH,
+      // Explicit: the default is required, and a device bearer token must never pass.
+      auth: "required",
+      handler: owner.handler,
+    });
+    if (typeof dispose === "function") registerEffect(host || ctx, () => dispose);
+    registerEffect(host || ctx, () => () => owner.close());
+  };
   if (typeof ctx.inject === "function") {
     ctx.inject(["commands"], registerModeCommand);
+    ctx.inject(["webServer"], installDomainOwnerRoutes);
   } else {
     registerModeCommand(ctx);
+    installDomainOwnerRoutes(ctx);
   }
 }

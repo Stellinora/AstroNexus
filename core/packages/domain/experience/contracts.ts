@@ -1,7 +1,9 @@
+import type { DomainQuery, DomainScoped } from "../scope.ts";
+
 export type ExperienceLifecycle = "active" | "deprecated" | "archived" | "soft_deleted";
 export type ExperienceVisibility = "private" | "project" | "global";
 
-export interface ExperienceEvent {
+export interface ExperienceEvent extends DomainScoped {
   readonly eventId: number;
   readonly experienceId: string;
   readonly supersedesId: number | null;
@@ -32,6 +34,8 @@ export interface ExperienceEvent {
 
 export interface ExperienceDraft {
   readonly experienceId?: string;
+  /** Defaults to the store's configured default domain. */
+  readonly domainId?: string;
   readonly situation: string;
   readonly action?: string;
   readonly outcome?: string;
@@ -46,7 +50,7 @@ export interface ExperienceDraft {
   readonly externalId?: string | null;
 }
 
-export interface ExperienceSearchQuery {
+export interface ExperienceSearchQuery extends DomainQuery {
   readonly situation: string;
   readonly tags?: readonly string[];
   readonly projectId?: string | null;
@@ -59,7 +63,7 @@ export interface ExperienceHit {
   readonly score: number;
 }
 
-export interface ExperienceListQuery {
+export interface ExperienceListQuery extends DomainQuery {
   readonly lifecycle?: readonly ExperienceLifecycle[];
   readonly tags?: readonly string[];
   readonly projectId?: string | null;
@@ -68,6 +72,8 @@ export interface ExperienceListQuery {
 
 export interface ExperienceFeedbackInput {
   readonly experienceId: string;
+  /** Defaults to the store's configured default domain. */
+  readonly domainId?: string;
   readonly success: boolean;
   readonly sourceRef?: string | null;
 }
@@ -82,9 +88,12 @@ export interface ExperienceFeedbackResult {
 
 export interface ExperienceTransitionOptions {
   readonly reason?: string | null;
+  readonly domainId?: string;
 }
 
 export interface ExperienceMaintenanceOptions {
+  /** Maintain one domain at a time; omitted means the store's configured default domain. */
+  readonly domainId?: string;
   readonly now?: number;
   readonly minFeedback?: number;
   readonly minConfidence?: number;
@@ -124,6 +133,8 @@ export interface ExperienceStore {
     options?: ExperienceTransitionOptions,
   ): Promise<ExperienceEvent>;
   maintenance(options?: ExperienceMaintenanceOptions): Promise<ExperienceMaintenanceResult>;
-  exportJsonl(query?: { readonly projectId?: string | null }): AsyncIterable<string>;
+  exportJsonl(
+    query?: { readonly projectId?: string | null } & DomainQuery,
+  ): AsyncIterable<string>;
   close(): Promise<void>;
 }

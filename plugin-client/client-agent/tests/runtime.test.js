@@ -3,6 +3,10 @@ import { test } from "node:test";
 
 import { PLUGIN_VERSION, TASK_GRANT_SUPPORT_CAPABILITY } from "../lib/constants.js";
 import { createClientAgentRuntime } from "../lib/runtime.js";
+import {
+  UPDATER_MANUAL_CAPABILITY,
+  UPDATER_V1_CAPABILITY,
+} from "../lib/updater.js";
 import { delay, startFakeCloud, waitFor } from "./helpers.js";
 
 function makeConfig(overrides = {}) {
@@ -89,6 +93,21 @@ function makeRuntime(options) {
     heartbeatMinMs: 5,
     requestTimeoutMs: 1000,
     pullTimeoutMs: 1000,
+    updater: {
+      describe: () => ({
+        mode: "manual",
+        desktop: false,
+        platform: "linux",
+        helperPresent: false,
+        helperFresh: false,
+        dshVersion: null,
+        reason: "helper-missing",
+      }),
+      async handoff() {
+        throw new Error("no updater helper in this test");
+      },
+      readResult: () => null,
+    },
     ...options,
   });
 }
@@ -182,14 +201,22 @@ test("pairs, runs one delegated task, reports it and clears the pairing code", {
     assert.equal(enroll.body.kind, "dsh");
     assert.equal(enroll.body.maxConcurrency, 1);
     assert.equal(enroll.body.version, PLUGIN_VERSION);
-    assert.deepEqual(enroll.body.declared, [TASK_GRANT_SUPPORT_CAPABILITY]);
+    assert.deepEqual(enroll.body.declared, [
+      TASK_GRANT_SUPPORT_CAPABILITY,
+      UPDATER_V1_CAPABILITY,
+      UPDATER_MANUAL_CAPABILITY,
+    ]);
 
     const hello = cloud.requests.find((request) => request.url === "/hello");
     assert.equal(hello.headers.authorization, "Bearer token-1");
     assert.equal(hello.body.kind, "dsh");
     assert.equal(hello.body.maxConcurrency, 1);
     assert.equal(hello.body.version, PLUGIN_VERSION);
-    assert.deepEqual(hello.body.declared, [TASK_GRANT_SUPPORT_CAPABILITY]);
+    assert.deepEqual(hello.body.declared, [
+      TASK_GRANT_SUPPORT_CAPABILITY,
+      UPDATER_V1_CAPABILITY,
+      UPDATER_MANUAL_CAPABILITY,
+    ]);
 
     const pull = cloud.requests.find((request) => request.url === "/pull");
     assert.equal(pull.headers.authorization, "Bearer token-1");

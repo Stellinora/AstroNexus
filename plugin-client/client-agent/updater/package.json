@@ -1,0 +1,14 @@
+{
+  "name": "@astronexus/dsh-client-updater",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone updater helper for headless AstroNexus client-agent installations.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "astronexus-updater": "./bin/astronexus-updater.mjs"
+  }
+}

@@ -19,7 +19,15 @@ import {
 } from "./config-values.js";
 import { ClientAgentError, isRetryableError, messageOf } from "./errors.js";
 import { createRedactor } from "./redact.js";
-import { PLUGIN_VERSION, TASK_GRANT_SUPPORT_CAPABILITY } from "./constants.js";
+import { PLUGIN_VERSION } from "./constants.js";
+import {
+  TERMINAL_UPDATE_JOB_STATES,
+  announcedCapabilities,
+  createUpdaterBridge,
+  fetchUpdateStatus,
+  parseUpdateJob,
+  reportUpdateState,
+} from "./updater.js";
 
 const DEFAULT_LEASE_TTL_MS = 90_000;
 const DEFAULT_RETRY_BASE_MS = 1_000;
@@ -27,14 +35,29 @@ const DEFAULT_RETRY_MAX_MS = 30_000;
 const DEFAULT_POLL_IDLE_MS = 500;
 const DEFAULT_HEARTBEAT_MIN_MS = 1_000;
 const DEFAULT_PULL_TIMEOUT_MS = 60_000;
+const DEFAULT_UPDATE_RESULT_POLL_MS = 1_000;
+const DEFAULT_UPDATE_HANDOFF_TIMEOUT_MS = 30 * 60 * 1000;
 const STATUS_ERROR_MAX_LENGTH = 500;
-
-function announcedCapabilities(declaredCapabilities) {
-  return [...new Set([TASK_GRANT_SUPPORT_CAPABILITY, ...declaredCapabilities])];
-}
 
 function positiveNumber(value, fallback) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function waitAbortable(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, Math.max(0, ms));
+    timer.unref?.();
+    signal?.addEventListener("abort", finish, { once: true });
+  });
 }
 
 function createLogger(ctx, redactor, override) {
@@ -88,7 +111,8 @@ function createWakeSignal(isStopped) {
 /**
  * @param options - { ctx, config, protocol?, credentials?, configEditor?, entry?, executor?, hooks?,
  *   logger?, retryBaseMs?, retryMaxMs?, pollIdleMs?, heartbeatMinMs?, requestTimeoutMs?,
- *   pullTimeoutMs?, now?, fetchImpl? }。
+ *   pullTimeoutMs?, now?, fetchImpl?, updater?, dshVersion?, updateWaitTimeoutMs?,
+ *   updateResultPollMs?, updateHandoffTimeoutMs? }。
  * @returns {{ start(): void, stop(): Promise<void>, wake(): void, getStatus(): object }}
  */
 export function createClientAgentRuntime(options = {}) {
@@ -105,7 +129,20 @@ export function createClientAgentRuntime(options = {}) {
   const heartbeatFloorMs = positiveNumber(options.heartbeatMinMs, DEFAULT_HEARTBEAT_MIN_MS);
   const requestTimeoutMs = positiveNumber(options.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS);
   const pullTimeoutMs = positiveNumber(options.pullTimeoutMs, DEFAULT_PULL_TIMEOUT_MS);
+  const updateWaitTimeoutMs = positiveNumber(
+    options.updateWaitTimeoutMs,
+    Math.max(requestTimeoutMs, pullTimeoutMs) + 5_000,
+  );
+  const updateResultPollMs = positiveNumber(options.updateResultPollMs, DEFAULT_UPDATE_RESULT_POLL_MS);
+  const updateHandoffTimeoutMs = positiveNumber(
+    options.updateHandoffTimeoutMs,
+    DEFAULT_UPDATE_HANDOFF_TIMEOUT_MS,
+  );
   const now = typeof options.now === "function" ? options.now : Date.now;
+  const updater =
+    options.updater === false
+      ? null
+      : options.updater ?? createUpdaterBridge();
 
   let stopped = false;
   let runPromise;
@@ -127,10 +164,78 @@ export function createClientAgentRuntime(options = {}) {
     updatedAt: now(),
   };
 
+  const updateStatus = {
+    state: "idle",
+    jobId: null,
+    targetVersion: null,
+    lastResult: null,
+    lastResultAt: null,
+    lastError: null,
+    updatedAt: now(),
+  };
+
   const wakeSignal = createWakeSignal(() => stopped);
 
   function getService(name) {
     return typeof ctx.get === "function" ? ctx.get(name) : undefined;
+  }
+
+  function getUpdaterSupport() {
+    if (updater === null || typeof updater?.describe !== "function") {
+      return {
+        mode: "manual",
+        desktop: false,
+        platform: process.platform,
+        helperPresent: false,
+        helperFresh: false,
+        dshVersion: null,
+        reason: "updater-disabled",
+      };
+    }
+    try {
+      const support = updater.describe();
+      if (support === null || typeof support !== "object") throw new Error("invalid updater support");
+      return {
+        mode: support.mode === "auto" ? "auto" : "manual",
+        desktop: support.desktop === true,
+        platform: typeof support.platform === "string" ? support.platform : process.platform,
+        helperPresent: support.helperPresent === true,
+        helperFresh: support.helperFresh === true,
+        dshVersion: typeof support.dshVersion === "string" && support.dshVersion !== "" ? support.dshVersion : null,
+        reason: typeof support.reason === "string" ? support.reason : "unknown",
+      };
+    } catch {
+      return {
+        mode: "manual",
+        desktop: false,
+        platform: process.platform,
+        helperPresent: false,
+        helperFresh: false,
+        dshVersion: null,
+        reason: "updater-unavailable",
+      };
+    }
+  }
+
+  function hostDshVersion(support) {
+    if (typeof support.dshVersion === "string" && support.dshVersion !== "") return support.dshVersion;
+    return typeof options.dshVersion === "string" && options.dshVersion !== "" ? options.dshVersion : null;
+  }
+
+  function setUpdateState(next, { job, result, error } = {}) {
+    updateStatus.state = next;
+    updateStatus.updatedAt = now();
+    if (job !== undefined && job !== null) {
+      updateStatus.jobId = job.jobId ?? null;
+      updateStatus.targetVersion = job.targetVersion ?? null;
+    }
+    if (result !== undefined) {
+      updateStatus.lastResult = result;
+      updateStatus.lastResultAt = now();
+    }
+    if (error !== undefined) {
+      updateStatus.lastError = redactor.redact(String(error)).slice(0, STATUS_ERROR_MAX_LENGTH);
+    }
   }
 
   function readSettings() {
@@ -217,12 +322,13 @@ export function createClientAgentRuntime(options = {}) {
   }
 
   async function enroll(settings, code, signal) {
+    const support = getUpdaterSupport();
     const response = await cloud.enroll(
       settings.cloudBaseUrl,
       {
         code,
         kind: "dsh",
-        declared: announcedCapabilities(settings.declaredCapabilities),
+        declared: announcedCapabilities(settings.declaredCapabilities, support),
         maxConcurrency: 1,
         version: PLUGIN_VERSION,
       },
@@ -698,17 +804,278 @@ export function createClientAgentRuntime(options = {}) {
     }
   }
 
+  /**
+   * Race one long-poll `pull` against one `update-wait` while idle. The loser is aborted:
+   * a pulled task cancels update-wait; an offered job cancels pull. 404 from an older cloud
+   * disables update-wait for the rest of this session and falls back to pull-only.
+   */
+  async function waitForIdleWork(baseUrl, session, updateRef) {
+    const signal = session.controller.signal;
+    const pullController = new AbortController();
+    const updateController = new AbortController();
+    const pullSignal = AbortSignal.any([signal, pullController.signal]);
+    const updateSignal = AbortSignal.any([signal, updateController.signal]);
+    let pullSettled = false;
+    let pullOutcome;
+    const pullPromise = authedCall(
+      baseUrl,
+      "pull",
+      { capacity: 1 },
+      { signal: pullSignal, timeoutMs: pullTimeoutMs },
+    )
+      .then(
+        (response) => ({ kind: "pull", response }),
+        (error) => ({ kind: "pull-error", error }),
+      )
+      .then((outcome) => {
+        pullSettled = true;
+        pullOutcome = outcome;
+        return outcome;
+      });
+    let retryDelay = retryBase;
+    let warned = false;
+    try {
+      while (!stopped && !signal.aborted) {
+        if (pullSettled) return pullOutcome;
+        if (updateRef.enabled && getUpdaterSupport().mode !== "auto") {
+          updateRef.enabled = false;
+          log.info("the local updater helper is no longer healthy; disabling update-wait for this session");
+        }
+        if (!updateRef.enabled) return await pullPromise;
+        const updatePromise = authedCall(
+          baseUrl,
+          "update-wait",
+          {},
+          { signal: updateSignal, timeoutMs: updateWaitTimeoutMs },
+        ).then(
+          (response) => ({ kind: "update", response }),
+          (error) => ({ kind: "update-error", error }),
+        );
+        const outcome = await Promise.race([pullPromise, updatePromise]);
+        if (outcome.kind === "pull" || outcome.kind === "pull-error") return outcome;
+        if (outcome.kind === "update") {
+          let job;
+          try {
+            job = parseUpdateJob(outcome.response.result, { currentVersion: PLUGIN_VERSION });
+          } catch (error) {
+            log.warn(`ignored an invalid update offer: ${redactor.redact(messageOf(error))}`);
+            updateRef.enabled = false;
+            return pullSettled ? pullOutcome : await pullPromise;
+          }
+          if (job !== null) {
+            // A pull that already returned tasks wins; the cloud will offer the job again.
+            if (pullSettled) return pullOutcome;
+            pullController.abort();
+            return { kind: "update", job };
+          }
+          if (pullSettled) return pullOutcome;
+          await waitAbortable(pollIdleMs, signal);
+          continue;
+        }
+        const error = outcome.error;
+        if (error?.status === 404) {
+          updateRef.enabled = false;
+          log.info("update-wait is not available on this cloud endpoint; continuing with pull only");
+          return await pullPromise;
+        }
+        if (!isRetryableError(error)) {
+          updateRef.enabled = false;
+          log.warn(
+            `update-wait failed; automatic update is disabled for this session: ${redactor.redact(messageOf(error))}`,
+          );
+          return await pullPromise;
+        }
+        if (!warned) {
+          log.warn(`update-wait transient failure; retrying: ${redactor.redact(messageOf(error))}`);
+          warned = true;
+        }
+        if (pullSettled) return pullOutcome;
+        await waitAbortable(retryDelay, signal);
+        retryDelay = Math.min(retryMax, retryDelay * 2);
+      }
+      return { kind: "stopped" };
+    } finally {
+      if (!pullSettled) pullController.abort();
+      updateController.abort();
+    }
+  }
+
+  async function acceptAndHandoffUpdate(job, settings) {
+    setUpdateState("offered", { job });
+    redactor.remember(job.reportToken);
+    if (getUpdaterSupport().mode !== "auto") {
+      log.warn(`update job ${job.jobId} was offered while the local updater helper is no longer healthy; not accepting it`);
+      setUpdateState("failed", { job, result: "failed", error: "helper-unavailable" });
+      try {
+        await reportUpdateState({
+          cloud,
+          baseUrl: settings.cloudBaseUrl,
+          job,
+          state: "failed",
+          details: { reason: "helper-unavailable" },
+          timeoutMs: requestTimeoutMs,
+        });
+      } catch {
+        // Best effort; the helper may simply be unhealthy.
+      }
+      return false;
+    }
+    let alreadyAccepted = false;
+    // Confirm the offer is still live before accepting it. A cancelled/expired job must not
+    // be installed; an older cloud without update-status (404) is tolerated.
+    try {
+      const statusResponse = await fetchUpdateStatus({
+        cloud,
+        baseUrl: settings.cloudBaseUrl,
+        job,
+        timeoutMs: requestTimeoutMs,
+      });
+      const jobStatus = statusResponse?.result;
+      if (jobStatus !== null && typeof jobStatus === "object") {
+        if (typeof jobStatus.state === "string" && TERMINAL_UPDATE_JOB_STATES.includes(jobStatus.state)) {
+          log.info(`update job ${job.jobId} is already ${jobStatus.state}; not accepting it`);
+          setUpdateState("failed", { job, result: jobStatus.state });
+          return false;
+        }
+        if (
+          typeof jobStatus.state === "string"
+          && ["accepted", "downloading", "verified", "installing", "restart_pending"].includes(jobStatus.state)
+        ) {
+          alreadyAccepted = true;
+        }
+        if (typeof jobStatus.targetVersion === "string" && jobStatus.targetVersion !== job.targetVersion) {
+          log.warn(`update job ${job.jobId} target changed before acceptance; not accepting it`);
+          setUpdateState("failed", { job, result: "failed", error: "target-mismatch" });
+          return false;
+        }
+      }
+    } catch (error) {
+      if (error?.status === 401 || error?.status === 403) {
+        log.warn(`update-status rejected the job token for ${job.jobId}; not accepting the job`);
+        setUpdateState("failed", { job, result: "failed", error: messageOf(error) });
+        return false;
+      }
+      if (error?.status !== 404) {
+        log.warn(
+          `update-status preflight for ${job.jobId} was unavailable: ${redactor.redact(messageOf(error))}`,
+        );
+      }
+    }
+    if (!alreadyAccepted) {
+      try {
+        await reportUpdateState({
+          cloud,
+          baseUrl: settings.cloudBaseUrl,
+          job,
+          state: "accepted",
+          details: { fromVersion: PLUGIN_VERSION, toVersion: job.targetVersion },
+          timeoutMs: requestTimeoutMs,
+        });
+      } catch (error) {
+        if (!isRetryableError(error)) {
+          log.warn(
+            `update job ${job.jobId} was not accepted by the cloud: ${redactor.redact(messageOf(error))}`,
+          );
+          setUpdateState("failed", { job, result: "failed", error: messageOf(error) });
+          return false;
+        }
+        log.warn(
+          `could not report update acceptance; handing the job to the local helper anyway: ${redactor.redact(messageOf(error))}`,
+        );
+      }
+    }
+    if (updater === null || typeof updater?.handoff !== "function") {
+      log.warn(`update job ${job.jobId} cannot be handed off: no local updater helper bridge`);
+      setUpdateState("failed", { job, result: "failed", error: "helper-unavailable" });
+      try {
+        await reportUpdateState({
+          cloud,
+          baseUrl: settings.cloudBaseUrl,
+          job,
+          state: "failed",
+          details: { reason: "helper-unavailable" },
+          timeoutMs: requestTimeoutMs,
+        });
+      } catch {
+        // Best effort.
+      }
+      return false;
+    }
+    try {
+      await updater.handoff(job, {
+        cloudBaseUrl: settings.cloudBaseUrl,
+        fromVersion: PLUGIN_VERSION,
+        expiresAt: job.expiresAt,
+      });
+    } catch (error) {
+      log.error(`update job ${job.jobId} handoff failed: ${redactor.redact(messageOf(error))}`);
+      setUpdateState("failed", { job, result: "failed", error: messageOf(error) });
+      try {
+        await reportUpdateState({
+          cloud,
+          baseUrl: settings.cloudBaseUrl,
+          job,
+          state: "failed",
+          details: { reason: "handoff-failed", error: messageOf(error) },
+          timeoutMs: requestTimeoutMs,
+        });
+      } catch {
+        // Best effort; the job token may already be unusable.
+      }
+      return false;
+    }
+    setUpdateState("handoff", { job, result: "accepted" });
+    log.info(
+      `update ${job.targetVersion} (job ${job.jobId}) accepted and handed off; draining until the helper restarts the host`,
+    );
+    return true;
+  }
+
+  /**
+   * After a handoff the host must not pull again. The helper writes a terminal result file;
+   * `failed` before the stop boundary means the host is still alive and may resume pulling.
+   * `restart_pending`/`rolled_back` wait for the helper to stop/restart the host.
+   */
+  async function waitForUpdateOutcome(job) {
+    const startedAt = now();
+    while (!stopped) {
+      let result = null;
+      try {
+        result = typeof updater?.readResult === "function" ? updater.readResult(job.jobId) : null;
+      } catch {
+        result = null;
+      }
+      if (result?.outcome === "failed") {
+        log.warn(`update helper reported failure for job ${job.jobId}; resuming task pull`);
+        setUpdateState("failed", { job, result: "failed", error: result.reason ?? "helper failed" });
+        return true;
+      }
+      if (now() - startedAt >= updateHandoffTimeoutMs) {
+        log.error(
+          `no helper restart was observed within ${updateHandoffTimeoutMs}ms; resuming task pull and disabling automatic update for this session`,
+        );
+        setUpdateState("failed", { job, result: "handoff-timeout", error: "helper did not stop the host" });
+        return true;
+      }
+      await wakeSignal.wait(updateResultPollMs);
+    }
+    return false;
+  }
+
   async function connectAndPoll(settings, session) {
     const signal = session.controller.signal;
     const baseUrl = settings.cloudBaseUrl;
+    const support = getUpdaterSupport();
+    const dshVersion = hostDshVersion(support);
     const helloResponse = await authedCall(
       baseUrl,
       "hello",
       {
         kind: "dsh",
-        declared: announcedCapabilities(settings.declaredCapabilities),
+        declared: announcedCapabilities(settings.declaredCapabilities, support),
         maxConcurrency: 1,
         version: PLUGIN_VERSION,
+        ...(dshVersion === null ? {} : { dshVersion }),
       },
       { signal, timeoutMs: requestTimeoutMs },
     );
@@ -728,7 +1095,19 @@ export function createClientAgentRuntime(options = {}) {
       `connected to the cloud endpoint ${baseUrl} as ${currentCredential?.agentId ?? "unknown"}`,
     );
 
-    while (!stopped && !signal.aborted) {
+    const update = {
+      enabled: support.mode === "auto" && updater !== null && typeof updater?.handoff === "function",
+    };
+    let pendingUpdateJob = null;
+    while (!stopped) {
+      if (pendingUpdateJob !== null) {
+        const resume = await waitForUpdateOutcome(pendingUpdateJob);
+        if (!resume) return;
+        pendingUpdateJob = null;
+        update.enabled = false;
+        continue;
+      }
+      if (signal.aborted) break;
       const before = observeSettings();
       if (before.error !== undefined) {
         knownSignature = before.signature;
@@ -742,12 +1121,19 @@ export function createClientAgentRuntime(options = {}) {
       }
       knownSignature = before.signature;
 
-      const pullResponse = await authedCall(
-        baseUrl,
-        "pull",
-        { capacity: 1 },
-        { signal, timeoutMs: pullTimeoutMs },
-      );
+      const outcome = await waitForIdleWork(baseUrl, session, update);
+      if (outcome.kind === "stopped") return;
+      if (outcome.kind === "update") {
+        const accepted = await acceptAndHandoffUpdate(outcome.job, settings);
+        if (accepted) {
+          pendingUpdateJob = outcome.job;
+          continue;
+        }
+        update.enabled = false;
+        continue;
+      }
+      if (outcome.kind === "pull-error") throw outcome.error;
+      const pullResponse = outcome.response;
       const tasks = pullResponse.result?.tasks;
       if (!Array.isArray(tasks)) {
         throw new ClientAgentError("pull response is missing tasks", { retryable: false, code: "pull" });
@@ -937,6 +1323,7 @@ export function createClientAgentRuntime(options = {}) {
     const connected = status.state === "connected" && paired;
     const effectiveState =
       observed.error !== undefined && status.state !== "stopped" ? "error" : status.state;
+    const support = getUpdaterSupport();
     return {
       version: PLUGIN_VERSION,
       state: effectiveState,
@@ -951,6 +1338,22 @@ export function createClientAgentRuntime(options = {}) {
       lastHelloAt: status.lastHelloAt,
       lastError: status.lastError,
       lastErrorAt: status.lastErrorAt,
+      updater: {
+        mode: support.mode,
+        available: support.mode === "auto",
+        desktop: support.desktop,
+        helperPresent: support.helperPresent,
+        helperFresh: support.helperFresh,
+        dshVersion: support.dshVersion,
+        reason: support.reason,
+        state: updateStatus.state,
+        jobId: updateStatus.jobId,
+        targetVersion: updateStatus.targetVersion,
+        lastResult: updateStatus.lastResult,
+        lastResultAt: updateStatus.lastResultAt,
+        lastError: updateStatus.lastError,
+        updatedAt: updateStatus.updatedAt,
+      },
       updatedAt: status.updatedAt,
     };
   }

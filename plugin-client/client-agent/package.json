@@ -35,6 +35,7 @@
     "index.js",
     "client.js",
     "lib",
+    "updater",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",

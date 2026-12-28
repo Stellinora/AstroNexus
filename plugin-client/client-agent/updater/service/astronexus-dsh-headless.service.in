@@ -1,0 +1,17 @@
+# Example local headless DSH service for the helper's systemd-user restart adapter.
+# Install and adapt it yourself; the updater helper only runs fixed `systemctl --user`
+# stop/start commands against the unit named in its local config.
+[Unit]
+Description=AstroNexus headless DSH (local profile)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=DSH_HOME=@DSH_HOME@
+ExecStart=@DSH_BIN@ --profile @PROFILE@
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

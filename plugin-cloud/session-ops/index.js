@@ -36,6 +36,7 @@ import {
   HttpError,
   methodNotAllowed,
   optionalTextField,
+  optionalQueryField,
   queryField,
   queryLimit,
   readJson,
@@ -306,7 +307,8 @@ function createOwnerHandler({ ctx, clock, maxBodyBytes, listAudit, recordAudit }
       switch (route.tail) {
         case "list": {
           if (method !== "GET") return methodNotAllowed(res, "GET");
-          const sessions = await listSessions(ctx);
+          const domainId = optionalQueryField(route.query, "domainId");
+          const sessions = await listSessions(ctx, { domainId });
           sendJson(res, 200, { ok: true, sessions });
           return;
         }
@@ -491,7 +493,15 @@ function mapDeleteError(error, sessionId) {
 }
 
 /** Read-only inventory: only DSH's own session query/persistence and workspace archive set. */
-async function listSessions(ctx) {
+async function listSessions(ctx, options = {}) {
+  const domainIdFilter = optionalTextValue(options.domainId);
+  const domainService = readService(ctx, "astronexusDomains");
+  const identityService =
+    domainService === undefined ? readService(ctx, "astronexusIdentity") : undefined;
+  const fallbackDomainId =
+    typeof ctx?.defaultDomainId === "string" && ctx.defaultDomainId.trim() !== ""
+      ? ctx.defaultDomainId.trim()
+      : "default";
   const query = readService(ctx, SESSION_QUERY_SERVICE);
   const registry = readService(ctx, WORKSPACE_REGISTRY_SERVICE);
   const archived = archivedSessionIds(registry);
@@ -565,6 +575,34 @@ async function listSessions(ctx) {
     .map((record) => {
       const header = record?.header ?? {};
       const sessionId = typeof header.id === "string" ? header.id : "";
+      let domainId;
+      if (domainService !== undefined) {
+        let binding;
+        try {
+          binding =
+            typeof domainService.sessionDomain === "function"
+              ? domainService.sessionDomain(sessionId)
+              : undefined;
+        } catch {
+          binding = undefined;
+        }
+        domainId =
+          binding && typeof binding.domainId === "string" ? binding.domainId : null;
+      } else if (identityService !== undefined) {
+        let snapshot;
+        try {
+          snapshot =
+            typeof identityService.get === "function"
+              ? identityService.get({ id: sessionId, header })
+              : undefined;
+        } catch {
+          snapshot = undefined;
+        }
+        domainId =
+          snapshot && typeof snapshot.domainId === "string" ? snapshot.domainId : null;
+      } else if (domainIdFilter !== undefined) {
+        domainId = fallbackDomainId;
+      }
       return {
         sessionId,
         title: titles.get(sessionId) ?? null,
@@ -574,9 +612,22 @@ async function listSessions(ctx) {
         live: record?.live === true,
         persisted: record?.persisted !== false,
         formatStatus: typeof record?.formatStatus === "string" ? record.formatStatus : null,
+        ...(domainId === undefined ? {} : { domainId }),
       };
     })
-    .filter((entry) => entry.sessionId !== "");
+    .filter((entry) => entry.sessionId !== "")
+    .filter(
+      (entry) =>
+        domainIdFilter === undefined ||
+        (entry.domainId ?? (domainService === undefined ? fallbackDomainId : null)) ===
+          domainIdFilter,
+    );
+}
+
+function optionalTextValue(value) {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
 }
 
 function archivedSessionIds(registry) {

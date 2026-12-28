@@ -1,4 +1,4 @@
-import type { Visibility } from "../scope.ts";
+import type { DomainQuery, DomainScoped, Visibility } from "../scope.ts";
 
 /**
  * Provenance of a user-role message / episode. Synthetic user messages (goal, schedule, injected
@@ -63,7 +63,7 @@ export interface EpisodeToolOutcome {
   readonly exitCode?: number;
 }
 
-export interface Episode {
+export interface Episode extends DomainScoped {
   readonly episodeId: number;
   readonly sessionId: string;
   readonly turn: number;
@@ -93,6 +93,8 @@ export interface Episode {
 
 export interface EpisodeInput {
   readonly sessionId: string;
+  /** Defaults to the store's configured default domain. */
+  readonly domainId?: string;
   readonly turn: number;
   readonly transcript: readonly EpisodeMessage[];
   /** Defaults to `unknown` when the caller cannot establish provenance. */
@@ -107,12 +109,15 @@ export interface EpisodeInput {
   readonly toolOutcomes?: readonly EpisodeToolOutcome[];
 }
 
-/** Reader scope for `recentUnreflected`; omitted scope means no filtering. */
-export interface EpisodeScope {
+/**
+ * Reader scope for `recentUnreflected`. Omitted domain means the configured default domain;
+ * omitted projectId keeps the legacy project-agnostic read.
+ */
+export interface EpisodeScope extends DomainQuery {
   readonly projectId?: string | null;
 }
 
-export interface EpisodeForgetOptions {
+export interface EpisodeForgetOptions extends DomainQuery {
   readonly reason?: string | null;
 }
 
@@ -123,7 +128,7 @@ export interface EpisodeForgetResult {
 }
 
 /** Filters for an owner-facing episode list page. */
-export interface EpisodeListQuery {
+export interface EpisodeListQuery extends DomainQuery {
   /** Maximum rows in this page; defaults to 50. */
   readonly limit?: number;
   /** Return only rows with an id smaller than this cursor. */
@@ -143,7 +148,7 @@ export interface EpisodeListPage {
 export interface EpisodeStore {
   record(input: EpisodeInput): Promise<Episode>;
   /** Read one episode, including a forgotten tombstone. */
-  get(episodeId: number): Promise<Episode | undefined>;
+  get(episodeId: number, options?: DomainQuery): Promise<Episode | undefined>;
   /**
    * Episodes awaiting reflection, oldest first. Forgotten episodes are never returned.
    * @param limit maximum rows to return.
@@ -156,11 +161,11 @@ export interface EpisodeStore {
     maxAttempts?: number,
     scope?: EpisodeScope,
   ): Promise<readonly Episode[]>;
-  markReflected(episodeIds: readonly number[]): Promise<void>;
+  markReflected(episodeIds: readonly number[], options?: DomainQuery): Promise<void>;
   /** Record one failed distillation attempt without consuming the episode. */
-  markAttempt(episodeIds: readonly number[]): Promise<void>;
+  markAttempt(episodeIds: readonly number[], options?: DomainQuery): Promise<void>;
   /** Unreflected, unforgotten episodes that already hit the attempt cap and will not be retried. */
-  countAbandoned(maxAttempts?: number): Promise<number>;
+  countAbandoned(maxAttempts?: number, options?: DomainQuery): Promise<number>;
   /**
    * Newest-first page for the owner UI. Forgotten tombstones are omitted unless requested;
    * `nextBeforeId` is the cursor for the following older page.
@@ -173,7 +178,10 @@ export interface EpisodeStore {
    */
   forget(episodeId: number, options?: EpisodeForgetOptions): Promise<EpisodeForgetResult>;
   /** Return the subset of ids that still exist and are not forgotten. */
-  unforgottenIds(episodeIds: readonly number[]): Promise<readonly number[]>;
+  unforgottenIds(
+    episodeIds: readonly number[],
+    options?: DomainQuery,
+  ): Promise<readonly number[]>;
   /**
    * Drop reflected transcripts older than the cutoff. Unreflected episodes are never touched:
    * they are still the only copy of something the reflection pipeline has not consumed yet.
@@ -183,7 +191,7 @@ export interface EpisodeStore {
    * @param now - cloud time.
    * @returns how many rows were removed.
    */
-  pruneReflected(olderThanMs: number, now?: number): Promise<number>;
+  pruneReflected(olderThanMs: number, now?: number, options?: DomainQuery): Promise<number>;
   /**
    * Export episodes (optionally scoped to one project) as JSONL, oldest first. Forgotten
    * tombstones are omitted unless `includeForgotten` is set; they then export with empty
@@ -192,6 +200,6 @@ export interface EpisodeStore {
   exportJsonl(query?: {
     readonly projectId?: string | null;
     readonly includeForgotten?: boolean;
-  }): AsyncIterable<string>;
+  } & DomainQuery): AsyncIterable<string>;
   close(): Promise<void>;
 }

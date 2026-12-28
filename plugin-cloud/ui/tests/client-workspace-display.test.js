@@ -454,3 +454,385 @@ test("工作区 helper 使用 en 字典时输出英文标签并保留用户数�
 	assert.match(__workspaceTest.workspaceErrorMessage({ status: 404 }, "fallback", en), /does not exist/i);
 	assert.equal(__workspaceTest.workspaceErrorMessage(new Error("具体错误"), "fallback", en), "具体错误");
 });
+
+test("身份域视图只读汇总策略，归档域禁止新建会话", async () => {
+	const { __workspaceTest, __i18nTest } = await loadClientModule();
+	const zh = __i18nTest.translateFor("zh");
+	const view = __workspaceTest.workspaceDomainView({
+		id: "core-secrets",
+		label: "User core secrets",
+		description: "Sensitive material",
+		defaultMode: "chat",
+		allowedModes: ["chat"],
+		agentPreset: "reviewer",
+		permissionPreset: "read-only",
+		approvalPolicy: "ask",
+		workspaceRoots: ["/srv/secrets"],
+		tools: { allow: [], deny: ["device_delegate", "schedule_create"] },
+		autoMemory: false,
+		archived: false,
+	}, zh);
+	assert.equal(view.label, "User core secrets");
+	assert.equal(view.description, "Sensitive material");
+	assert.equal(view.defaultModeLabel, "对话");
+	assert.equal(view.allowedModesLabel, "对话");
+	assert.equal(view.agentPreset, "reviewer");
+	assert.equal(view.permissionPreset, "read-only");
+	assert.equal(view.approvalPolicyLabel, "每次询问");
+	assert.equal(view.autoMemoryLabel, "关闭");
+	assert.equal(view.archived, false);
+	assert.equal(view.canCreateSession, true);
+	assert.match(view.workspaceRootsLabel, /\/srv\/secrets/);
+	assert.match(view.toolsLabel, /禁止/);
+	assert.match(view.toolsLabel, /device_delegate/);
+
+	const minimal = __workspaceTest.workspaceDomainView({ id: "oss-code" }, zh);
+	assert.equal(minimal.label, "oss-code");
+	assert.equal(minimal.agentPreset, "未设置");
+	assert.equal(minimal.permissionPreset, "未设置");
+	assert.equal(minimal.approvalPolicyLabel, "未设置");
+	assert.equal(minimal.autoMemoryLabel, "开启");
+	assert.equal(minimal.canCreateSession, true);
+
+	const card = __workspaceTest.WorkspaceDomainCard({ domain: view, isDefault: true, t: zh });
+	const strings = collectStrings(card);
+	for (const expected of [
+		"User core secrets",
+		"core-secrets",
+		"默认域",
+		"对话",
+		"reviewer",
+		"read-only",
+		"每次询问",
+		"关闭",
+		"在该域新建会话",
+	]) {
+		assert.ok(strings.includes(expected), "域卡片应包含 " + expected);
+	}
+	const elements = collectElements(card);
+	const inputs = elements.filter((element) => element.type === "input");
+	assert.equal(inputs.length, 1, "域卡片只应有工作目录输入框");
+	assert.equal(inputs[0].props.placeholder, "例如 /home/polaris/project");
+	assert.equal(elements.some((element) => element.type === "select"), false, "域策略不应有可编辑下拉框");
+	const buttons = elements.filter((element) => element.type === "button");
+	assert.equal(buttons.length, 1);
+	assert.equal(buttons[0].props.children, "在该域新建会话");
+	assert.equal(buttons[0].props.disabled, false);
+
+	const archived = __workspaceTest.workspaceDomainView({
+		id: "core-secrets",
+		label: "User core secrets",
+		allowedModes: ["chat"],
+		archived: true,
+	}, zh);
+	assert.equal(archived.canCreateSession, false);
+	const archivedCard = __workspaceTest.WorkspaceDomainCard({ domain: archived, isDefault: false, t: zh });
+	const archivedStrings = collectStrings(archivedCard);
+	assert.ok(archivedStrings.includes("已归档的域不能新建会话。"));
+	const archivedButtons = collectElements(archivedCard).filter((element) => element.type === "button");
+	assert.equal(archivedButtons[0].props.disabled, true);
+});
+
+test("身份域列表状态与过滤选项安全回退", async () => {
+	const { __workspaceTest, __i18nTest } = await loadClientModule();
+	const zh = __i18nTest.translateFor("zh");
+	const { workspaceDomainListState, workspaceDomainOptions } = __workspaceTest;
+
+	assert.equal(workspaceDomainListState({ loaded: false, loading: true }).mode, "loading");
+	assert.equal(workspaceDomainListState({ loaded: false, loading: false, error: "" }).mode, "loading");
+	assert.equal(workspaceDomainListState({ loaded: false, error: "bad" }).mode, "error");
+	assert.equal(workspaceDomainListState({ loaded: true, domains: [] }).mode, "empty");
+	assert.equal(workspaceDomainListState({ forbidden: true, domains: [{ id: "default" }] }).mode, "forbidden");
+	assert.equal(workspaceDomainListState({ loaded: true, domains: "bad" }).mode, "empty");
+	assert.equal(workspaceDomainListState().mode, "loading");
+	const listed = workspaceDomainListState({
+		loaded: true,
+		domains: [{ id: "default" }, { id: "oss-code" }],
+		defaultDomainId: "oss-code",
+	});
+	assert.equal(listed.mode, "list");
+	assert.equal(listed.defaultDomainId, "oss-code");
+	assert.equal(listed.domains.length, 2);
+
+	const options = workspaceDomainOptions([
+		{ id: "oss-code", label: "Open-source code" },
+		{ id: "", label: "invalid" },
+		{ id: "oss-code", label: "duplicate" },
+		{ id: "closed-core", label: "" },
+	], zh);
+	assert.deepEqual(options.map((option) => option.id), ["", "oss-code", "closed-core"]);
+	assert.equal(options[0].label, "全部身份域");
+	assert.equal(options[1].label, "Open-source code · oss-code");
+	assert.equal(options[2].label, "closed-core");
+});
+
+test("工作区域过滤默认 allDomains=1，选中域时带 domainId", async () => {
+	const { __workspaceTest } = await loadClientModule();
+	const {
+		workspaceDomainFilterQuery,
+		workspaceDomainScopeBody,
+		workspaceUsageUrl,
+		workspaceUsageStreamUrl,
+		workspaceEpisodeListUrl,
+	} = __workspaceTest;
+
+	assert.equal(workspaceDomainFilterQuery(""), "allDomains=1");
+	assert.equal(workspaceDomainFilterQuery("   "), "allDomains=1");
+	assert.equal(workspaceDomainFilterQuery("core-secrets"), "domainId=core-secrets");
+	assert.equal(
+		workspaceUsageUrl("s 1", ""),
+		"/_astronexus/permissions/usage?sessionId=s%201&limit=100&allDomains=1",
+	);
+	assert.equal(
+		workspaceUsageUrl("s1", "oss-code"),
+		"/_astronexus/permissions/usage?sessionId=s1&limit=100&domainId=oss-code",
+	);
+	assert.equal(
+		workspaceUsageStreamUrl("s1", ""),
+		"/_astronexus/permissions/stream?sessionId=s1&limit=100&allDomains=1",
+	);
+	assert.equal(
+		workspaceEpisodeListUrl("", null),
+		"/_astronexus/memory/episode/list?limit=50&includeForgotten=1&allDomains=1",
+	);
+	assert.equal(
+		workspaceEpisodeListUrl("core-secrets", 42),
+		"/_astronexus/memory/episode/list?limit=50&includeForgotten=1&domainId=core-secrets&beforeId=42",
+	);
+	assert.deepEqual(workspaceDomainScopeBody(""), { allDomains: true });
+	assert.deepEqual(workspaceDomainScopeBody("oss-code"), { domainId: "oss-code" });
+});
+
+test("新建域会话只提交 domainId 与可选 cwd，并映射错误", async () => {
+	const module = await loadClientModule();
+	const zh = module.__i18nTest.translateFor("zh");
+	const {
+		workspaceDomainSessionBody,
+		workspaceCreateDomainSession,
+		workspaceDomainCreateErrorMessage,
+	} = module.__workspaceTest;
+
+	assert.deepEqual(
+		workspaceDomainSessionBody(" core-secrets ", " /srv/secrets "),
+		{ domainId: "core-secrets", cwd: "/srv/secrets" },
+	);
+	assert.deepEqual(workspaceDomainSessionBody("oss-code", "   "), { domainId: "oss-code" });
+	assert.throws(() => workspaceDomainSessionBody("  ", "", zh), /缺少身份域 ID/);
+
+	const previousFetch = globalThis.fetch;
+	const calls = [];
+	try {
+		globalThis.fetch = async (url, options) => {
+			calls.push({ url, options });
+			return {
+				ok: true,
+				status: 200,
+				async json() {
+					return { ok: true, sessionId: "session-1", domainId: "core-secrets" };
+				},
+			};
+		};
+		const created = await workspaceCreateDomainSession("core-secrets", "", zh);
+		assert.deepEqual(created, { sessionId: "session-1", domainId: "core-secrets" });
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0].url, "/_astronexus/domains/sessions");
+		assert.equal(calls[0].options.method, "POST");
+		assert.equal(calls[0].options.credentials, "same-origin");
+		assert.equal(calls[0].options.headers["Content-Type"], "application/json");
+		assert.deepEqual(JSON.parse(calls[0].options.body), { domainId: "core-secrets" });
+
+		globalThis.fetch = async () => ({
+			ok: false,
+			status: 409,
+			async json() {
+				return {
+					ok: false,
+					error: { message: "domain is archived", code: "DOMAIN_ARCHIVED" },
+				};
+			},
+		});
+		await assert.rejects(workspaceCreateDomainSession("core-secrets", "", zh), (error) => {
+			assert.equal(error.status, 409);
+			assert.equal(error.code, "DOMAIN_ARCHIVED");
+			assert.match(workspaceDomainCreateErrorMessage(error, zh), /已归档/);
+			return true;
+		});
+	} finally {
+		if (previousFetch === undefined) delete globalThis.fetch;
+		else globalThis.fetch = previousFetch;
+	}
+
+	assert.match(workspaceDomainCreateErrorMessage({ status: 401 }, zh), /登录/);
+	assert.match(workspaceDomainCreateErrorMessage({ status: 403 }, zh), /owner/);
+	assert.match(
+		workspaceDomainCreateErrorMessage({ status: 503, code: "DOMAIN_OPS_UNAVAILABLE" }, zh),
+		/不可用/,
+	);
+	assert.equal(workspaceDomainCreateErrorMessage(new Error("具体错误"), zh), "具体错误");
+});
+
+test("工作区导航包含身份域标签，域面板渲染加载态与只读说明", async () => {
+	const module = await loadClientModule();
+	const zh = module.__i18nTest.translateFor("zh");
+	const tree = module.__workspaceTest.WorkspaceSection({ t: zh });
+	const elements = collectElements(tree);
+	const nav = elements.find((element) => element.props.className === "astronexus-ws-nav");
+	assert.ok(nav, "工作区缺少左侧导航");
+	assert.ok(
+		nav.props.children.some((item) => item.props.children === "身份域"),
+		"工作区导航应包含身份域标签",
+	);
+
+	const panel = module.__workspaceTest.WorkspaceDomainsPanel({ t: zh });
+	const panelStrings = collectStrings(panel);
+	assert.ok(panelStrings.includes("身份域与安全策略由 owner 配置，此处仅只读展示；新建会话是唯一的域绑定入口。"));
+	assert.ok(panelStrings.includes("正在加载身份域…"));
+	assert.equal(panelStrings.some((text) => text.startsWith("workspace.")), false);
+
+	const list = module.__workspaceTest.WorkspaceDomainList({
+		domains: [
+			module.__workspaceTest.workspaceDomainView({ id: "oss-code", label: "Open-source code" }, zh),
+			module.__workspaceTest.workspaceDomainView({
+				id: "core-secrets",
+				label: "User core secrets",
+				archived: true,
+			}, zh),
+		],
+		defaultDomainId: "oss-code",
+		t: zh,
+	});
+	const cards = collectElements(list).filter(
+		(element) => element.type === module.__workspaceTest.WorkspaceDomainCard,
+	);
+	assert.equal(cards.length, 2);
+	const openSource = cards.find((element) => element.props.domain.id === "oss-code");
+	const secrets = cards.find((element) => element.props.domain.id === "core-secrets");
+	assert.equal(openSource.props.domain.label, "Open-source code");
+	assert.equal(openSource.props.isDefault, true);
+	assert.equal(secrets.props.domain.archived, true);
+	assert.equal(secrets.props.isDefault, false);
+});
+
+test("权限使用与记忆片段展示身份域列", async () => {
+	const module = await loadClientModule();
+	const zh = module.__i18nTest.translateFor("zh");
+	const { workspaceUsageView, workspaceEpisodeView, WorkspaceUsageCard, WorkspaceEpisodeCard } = module.__workspaceTest;
+
+	const usage = workspaceUsageView({
+		usageId: "u1",
+		domainId: "core-secrets",
+		capability: "dsh.tool.bash",
+		kind: "permanent",
+		source: "wait",
+		usedAt: 1766000000000,
+	}, zh);
+	assert.equal(usage.domainId, "core-secrets");
+	const usageCard = WorkspaceUsageCard({ usage, t: zh });
+	const usageStrings = collectStrings(usageCard);
+	assert.ok(usageStrings.includes("身份域"));
+	assert.ok(usageStrings.includes("core-secrets"));
+
+	const episode = workspaceEpisodeView({
+		episodeId: 7,
+		domainId: "oss-code",
+		sessionId: "s1",
+		turn: 2,
+		transcript: [],
+		source: "human",
+		visibility: "project",
+		startedAt: 1_000,
+		endedAt: 2_000,
+		reflectedAt: null,
+		attempts: 0,
+		lifecycle: "active",
+		forgottenAt: null,
+	}, zh);
+	assert.equal(episode.domainId, "oss-code");
+	const episodeCard = WorkspaceEpisodeCard({
+		episode,
+		confirming: false,
+		busy: false,
+		reason: "",
+		onReasonChange: () => {},
+		onAskForget: () => {},
+		onCancelForget: () => {},
+		onConfirmForget: () => {},
+		t: zh,
+	});
+	const episodeStrings = collectStrings(episodeCard);
+	assert.ok(episodeStrings.includes("身份域"));
+	assert.ok(episodeStrings.includes("oss-code"));
+});
+
+test("身份域卡片与过滤在 en 字典下输出英文且不出现原始 key", async () => {
+	const module = await loadClientModule();
+	const en = module.__i18nTest.translateFor("en");
+	const { workspaceDomainView, WorkspaceDomainCard, WorkspaceDomainFilter } = module.__workspaceTest;
+	const view = workspaceDomainView({
+		id: "oss-code",
+		label: "Open-source code",
+		defaultMode: "build",
+		allowedModes: ["plan", "chat", "build"],
+		approvalPolicy: "never",
+		autoMemory: true,
+	}, en);
+	const card = WorkspaceDomainCard({ domain: view, isDefault: true, t: en });
+	const strings = collectStrings(card);
+	for (const expected of [
+		"Open-source code",
+		"Plan, Chat, Build",
+		"Build",
+		"Never",
+		"Enabled",
+		"Default",
+		"New session in domain",
+	]) {
+		assert.ok(strings.includes(expected), "英文域卡片应包含 " + expected);
+	}
+	for (const chinese of ["身份域", "默认域", "在该域新建会话", "从不询问"]) {
+		assert.equal(strings.includes(chinese), false, "英文域卡片不应出现 " + chinese);
+	}
+	const filter = WorkspaceDomainFilter({
+		domains: [{ id: "oss-code", label: "Open-source code" }],
+		value: "",
+		onChange: () => {},
+		t: en,
+	});
+	const filterStrings = collectStrings(filter);
+	assert.ok(filterStrings.includes("All domains"));
+	assert.ok(filterStrings.includes("Open-source code · oss-code"));
+	assert.equal(filterStrings.some((text) => text.startsWith("workspace.")), false);
+});
+
+test("身份域 i18n 键在 zh/en 完整且不回退原始 key", async () => {
+	const { __i18nTest } = await loadClientModule();
+	const { dictionaries, translateFor } = __i18nTest;
+	const keys = Object.keys(dictionaries.zh).filter((key) =>
+		key.startsWith("workspace.domains.")
+		|| key === "workspace.tab.domains"
+		|| key === "workspace.filter.domain.label"
+		|| key === "workspace.filter.allDomains"
+		|| key === "workspace.usage.meta.domain"
+		|| key === "workspace.episode.meta.domain");
+	assert.ok(keys.length > 30, "身份域字典应覆盖新界面文案");
+	for (const key of keys) {
+		assert.equal(typeof dictionaries.en[key], "string", key + " 缺少英文文案");
+		for (const locale of ["zh", "en"]) {
+			const text = translateFor(locale)(key);
+			assert.notEqual(text, key, locale + " 不应回退原始 key: " + key);
+			assert.notEqual(text, "—", locale + " 缺少文案: " + key);
+		}
+	}
+	assert.equal(translateFor("zh")("workspace.tab.domains"), "身份域");
+	assert.equal(translateFor("en")("workspace.tab.domains"), "Domains");
+	assert.equal(translateFor("zh")("workspace.domains.newSession"), "在该域新建会话");
+	assert.equal(translateFor("en")("workspace.domains.newSession"), "New session in domain");
+	assert.equal(
+		translateFor("zh")("workspace.domains.createdSession", { sessionId: "s1" }),
+		"已创建会话：s1",
+	);
+	assert.equal(
+		translateFor("en")("workspace.domains.createdSession", { sessionId: "s1" }),
+		"Created session: s1",
+	);
+});

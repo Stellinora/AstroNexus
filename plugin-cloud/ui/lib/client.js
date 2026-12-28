@@ -242,6 +242,7 @@ window.__ModuleLoader__.load({
 				"workspace.nav.aria": "工作区导航",
 				"workspace.tab.usage": "权限使用",
 				"workspace.tab.episodes": "记忆片段",
+				"workspace.tab.domains": "身份域",
 				"workspace.error.403": "当前账号无权执行此操作（仅 owner 可用）。",
 				"workspace.error.404": "目标不存在或已被清理。",
 				"workspace.usage.source.authorize": "授权校验",
@@ -326,6 +327,53 @@ window.__ModuleLoader__.load({
 				"workspace.episode.visibility.private": "私有",
 				"workspace.episode.visibility.project": "项目",
 				"workspace.episode.visibility.global": "全局",
+				"workspace.filter.domain.label": "身份域",
+				"workspace.filter.allDomains": "全部身份域",
+				"workspace.domains.hint": "身份域与安全策略由 owner 配置，此处仅只读展示；新建会话是唯一的域绑定入口。",
+				"workspace.domains.count": "共 {count} 个身份域",
+				"workspace.domains.loading": "正在加载身份域…",
+				"workspace.domains.error.refreshing": "正在刷新身份域…",
+				"workspace.domains.error.load": "暂时无法读取身份域配置，请稍后重试。",
+				"workspace.domains.forbidden": "当前账号无权访问身份域配置（仅 owner 可用）。",
+				"workspace.domains.empty.title": "尚未配置身份域。",
+				"workspace.domains.empty.hint": "内置 default 域会始终存在；如需更多域，请由 owner 在配置中声明。",
+				"workspace.domains.defaultChip": "默认域",
+				"workspace.domains.archivedChip": "已归档",
+				"workspace.domains.archivedHint": "已归档的域不能新建会话。",
+				"workspace.domains.newSession": "在该域新建会话",
+				"workspace.domains.newSessionBusy": "正在新建会话…",
+				"workspace.domains.createdSession": "已创建会话：{sessionId}",
+				"workspace.domains.newSessionError": "新建会话失败，请稍后重试。",
+				"workspace.domains.error.archived": "该身份域已归档，不能新建会话。",
+				"workspace.domains.error.unknown": "身份域不存在，请刷新后重试。",
+				"workspace.domains.error.unavailable": "会话创建服务暂不可用，请稍后重试。",
+				"workspace.domains.error.missingId": "缺少身份域 ID。",
+				"workspace.domains.error.invalidResponse": "服务器未返回会话 ID。",
+				"workspace.domains.cwdLabel": "工作目录（可选）",
+				"workspace.domains.cwdPlaceholder": "例如 /home/polaris/project",
+				"workspace.domains.meta.id": "ID",
+				"workspace.domains.meta.description": "描述",
+				"workspace.domains.meta.defaultMode": "默认模式",
+				"workspace.domains.meta.allowedModes": "允许模式",
+				"workspace.domains.meta.agentPreset": "代理预设",
+				"workspace.domains.meta.permissionPreset": "权限预设",
+				"workspace.domains.meta.approvalPolicy": "审批策略",
+				"workspace.domains.meta.workspaceRoots": "工作区根目录",
+				"workspace.domains.meta.tools": "工具限制",
+				"workspace.domains.meta.autoMemory": "自动记忆",
+				"workspace.domains.meta.archived": "归档",
+				"workspace.domains.value.unset": "未设置",
+				"workspace.domains.value.enabled": "开启",
+				"workspace.domains.value.disabled": "关闭",
+				"workspace.domains.tools.allow": "允许",
+				"workspace.domains.tools.deny": "禁止",
+				"workspace.domains.mode.plan": "计划",
+				"workspace.domains.mode.chat": "对话",
+				"workspace.domains.mode.build": "构建",
+				"workspace.domains.approval.ask": "每次询问",
+				"workspace.domains.approval.never": "从不询问",
+				"workspace.usage.meta.domain": "身份域",
+				"workspace.episode.meta.domain": "身份域",
 				"sessionDelete.label": "删除",
 				"sessionDelete.failure": "删除会话失败",
 				"sessionDelete.confirm": "确定要删除会话「{title}」吗？删除后无法恢复。",
@@ -571,6 +619,7 @@ window.__ModuleLoader__.load({
 				"workspace.nav.aria": "Workspace navigation",
 				"workspace.tab.usage": "Permission usage",
 				"workspace.tab.episodes": "Memory episodes",
+				"workspace.tab.domains": "Domains",
 				"workspace.error.403": "This account cannot perform this action (owner only).",
 				"workspace.error.404": "The target does not exist or was removed.",
 				"workspace.usage.source.authorize": "Authorization check",
@@ -655,6 +704,53 @@ window.__ModuleLoader__.load({
 				"workspace.episode.visibility.private": "Private",
 				"workspace.episode.visibility.project": "Project",
 				"workspace.episode.visibility.global": "Global",
+				"workspace.filter.domain.label": "Domain",
+				"workspace.filter.allDomains": "All domains",
+				"workspace.domains.hint": "Domains and security policies are configured by the owner and shown read-only here; creating a session is the only way to bind a domain.",
+				"workspace.domains.count": "{count} domains",
+				"workspace.domains.loading": "Loading domains…",
+				"workspace.domains.error.refreshing": "Refreshing domains…",
+				"workspace.domains.error.load": "Cannot read domain configuration. Try again later.",
+				"workspace.domains.forbidden": "This account cannot access domain configuration (owner only).",
+				"workspace.domains.empty.title": "No domains configured yet.",
+				"workspace.domains.empty.hint": "The built-in default domain always exists; the owner can declare more in configuration.",
+				"workspace.domains.defaultChip": "Default",
+				"workspace.domains.archivedChip": "Archived",
+				"workspace.domains.archivedHint": "Archived domains cannot create sessions.",
+				"workspace.domains.newSession": "New session in domain",
+				"workspace.domains.newSessionBusy": "Creating session…",
+				"workspace.domains.createdSession": "Created session: {sessionId}",
+				"workspace.domains.newSessionError": "Failed to create the session. Try again later.",
+				"workspace.domains.error.archived": "This domain is archived and cannot create sessions.",
+				"workspace.domains.error.unknown": "The domain does not exist. Refresh and try again.",
+				"workspace.domains.error.unavailable": "The session creation service is unavailable. Try again later.",
+				"workspace.domains.error.missingId": "The domain ID is missing.",
+				"workspace.domains.error.invalidResponse": "The server did not return a session ID.",
+				"workspace.domains.cwdLabel": "Working directory (optional)",
+				"workspace.domains.cwdPlaceholder": "For example /home/polaris/project",
+				"workspace.domains.meta.id": "ID",
+				"workspace.domains.meta.description": "Description",
+				"workspace.domains.meta.defaultMode": "Default mode",
+				"workspace.domains.meta.allowedModes": "Allowed modes",
+				"workspace.domains.meta.agentPreset": "Agent preset",
+				"workspace.domains.meta.permissionPreset": "Permission preset",
+				"workspace.domains.meta.approvalPolicy": "Approval policy",
+				"workspace.domains.meta.workspaceRoots": "Workspace roots",
+				"workspace.domains.meta.tools": "Tool restrictions",
+				"workspace.domains.meta.autoMemory": "Auto memory",
+				"workspace.domains.meta.archived": "Archived",
+				"workspace.domains.value.unset": "Not set",
+				"workspace.domains.value.enabled": "Enabled",
+				"workspace.domains.value.disabled": "Disabled",
+				"workspace.domains.tools.allow": "Allow",
+				"workspace.domains.tools.deny": "Deny",
+				"workspace.domains.mode.plan": "Plan",
+				"workspace.domains.mode.chat": "Chat",
+				"workspace.domains.mode.build": "Build",
+				"workspace.domains.approval.ask": "Ask",
+				"workspace.domains.approval.never": "Never",
+				"workspace.usage.meta.domain": "Domain",
+				"workspace.episode.meta.domain": "Domain",
 				"sessionDelete.label": "Delete",
 				"sessionDelete.failure": "Failed to delete session",
 				"sessionDelete.confirm": "Delete session “{title}”? This cannot be undone.",
@@ -1984,6 +2080,14 @@ window.__ModuleLoader__.load({
   overflow-wrap: anywhere;
 }
 
+.astronexus-ws-success {
+  margin: 0;
+  color: var(--dsw-alias-state-success-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
 .astronexus-ws-empty {
   display: flex;
   flex-direction: column;
@@ -2215,6 +2319,7 @@ window.__ModuleLoader__.load({
 		};
 		const WORKSPACE_MEMORY_API = "/_astronexus/memory";
 		const WORKSPACE_PERMISSIONS_API = "/_astronexus/permissions";
+		const WORKSPACE_DOMAINS_API = "/_astronexus/domains";
 		const WORKSPACE_EPISODE_PAGE = 50;
 		const WORKSPACE_USAGE_LIMIT = 100;
 		const WORKSPACE_USAGE_POLL_MS = 5000;
@@ -2240,6 +2345,15 @@ window.__ModuleLoader__.load({
 		const WORKSPACE_EPISODE_LIFECYCLE_LABELS = {
 			active: "workspace.episode.lifecycle.active",
 			soft_deleted: "workspace.episode.lifecycle.soft_deleted",
+		};
+		const WORKSPACE_DOMAIN_MODE_LABELS = {
+			plan: "workspace.domains.mode.plan",
+			chat: "workspace.domains.mode.chat",
+			build: "workspace.domains.mode.build",
+		};
+		const WORKSPACE_DOMAIN_APPROVAL_LABELS = {
+			ask: "workspace.domains.approval.ask",
+			never: "workspace.domains.approval.never",
 		};
 
 		function permissionTruncate(text, t = defaultTranslate) {
@@ -2675,6 +2789,9 @@ window.__ModuleLoader__.load({
 				}
 				const error = new Error(message);
 				error.status = response.status;
+				if (payload && payload.error && typeof payload.error.code === "string") {
+					error.code = payload.error.code;
+				}
 				throw error;
 			}
 			return payload;
@@ -4897,6 +5014,7 @@ window.__ModuleLoader__.load({
 			const value = permissionObject(usage);
 			return {
 				usageId: permissionText(value.usageId, t).trim(),
+				domainId: permissionText(value.domainId, t).trim(),
 				capability: permissionText(value.capability, t).trim() || t("common.unknownCapability"),
 				kindLabel: permissionLabel(value.kind, PERMISSION_KIND_LABELS, t),
 				sourceLabel: permissionLabel(value.source, WORKSPACE_USAGE_SOURCE_LABELS, t),
@@ -4952,6 +5070,7 @@ window.__ModuleLoader__.load({
 			}).join("\n");
 			return {
 				episodeId: Number.isSafeInteger(episodeId) ? episodeId : null,
+				domainId: permissionText(value.domainId, t).trim(),
 				sessionId: permissionText(value.sessionId, t).trim(),
 				turn: permissionText(value.turn, t).trim(),
 				lifecycle,
@@ -4988,6 +5107,217 @@ window.__ModuleLoader__.load({
 			return { mode: "list", episodes };
 		}
 
+		function workspaceDomainListState(input) {
+			const value = permissionObject(input);
+			const domains = permissionObjects(value.domains);
+			const loaded = value.loaded === true;
+			const loading = value.loading === true;
+			const forbidden = value.forbidden === true;
+			const error = permissionText(value.error);
+			if (forbidden) return { mode: "forbidden", domains: [], defaultDomainId: "" };
+			if (!loaded && (loading || error === "")) {
+				return { mode: "loading", domains: [], defaultDomainId: "" };
+			}
+			if (!loaded && error !== "") return { mode: "error", domains: [], defaultDomainId: "" };
+			if (domains.length === 0) return { mode: "empty", domains: [], defaultDomainId: "" };
+			return {
+				mode: "list",
+				domains,
+				defaultDomainId: permissionText(value.defaultDomainId).trim(),
+			};
+		}
+
+		// 域配置是 owner 数据；这里只挑出只读展示字段，不把原始对象整块渲染到界面。
+		function workspaceDomainView(domain, t = defaultTranslate) {
+			t = asTranslator(t);
+			const value = permissionObject(domain);
+			const id = permissionText(value.id, t).trim();
+			const label = permissionText(value.label, t).trim();
+			const description = permissionText(value.description, t).trim();
+			const defaultMode = permissionText(value.defaultMode, t).trim();
+			const allowedModes = Array.isArray(value.allowedModes)
+				? value.allowedModes
+					.map((mode) => permissionText(mode, t).trim())
+					.filter((mode) => mode !== "")
+				: [];
+			const roots = Array.isArray(value.workspaceRoots)
+				? value.workspaceRoots
+					.map((root) => permissionText(root, t).trim())
+					.filter((root) => root !== "")
+				: [];
+			const tools = permissionObject(value.tools);
+			const allowTools = Array.isArray(tools.allow)
+				? tools.allow
+					.map((tool) => permissionText(tool, t).trim())
+					.filter((tool) => tool !== "")
+				: [];
+			const denyTools = Array.isArray(tools.deny)
+				? tools.deny
+					.map((tool) => permissionText(tool, t).trim())
+					.filter((tool) => tool !== "")
+				: [];
+			const separator = t("common.listSeparator");
+			const listText = (items) => items.length === 0
+				? t("workspace.domains.value.unset")
+				: items.join(separator);
+			const toolParts = [];
+			if (allowTools.length > 0) {
+				toolParts.push(t("workspace.domains.tools.allow") + " " + allowTools.join(separator));
+			}
+			if (denyTools.length > 0) {
+				toolParts.push(t("workspace.domains.tools.deny") + " " + denyTools.join(separator));
+			}
+			const approvalPolicy = permissionText(value.approvalPolicy, t).trim();
+			return {
+				id,
+				label: label || id,
+				description,
+				defaultModeLabel: permissionLabel(defaultMode, WORKSPACE_DOMAIN_MODE_LABELS, t),
+				allowedModesLabel: allowedModes.length === 0
+					? t("workspace.domains.value.unset")
+					: allowedModes
+						.map((mode) => permissionLabel(mode, WORKSPACE_DOMAIN_MODE_LABELS, t))
+						.join(separator),
+				agentPreset: permissionText(value.agentPreset, t).trim()
+					|| t("workspace.domains.value.unset"),
+				permissionPreset: permissionText(value.permissionPreset, t).trim()
+					|| t("workspace.domains.value.unset"),
+				approvalPolicyLabel: approvalPolicy === ""
+					? t("workspace.domains.value.unset")
+					: permissionLabel(approvalPolicy, WORKSPACE_DOMAIN_APPROVAL_LABELS, t),
+				autoMemoryLabel: value.autoMemory === false
+					? t("workspace.domains.value.disabled")
+					: t("workspace.domains.value.enabled"),
+				archived: value.archived === true,
+				archivedLabel: value.archived === true ? t("workspace.domains.archivedChip") : "",
+				workspaceRootsLabel: listText(roots),
+				toolsLabel: toolParts.length === 0
+					? t("workspace.domains.value.unset")
+					: toolParts.join(" · "),
+				canCreateSession: id !== "" && value.archived !== true,
+			};
+		}
+
+		function workspaceDomainOptions(domains, t = defaultTranslate) {
+			t = asTranslator(t);
+			const options = [{ id: "", label: t("workspace.filter.allDomains") }];
+			const seen = new Set([""]);
+			for (const domain of permissionObjects(domains)) {
+				const value = permissionObject(domain);
+				const id = permissionText(value.id, t).trim();
+				if (id === "" || seen.has(id)) continue;
+				seen.add(id);
+				const label = permissionText(value.label, t).trim();
+				options.push({
+					id,
+					label: label === "" || label === id ? id : label + " · " + id,
+				});
+			}
+			return options;
+		}
+
+		// owner 列表默认跨域；只有选中具体域时才带 domainId。
+		function workspaceDomainFilterQuery(domainId) {
+			const id = permissionText(domainId).trim();
+			return id === "" ? "allDomains=1" : "domainId=" + encodeURIComponent(id);
+		}
+
+		function workspaceDomainScopeBody(domainId) {
+			const id = permissionText(domainId).trim();
+			return id === "" ? { allDomains: true } : { domainId: id };
+		}
+
+		function workspaceUsageUrl(sessionId, domainId) {
+			return WORKSPACE_PERMISSIONS_API + "/usage?sessionId="
+				+ encodeURIComponent(permissionText(sessionId).trim())
+				+ "&limit=" + String(WORKSPACE_USAGE_LIMIT)
+				+ "&" + workspaceDomainFilterQuery(domainId);
+		}
+
+		function workspaceUsageStreamUrl(sessionId, domainId) {
+			return WORKSPACE_PERMISSIONS_API + "/stream?sessionId="
+				+ encodeURIComponent(permissionText(sessionId).trim())
+				+ "&limit=" + String(WORKSPACE_USAGE_LIMIT)
+				+ "&" + workspaceDomainFilterQuery(domainId);
+		}
+
+		function workspaceEpisodeListUrl(domainId, beforeId) {
+			let url = WORKSPACE_MEMORY_API + "/episode/list?limit=" + String(WORKSPACE_EPISODE_PAGE)
+				+ "&includeForgotten=1&" + workspaceDomainFilterQuery(domainId);
+			if (beforeId !== null && beforeId !== undefined && String(beforeId) !== "") {
+				url += "&beforeId=" + encodeURIComponent(String(beforeId));
+			}
+			return url;
+		}
+
+		function workspaceDomainSessionBody(domainId, cwd, t = defaultTranslate) {
+			t = asTranslator(t);
+			const id = permissionText(domainId).trim();
+			if (id === "") throw new Error(t("workspace.domains.error.missingId"));
+			const body = { domainId: id };
+			const directory = permissionText(cwd).trim();
+			if (directory !== "") body.cwd = directory;
+			return body;
+		}
+
+		async function workspaceCreateDomainSession(domainId, cwd, t = defaultTranslate) {
+			t = asTranslator(t);
+			const body = workspaceDomainSessionBody(domainId, cwd, t);
+			const payload = await permissionRequestJson(WORKSPACE_DOMAINS_API + "/sessions", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			}, t);
+			const sessionId = permissionText(payload && payload.sessionId, t).trim();
+			if (sessionId === "") throw new Error(t("workspace.domains.error.invalidResponse"));
+			const returnedDomain = permissionText(payload && payload.domainId, t).trim();
+			return {
+				sessionId,
+				domainId: returnedDomain === "" ? body.domainId : returnedDomain,
+			};
+		}
+
+		function workspaceDomainCreateErrorMessage(error, t = defaultTranslate) {
+			t = asTranslator(t);
+			const status = error && typeof error.status === "number" ? error.status : 0;
+			const code = error && typeof error.code === "string" ? error.code : "";
+			if (status === 401) return t("common.sessionExpired");
+			if (status === 403) return t("workspace.domains.forbidden");
+			if (code === "DOMAIN_ARCHIVED") return t("workspace.domains.error.archived");
+			if (code === "DOMAIN_UNKNOWN") return t("workspace.domains.error.unknown");
+			if (code === "DOMAIN_OPS_UNAVAILABLE" || code === "DOMAIN_DEFAULTS_UNAVAILABLE") {
+				return t("workspace.domains.error.unavailable");
+			}
+			if (error && typeof error.message === "string" && error.message !== "") return error.message;
+			return t("workspace.domains.newSessionError");
+		}
+
+		function useWorkspaceDomains(t) {
+			const [domains, setDomains] = useState([]);
+			useEffect(() => {
+				let alive = true;
+				const controller = new AbortController();
+				(async () => {
+					try {
+						const payload = await permissionRequestJson(
+							WORKSPACE_DOMAINS_API,
+							{ signal: controller.signal },
+							t,
+						);
+						if (!alive) return;
+						setDomains(permissionObjects(payload && payload.domains));
+					} catch {
+						// 过滤是可选的：读不到域列表时保留“全部身份域”。
+					}
+				})();
+				return () => {
+					alive = false;
+					controller.abort();
+				};
+			}, []);
+			return domains;
+		}
+
 		function WorkspaceMeta({ label, value }) {
 			if (value === "" || value === null || value === undefined || value === "—") return null;
 			return jsx("div", {
@@ -4995,6 +5325,347 @@ window.__ModuleLoader__.load({
 				children: [
 					jsx("span", { className: "astronexus-ws-meta-key", children: label }),
 					jsx("span", { className: "astronexus-ws-meta-value", children: value }),
+				],
+			});
+		}
+
+		function WorkspaceDomainFilter({ domains, value, onChange, t: providedT }) {
+			const t = componentTranslator(providedT);
+			const options = workspaceDomainOptions(domains, t);
+			const selected = permissionText(value, t).trim();
+			const missing = selected !== "" && !options.some((option) => option.id === selected);
+			return jsx("label", {
+				className: "astronexus-ws-field",
+				children: [
+					jsx("span", {
+						className: "astronexus-ws-label",
+						children: t("workspace.filter.domain.label"),
+					}),
+					jsx("select", {
+						className: "astronexus-ws-select",
+						value: selected,
+						onChange: (event) => onChange(permissionText(event.target.value, t).trim()),
+						children: [
+							...(missing
+								? [jsx("option", { key: "selected", value: selected, children: selected })]
+								: []),
+							...options.map((option) => jsx("option", {
+								key: option.id === "" ? "all" : option.id,
+								value: option.id,
+								children: option.label,
+							})),
+						],
+					}),
+				],
+			});
+		}
+
+		function WorkspaceDomainCard({ domain, isDefault, t: providedT }) {
+			const t = componentTranslator(providedT);
+			const [cwd, setCwd] = useState("");
+			const [busy, setBusy] = useState(false);
+			const [actionError, setActionError] = useState("");
+			const [createdSessionId, setCreatedSessionId] = useState("");
+			const createSession = useCallback(async () => {
+				if (busy || !domain.canCreateSession) return;
+				setBusy(true);
+				setActionError("");
+				setCreatedSessionId("");
+				try {
+					const created = await workspaceCreateDomainSession(domain.id, cwd, t);
+					setCreatedSessionId(created.sessionId);
+					void workspaceRefreshSessions();
+				} catch (failure) {
+					setActionError(workspaceDomainCreateErrorMessage(failure, t));
+				} finally {
+					setBusy(false);
+				}
+			}, [busy, cwd, domain.canCreateSession, domain.id, t]);
+			return jsx("li", {
+				className: "astronexus-ws-card",
+				children: [
+					jsx("div", {
+						className: "astronexus-ws-card-head",
+						children: [
+							jsx("span", { className: "astronexus-ws-card-title", children: domain.label }),
+							jsx("span", { className: "astronexus-ws-chip", children: domain.id }),
+							isDefault
+								? jsx("span", {
+									className: "astronexus-ws-chip",
+									children: t("workspace.domains.defaultChip"),
+								})
+								: null,
+							domain.archived
+								? jsx("span", {
+									className: "astronexus-ws-chip astronexus-ws-chip--danger",
+									children: domain.archivedLabel || t("workspace.domains.archivedChip"),
+								})
+								: null,
+						],
+					}),
+					domain.description !== ""
+						? jsx("p", { className: "astronexus-ws-hint", children: domain.description })
+						: null,
+					jsx("div", {
+						className: "astronexus-ws-meta",
+						children: [
+							jsx(WorkspaceMeta, {
+								key: "id",
+								label: t("workspace.domains.meta.id"),
+								value: domain.id,
+							}),
+							jsx(WorkspaceMeta, {
+								key: "defaultMode",
+								label: t("workspace.domains.meta.defaultMode"),
+								value: domain.defaultModeLabel,
+							}),
+							jsx(WorkspaceMeta, {
+								key: "allowedModes",
+								label: t("workspace.domains.meta.allowedModes"),
+								value: domain.allowedModesLabel,
+							}),
+							jsx(WorkspaceMeta, {
+								key: "agentPreset",
+								label: t("workspace.domains.meta.agentPreset"),
+								value: domain.agentPreset,
+							}),
+							jsx(WorkspaceMeta, {
+								key: "permissionPreset",
+								label: t("workspace.domains.meta.permissionPreset"),
+								value: domain.permissionPreset,
+							}),
+							jsx(WorkspaceMeta, {
+								key: "approvalPolicy",
+								label: t("workspace.domains.meta.approvalPolicy"),
+								value: domain.approvalPolicyLabel,
+							}),
+							jsx(WorkspaceMeta, {
+								key: "autoMemory",
+								label: t("workspace.domains.meta.autoMemory"),
+								value: domain.autoMemoryLabel,
+							}),
+							jsx(WorkspaceMeta, {
+								key: "workspaceRoots",
+								label: t("workspace.domains.meta.workspaceRoots"),
+								value: domain.workspaceRootsLabel,
+							}),
+							jsx(WorkspaceMeta, {
+								key: "tools",
+								label: t("workspace.domains.meta.tools"),
+								value: domain.toolsLabel,
+							}),
+							jsx(WorkspaceMeta, {
+								key: "archived",
+								label: t("workspace.domains.meta.archived"),
+								value: domain.archived
+									? t("workspace.domains.value.enabled")
+									: t("workspace.domains.value.disabled"),
+							}),
+						],
+					}),
+					domain.archived
+						? jsx("p", { className: "astronexus-ws-hint", children: t("workspace.domains.archivedHint") })
+						: null,
+					jsx("div", {
+						className: "astronexus-ws-toolbar",
+						children: [
+							jsx("label", {
+								className: "astronexus-ws-field",
+								children: [
+									jsx("span", {
+										className: "astronexus-ws-label",
+										children: t("workspace.domains.cwdLabel"),
+									}),
+									jsx("input", {
+										type: "text",
+										className: "astronexus-ws-input",
+										value: cwd,
+										placeholder: t("workspace.domains.cwdPlaceholder"),
+										autoComplete: "off",
+										spellCheck: false,
+										disabled: busy || !domain.canCreateSession,
+										onChange: (event) => setCwd(event.target.value),
+									}),
+								],
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn astronexus-ws-btn--primary",
+								disabled: busy || !domain.canCreateSession,
+								onClick: () => { void createSession(); },
+								children: busy
+									? t("workspace.domains.newSessionBusy")
+									: t("workspace.domains.newSession"),
+							}),
+						],
+					}),
+					createdSessionId !== ""
+						? jsx("p", {
+							className: "astronexus-ws-success",
+							role: "status",
+							children: t("workspace.domains.createdSession", { sessionId: createdSessionId }),
+						})
+						: null,
+					actionError !== ""
+						? jsx("p", {
+							className: "astronexus-ws-error",
+							role: "alert",
+							children: actionError,
+						})
+						: null,
+				],
+			});
+		}
+
+		function WorkspaceDomainList({ domains, defaultDomainId, t: providedT }) {
+			const t = componentTranslator(providedT);
+			return jsx("ul", {
+				className: "astronexus-ws-list",
+				children: domains.map((domain) => jsx(WorkspaceDomainCard, {
+					key: domain.id,
+					domain,
+					isDefault: domain.id === defaultDomainId,
+					t,
+				})),
+			});
+		}
+
+		function WorkspaceDomainsPanel(props) {
+			const t = componentTranslator(props && props.t);
+			const [domains, setDomains] = useState([]);
+			const [defaultDomainId, setDefaultDomainId] = useState("");
+			const [loaded, setLoaded] = useState(false);
+			const [loading, setLoading] = useState(true);
+			const [error, setError] = useState("");
+			const [forbidden, setForbidden] = useState(false);
+			const [reloadToken, setReloadToken] = useState(0);
+
+			useEffect(() => {
+				let alive = true;
+				const controller = new AbortController();
+				setLoading(true);
+				(async () => {
+					try {
+						const payload = await permissionRequestJson(
+							WORKSPACE_DOMAINS_API,
+							{ signal: controller.signal },
+							t,
+						);
+						if (!alive) return;
+						setDomains(permissionObjects(payload && payload.domains));
+						setDefaultDomainId(permissionText(payload && payload.defaultDomainId, t).trim());
+						setLoaded(true);
+						setError("");
+						setForbidden(false);
+					} catch (failure) {
+						if (!alive || (failure && failure.name === "AbortError")) return;
+						const status = failure && typeof failure.status === "number" ? failure.status : 0;
+						if (status === 403) {
+							setForbidden(true);
+							setError("");
+						} else if (status === 401) {
+							setError(t("common.sessionExpired"));
+						} else {
+							setError(t("workspace.domains.error.load"));
+						}
+					} finally {
+						if (alive) setLoading(false);
+					}
+				})();
+				return () => {
+					alive = false;
+					controller.abort();
+				};
+			}, [reloadToken]);
+
+			const refresh = useCallback(() => setReloadToken((value) => value + 1), []);
+			const state = workspaceDomainListState({
+				domains,
+				loaded,
+				loading: loading && !loaded,
+				error,
+				forbidden,
+				defaultDomainId,
+			});
+			const views = state.mode === "list"
+				? state.domains.map((domain) => workspaceDomainView(domain, t))
+				: [];
+
+			return jsx("div", {
+				className: "astronexus-ws-panel",
+				children: [
+					jsx("div", {
+						className: "astronexus-ws-toolbar",
+						children: [
+							jsx("p", {
+								className: "astronexus-ws-hint",
+								children: t("workspace.domains.hint"),
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn",
+								disabled: loading,
+								onClick: refresh,
+								children: loading ? t("common.refreshing") : t("common.refresh"),
+							}),
+						],
+					}),
+					state.mode === "list"
+						? jsx("p", {
+							className: "astronexus-ws-hint",
+							children: t("workspace.domains.count", { count: views.length }),
+						})
+						: null,
+					error !== "" && state.mode === "list"
+						? jsx("p", { className: "astronexus-ws-error", role: "status", children: error })
+						: null,
+					loading && loaded
+						? jsx("p", {
+							className: "astronexus-ws-hint",
+							role: "status",
+							children: t("workspace.domains.error.refreshing"),
+						})
+						: null,
+					state.mode === "forbidden"
+						? jsx("p", {
+							className: "astronexus-ws-error",
+							role: "alert",
+							children: t("workspace.domains.forbidden"),
+						})
+						: state.mode === "loading"
+							? jsx("p", {
+								className: "astronexus-ws-hint",
+								role: "status",
+								children: t("workspace.domains.loading"),
+							})
+							: state.mode === "error"
+								? jsx("div", {
+									className: "astronexus-ws-empty",
+									children: [
+										jsx("p", { children: error || t("workspace.domains.error.load") }),
+										jsx("div", {
+											children: jsx("button", {
+												type: "button",
+												className: "astronexus-ws-btn",
+												onClick: refresh,
+												children: t("common.retry"),
+											}),
+										}),
+									],
+								})
+								: state.mode === "empty"
+									? jsx("div", {
+										className: "astronexus-ws-empty",
+										children: [
+											jsx("p", { children: t("workspace.domains.empty.title") }),
+											jsx("p", { children: t("workspace.domains.empty.hint") }),
+										],
+									})
+									: jsx(WorkspaceDomainList, {
+										domains: views,
+										defaultDomainId: state.defaultDomainId,
+										t,
+									}),
 				],
 			});
 		}
@@ -5015,6 +5686,7 @@ window.__ModuleLoader__.load({
 					jsx("div", {
 						className: "astronexus-ws-meta",
 						children: [
+							jsx(WorkspaceMeta, { key: "domain", label: t("workspace.usage.meta.domain"), value: usage.domainId }),
 							jsx(WorkspaceMeta, { key: "usedAt", label: t("workspace.usage.meta.usedAt"), value: usage.usedAt }),
 							jsx(WorkspaceMeta, { key: "device", label: t("workspace.usage.meta.device"), value: usage.deviceId }),
 							jsx(WorkspaceMeta, { key: "grant", label: t("workspace.usage.meta.grant"), value: usage.grantId }),
@@ -5035,8 +5707,10 @@ window.__ModuleLoader__.load({
 
 		function WorkspaceUsagePanel(props) {
 			const t = componentTranslator(props && props.t);
+			const domains = useWorkspaceDomains(t);
 			const [sessions, setSessions] = useState(() => workspaceSessionOptions());
 			const [selectedId, setSelectedId] = useState("");
+			const [domainId, setDomainId] = useState("");
 			const [manualId, setManualId] = useState("");
 			const [usage, setUsage] = useState([]);
 			const [loaded, setLoaded] = useState(false);
@@ -5086,7 +5760,7 @@ window.__ModuleLoader__.load({
 				(async () => {
 					try {
 						const payload = await permissionRequestJson(
-							WORKSPACE_PERMISSIONS_API + "/usage?sessionId=" + encodeURIComponent(selectedId) + "&limit=" + String(WORKSPACE_USAGE_LIMIT),
+							workspaceUsageUrl(selectedId, domainId),
 							{ signal: controller.signal },
 							t,
 						);
@@ -5114,7 +5788,7 @@ window.__ModuleLoader__.load({
 					alive = false;
 					controller.abort();
 				};
-			}, [selectedId, forbidden, reloadToken]);
+			}, [selectedId, domainId, forbidden, reloadToken]);
 
 			useEffect(() => {
 				if (forbidden || selectedId === "") return;
@@ -5141,7 +5815,7 @@ window.__ModuleLoader__.load({
 					pollController = controller;
 					try {
 						const payload = await permissionRequestJson(
-							WORKSPACE_PERMISSIONS_API + "/usage?sessionId=" + encodeURIComponent(selectedId) + "&limit=" + String(WORKSPACE_USAGE_LIMIT),
+							workspaceUsageUrl(selectedId, domainId),
 							{ signal: controller.signal },
 							t,
 						);
@@ -5200,7 +5874,7 @@ window.__ModuleLoader__.load({
 					let created;
 					try {
 						created = new EventSource(
-							WORKSPACE_PERMISSIONS_API + "/stream?sessionId=" + encodeURIComponent(selectedId) + "&limit=" + String(WORKSPACE_USAGE_LIMIT),
+							workspaceUsageStreamUrl(selectedId, domainId),
 						);
 					} catch {
 						startPolling();
@@ -5241,7 +5915,7 @@ window.__ModuleLoader__.load({
 						document.removeEventListener("visibilitychange", onVisibilityChange);
 					}
 				};
-			}, [selectedId, forbidden, reloadToken]);
+			}, [selectedId, domainId, forbidden, reloadToken]);
 
 			const refresh = useCallback(() => {
 				void workspaceRefreshSessions().then(() => setSessions(workspaceSessionOptions()));
@@ -5300,6 +5974,12 @@ window.__ModuleLoader__.load({
 											children: t("workspace.usage.noSessions"),
 										}),
 								],
+							}),
+							jsx(WorkspaceDomainFilter, {
+								domains,
+								value: domainId,
+								onChange: setDomainId,
+								t,
 							}),
 							jsx("label", {
 								className: "astronexus-ws-field",
@@ -5435,6 +6115,7 @@ window.__ModuleLoader__.load({
 					jsx("div", {
 						className: "astronexus-ws-meta",
 						children: [
+							jsx(WorkspaceMeta, { key: "domain", label: t("workspace.episode.meta.domain"), value: episode.domainId }),
 							jsx(WorkspaceMeta, { key: "source", label: t("workspace.episode.meta.source"), value: episode.sourceLabel }),
 							jsx(WorkspaceMeta, { key: "project", label: t("workspace.episode.meta.project"), value: episode.projectId || t("workspace.episode.projectUnspecified") }),
 							jsx(WorkspaceMeta, { key: "visibility", label: t("workspace.episode.meta.visibility"), value: episode.visibilityLabel }),
@@ -5521,7 +6202,11 @@ window.__ModuleLoader__.load({
 
 		function WorkspaceEpisodePanel(props) {
 			const t = componentTranslator(props && props.t);
+			const domains = useWorkspaceDomains(t);
 			const [episodes, setEpisodes] = useState([]);
+			const [domainId, setDomainId] = useState("");
+			const domainRef = useRef(domainId);
+			domainRef.current = domainId;
 			const [loaded, setLoaded] = useState(false);
 			const [loading, setLoading] = useState(true);
 			const [error, setError] = useState("");
@@ -5544,7 +6229,7 @@ window.__ModuleLoader__.load({
 				(async () => {
 					try {
 						const payload = await permissionRequestJson(
-							WORKSPACE_MEMORY_API + "/episode/list?limit=" + String(WORKSPACE_EPISODE_PAGE) + "&includeForgotten=1",
+							workspaceEpisodeListUrl(domainId),
 							{ signal: controller.signal },
 							t,
 						);
@@ -5573,21 +6258,22 @@ window.__ModuleLoader__.load({
 					alive = false;
 					controller.abort();
 				};
-			}, [reloadToken]);
+			}, [reloadToken, domainId]);
 
 			const refresh = useCallback(() => setReloadToken((value) => value + 1), []);
 
 			const loadMore = useCallback(async () => {
 				if (loadingMore || nextBeforeId === null) return;
+				const requestDomainId = domainId;
 				setLoadingMore(true);
 				setActionError("");
 				try {
 					const payload = await permissionRequestJson(
-						WORKSPACE_MEMORY_API + "/episode/list?limit=" + String(WORKSPACE_EPISODE_PAGE)
-							+ "&includeForgotten=1&beforeId=" + encodeURIComponent(String(nextBeforeId)),
+						workspaceEpisodeListUrl(domainId, nextBeforeId),
 						undefined,
 						t,
 					);
+					if (domainRef.current !== requestDomainId) return;
 					const extra = permissionObjects(payload.episodes);
 					setEpisodes((current) => {
 						const seen = new Set(current.map((item) => permissionText(permissionObject(item).episodeId)));
@@ -5608,7 +6294,7 @@ window.__ModuleLoader__.load({
 				} finally {
 					setLoadingMore(false);
 				}
-			}, [loadingMore, nextBeforeId]);
+			}, [loadingMore, nextBeforeId, domainId]);
 
 			const forgetEpisode = useCallback(async (episodeId) => {
 				if (busyId !== null) return false;
@@ -5628,6 +6314,7 @@ window.__ModuleLoader__.load({
 						body: JSON.stringify({
 							episodeId,
 							...(trimmed === "" ? {} : { reason: trimmed }),
+							...workspaceDomainScopeBody(domainId),
 						}),
 					}, t);
 					setConfirmingId(null);
@@ -5650,7 +6337,7 @@ window.__ModuleLoader__.load({
 				} finally {
 					setBusyId(null);
 				}
-			}, [busyId, reason]);
+			}, [busyId, reason, domainId]);
 
 			const state = workspaceEpisodeListState({
 				episodes,
@@ -5667,6 +6354,19 @@ window.__ModuleLoader__.load({
 					jsx("div", {
 						className: "astronexus-ws-toolbar",
 						children: [
+							jsx(WorkspaceDomainFilter, {
+								domains,
+								value: domainId,
+								onChange: (value) => {
+									setDomainId(value);
+									setEpisodes([]);
+									setLoaded(false);
+									setNextBeforeId(null);
+									setError("");
+									setActionError("");
+								},
+								t,
+							}),
 							jsx("p", {
 								className: "astronexus-ws-hint",
 								children: t("workspace.episode.hint"),
@@ -5771,6 +6471,7 @@ window.__ModuleLoader__.load({
 			const tabs = [
 				{ id: "usage", label: t("workspace.tab.usage") },
 				{ id: "episodes", label: t("workspace.tab.episodes") },
+				{ id: "domains", label: t("workspace.tab.domains") },
 			];
 			return jsx("section", {
 				className: "astronexus-ws-root",
@@ -5805,7 +6506,9 @@ window.__ModuleLoader__.load({
 								className: "astronexus-ws-content",
 								children: tab === "usage"
 									? jsx(WorkspaceUsagePanel, { key: "usage", t })
-									: jsx(WorkspaceEpisodePanel, { key: "episodes", t }),
+									: tab === "episodes"
+										? jsx(WorkspaceEpisodePanel, { key: "episodes", t })
+										: jsx(WorkspaceDomainsPanel, { key: "domains", t }),
 							}),
 						],
 					}),
@@ -5953,6 +6656,23 @@ window.__ModuleLoader__.load({
 			workspaceUsageListState,
 			workspaceEpisodeView,
 			workspaceEpisodeListState,
+			workspaceDomainListState,
+			workspaceDomainView,
+			workspaceDomainOptions,
+			workspaceDomainFilterQuery,
+			workspaceDomainScopeBody,
+			workspaceUsageUrl,
+			workspaceUsageStreamUrl,
+			workspaceEpisodeListUrl,
+			workspaceDomainSessionBody,
+			workspaceCreateDomainSession,
+			workspaceDomainCreateErrorMessage,
+			WorkspaceDomainFilter,
+			WorkspaceDomainCard,
+			WorkspaceDomainList,
+			WorkspaceDomainsPanel,
+			WorkspaceUsageCard,
+			WorkspaceEpisodeCard,
 			WorkspaceSection,
 		});
 		exports.__sessionDeleteTest = Object.freeze({

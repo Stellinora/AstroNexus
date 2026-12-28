@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "requestDir": "/home/example/.dsh/astronexus-updater/requests",
+  "resultDir": "/home/example/.dsh/astronexus-updater/results",
+  "dataDir": "/home/example/.dsh/astronexus-updater/data",
+  "stateDir": "/home/example/.dsh/astronexus-updater/state",
+  "dshHome": "/home/example/.dsh",
+  "profile": "headless",
+  "dshBin": "/usr/local/bin/dsh",
+  "restart": {
+    "adapter": "systemd-user",
+    "unit": "astronexus-dsh-headless.service"
+  },
+  "trustedKeysFile": "/home/example/.config/astronexus-updater/client-release-keys.json",
+  "allowInsecureHttp": false,
+  "pollIntervalMs": 1000,
+  "healthIntervalMs": 5000,
+  "commandTimeoutMs": 120000,
+  "downloadTimeoutMs": 120000,
+  "maxDownloadBytes": 268435456,
+  "maxManifestBytes": 1048576
+}

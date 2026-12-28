@@ -1,0 +1,16 @@
+[Unit]
+Description=AstroNexus client-agent updater helper
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=@NODE_BIN@ @HELPER_ENTRY@ run --config @CONFIG_PATH@
+WorkingDirectory=@STATE_DIR@
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

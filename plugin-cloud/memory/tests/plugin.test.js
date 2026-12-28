@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.ts";
+import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-store.ts";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 import { SqliteSessionOpsAuditStore } from "@astronexus/dsh-domain/session-ops/audit-store.ts";
 import { apply } from "@astronexus/dsh-plugin-memory";
@@ -1310,10 +1311,13 @@ test("memory episode records tool outcomes and turn end reason", async () => {
   }
 });
 
-async function createMemoryHttpHarness(config = {}) {
+async function createMemoryHttpHarness(config = {}, extraServices = {}) {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-http-"));
   const dbPath = join(dir, "memory.db");
   const ctx = createContext();
+  for (const [serviceName, service] of Object.entries(extraServices)) {
+    ctx.services.set(serviceName, service);
+  }
   const routes = [];
   ctx.services.set("webServer", {
     register(registration) {
@@ -2051,6 +2055,471 @@ test("memory owner HTTP backfill enforces owner access, method, service and para
     const unavailable = await h.call("POST", "/backfill", {});
     assert.equal(unavailable.status, 503);
     assert.equal(unavailable.body.error.code, "BACKFILL_UNAVAILABLE");
+  } finally {
+    await h.close();
+  }
+});
+
+function fakeDomainService({ bindings = {}, domains = [], defaultDomainId = "default" } = {}) {
+  const definitions = new Map();
+  for (const domain of [
+    { id: "default", autoMemory: true },
+    ...domains,
+  ]) {
+    definitions.set(domain.id, {
+      id: domain.id,
+      label: domain.label ?? domain.id,
+      description: "",
+      defaultMode: "build",
+      allowedModes: ["plan", "chat", "build"],
+      agentPreset: null,
+      permissionPreset: null,
+      approvalPolicy: null,
+      workspaceRoots: [],
+      tools: { allow: [], deny: [] },
+      autoMemory: domain.autoMemory !== false,
+      archived: false,
+    });
+  }
+  return {
+    defaultDomainId,
+    config: { defaultDomainId, domains: [...definitions.values()] },
+    listDomains: () => [...definitions.values()],
+    getDomain: (domainId) => definitions.get(domainId),
+    sessionDomain: (sessionId) => {
+      const domainId = bindings[sessionId];
+      if (domainId === undefined) return undefined;
+      return {
+        sessionId,
+        domainId,
+        source: domainId === "quarantine" ? "quarantine" : "owner",
+        parentSessionId: null,
+        scheduleId: null,
+        createdAt: 1,
+        updatedAt: 1,
+      };
+    },
+  };
+}
+
+function sessionExec(sessionId) {
+  return {
+    signal: new AbortController().signal,
+    agent: { id: sessionId, session: { id: sessionId } },
+  };
+}
+
+test("memory plugin scopes boot, search, list and experience by trusted session domain", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-domain-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  const domains = fakeDomainService({
+    bindings: { "s-oss": "oss", "s-closed": "closed" },
+    domains: [{ id: "oss" }, { id: "closed" }],
+  });
+  ctx.services.set("astronexusDomains", domains);
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 400 });
+    const remember = ctx.tools.defs.get("memory_remember");
+    const search = ctx.tools.defs.get("memory_search");
+    const list = ctx.tools.defs.get("memory_list");
+    const expRemember = ctx.tools.defs.get("experience_remember");
+    const expSearch = ctx.tools.defs.get("experience_search");
+
+    await remember.execute({ text: "OSS 专属端口是 3080" }, sessionExec("s-oss"));
+    await remember.execute({ text: "CLOSED 专属端口是 9090" }, sessionExec("s-closed"));
+    await expRemember.execute(
+      { situation: "OSS 部署情境", lesson: "OSS 经验" },
+      sessionExec("s-oss"),
+    );
+    await expRemember.execute(
+      { situation: "CLOSED 部署情境", lesson: "CLOSED 经验" },
+      sessionExec("s-closed"),
+    );
+
+    const ossHits = await search.execute({ query: "专属端口" }, sessionExec("s-oss"));
+    assert.deepEqual(ossHits.hits.map((hit) => hit.text), ["OSS 专属端口是 3080"]);
+    const closedHits = await search.execute({ query: "专属端口" }, sessionExec("s-closed"));
+    assert.deepEqual(closedHits.hits.map((hit) => hit.text), ["CLOSED 专属端口是 9090"]);
+
+    assert.equal((await list.execute({}, sessionExec("s-oss"))).items.length, 1);
+    assert.equal((await list.execute({}, sessionExec("s-closed"))).items.length, 1);
+
+    const ossBoot = () => bootSpec(ctx).text({ session: { id: "s-oss" } });
+    const closedBoot = () => bootSpec(ctx).text({ session: { id: "s-closed" } });
+    assert.match(ossBoot(), /OSS 专属端口是 3080/);
+    assert.doesNotMatch(ossBoot(), /CLOSED 专属端口是 9090/);
+    assert.match(closedBoot(), /CLOSED 专属端口是 9090/);
+    assert.doesNotMatch(closedBoot(), /OSS 专属端口是 3080/);
+
+    // Refreshing one domain must not evict or leak the other domain's cached boot snapshot.
+    await remember.execute({ text: "OSS 新增端口是 7070" }, sessionExec("s-oss"));
+    assert.match(ossBoot(), /OSS 新增端口是 7070/);
+    assert.doesNotMatch(closedBoot(), /OSS 新增端口是 7070/);
+    assert.match(closedBoot(), /CLOSED 专属端口是 9090/);
+
+    const ossExperience = await expSearch.execute(
+      { situation: "部署情境" },
+      sessionExec("s-oss"),
+    );
+    assert.deepEqual(ossExperience.items.map((item) => item.lesson), ["OSS 经验"]);
+    const closedExperience = await expSearch.execute(
+      { situation: "部署情境" },
+      sessionExec("s-closed"),
+    );
+    assert.deepEqual(closedExperience.items.map((item) => item.lesson), ["CLOSED 经验"]);
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("autoMemory:false skips automatic capture while explicit tools stay domain-scoped", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-automemory-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  const domains = fakeDomainService({
+    bindings: { "s-secrets": "secrets", "s-oss": "oss" },
+    domains: [{ id: "secrets", autoMemory: false }, { id: "oss", autoMemory: true }],
+  });
+  ctx.services.set("astronexusDomains", domains);
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 400 });
+    const listener = ctx.listeners.get("session/event");
+    const remember = ctx.tools.defs.get("memory_remember");
+    const search = ctx.tools.defs.get("memory_search");
+
+    const feedTurn = (sessionId, text) => {
+      listener({ id: sessionId }, { type: "turn/start", seq: 1, time: 10, data: { turn: 1 } });
+      listener(
+        { id: sessionId },
+        {
+          type: "user/message",
+          seq: 2,
+          time: 11,
+          data: {
+            role: "user",
+            content: [{ type: "text", text }],
+            source: { kind: "user" },
+          },
+        },
+      );
+      listener({ id: sessionId }, { type: "turn/end", seq: 3, time: 12, data: { turn: 1 } });
+    };
+    feedTurn("s-secrets", "记住：核心密钥保存在保险库");
+    feedTurn("s-oss", "记住：开源端口是 3080");
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const probe = new SqliteEpisodeStore(dbPath);
+      let ready = false;
+      try {
+        ready = (await probe.list({ domainId: "oss" })).episodes.length === 1;
+      } finally {
+        await probe.close();
+      }
+      if (ready) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    const memory = new SqliteMemoryStore(dbPath);
+    const episodes = new SqliteEpisodeStore(dbPath);
+    try {
+      assert.equal((await memory.list({ domainId: "secrets" })).length, 0);
+      assert.equal((await episodes.list({ domainId: "secrets" })).episodes.length, 0);
+      assert.equal((await memory.list({ domainId: "oss" })).length, 1);
+      assert.equal((await episodes.list({ domainId: "oss" })).episodes.length, 1);
+    } finally {
+      await memory.close();
+      await episodes.close();
+    }
+
+    // Explicit tools are still allowed in the domain; autoMemory only governs automatic capture.
+    await remember.execute({ text: "显式写入密钥域的事实" }, sessionExec("s-secrets"));
+    const hits = await search.execute({ query: "密钥域" }, sessionExec("s-secrets"));
+    assert.equal(hits.hits.length, 1);
+    const check = new SqliteMemoryStore(dbPath);
+    try {
+      assert.equal((await check.list({ domainId: "secrets" })).length, 1);
+    } finally {
+      await check.close();
+    }
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("session tools cannot read or mutate another domain's rows", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-crossdomain-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  const domains = fakeDomainService({
+    bindings: { "s-oss": "oss", "s-closed": "closed" },
+    domains: [{ id: "oss" }, { id: "closed" }],
+  });
+  ctx.services.set("astronexusDomains", domains);
+  try {
+    apply(ctx, { dbPath, bootTokenBudget: 400 });
+    const remember = ctx.tools.defs.get("memory_remember");
+    const correct = ctx.tools.defs.get("memory_correct");
+    const forget = ctx.tools.defs.get("memory_forget");
+    const search = ctx.tools.defs.get("memory_search");
+    const list = ctx.tools.defs.get("memory_list");
+    const expRemember = ctx.tools.defs.get("experience_remember");
+    const expForget = ctx.tools.defs.get("experience_forget");
+    const expFeedback = ctx.tools.defs.get("experience_feedback");
+    const expSearch = ctx.tools.defs.get("experience_search");
+
+    const closedMemory = await remember.execute(
+      { text: "闭源域的记忆不应跨域可见" },
+      sessionExec("s-closed"),
+    );
+    const closedExperience = await expRemember.execute(
+      { situation: "闭源域情境", lesson: "闭源域经验" },
+      sessionExec("s-closed"),
+    );
+
+    const ossExec = sessionExec("s-oss");
+    await assert.rejects(
+      () => forget.execute({ memoryId: closedMemory.memoryId }, ossExec),
+      /not found/,
+    );
+    await assert.rejects(
+      () =>
+        correct.execute(
+          { memoryId: closedMemory.memoryId, text: "跨域改写" },
+          ossExec,
+        ),
+      /not found/,
+    );
+    await assert.rejects(
+      () => expForget.execute({ experienceId: closedExperience.experienceId }, ossExec),
+      /not found/,
+    );
+    await assert.rejects(
+      () =>
+        expFeedback.execute(
+          { experienceId: closedExperience.experienceId, success: true },
+          ossExec,
+        ),
+      /not found/,
+    );
+    assert.deepEqual((await search.execute({ query: "闭源域" }, ossExec)).hits, []);
+    assert.deepEqual((await list.execute({}, ossExec)).items, []);
+    assert.deepEqual(
+      (await expSearch.execute({ situation: "闭源域情境" }, ossExec)).items,
+      [],
+    );
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("memory owner routes filter by domain, allow allDomains and audit cross-domain operations", async () => {
+  const domains = fakeDomainService({
+    domains: [{ id: "oss" }, { id: "closed" }],
+  });
+  const h = await createMemoryHttpHarness({}, { astronexusDomains: domains });
+  try {
+    h.setPeer(OWNER_PEER);
+    const memory = new SqliteMemoryStore(h.dbPath);
+    const experience = new SqliteExperienceStore(h.dbPath);
+    const episodes = new SqliteEpisodeStore(h.dbPath);
+    let ossMemory;
+    let ossExperience;
+    let ossEpisode;
+    try {
+      await memory.ingest({
+        kind: "fact",
+        payload: { text: "default memory" },
+        searchText: "default memory",
+      });
+      ossMemory = await memory.ingest({
+        kind: "fact",
+        payload: { text: "oss memory" },
+        searchText: "oss memory",
+        domainId: "oss",
+      });
+      await memory.ingest({
+        kind: "fact",
+        payload: { text: "closed memory" },
+        searchText: "closed memory",
+        domainId: "closed",
+      });
+      await experience.remember({ situation: "default situation", lesson: "l" });
+      ossExperience = await experience.remember({
+        situation: "oss situation",
+        lesson: "l",
+        domainId: "oss",
+      });
+      await experience.remember({
+        situation: "closed situation",
+        lesson: "l",
+        domainId: "closed",
+      });
+      await episodes.record({
+        sessionId: "s-default",
+        turn: 1,
+        transcript: [],
+        startedAt: 1,
+        endedAt: 2,
+      });
+      ossEpisode = await episodes.record({
+        sessionId: "s-oss",
+        turn: 1,
+        transcript: [],
+        startedAt: 1,
+        endedAt: 2,
+        domainId: "oss",
+      });
+      await episodes.record({
+        sessionId: "s-closed",
+        turn: 1,
+        transcript: [],
+        startedAt: 1,
+        endedAt: 2,
+        domainId: "closed",
+      });
+    } finally {
+      await memory.close();
+      await experience.close();
+      await episodes.close();
+    }
+
+    assert.equal((await h.call("GET", "/export")).body.lines, 1);
+    assert.equal((await h.call("GET", "/export?domainId=oss")).body.lines, 1);
+    assert.equal((await h.call("GET", "/export?allDomains=1")).body.lines, 3);
+    assert.equal((await h.call("GET", "/experience/export?domainId=oss")).body.lines, 1);
+    assert.equal((await h.call("GET", "/experience/export?allDomains=1")).body.lines, 3);
+    assert.equal((await h.call("GET", "/episode/export?domainId=closed")).body.lines, 1);
+    assert.equal((await h.call("GET", "/episode/export?allDomains=1")).body.lines, 3);
+
+    assert.equal((await h.call("GET", "/episode/list")).body.episodes.length, 1);
+    assert.equal((await h.call("GET", "/episode/list?domainId=oss")).body.episodes.length, 1);
+    assert.equal((await h.call("GET", "/episode/list?allDomains=1")).body.episodes.length, 3);
+    for (const bad of [
+      "/export?domainId=oss&allDomains=1",
+      "/export?allDomains=maybe",
+      "/episode/list?domainId=oss&allDomains=1",
+    ]) {
+      const result = await h.call("GET", bad);
+      assert.equal(result.status, 400, bad);
+      assert.equal(result.body.error.code, "INVALID_QUERY");
+    }
+
+    // Wrong-domain forget is not found; an explicit allDomains owner forget is audited.
+    const wrongMemory = await h.call("POST", "/forget", {
+      memoryId: ossMemory.event.memoryId,
+      domainId: "closed",
+    });
+    assert.equal(wrongMemory.status, 404);
+    const crossMemory = await h.call("POST", "/forget", {
+      memoryId: ossMemory.event.memoryId,
+      allDomains: 1,
+    });
+    assert.equal(crossMemory.status, 200);
+    const wrongExperience = await h.call("POST", "/experience/forget", {
+      experienceId: ossExperience.experience.experienceId,
+      domainId: "closed",
+    });
+    assert.equal(wrongExperience.status, 404);
+    const wrongEpisode = await h.call("POST", "/episode/forget", {
+      episodeId: ossEpisode.episodeId,
+      domainId: "closed",
+    });
+    assert.equal(wrongEpisode.status, 404);
+    const crossEpisode = await h.call("POST", "/episode/forget", {
+      episodeId: ossEpisode.episodeId,
+      allDomains: 1,
+    });
+    assert.equal(crossEpisode.status, 200);
+
+    const audit = new SqliteSessionOpsAuditStore(h.dbPath);
+    try {
+      const entries = audit.list({ limit: 50 });
+      const exportAudit = entries.find(
+        (entry) =>
+          entry.action === "memory.export" &&
+          entry.outcome === "ok" &&
+          entry.detail?.allDomains === true,
+      );
+      assert.ok(exportAudit, "cross-domain export must be audited");
+      const memoryForgetAudit = entries.find(
+        (entry) =>
+          entry.action === "memory.forget" &&
+          entry.outcome === "ok" &&
+          entry.detail?.memoryId === ossMemory.event.memoryId,
+      );
+      assert.ok(memoryForgetAudit);
+      assert.equal(memoryForgetAudit.detail.domainId, "oss");
+      assert.equal(memoryForgetAudit.detail.crossDomain, true);
+      const episodeForgetAudit = entries.find(
+        (entry) =>
+          entry.action === "episode.forget" &&
+          entry.outcome === "ok" &&
+          entry.detail?.episodeId === ossEpisode.episodeId,
+      );
+      assert.ok(episodeForgetAudit);
+      assert.equal(episodeForgetAudit.detail.domainId, "oss");
+      assert.equal(episodeForgetAudit.detail.crossDomain, true);
+    } finally {
+      await audit.close();
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("memory backfill replays each session into its trusted domain and skips autoMemory:false", async () => {
+  const domains = fakeDomainService({
+    bindings: {
+      "s-oss": "oss",
+      "s-closed": "closed",
+      "s-secrets": "secrets",
+    },
+    domains: [{ id: "oss" }, { id: "closed" }, { id: "secrets", autoMemory: false }],
+  });
+  const h = await createMemoryHttpHarness({}, { astronexusDomains: domains });
+  try {
+    installSessionQuery(h, {
+      "s-oss": { createdAt: 1_000, events: historyTurn("记住：OSS 回填端口是 3080") },
+      "s-closed": { createdAt: 2_000, events: historyTurn("记住：闭源回填端口是 9090") },
+      "s-secrets": { createdAt: 3_000, events: historyTurn("记住：密钥域不应自动回填") },
+      "s-unbound": { createdAt: 4_000, events: historyTurn("记住：未绑定会话不得回填") },
+    });
+    h.setPeer(OWNER_PEER);
+
+    const ossOnly = await h.call("POST", "/backfill", { domainId: "oss" });
+    assert.equal(ossOnly.status, 200);
+    assert.equal(ossOnly.body.sessions, 1);
+    assert.equal(ossOnly.body.episodes, 1);
+    assert.equal(ossOnly.body.facts, 1);
+    const ossRows = parseJsonl((await h.call("GET", "/episode/export?domainId=oss")).body.jsonl);
+    assert.deepEqual(ossRows.map((row) => row.sessionId), ["s-oss"]);
+
+    const all = await h.call("POST", "/backfill", { allDomains: 1 });
+    assert.equal(all.status, 200);
+    assert.equal(all.body.sessions, 2);
+    assert.equal(all.body.episodes, 1);
+    assert.equal(all.body.facts, 1);
+    const allRows = parseJsonl((await h.call("GET", "/episode/export?allDomains=1")).body.jsonl);
+    assert.deepEqual(
+      allRows.map((row) => [row.sessionId, row.domainId]).sort(),
+      [
+        ["s-closed", "closed"],
+        ["s-oss", "oss"],
+      ],
+    );
+    const facts = parseJsonl((await h.call("GET", "/export?allDomains=1")).body.jsonl);
+    assert.deepEqual(
+      facts.map((row) => row.domainId).sort(),
+      ["closed", "oss"],
+    );
+    // The autoMemory:false domain and the unbound session produced nothing.
+    const secretsBackfill = await h.call("POST", "/backfill", { domainId: "secrets" });
+    assert.equal(secretsBackfill.status, 200);
+    assert.equal(secretsBackfill.body.sessions, 0);
+    assert.equal(parseJsonl((await h.call("GET", "/episode/export?domainId=secrets")).body.jsonl).length, 0);
   } finally {
     await h.close();
   }

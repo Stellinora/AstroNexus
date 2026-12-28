@@ -11,6 +11,7 @@ function experience(id: string, lesson: string): ExperienceEvent {
   return {
     eventId: 1,
     experienceId: id,
+    domainId: "default",
     supersedesId: null,
     situation: "部署服务",
     action: "检查旧实例",
@@ -250,4 +251,33 @@ test("experience selection supports a minimum score and deduplicates repeated en
   assert.equal(scored.items.length, 1);
   assert.equal(scored.items[0]?.experienceId, "e1");
   assert.equal(scored.text.split("先确认旧实例已停止").length - 1, 1);
+});
+
+test("an explicit identity domain is passed to both memory and experience reads", () => {
+  const seen: {
+    boot?: BootRequest | undefined;
+    search?: ExperienceSearchQuery | undefined;
+  } = {};
+  const memory: DelegationMemory = {
+    projectId: "deployment-project",
+    boot(request) {
+      seen.boot = request;
+      return { items: [], text: "Known long-term memory:\n- [fact] 域内知识", tokenEstimate: 10 };
+    },
+    searchSync(query) {
+      seen.search = query;
+      return [];
+    },
+  };
+
+  buildDelegationBrief(memory, "重新部署服务", "p1", "oss");
+  assert.equal(seen.boot?.projectId, "p1");
+  assert.equal(seen.boot?.domainId, "oss");
+  assert.equal(seen.search?.projectId, "p1");
+  assert.equal(seen.search?.domainId, "oss");
+
+  // Omitting the domain leaves the memory service's configured default in charge.
+  buildDelegationBrief(memory, "重新部署服务", "p1");
+  assert.equal(seen.boot?.domainId, undefined);
+  assert.equal(seen.search?.domainId, undefined);
 });

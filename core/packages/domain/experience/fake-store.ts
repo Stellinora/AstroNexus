@@ -2,7 +2,14 @@ import { randomUUID } from "node:crypto";
 
 import { computeConfidence } from "./confidence.ts";
 import { looseMatchScore } from "../search/lexical.ts";
-import { isVisible } from "../scope.ts";
+import {
+  DEFAULT_DOMAIN_ID,
+  isProjectVisible,
+  isVisible,
+  normalizeDomainId,
+  resolveDomainQuery,
+} from "../scope.ts";
+import type { DomainQuery } from "../scope.ts";
 import type {
   ExperienceDraft,
   ExperienceEvent,
@@ -24,6 +31,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 interface StoredExperience {
   eventId: number;
   experienceId: string;
+  domainId: string;
   supersedesId: number | null;
   situation: string;
   action: string;
@@ -44,6 +52,7 @@ interface StoredExperience {
 
 export interface FakeExperienceStoreOptions {
   readonly now?: () => number;
+  readonly defaultDomainId?: string;
 }
 
 export class FakeExperienceStore implements ExperienceStore {
@@ -53,24 +62,33 @@ export class FakeExperienceStore implements ExperienceStore {
   readonly #lastChange = new Map<string, number>();
   readonly #promotedAt = new Map<string, number>();
   readonly #now: () => number;
+  readonly #defaultDomainId: string;
   #nextId = 1;
 
   constructor(options: FakeExperienceStoreOptions = {}) {
     this.#now = options.now ?? (() => Date.now());
+    this.#defaultDomainId = normalizeDomainId(options.defaultDomainId, DEFAULT_DOMAIN_ID);
   }
 
   async remember(
     draft: ExperienceDraft,
   ): Promise<{ experience: ExperienceEvent; created: boolean }> {
+    const domainId = this.#domainFor(draft.domainId);
     if (draft.externalId) {
       const existing = this.#events.find((event) => event.externalId === draft.externalId);
-      if (existing) return { experience: this.#view(existing), created: false };
+      if (existing) {
+        if (existing.domainId !== domainId) {
+          throw new Error(`externalId belongs to another domain: ${draft.externalId}`);
+        }
+        return { experience: this.#view(existing), created: false };
+      }
     }
     if (!draft.experienceId) {
       const key = normalizeSituation(draft.situation);
       const existing = this.#heads().find(
         (event) =>
           event.lifecycle === "active" &&
+          event.domainId === domainId &&
           event.projectId === (draft.projectId ?? null) &&
           key !== "" &&
           normalizeSituation(event.situation) === key,
@@ -86,12 +104,22 @@ export class FakeExperienceStore implements ExperienceStore {
     const experienceId = draft.experienceId ?? randomUUID();
     let supersedesId: number | null = null;
     if (draft.experienceId) {
-      const head = this.#head(draft.experienceId);
+      const head = this.#head(draft.experienceId, domainId);
+      if (
+        !head &&
+        this.#events.some(
+          (event) =>
+            event.experienceId === draft.experienceId && event.domainId !== domainId,
+        )
+      ) {
+        throw new Error(`experienceId belongs to another domain: ${draft.experienceId}`);
+      }
       if (!head) throw new Error(`experience not found: ${draft.experienceId}`);
       supersedesId = head.eventId;
     }
     const event = this.#append({
       experienceId,
+      domainId,
       supersedesId,
       situation: draft.situation.trim(),
       action: (draft.action ?? "").trim(),
@@ -123,10 +151,11 @@ export class FakeExperienceStore implements ExperienceStore {
     const needle = query.situation.trim().toLowerCase();
     const tags = normalizeList(query.tags);
     const limit = query.limit ?? 10;
+    const selection = resolveDomainQuery(query, this.#defaultDomainId);
     const hits: ExperienceHit[] = [];
     for (const event of this.#heads()) {
       if (!query.includeDeprecated && event.lifecycle !== "active") continue;
-      if (!isVisible(event, query.projectId ?? null)) continue;
+      if (!matchesDomainVisibility(event, query, selection, this.#defaultDomainId)) continue;
       if (!tags.every((tag) => event.tags.includes(tag))) continue;
       const haystack = `${event.situation}\n${event.lesson}\n${event.tags.join(" ")}`.toLowerCase();
       const matchScore = looseMatchScore(haystack, needle);
@@ -156,9 +185,10 @@ export class FakeExperienceStore implements ExperienceStore {
     const lifecycles = query.lifecycle ?? ["active"];
     const tags = normalizeList(query.tags);
     const limit = query.limit ?? 50;
+    const selection = resolveDomainQuery(query, this.#defaultDomainId);
     return this.#heads()
       .filter((event) => lifecycles.includes(event.lifecycle))
-      .filter((event) => isVisible(event, query.projectId ?? null))
+      .filter((event) => matchesDomainVisibility(event, query, selection, this.#defaultDomainId))
       .filter((event) => tags.every((tag) => event.tags.includes(tag)))
       .sort((left, right) => right.eventTime - left.eventTime)
       .slice(0, limit)
@@ -166,7 +196,8 @@ export class FakeExperienceStore implements ExperienceStore {
   }
 
   async feedback(input: ExperienceFeedbackInput): Promise<ExperienceFeedbackResult> {
-    const head = this.#head(input.experienceId);
+    const domainId = this.#domainFor(input.domainId);
+    const head = this.#head(input.experienceId, domainId);
     if (!head) throw new Error(`experience not found: ${input.experienceId}`);
     const current = this.#feedback.get(input.experienceId) ?? { success: 0, failure: 0 };
     if (input.success) current.success += 1;
@@ -187,7 +218,8 @@ export class FakeExperienceStore implements ExperienceStore {
     to: ExperienceLifecycle,
     options: ExperienceTransitionOptions = {},
   ): Promise<ExperienceEvent> {
-    const head = this.#head(experienceId);
+    const domainId = this.#domainFor(options.domainId);
+    const head = this.#head(experienceId, domainId);
     if (!head) throw new Error(`experience not found: ${experienceId}`);
     if (head.lifecycle === to) return this.#view(head);
     const event = this.#append({
@@ -203,6 +235,7 @@ export class FakeExperienceStore implements ExperienceStore {
     options: ExperienceMaintenanceOptions = {},
   ): Promise<ExperienceMaintenanceResult> {
     const now = options.now ?? this.#now();
+    const domainId = this.#domainFor(options.domainId);
     const minFeedback = options.minFeedback ?? 5;
     const minConfidence = options.minConfidence ?? 0.3;
     const archiveAfterMs = options.archiveAfterMs ?? 180 * DAY_MS;
@@ -218,17 +251,17 @@ export class FakeExperienceStore implements ExperienceStore {
     let decayed = 0;
     let promoted = 0;
 
-    for (const head of this.#heads()) {
+    for (const head of this.#heads().filter((event) => event.domainId === domainId)) {
       const counts = this.#feedback.get(head.experienceId) ?? { success: 0, failure: 0 };
       const total = counts.success + counts.failure;
       const confidence = computeConfidence(head.baseConfidence, counts.success, counts.failure);
       if (head.lifecycle === "active" && total >= minFeedback && confidence < minConfidence) {
-        await this.transition(head.experienceId, "deprecated");
+        await this.transition(head.experienceId, "deprecated", { domainId });
         deprecated += 1;
         continue;
       }
       if (head.lifecycle === "deprecated" && now - head.eventTime > archiveAfterMs) {
-        await this.transition(head.experienceId, "archived");
+        await this.transition(head.experienceId, "archived", { domainId });
         archived += 1;
         continue;
       }
@@ -270,8 +303,14 @@ export class FakeExperienceStore implements ExperienceStore {
 
   async close(): Promise<void> {}
 
-  async *exportJsonl(): AsyncIterable<string> {
+  async *exportJsonl(
+    query?: { readonly projectId?: string | null } & DomainQuery,
+  ): AsyncIterable<string> {
+    const projectId = query?.projectId;
+    const selection = resolveDomainQuery(query, this.#defaultDomainId);
     for (const event of this.#events) {
+      if (!selection.allDomains && event.domainId !== selection.domainId) continue;
+      if (projectId !== undefined && projectId !== null && event.projectId !== projectId) continue;
       yield `${JSON.stringify(this.#view(event))}\n`;
     }
   }
@@ -299,7 +338,7 @@ export class FakeExperienceStore implements ExperienceStore {
     return event;
   }
 
-  #head(experienceId: string): StoredExperience | undefined {
+  #head(experienceId: string, domainId: string | null): StoredExperience | undefined {
     const superseded = new Set(
       this.#events
         .filter((event) => event.supersedesId !== null)
@@ -308,6 +347,7 @@ export class FakeExperienceStore implements ExperienceStore {
     let latest: StoredExperience | undefined;
     for (const event of this.#events) {
       if (event.experienceId !== experienceId || superseded.has(event.eventId)) continue;
+      if (domainId !== null && event.domainId !== domainId) continue;
       if (!latest || event.eventId > latest.eventId) latest = event;
     }
     return latest;
@@ -321,6 +361,20 @@ export class FakeExperienceStore implements ExperienceStore {
     );
     return this.#events.filter((event) => !superseded.has(event.eventId));
   }
+
+  #domainFor(value: string | undefined): string {
+    return normalizeDomainId(value, this.#defaultDomainId);
+  }
+}
+
+function matchesDomainVisibility(
+  event: Pick<ExperienceEvent, "domainId" | "projectId" | "visibility">,
+  query: { readonly projectId?: string | null },
+  selection: { readonly domainId: string | null; readonly allDomains: boolean },
+  defaultDomainId: string,
+): boolean {
+  if (selection.allDomains) return isProjectVisible(event, query.projectId ?? null);
+  return isVisible(event, query.projectId ?? null, selection.domainId ?? defaultDomainId);
 }
 
 function normalizeList(values: readonly string[] | undefined): string[] {

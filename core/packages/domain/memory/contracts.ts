@@ -1,4 +1,4 @@
-import type { Visibility } from "../scope.ts";
+import type { DomainQuery, DomainScoped, Visibility } from "../scope.ts";
 
 export type MemoryKind =
   | "fact"
@@ -10,7 +10,7 @@ export type MemoryKind =
 
 export type MemoryLifecycle = "active" | "decayed" | "archived" | "soft_deleted";
 
-export interface MemoryEvent {
+export interface MemoryEvent extends DomainScoped {
   readonly eventId: number;
   readonly memoryId: string;
   readonly supersedesId: number | null;
@@ -28,6 +28,8 @@ export interface MemoryEvent {
 
 export interface IngestInput {
   readonly memoryId?: string;
+  /** Defaults to the store's configured default domain. */
+  readonly domainId?: string;
   readonly kind: MemoryKind;
   readonly payload: Readonly<Record<string, unknown>>;
   readonly searchText?: string;
@@ -45,6 +47,8 @@ export interface IngestResult {
 
 export interface CorrectInput {
   readonly memoryId: string;
+  /** Defaults to the store's configured default domain. */
+  readonly domainId?: string;
   readonly kind?: MemoryKind;
   readonly payload?: Readonly<Record<string, unknown>>;
   readonly searchText?: string;
@@ -59,7 +63,7 @@ export interface CorrectResult {
   readonly previousEventId: number | null;
 }
 
-export interface RetrieveQuery {
+export interface RetrieveQuery extends DomainQuery {
   readonly text: string;
   readonly kind?: MemoryKind;
   readonly sourceRefPrefix?: string;
@@ -72,7 +76,7 @@ export interface RetrievalHit {
   readonly score: number;
 }
 
-export interface ListQuery {
+export interface ListQuery extends DomainQuery {
   readonly kind?: MemoryKind;
   readonly lifecycles?: readonly MemoryLifecycle[];
   readonly projectId?: string | null;
@@ -80,6 +84,8 @@ export interface ListQuery {
 }
 
 export interface BootRequest {
+  /** The session's domain; omitted means the store's configured default domain. */
+  readonly domainId?: string;
   readonly tokenBudget?: number;
   readonly maxItems?: number;
   readonly kinds?: readonly MemoryKind[];
@@ -107,19 +113,27 @@ export interface BootSnapshot {
 export interface MemoryStore {
   ingest(input: IngestInput): Promise<IngestResult>;
   correct(input: CorrectInput): Promise<CorrectResult>;
-  transition(memoryId: string, to: MemoryLifecycle): Promise<MemoryEvent>;
+  transition(
+    memoryId: string,
+    to: MemoryLifecycle,
+    options?: { readonly domainId?: string },
+  ): Promise<MemoryEvent>;
   retrieve(query: RetrieveQuery): Promise<readonly RetrievalHit[]>;
   list(query?: ListQuery): Promise<readonly MemoryEvent[]>;
-  recentUnreflected(limit?: number): Promise<readonly MemoryEvent[]>;
-  markReflected(eventIds: readonly number[]): Promise<void>;
+  recentUnreflected(limit?: number, options?: DomainQuery): Promise<readonly MemoryEvent[]>;
+  markReflected(eventIds: readonly number[], options?: DomainQuery): Promise<void>;
   maintenance(options?: MaintenanceOptions): Promise<MaintenanceResult>;
-  stats(): Promise<MemoryStats>;
+  stats(options?: DomainQuery): Promise<MemoryStats>;
   boot(request?: BootRequest): BootSnapshot;
-  exportJsonl(query?: { readonly projectId?: string | null }): AsyncIterable<string>;
+  exportJsonl(
+    query?: { readonly projectId?: string | null } & DomainQuery,
+  ): AsyncIterable<string>;
   close(): Promise<void>;
 }
 
 export interface MaintenanceOptions {
+  /** Maintain one domain at a time; omitted means the store's configured default domain. */
+  readonly domainId?: string;
   readonly now?: number;
   /** Inactivity window after which an active memory decays; falls back to eventTime. */
   readonly decayAfterMs?: number;

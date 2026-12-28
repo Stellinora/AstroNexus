@@ -23,6 +23,9 @@
       ]
     }
   },
+  "dependencies": {
+    "@astronexus/dsh-domain": "workspace:*"
+  },
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",

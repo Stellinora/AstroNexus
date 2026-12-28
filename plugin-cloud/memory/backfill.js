@@ -110,12 +110,15 @@ async function readSessionEvents(id, { sessionQuery, sessionPersistence }) {
   throw unavailable();
 }
 
-async function loadKnownEpisodeKeys(episodes) {
+async function loadKnownEpisodeKeys(episodes, domainQuery) {
   const known = new Set();
   const forgotten = new Set();
   if (!episodes || typeof episodes.exportJsonl !== "function") return { known, forgotten };
   try {
-    for await (const line of episodes.exportJsonl({ includeForgotten: true })) {
+    for await (const line of episodes.exportJsonl({
+      includeForgotten: true,
+      ...(domainQuery ?? {}),
+    })) {
       const text = String(line).trim();
       if (text === "") continue;
       try {
@@ -154,6 +157,13 @@ async function loadKnownEpisodeKeys(episodes) {
  * @param {object} options.episodes episode store.
  * @param {string|null} [options.projectId]
  * @param {string} [options.visibility]
+ * @param {string} [options.domainId] only backfill sessions bound to this domain.
+ * @param {boolean} [options.allDomains] backfill every resolvable domain (owner-only widening).
+ * @param {(sessionId: string) => string|undefined} [options.resolveSessionDomain] trusted
+ *   per-session domain resolver; undefined means the session must be skipped.
+ * @param {(domainId: string) => boolean} [options.isAutoMemoryEnabled] skip domains that
+ *   disable automatic memory capture.
+ * @param {string} [options.defaultDomainId] fallback domain when no resolver is supplied.
  * @param {number} [options.maxMessageChars]
  * @param {number} [options.minMessageChars]
  * @param {() => void} [options.refresh]
@@ -168,6 +178,11 @@ export async function backfillSessions({
   episodes,
   projectId = null,
   visibility,
+  domainId,
+  allDomains = false,
+  resolveSessionDomain,
+  isAutoMemoryEnabled,
+  defaultDomainId = "default",
   maxMessageChars = 4000,
   minMessageChars = 8,
   refresh = () => {},
@@ -179,6 +194,21 @@ export async function backfillSessions({
 
   const effectiveLimit =
     Number.isInteger(limit) && limit > 0 ? limit : DEFAULT_BACKFILL_LIMIT;
+  const normalizeDomain = (value) => {
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    return trimmed === "" || trimmed === "quarantine" ? undefined : trimmed;
+  };
+  const fallbackDefaultDomainId = normalizeDomain(defaultDomainId) ?? "default";
+  const filterDomainId = normalizeDomain(domainId);
+  const widenAllDomains = allDomains === true;
+  const targetDomainId = widenAllDomains
+    ? undefined
+    : (filterDomainId ?? fallbackDefaultDomainId);
+  const domainResolver =
+    typeof resolveSessionDomain === "function" ? resolveSessionDomain : undefined;
+  const autoMemoryCheck =
+    typeof isAutoMemoryEnabled === "function" ? isAutoMemoryEnabled : undefined;
   const records = await listSessionRecords({ sessionQuery, sessionPersistence });
   const wanted = Array.isArray(sessionIds) ? new Set(sessionIds) : null;
   const candidates = [];
@@ -188,7 +218,29 @@ export async function backfillSessions({
     if (wanted !== null && !wanted.has(id)) continue;
     const createdAt = recordCreatedAt(record);
     if (Number.isFinite(sinceMs) && createdAt !== null && createdAt < sinceMs) continue;
-    candidates.push({ id, createdAt });
+    let resolvedDomain;
+    if (domainResolver !== undefined) {
+      try {
+        resolvedDomain = normalizeDomain(domainResolver(id));
+      } catch {
+        resolvedDomain = undefined;
+      }
+    } else {
+      resolvedDomain = targetDomainId ?? fallbackDefaultDomainId;
+    }
+    // Fail closed: a session with no trusted domain is never replayed into a default bucket.
+    if (resolvedDomain === undefined) continue;
+    if (!widenAllDomains && resolvedDomain !== targetDomainId) continue;
+    if (autoMemoryCheck !== undefined) {
+      let enabled = false;
+      try {
+        enabled = autoMemoryCheck(resolvedDomain) === true;
+      } catch {
+        enabled = false;
+      }
+      if (!enabled) continue;
+    }
+    candidates.push({ id, createdAt, domainId: resolvedDomain });
   }
   candidates.sort((left, right) => {
     if (left.createdAt === null && right.createdAt === null) return 0;
@@ -198,7 +250,10 @@ export async function backfillSessions({
   });
   const selected = candidates.slice(0, effectiveLimit);
 
-  const { known: knownEpisodes, forgotten: forgottenTurns } = await loadKnownEpisodeKeys(episodes);
+  const { known: knownEpisodes, forgotten: forgottenTurns } = await loadKnownEpisodeKeys(
+    episodes,
+    widenAllDomains ? { allDomains: true } : { domainId: targetDomainId },
+  );
   const stats = { sessions: 0, episodes: 0, facts: 0, skipped: 0, errors: 0 };
   const pipelineConfig = {
     projectId,
@@ -226,7 +281,7 @@ export async function backfillSessions({
     // with another historical session.
     const pipeline = createMemoryEventPipeline({
       stores: { store, episodes },
-      config: { ...pipelineConfig, forgottenTurns },
+      config: { ...pipelineConfig, domainId: target.domainId, forgottenTurns },
       refresh,
     });
     for (const event of events) {

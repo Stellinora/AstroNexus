@@ -28,6 +28,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { DeviceStoreError, SqliteDeviceStore } from "@astronexus/dsh-domain/executor/device-store.ts";
+import { SqliteUpdateStore, UpdateStoreError } from "@astronexus/dsh-domain/executor/update-store.ts";
+import {
+  clientUpdateSupport,
+  updateJobAction,
+} from "@astronexus/dsh-domain/executor/update-types.ts";
 import {
   DeviceRouteError,
   deviceRouteCandidates,
@@ -46,11 +51,18 @@ import {
   parseLog,
   parsePull,
   parseReport,
+  parseUpdateReport,
+  parseUpdateStatus,
+  parseUpdateWait,
 } from "@astronexus/dsh-domain/executor/protocol.ts";
 
 import { GATEWAY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
 import { SqliteSessionOpsAuditStore } from "@astronexus/dsh-domain/session-ops/audit-store.ts";
 
+import {
+  fetchVerifiedClientReleases,
+  loadClientReleaseSigningKeys,
+} from "./client-releases.js";
 import { methodOf, readJson, send } from "./http.js";
 import { syncManagedRouteOverlay } from "./route-overlay.js";
 import { SqliteTemporaryApiKeyStore } from "@astronexus/dsh-domain/credentials/temporary-api-key-store.ts";
@@ -72,6 +84,9 @@ const BUILTIN_DEVICE_METHODS = new Set([
   "report",
   "event",
   "log",
+  "update-wait",
+  "update-report",
+  "update-status",
 ]);
 
 /** Owner device-management API. Registered with the web server's default required auth. */
@@ -79,6 +94,7 @@ const OWNER_DEVICES_PATH = "/_astronexus/devices";
 /** Owner task-management API: explicit stop for a queued or running delegation. */
 const OWNER_TASKS_PATH = "/_astronexus/tasks";
 const MAX_OWNER_BODY_BYTES = 16 * 1024;
+const MAX_UPDATE_BODY_BYTES = 16 * 1024;
 const DEFAULT_ROTATION_GRACE_MS = 10 * 60 * 1000;
 
 /** Read a service without making it a hard activation requirement. */
@@ -267,6 +283,29 @@ function apply(ctx, config = {}) {
       ? {}
       : { pairingCodeTtlMs: positiveNumber(config.pairingCodeTtlMs, 10 * 60 * 1000) }),
   });
+  // Update jobs/catalog/audit share memory.db but own separate tables. The store only receives
+  // verified release records and device snapshots; it never accepts a URL/command/profile.
+  const updateStore = new SqliteUpdateStore(dbPath, {
+    now: clock,
+    jobTtlMs: positiveNumber(config.updateJobTtlMs, 30 * 60 * 1000),
+  });
+  ctx.effect(() => () => {
+    try {
+      updateStore.close();
+    } catch {
+      // Closing an already-closed store is not worth failing shutdown for.
+    }
+  });
+  const clientReleaseSigning = loadClientReleaseSigningKeys(config);
+  if (clientReleaseSigning.error !== null) {
+    log("client release signing keys:", clientReleaseSigning.error);
+  }
+  const clientReleaseFetch =
+    typeof config.clientReleaseFetch === "function" ? config.clientReleaseFetch : globalThis.fetch;
+  const clientReleaseMaxTarballBytes = positiveNumber(
+    config.clientReleaseMaxTarballBytes,
+    64 * 1024 * 1024,
+  );
   // Last independent health report per device, exposed in the owner/CLI device view. This is
   // runtime observability, not identity: it is intentionally kept out of the durable device row
   // and is cleared naturally when the process restarts.
@@ -480,6 +519,19 @@ function apply(ctx, config = {}) {
     ...(device.status === "active" && deviceHealth.has(device.agentId)
       ? { health: { ...deviceHealth.get(device.agentId) } }
       : {}),
+    // Safe update summary for the owner list/SSE and any other directory consumer. It never
+    // contains a report token, hash, URL, command, or profile.
+    update: updateStore.deviceUpdateSummary(
+      {
+        agentId: device.agentId,
+        kind: device.kind,
+        status: device.status,
+        version: device.version,
+        dshVersion: device.dshVersion,
+        declared: device.declared,
+      },
+      clock(),
+    ),
   });
 
   /**
@@ -806,6 +858,11 @@ function apply(ctx, config = {}) {
     // Route overrides can be changed by the CLI in another process; the fingerprint comparison
     // notices them here (and on owner mutations immediately) without polling from the waiter.
     publishRouteChanges();
+    try {
+      updateStore.expireJobs(now);
+    } catch {
+      log("update job expiry failed");
+    }
     tasks.reapExpired(now).then(
       (reaped) => {
         if (reaped.length > 0) log("reaped", reaped.length);
@@ -850,6 +907,7 @@ function apply(ctx, config = {}) {
           log,
           deviceMethods,
           deviceStore,
+          updateStore,
           clock,
           rotationGraceMs,
           trustedAllow,
@@ -875,10 +933,14 @@ function apply(ctx, config = {}) {
           service,
           log,
           deviceStore,
+          updateStore,
           clock,
           notifyRevocation,
           onDirectoryChange: publishRouteChanges,
           subscribeDeviceDirectory,
+          clientReleaseSigningKeys: clientReleaseSigning.keys,
+          clientReleaseFetch,
+          clientReleaseMaxTarballBytes,
           streamPollMs: deviceStreamPollMs,
           streamHeartbeatMs: deviceStreamHeartbeatMs,
         }),
@@ -923,6 +985,7 @@ function inbound(options) {
     log,
     deviceMethods,
     deviceStore,
+    updateStore,
     clock,
     rotationGraceMs,
     trustedAllow,
@@ -934,6 +997,7 @@ function inbound(options) {
   } = options;
   const basePath = String(config.path || "/_astronexus/executor").replace(/\/+$/, "");
   const pullTimeoutMs = Number(config.pullTimeoutMs ?? 15_000);
+  const updateWaitTimeoutMs = positiveNumber(config.updateWaitTimeoutMs, pullTimeoutMs);
   const pollMs = Number(config.pollMs ?? 250);
   const tasks = service.tasks;
   const agents = service.agents;
@@ -969,6 +1033,12 @@ function inbound(options) {
     // validated and consumed atomically by the store; no bearer token is accepted or needed.
     if (method === "enroll") {
       await enroll(req, res);
+      return;
+    }
+    // Job-token methods are deliberately outside the device-token path: a device bearer token
+    // must never reach update-report/status, and a job token must never authenticate hello/pull.
+    if (method === "update-report" || method === "update-status") {
+      await handleJobTokenMethod(req, res, method);
       return;
     }
 
@@ -1079,6 +1149,9 @@ function inbound(options) {
             result = { accepted: true };
             break;
           }
+          case "update-wait":
+            result = await updateWait(agentId, body, req, revalidate);
+            break;
           default:
             send(res, 404, { ok: false, error: { message: "unknown method" } });
             return;
@@ -1088,7 +1161,12 @@ function inbound(options) {
       // hosts whose embedded registry has no change subscription.
       if (
         typeof onDeviceActivity === "function" &&
-        (method === "hello" || method === "pull" || method === "health" || method === "heartbeat" || method === "cancel-wait")
+        (method === "hello" ||
+          method === "pull" ||
+          method === "health" ||
+          method === "heartbeat" ||
+          method === "cancel-wait" ||
+          method === "update-wait")
       ) {
         onDeviceActivity();
       }
@@ -1166,6 +1244,90 @@ function inbound(options) {
     }
   }
 
+  /**
+   * update-report/update-status are authenticated by the one-time job token, not the device
+   * token. The token is scoped to exactly one job; the body's jobId must name that same job.
+   */
+  async function handleJobTokenMethod(req, res, method) {
+    const rawToken = bearerToken(req.headers.authorization);
+    if (rawToken === undefined) {
+      unauthorized(res);
+      return;
+    }
+    let tokenJob;
+    try {
+      tokenJob = updateStore.authenticateJobToken(rawToken, clock());
+    } catch (error) {
+      if (error instanceof UpdateStoreError && error.code === "token-invalid") {
+        unauthorized(res);
+        return;
+      }
+      if (error instanceof UpdateStoreError && error.code === "invalid-input") {
+        unauthorized(res);
+        return;
+      }
+      throw error;
+    }
+    let body;
+    try {
+      body = await readJson(req, MAX_UPDATE_BODY_BYTES);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      send(res, message === "payload too large" ? 413 : 400, {
+        ok: false,
+        error: { message: message === "payload too large" ? "payload too large" : "invalid json" },
+      });
+      return;
+    }
+    try {
+      if (method === "update-report") {
+        const report = parseUpdateReport(body);
+        const job = updateStore.report(report.jobId ?? tokenJob.jobId, rawToken, report, clock());
+        send(res, 200, { ok: true, result: { accepted: true, state: job.state } });
+        return;
+      }
+      const status = parseUpdateStatus(body);
+      const job = updateStore.status(status.jobId ?? tokenJob.jobId, rawToken, clock());
+      send(res, 200, {
+        ok: true,
+        result: {
+          state: job.state,
+          action: updateJobAction(job.state),
+          targetVersion: job.targetVersion,
+          fromVersion: job.fromVersion,
+          reason: job.reason,
+          lastResult: job.lastResult,
+          expiresAt: job.expiresAt,
+          updatedAt: job.updatedAt,
+        },
+      });
+    } catch (error) {
+      if (error instanceof ProtocolError) {
+        send(res, 400, { ok: false, error: { message: error.message } });
+        return;
+      }
+      if (error instanceof UpdateStoreError) {
+        if (error.code === "token-invalid") {
+          unauthorized(res);
+          return;
+        }
+        const status =
+          error.code === "state-transition" ||
+          error.code === "not-active" ||
+          error.code === "conflict" ||
+          error.code === "cancel-after-acceptance"
+            ? 409
+            : 400;
+        send(res, status, {
+          ok: false,
+          error: { code: error.code, message: error.message },
+        });
+        return;
+      }
+      throw error;
+    }
+  }
+
   async function enroll(req, res) {
     let body;
     try {
@@ -1199,6 +1361,7 @@ function inbound(options) {
             : { maxConcurrency: parsed.maxConcurrency }),
           ...(parsed.leaseTtlMs === undefined ? {} : { leaseTtlMs: parsed.leaseTtlMs }),
           ...(parsed.version === undefined ? {} : { version: parsed.version }),
+          ...(parsed.dshVersion === undefined ? {} : { dshVersion: parsed.dshVersion }),
         },
         clock(),
       );
@@ -1268,6 +1431,7 @@ function inbound(options) {
         // A missing maxConcurrency means "no news"; a present one is a device limit we persist.
         ...(hasField(body, "maxConcurrency") ? { maxConcurrency: parsed.maxConcurrency } : {}),
         ...(parsed.version === undefined ? {} : { version: parsed.version }),
+        ...(parsed.dshVersion === undefined ? {} : { dshVersion: parsed.dshVersion }),
         // `allow` is deployment data from config only, never from the hello body.
         ...(reportedAllow === undefined ? {} : { allow: reportedAllow }),
       },
@@ -1284,6 +1448,14 @@ function inbound(options) {
     agents.setDeclared(agentId, device.declared);
     agents.setAllow(agentId, device.allow);
     agents.markSeen(agentId, now, device.version ?? undefined);
+    // Success is confirmed by the device's new version in hello, never by the helper's report.
+    if (parsed.version !== undefined) {
+      try {
+        updateStore.reconcileHello(agentId, parsed.version, now);
+      } catch {
+        log("update hello reconciliation failed");
+      }
+    }
     return { accepted: true, granted: [...agents.effective(agentId)], leaseTtlMs: device.leaseTtlMs };
   }
 
@@ -1304,6 +1476,10 @@ function inbound(options) {
       if (!revalidate()) {
         throw new DeviceStoreError("token-revoked", "device token is no longer valid");
       }
+      // An active update job drains the device: do not claim new work until the job succeeds,
+      // fails, rolls back, is cancelled, or expires. Queued tasks stay pending and run under
+      // whichever version the device ends up on.
+      if (updateStore.hasActiveJob(agentId, clock())) return { tasks: [] };
       const granted = await tasks.claim({
         agentId,
         capacity: budget,
@@ -1320,6 +1496,54 @@ function inbound(options) {
       if (closed || clock() >= deadline) return { tasks: [] };
       await sleep(Math.min(pollMs, Math.max(0, deadline - clock())));
       if (closed) return { tasks: [] };
+    }
+  }
+
+  /**
+   * Offer a pending update job to an idle device. The device token authorizes the wait; a live
+   * (running) task lease blocks the offer, because the helper must not replace files while a
+   * task is executing. The report token is returned only here and only once per offer.
+   */
+  async function updateWait(agentId, body, req, revalidate) {
+    parseUpdateWait(body);
+    const descriptor = agents.get(agentId);
+    if (!descriptor) throw new ProtocolError("agentId", "unknown executor");
+    const now = clock();
+    deviceStore.markSeen(agentId, now);
+    agents.markSeen(agentId, now);
+    const device = deviceStore.getDevice(agentId, now);
+    const active = updateStore.getActiveJob(agentId, now);
+    // A device that no longer announces automatic updater support must not be handed a job.
+    if (device === undefined || clientUpdateSupport(device.declared) !== "auto") {
+      if (active !== undefined) updateStore.failActiveJob(agentId, "updater-capability-lost", now);
+      return { job: null };
+    }
+    if (active !== undefined && active.state !== "pending" && active.state !== "offered") {
+      return { job: null };
+    }
+    const deadline = clock() + updateWaitTimeoutMs;
+    let closed = false;
+    req.on("close", () => {
+      closed = true;
+    });
+    for (;;) {
+      if (!revalidate()) {
+        throw new DeviceStoreError("token-revoked", "device token is no longer valid");
+      }
+      // A running task is a live lease in practice: do not offer while it executes.
+      const running = await tasks.list({
+        agentId,
+        states: ["running"],
+        limit: 200,
+      });
+      if (running.length > 0) return { job: null };
+      const offer = updateStore.offerJob(agentId, clock());
+      if (offer !== null) {
+        return { job: { ...offer.job, reportToken: offer.reportToken } };
+      }
+      if (closed || clock() >= deadline) return { job: null };
+      await sleep(Math.min(pollMs, Math.max(0, deadline - clock())));
+      if (closed) return { job: null };
     }
   }
 
@@ -1517,10 +1741,14 @@ function ownerDevices({
   service,
   log,
   deviceStore,
+  updateStore,
   clock,
   notifyRevocation,
   onDirectoryChange,
   subscribeDeviceDirectory,
+  clientReleaseSigningKeys,
+  clientReleaseFetch,
+  clientReleaseMaxTarballBytes,
   streamPollMs,
   streamHeartbeatMs,
 }) {
@@ -1683,6 +1911,139 @@ function ownerDevices({
           send(res, 200, { ok: true, device: safeDevice(service, device.agentId, clock) });
           return;
         }
+        case "client-releases": {
+          if (verb !== "GET") return methodNotAllowed(res, "GET");
+          send(res, 200, {
+            ok: true,
+            releases: updateStore.listReleases(),
+            refreshedAt: updateStore.catalogRefreshedAt(),
+          });
+          return;
+        }
+        case "client-releases-refresh": {
+          if (verb !== "POST") return methodNotAllowed(res, "POST");
+          const input = await readOwnerBody(req);
+          // No URL, command, profile, channel, or repo may be supplied by the caller.
+          rejectUnknownFields(input, []);
+          const now = clock();
+          const fetched = await fetchVerifiedClientReleases({
+            fetchImpl: clientReleaseFetch,
+            keys: clientReleaseSigningKeys,
+            maxTarballBytes: clientReleaseMaxTarballBytes,
+            now,
+          });
+          if (fetched.ok !== true) {
+            updateStore.recordCatalogRefresh("owner", false, fetched.error ?? "refresh-failed", now);
+            send(res, 502, {
+              ok: false,
+              error: {
+                code: fetched.error ?? "refresh-failed",
+                message: "client release catalog refresh failed",
+              },
+            });
+            return;
+          }
+          let added = 0;
+          let updated = 0;
+          let skipped = 0;
+          const errors = [...fetched.errors];
+          for (const release of fetched.releases) {
+            try {
+              const existing = updateStore.getRelease(release.version);
+              updateStore.upsertRelease(release, now);
+              if (existing === undefined) added += 1;
+              else updated += 1;
+            } catch (error) {
+              skipped += 1;
+              errors.push({
+                tag: release.tag,
+                code: error instanceof UpdateStoreError ? error.code : "store-failed",
+              });
+            }
+          }
+          skipped += fetched.errors.length;
+          updateStore.recordCatalogRefresh(
+            "owner",
+            true,
+            `added=${added} updated=${updated} skipped=${skipped}`,
+            now,
+          );
+          send(res, 200, {
+            ok: true,
+            added,
+            updated,
+            skipped,
+            errors,
+            releases: updateStore.listReleases(),
+            refreshedAt: updateStore.catalogRefreshedAt(),
+          });
+          return;
+        }
+        case "update": {
+          if (verb !== "POST") return methodNotAllowed(res, "POST");
+          const input = await readOwnerBody(req);
+          // Target version only; no URL/command/profile/sha256/manifest is accepted.
+          rejectUnknownFields(input, ["agentId", "targetVersion"]);
+          const agentId = requiredTextField(input, "agentId");
+          const targetVersion = requiredTextField(input, "targetVersion");
+          const device = deviceStore.getDevice(agentId, clock());
+          if (device === undefined) throw new OwnerHttpError(404, "device not found");
+          const job = updateStore.requestUpdate({
+            actor: "owner",
+            device: {
+              agentId: device.agentId,
+              kind: device.kind,
+              status: device.status,
+              version: device.version,
+              dshVersion: device.dshVersion,
+              declared: device.declared,
+            },
+            targetVersion,
+            now: clock(),
+          });
+          send(res, 200, { ok: true, job });
+          return;
+        }
+        case "update-cancel": {
+          if (verb !== "POST") return methodNotAllowed(res, "POST");
+          const input = await readOwnerBody(req);
+          rejectUnknownFields(input, ["jobId", "reason"]);
+          const jobId = requiredTextField(input, "jobId");
+          const reason = optionalReason(input, "owner cancelled update");
+          const job = updateStore.cancel(jobId, "owner", reason, clock());
+          send(res, 200, { ok: true, job });
+          return;
+        }
+        case "update-status": {
+          if (verb !== "GET") return methodNotAllowed(res, "GET");
+          const query = parseUpdateStatusQuery(req.url);
+          if (query.jobId !== undefined) {
+            const job = updateStore.getJob(query.jobId, clock());
+            if (job === undefined) throw new OwnerHttpError(404, "update job not found");
+            send(res, 200, { ok: true, job });
+            return;
+          }
+          if (query.agentId !== undefined) {
+            const job = updateStore.latestJobForAgent(query.agentId, clock());
+            send(res, 200, { ok: true, job: job ?? null });
+            return;
+          }
+          send(res, 200, { ok: true, jobs: updateStore.listJobs(clock(), { limit: query.limit }) });
+          return;
+        }
+        case "update-audit": {
+          if (verb !== "GET") return methodNotAllowed(res, "GET");
+          const query = parseUpdateAuditQuery(req.url);
+          send(res, 200, {
+            ok: true,
+            audit: updateStore.listAudit({
+              ...(query.agentId === undefined ? {} : { agentId: query.agentId }),
+              ...(query.jobId === undefined ? {} : { jobId: query.jobId }),
+              ...(query.limit === undefined ? {} : { limit: query.limit }),
+            }),
+          });
+          return;
+        }
         default:
           send(res, 404, { ok: false, error: { message: "unknown route" } });
           return;
@@ -1715,6 +2076,24 @@ function ownerDevices({
                 ? "device state conflicts with the request"
                 : "invalid request";
         send(res, status, { ok: false, error: { message } });
+        return;
+      }
+      if (error instanceof UpdateStoreError) {
+        const status =
+          error.code === "job-not-found" || error.code === "release-not-found"
+            ? 404
+            : error.code === "active-job" ||
+                error.code === "conflict" ||
+                error.code === "state-transition" ||
+                error.code === "cancel-after-acceptance" ||
+                error.code === "not-active" ||
+                error.code === "device-revoked"
+              ? 409
+              : 400;
+        send(res, status, {
+          ok: false,
+          error: { code: error.code, message: error.message },
+        });
         return;
       }
       log("owner devices route failed");
@@ -1878,6 +2257,49 @@ function parseTaskListQuery(url) {
     query[param] = value;
   }
   return query;
+}
+
+function readUpdateQuery(url, allowed) {
+  let params;
+  try {
+    params = new URL(url, "http://astronexus.local").searchParams;
+  } catch {
+    throw new OwnerHttpError(400, "invalid query string");
+  }
+  for (const key of params.keys()) {
+    if (!allowed.has(key)) throw new OwnerHttpError(400, `unknown query parameter: ${key}`);
+    if (params.getAll(key).length > 1) {
+      throw new OwnerHttpError(400, `duplicate query parameter: ${key}`);
+    }
+  }
+  const query = {};
+  for (const key of ["agentId", "jobId"]) {
+    if (!allowed.has(key)) continue;
+    const value = params.get(key);
+    if (value === null) continue;
+    if (value.trim() === "") throw new OwnerHttpError(400, `${key} must be a non-empty string`);
+    query[key] = value;
+  }
+  const limitRaw = params.get("limit");
+  if (limitRaw !== null) {
+    if (!/^[0-9]+$/.test(limitRaw)) throw new OwnerHttpError(400, "limit must be an integer");
+    const limit = Number(limitRaw);
+    if (limit < 1 || limit > 500) throw new OwnerHttpError(400, "limit must be between 1 and 500");
+    query.limit = limit;
+  }
+  return query;
+}
+
+function parseUpdateStatusQuery(url) {
+  const query = readUpdateQuery(url, new Set(["agentId", "jobId", "limit"]));
+  if (query.agentId !== undefined && query.jobId !== undefined) {
+    throw new OwnerHttpError(400, "agentId and jobId cannot be combined");
+  }
+  return query;
+}
+
+function parseUpdateAuditQuery(url) {
+  return readUpdateQuery(url, new Set(["agentId", "jobId", "limit"]));
 }
 
 /**

@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -223,6 +223,155 @@ test("0007 registers the astronexus mode session event for durable mode state", 
   assert.match(patch, /dsh-session\/lib\/index\.js/);
   assert.match(patch, /KNOWN_SESSION_EVENT_TYPES/);
 });
+
+/**
+ * Locate an installed DSH 0.3.0-rc.4 tree for the real patch dry-run. The repository only
+ * vendors the `dsh` launcher tarball, while these patches touch its dependency packages; CI
+ * can point `DSH_FROZEN_TREE` at a clean global install (the directory holding `node_modules`).
+ */
+function findFrozenRc4Tree(): string | undefined {
+  const candidates = [process.env.DSH_FROZEN_TREE, process.env.DSH_RC4_TREE].filter(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  );
+  for (const candidate of candidates) {
+    for (const root of [candidate, join(candidate, "..")]) {
+      const manifest = join(root, "node_modules", "@deepseek-ai", "dsh-schedule", "package.json");
+      if (!existsSync(manifest)) continue;
+      const version = (JSON.parse(readFileSync(manifest, "utf8")) as { version?: string }).version;
+      if (version === "0.3.0-rc.4") return root;
+    }
+  }
+  return undefined;
+}
+
+const frozenRc4Tree = findFrozenRc4Tree();
+
+test("0008 pre-binds ordinary fork children to the source session's identity domain", () => {
+  const patch = readFileSync(
+    new URL("../../core/patches/0008-session-fork-domain.patch", import.meta.url),
+    "utf8",
+  );
+  const registry = readFileSync(
+    new URL("../../core/patches/README.md", import.meta.url),
+    "utf8",
+  );
+  assert.match(registry, /\| `0008-session-fork-domain\.patch` \| `0\.3\.0-rc\.4` \|/);
+  assert.match(patch, /dsh-api-session-controller\/src\/commands\.ts/);
+  assert.match(patch, /dsh-api-session-controller\/lib\/index\.js/);
+  const added = patch
+    .split("\n")
+    .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+    .join("\n");
+  // Both the TypeScript source and the compiled lib call the optional domain service.
+  assert.match(added, /this\.ctx\.get\('astronexusDomains'\)\?\.inheritFork\(childId, request\.sessionId\)/);
+  assert.match(added, /this\.ctx\.get\("astronexusDomains"\)\?\.inheritFork\(childId, request\.sessionId\)/);
+  // Ordinary forks omit `parentSession`; the seam must not be limited to side conversations.
+  assert.equal(/request\.origin === ['"]side['"]/.test(added), false);
+  // The service stays optional: no new hard inject and no dependency on an existing binding.
+  assert.equal(/inject\s*=/.test(added), false);
+  const sourceHunk = patch.slice(
+    0,
+    patch.indexOf("--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js"),
+  );
+  assert.ok(
+    sourceHunk.indexOf("inheritFork(childId, request.sessionId)") <
+      sourceHunk.indexOf("source.data.fork(childId"),
+    "the child must be pre-bound before the fork creates it",
+  );
+});
+
+test("0009 binds schedule tasks and pre-binds schedule-created sessions by domain", () => {
+  const patch = readFileSync(
+    new URL("../../core/patches/0009-schedule-domain.patch", import.meta.url),
+    "utf8",
+  );
+  const registry = readFileSync(
+    new URL("../../core/patches/README.md", import.meta.url),
+    "utf8",
+  );
+  assert.match(registry, /\| `0009-schedule-domain\.patch` \| `0\.3\.0-rc\.4` \|/);
+  for (const path of [
+    "dsh-schedule/src/index.ts",
+    "dsh-schedule/src/runtime.ts",
+    "dsh-schedule/lib/index.js",
+    "dsh-schedule/lib/types/index.d.ts",
+  ]) {
+    assert.match(patch, new RegExp(path.replaceAll("/", "\\/")));
+  }
+  const added = patch
+    .split("\n")
+    .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+    .join("\n");
+  // Create and edit both capture the task's domain through the optional service.
+  assert.match(added, /domains\.bindSchedule\(scheduleId, actorSessionId, domainId\)/);
+  assert.match(added, /this\.bindTaskDomain\(id, actorSessionId, target\)/);
+  assert.match(added, /this\.bindTaskDomain\(request\.id, actorSessionId, effectiveTarget\)/);
+  assert.match(added, /typeof domains\.bindSchedule !== ['"]function['"]/);
+  assert.match(added, /if \(domains === undefined\) return/);
+  // `new`/`new_once` creation pre-binds through the schedule seam and fails closed when missing.
+  assert.match(added, /domains\.inheritSchedule\(sessionId, task\.record\.id\)/);
+  assert.match(added, /typeof domains\.inheritSchedule !== ['"]function['"]/);
+  assert.match(added, /if \(domains !== undefined\)/);
+  // The patched service advertises the capability for the identity plugin's schedule guard.
+  assert.match(added, /supportsSessionDomainInheritance/);
+  assert.match(patch, /readonly supportsSessionDomainInheritance: boolean;/);
+  assert.match(patch, /supportsSessionDomainInheritance = true/);
+  const sourceRuntime = patch.slice(
+    patch.indexOf("--- a/node_modules/@deepseek-ai/dsh-schedule/src/runtime.ts"),
+    patch.indexOf("--- a/node_modules/@deepseek-ai/dsh-schedule/lib/index.js"),
+  );
+  assert.ok(
+    sourceRuntime.indexOf("inheritSchedule(sessionId, task.record.id)") <
+      sourceRuntime.indexOf("agent ??= await this.createAgent(sessionId, target.create)"),
+    "the Session must be pre-bound before the schedule creates it",
+  );
+  const addedRuntime = sourceRuntime
+    .split("\n")
+    .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+    .join("\n");
+  assert.equal(
+    /target\.kind === ['"]session['"]/.test(addedRuntime),
+    false,
+    "a session target must keep using that target session's binding",
+  );
+});
+
+test(
+  "the 0008 and 0009 patches apply cleanly to a DSH 0.3.0-rc.4 tree when one is available",
+  { skip: frozenRc4Tree === undefined ? "set DSH_FROZEN_TREE to an installed DSH 0.3.0-rc.4 tree" : false },
+  (t) => {
+    if (spawnSync("patch", ["--version"], { stdio: "ignore" }).status !== 0) {
+      t.skip("the patch command is not installed");
+      return;
+    }
+    const tmp = mkdtempSync(join(tmpdir(), "astro-dsh-patch-"));
+    try {
+      const patchRoot = frozenRc4Tree as string;
+      for (const name of ["0008-session-fork-domain.patch", "0009-schedule-domain.patch"]) {
+        const patchPath = fileURLToPath(
+          new URL(`../../core/patches/${name}`, import.meta.url),
+        );
+        const patch = readFileSync(patchPath, "utf8");
+        for (const match of patch.matchAll(/^--- a\/(.+)$/gm)) {
+          const relative = match[1];
+          if (relative === undefined) continue;
+          const source = join(patchRoot, relative);
+          assert.ok(existsSync(source), `${relative} must exist in the frozen tree`);
+          const target = join(tmp, relative);
+          mkdirSync(dirname(target), { recursive: true });
+          writeFileSync(target, readFileSync(source));
+        }
+        const result = spawnSync("patch", ["-p1", "--dry-run", "-i", patchPath], {
+          cwd: tmp,
+          encoding: "utf8",
+        });
+        assert.equal(result.status, 0, `${name} must apply cleanly: ${result.stdout}${result.stderr}`);
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
 
 test("private deployment files are ignored while examples stay visible", () => {
   const ignore = readFileSync(new URL("../../.gitignore", import.meta.url), "utf8");

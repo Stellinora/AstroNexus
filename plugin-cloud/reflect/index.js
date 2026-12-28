@@ -5,6 +5,12 @@ import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.
 import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-store.ts";
 import { normalizeMemoryText } from "@astronexus/dsh-domain/memory/maintenance.ts";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
+import { readDomainService } from "@astronexus/dsh-domain/executor/services.ts";
+import {
+  DEFAULT_DOMAIN_ID,
+  QUARANTINE_DOMAIN_ID,
+  normalizeDomainId,
+} from "@astronexus/dsh-domain/scope.ts";
 
 export const name = "astronexus-reflect";
 export const inject = ["agentDefaultModel", "llm"];
@@ -17,6 +23,41 @@ const KNOWLEDGE_KINDS = new Set([
   "workflow",
   "blocker",
 ]);
+
+function configuredDomains(ctx, fallbackDefault) {
+  const service = readDomainService(ctx);
+  if (service === undefined) {
+    return [{ id: fallbackDefault, autoMemory: true }];
+  }
+  let domains = [];
+  try {
+    domains = typeof service.listDomains === "function" ? service.listDomains() : [];
+  } catch {
+    domains = [];
+  }
+  if (!Array.isArray(domains)) return [];
+  return domains
+    .map((domain) => ({
+      id:
+        domain && typeof domain.id === "string" && domain.id.trim() !== ""
+          ? domain.id.trim()
+          : "",
+      autoMemory: domain && domain.autoMemory === true,
+    }))
+    .filter((domain) => domain.id !== "" && domain.id !== QUARANTINE_DOMAIN_ID);
+}
+
+function autoMemoryEnabled(ctx, domainId) {
+  const service = readDomainService(ctx);
+  if (service === undefined) return true;
+  try {
+    const definition =
+      typeof service.getDomain === "function" ? service.getDomain(domainId) : undefined;
+    return definition !== undefined && definition.autoMemory === true;
+  } catch {
+    return false;
+  }
+}
 
 const REFLECTION_PROMPT = `You are a memory distiller for a long-lived assistant.
 You receive turn-level transcripts. Extract two things:
@@ -42,15 +83,29 @@ export function apply(ctx, config = {}) {
   // conversations is still an open question (docs/11 #3), so keeping everything is the safe side.
   const episodeRetentionMs = Number(config.episodeRetentionMs ?? 0);
   // Scope episode reads to this deployment's project; absent config keeps the old unscoped queue.
-  const episodeScope = config.projectId ? { projectId: config.projectId } : undefined;
+  const projectScope = config.projectId ? { projectId: config.projectId } : {};
   const debug = config.debug === true;
   const log = (...args) => {
     if (debug) console.error("[astronexus-reflect]", ...args);
   };
 
-  const memory = new SqliteMemoryStore(dbPath);
-  const experience = new SqliteExperienceStore(dbPath);
-  const episodes = new SqliteEpisodeStore(dbPath);
+  const initialDefaultDomainId = normalizeDomainId(
+    config.defaultDomainId ?? config.domainId,
+    readDomainService(ctx)?.defaultDomainId ?? DEFAULT_DOMAIN_ID,
+  );
+  const currentDefaultDomainId = () => {
+    const service = readDomainService(ctx);
+    const candidate =
+      service && typeof service.defaultDomainId === "string"
+        ? service.defaultDomainId.trim()
+        : "";
+    return candidate !== "" ? candidate : initialDefaultDomainId;
+  };
+  const memory = new SqliteMemoryStore(dbPath, { defaultDomainId: initialDefaultDomainId });
+  const experience = new SqliteExperienceStore(dbPath, {
+    defaultDomainId: initialDefaultDomainId,
+  });
+  const episodes = new SqliteEpisodeStore(dbPath, { defaultDomainId: initialDefaultDomainId });
 
   const memoryMaintenance = {
     ...(config.decayAfterMs ? { decayAfterMs: config.decayAfterMs } : {}),
@@ -80,30 +135,47 @@ export function apply(ctx, config = {}) {
 
   let busy = false;
   let lastAbandoned = 0;
+  const domainsNow = () => configuredDomains(ctx, currentDefaultDomainId());
   const tick = async () => {
     if (busy) return;
     busy = true;
     log("tick start");
     try {
-      await memory.maintenance(memoryMaintenance);
-      await experience.maintenance(experienceMaintenance);
+      const domains = domainsNow();
+      for (const domain of domains) {
+        await memory.maintenance({ ...memoryMaintenance, domainId: domain.id });
+        await experience.maintenance({ ...experienceMaintenance, domainId: domain.id });
+      }
       if (episodeRetentionMs > 0) {
-        const pruned = await episodes.pruneReflected(episodeRetentionMs);
-        if (pruned > 0) log("pruned episodes", pruned);
+        for (const domain of domains) {
+          const pruned = await episodes.pruneReflected(episodeRetentionMs, undefined, {
+            domainId: domain.id,
+          });
+          if (pruned > 0) log("pruned episodes", domain.id, pruned);
+        }
       }
       log("maintenance done");
       if (config.reflection !== false) {
-        const result = await reflectOnce(ctx, { memory, experience, episodes }, reflection);
-        log("reflection", result);
-        if (result.abandoned > lastAbandoned) {
+        let abandoned = 0;
+        for (const domain of domains) {
+          if (!domain.autoMemory) continue;
+          const result = await reflectOnce(
+            ctx,
+            { memory, experience, episodes },
+            { ...reflection, domainId: domain.id },
+          );
+          log("reflection", domain.id, result);
+          abandoned += result.abandoned ?? 0;
+        }
+        if (abandoned > lastAbandoned) {
           // Not a debug-only signal: abandoned episodes are transcripts that will never be
           // distilled unless the cap is raised, so it has to be visible in normal operation.
           console.warn(
-            `[astronexus-reflect] ${result.abandoned} episode(s) hit the attempt cap and will not be retried; ` +
+            `[astronexus-reflect] ${abandoned} episode(s) hit the attempt cap and will not be retried; ` +
               "transcripts are still in the episode table (raise maxReflectionAttempts to resume)",
           );
         }
-        lastAbandoned = result.abandoned ?? 0;
+        lastAbandoned = abandoned;
       }
     } catch (error) {
       log("tick error", error && error.message ? error.message : error);
@@ -131,17 +203,24 @@ export function apply(ctx, config = {}) {
   let keepAlive = null;
   // memory 插件在同一个 turn/end 上是 fire-and-forget 落库，所以「等一个固定延迟」永远在赌：
   // 赌短了读到空批次，赌长了进程已经退出。改成轮询到 episode 真的出现为止，再冲刷。
+  const hasPending = async () => {
+    for (const domain of domainsNow()) {
+      if (!domain.autoMemory) continue;
+      const pending = await episodes
+        .recentUnreflected(1, 1, { ...projectScope, domainId: domain.id })
+        .catch(() => []);
+      if (pending.length > 0) return true;
+    }
+    return false;
+  };
   const waitForPending = async (budgetMs) => {
     const deadline = Date.now() + budgetMs;
     while (Date.now() < deadline) {
-      const pending = await episodes.recentUnreflected(1, 1, episodeScope).catch(() => []);
-      if (pending.length > 0) return true;
+      if (await hasPending()) return true;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     return false;
   };
-  const hasPending = async () =>
-    (await episodes.recentUnreflected(1, 1, episodeScope).catch(() => [])).length > 0;
   const flush = () => {
     if (flushing) return flushing;
     keepAlive = setInterval(() => {}, 1000);
@@ -214,7 +293,40 @@ function formatToolOutcome(outcome) {
 export async function reflectOnce(ctx, stores, options = {}) {
   const batchSize = options.batchSize ?? 5;
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
-  const episodeScope = options.projectId ? { projectId: options.projectId } : undefined;
+  const service = readDomainService(ctx);
+  let domainId;
+  if (typeof options.domainId === "string" && options.domainId.trim() !== "") {
+    domainId = normalizeDomainId(options.domainId, DEFAULT_DOMAIN_ID);
+  } else if (service === undefined) {
+    domainId = DEFAULT_DOMAIN_ID;
+  } else {
+    // Tick passes one domain explicitly. A direct call without a domain picks one eligible
+    // domain that actually has work; it still never combines two domains into one batch.
+    const preferred = normalizeDomainId(service.defaultDomainId, DEFAULT_DOMAIN_ID);
+    const candidates = [
+      preferred,
+      ...configuredDomains(ctx, preferred).map((domain) => domain.id),
+    ];
+    domainId = preferred;
+    for (const candidate of [...new Set(candidates)]) {
+      if (!autoMemoryEnabled(ctx, candidate)) continue;
+      const probe = await stores.episodes.recentUnreflected(1, maxAttempts, {
+        ...(options.projectId ? { projectId: options.projectId } : {}),
+        domainId: candidate,
+      });
+      if (probe.length > 0) {
+        domainId = candidate;
+        break;
+      }
+    }
+  }
+  if (!autoMemoryEnabled(ctx, domainId)) {
+    return { episodes: 0, knowledge: 0, experience: 0, skipped: "auto-memory-disabled" };
+  }
+  const episodeScope = {
+    ...(options.projectId ? { projectId: options.projectId } : {}),
+    domainId,
+  };
   const batch = await stores.episodes.recentUnreflected(batchSize, maxAttempts, episodeScope);
   if (batch.length === 0) {
     return { episodes: 0, knowledge: 0, experience: 0 };
@@ -310,7 +422,7 @@ export async function reflectOnce(ctx, stores, options = {}) {
     // recoverable state; marking it reflected throws the transcript away for good. Retry until
     // the attempt cap, then leave it for countAbandoned() to report.
     const skipped = output.trim() === "" ? "empty-output" : "unparseable";
-    await stores.episodes.markAttempt(episodeIds);
+    await stores.episodes.markAttempt(episodeIds, { domainId });
     if (options.debug) {
       console.error(
         `[astronexus-reflect] ${skipped}; ${episodeIds.length} episode(s) kept for retry`,
@@ -322,7 +434,7 @@ export async function reflectOnce(ctx, stores, options = {}) {
       knowledge: 0,
       experience: 0,
       skipped,
-      abandoned: await stores.episodes.countAbandoned(maxAttempts),
+      abandoned: await stores.episodes.countAbandoned(maxAttempts, { domainId }),
     };
   }
 
@@ -330,7 +442,9 @@ export async function reflectOnce(ctx, stores, options = {}) {
   // part of this output would persist knowledge derived from a transcript that is now a tombstone,
   // so abandon the whole batch without marking attempts or reflected; the next tick re-reads the
   // surviving episodes and distils them without the forgotten member.
-  const unforgotten = new Set(await stores.episodes.unforgottenIds(episodeIds));
+  const unforgotten = new Set(
+    await stores.episodes.unforgottenIds(episodeIds, { domainId }),
+  );
   if (unforgotten.size !== episodeIds.length) {
     if (options.debug) {
       console.error(
@@ -345,6 +459,7 @@ export async function reflectOnce(ctx, stores, options = {}) {
 
   const existingKnowledge = await stores.memory.list({
     limit: 500,
+    domainId,
     ...(projectId ? { projectId } : {}),
   });
   const knowledgeSeen = new Set(
@@ -356,6 +471,7 @@ export async function reflectOnce(ctx, stores, options = {}) {
     if (knowledgeSeen.has(key)) continue;
     knowledgeSeen.add(key);
     await stores.memory.ingest({
+      domainId,
       kind: item.kind,
       payload: { text: item.text },
       searchText: item.text,
@@ -368,6 +484,7 @@ export async function reflectOnce(ctx, stores, options = {}) {
 
   const existingExperience = await stores.experience.list({
     limit: 500,
+    domainId,
     ...(projectId ? { projectId } : {}),
   });
   const experienceSeen = new Set(
@@ -382,6 +499,7 @@ export async function reflectOnce(ctx, stores, options = {}) {
     if (experienceSeen.has(key)) continue;
     experienceSeen.add(key);
     await stores.experience.remember({
+      domainId,
       situation: item.situation,
       action: item.action,
       outcome: item.outcome,
@@ -395,12 +513,12 @@ export async function reflectOnce(ctx, stores, options = {}) {
     experienceWritten += 1;
   }
 
-  await stores.episodes.markReflected(episodeIds);
+  await stores.episodes.markReflected(episodeIds, { domainId });
   return {
     episodes: batch.length,
     knowledge: knowledgeWritten,
     experience: experienceWritten,
-    abandoned: await stores.episodes.countAbandoned(maxAttempts),
+    abandoned: await stores.episodes.countAbandoned(maxAttempts, { domainId }),
   };
 }
 
