@@ -163,3 +163,65 @@ test("episode scope filters recentUnreflected like isVisible", async () => {
     await store.close();
   }
 });
+
+test("episode list pages newest first and can include forgotten tombstones", async () => {
+  const store = new SqliteEpisodeStore(":memory:");
+  try {
+    const make = (sessionId: string, turn: number, projectId?: string) =>
+      store.record({
+        sessionId,
+        turn,
+        startedAt: 1,
+        endedAt: 2,
+        projectId: projectId ?? null,
+        transcript: [{ role: "user", text: sessionId, seq: 1 }],
+      });
+    const first = await make("s-one", 1, "p1");
+    const second = await make("s-two", 1, "p2");
+    const third = await make("s-three", 1, "p1");
+    await store.forget(second.episodeId, { reason: "cleanup" });
+
+    const active = await store.list();
+    assert.deepEqual(
+      active.episodes.map((episode) => episode.episodeId),
+      [third.episodeId, first.episodeId],
+    );
+    assert.equal(active.nextBeforeId, null);
+
+    const all = await store.list({ includeForgotten: true });
+    assert.deepEqual(
+      all.episodes.map((episode) => episode.episodeId),
+      [third.episodeId, second.episodeId, first.episodeId],
+    );
+    assert.equal(all.episodes[1]?.lifecycle, "soft_deleted");
+    assert.deepEqual(all.episodes[1]?.transcript, []);
+
+    const page = await store.list({ includeForgotten: true, limit: 2 });
+    assert.deepEqual(
+      page.episodes.map((episode) => episode.episodeId),
+      [third.episodeId, second.episodeId],
+    );
+    assert.equal(page.nextBeforeId, second.episodeId);
+
+    const next = await store.list({
+      includeForgotten: true,
+      limit: 2,
+      ...(page.nextBeforeId === null ? {} : { beforeId: page.nextBeforeId }),
+    });
+    assert.deepEqual(
+      next.episodes.map((episode) => episode.episodeId),
+      [first.episodeId],
+    );
+    assert.equal(next.nextBeforeId, null);
+
+    const scoped = await store.list({ includeForgotten: true, projectId: "p1" });
+    assert.deepEqual(
+      scoped.episodes.map((episode) => episode.episodeId),
+      [third.episodeId, first.episodeId],
+    );
+    await assert.rejects(() => store.list({ limit: 0 }), /limit/);
+    await assert.rejects(() => store.list({ beforeId: 0 }), /beforeId/);
+  } finally {
+    await store.close();
+  }
+});

@@ -122,6 +122,24 @@ export interface EpisodeForgetResult {
   readonly alreadyForgotten: boolean;
 }
 
+/** Filters for an owner-facing episode list page. */
+export interface EpisodeListQuery {
+  /** Maximum rows in this page; defaults to 50. */
+  readonly limit?: number;
+  /** Return only rows with an id smaller than this cursor. */
+  readonly beforeId?: number;
+  /** Restrict to one project; omitted or null returns every project. */
+  readonly projectId?: string | null;
+  /** Include forgotten tombstones. Defaults to false so ordinary reads stay active-only. */
+  readonly includeForgotten?: boolean;
+}
+
+export interface EpisodeListPage {
+  readonly episodes: readonly Episode[];
+  /** Pass as `beforeId` to read the next (older) page, or null when there is no more. */
+  readonly nextBeforeId: number | null;
+}
+
 export interface EpisodeStore {
   record(input: EpisodeInput): Promise<Episode>;
   /** Read one episode, including a forgotten tombstone. */
@@ -143,6 +161,11 @@ export interface EpisodeStore {
   markAttempt(episodeIds: readonly number[]): Promise<void>;
   /** Unreflected, unforgotten episodes that already hit the attempt cap and will not be retried. */
   countAbandoned(maxAttempts?: number): Promise<number>;
+  /**
+   * Newest-first page for the owner UI. Forgotten tombstones are omitted unless requested;
+   * `nextBeforeId` is the cursor for the following older page.
+   */
+  list(query?: EpisodeListQuery): Promise<EpisodeListPage>;
   /**
    * Forget one episode: keep its metadata row as a tombstone and purge its transcript, tool
    * outcomes and end reason. Repeating the call is a no-op that reports `alreadyForgotten`.

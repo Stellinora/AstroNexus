@@ -7,6 +7,8 @@ import type {
   EpisodeForgetOptions,
   EpisodeForgetResult,
   EpisodeInput,
+  EpisodeListPage,
+  EpisodeListQuery,
   EpisodeMessage,
   EpisodeScope,
   EpisodeSource,
@@ -170,6 +172,41 @@ export class SqliteEpisodeStore implements EpisodeStore {
       )
       .get(maxAttempts) as unknown as { n: number };
     return Number(row.n);
+  }
+
+  async list(query: EpisodeListQuery = {}): Promise<EpisodeListPage> {
+    const limit = query.limit ?? 50;
+    if (!Number.isSafeInteger(limit) || limit < 1) {
+      throw new RangeError("limit must be a positive integer");
+    }
+    if (
+      query.beforeId !== undefined &&
+      (!Number.isSafeInteger(query.beforeId) || query.beforeId < 1)
+    ) {
+      throw new RangeError("beforeId must be a positive integer");
+    }
+    const conditions: string[] = [];
+    const parameters: (string | number)[] = [];
+    if (query.projectId !== undefined && query.projectId !== null) {
+      conditions.push("project_id = ?");
+      parameters.push(query.projectId);
+    }
+    if (query.includeForgotten !== true) conditions.push("forgotten_at IS NULL");
+    if (query.beforeId !== undefined) {
+      conditions.push("id < ?");
+      parameters.push(query.beforeId);
+    }
+    const where = conditions.length === 0 ? "" : `WHERE ${conditions.join(" AND ")}`;
+    const rows = this.#db
+      .prepare(`SELECT * FROM episode ${where} ORDER BY id DESC LIMIT ?`)
+      .all(...parameters, limit + 1) as unknown as EpisodeRow[];
+    const hasMore = rows.length > limit;
+    const episodes = (hasMore ? rows.slice(0, limit) : rows).map(toEpisode);
+    const last = episodes[episodes.length - 1];
+    return {
+      episodes,
+      nextBeforeId: hasMore && last !== undefined ? last.episodeId : null,
+    };
   }
 
   async forget(

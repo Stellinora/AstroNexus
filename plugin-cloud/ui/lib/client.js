@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
 		const { useCallback, useEffect, useRef, useState } = require("react");
 
 		let permissionNotificationTitle = "AstroNexus 审批";
+		let workspaceSessionService = null;
 
 		function loadPermissionNotificationTitle() {
 			if (typeof fetch !== "function") return;
@@ -1019,6 +1020,352 @@ window.__ModuleLoader__.load({
 }
 `;
 
+		const workspaceCss = `
+.astronexus-ws-root {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+
+.astronexus-ws-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.astronexus-ws-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+
+.astronexus-ws-subtitle {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-ws-body {
+  display: grid;
+  grid-template-columns: minmax(132px, 180px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+
+.astronexus-ws-nav {
+  position: sticky;
+  top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.astronexus-ws-nav-item {
+  appearance: none;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.astronexus-ws-nav-item:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.astronexus-ws-nav-item[aria-current="page"] {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+
+.astronexus-ws-content,
+.astronexus-ws-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.astronexus-ws-toolbar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.astronexus-ws-field {
+  display: flex;
+  flex: 1 1 180px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.astronexus-ws-label {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-ws-select,
+.astronexus-ws-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  outline: none;
+}
+
+.astronexus-ws-input::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.astronexus-ws-select:focus,
+.astronexus-ws-input:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.astronexus-ws-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.astronexus-ws-btn:hover:not(:disabled) {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.astronexus-ws-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.astronexus-ws-btn--primary {
+  border-color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.astronexus-ws-btn--danger {
+  border-color: var(--dsw-alias-label-danger);
+  color: var(--dsw-alias-label-danger);
+}
+
+.astronexus-ws-hint {
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-ws-error {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-ws-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border: 0.5px dashed var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-ws-empty p {
+  margin: 0;
+}
+
+.astronexus-ws-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.astronexus-ws-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-base);
+}
+
+.astronexus-ws-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.astronexus-ws-card-title {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-ws-chip {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.astronexus-ws-chip--danger {
+  color: var(--dsw-alias-label-danger);
+}
+
+.astronexus-ws-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 4px 12px;
+  min-width: 0;
+  margin: 0;
+}
+
+.astronexus-ws-meta-item {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-ws-meta-key {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.astronexus-ws-meta-value {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.astronexus-ws-transcript {
+  max-height: 160px;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-ws-tombstone {
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-ws-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 0.5px solid var(--dsw-alias-label-danger);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.astronexus-ws-confirm-text {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-ws-actions,
+.astronexus-ws-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (max-width: 720px) {
+  .astronexus-ws-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .astronexus-ws-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+  }
+}
+`;
+
 		const PERMISSION_KIND_LABELS = { permanent: "永久", single: "单次", paragraph: "段落" };
 		const PERMISSION_STATE_LABELS = { active: "生效", consumed: "已使用", revoked: "已撤销", expired: "已过期" };
 		const PERMISSION_REQUEST_STATUS_LABELS = {
@@ -1064,6 +1411,34 @@ window.__ModuleLoader__.load({
 			cancelled: "已取消",
 			canceled: "已取消",
 			unknown: "未知",
+		};
+		const WORKSPACE_MEMORY_API = "/_astronexus/memory";
+		const WORKSPACE_PERMISSIONS_API = "/_astronexus/permissions";
+		const WORKSPACE_EPISODE_PAGE = 50;
+		const WORKSPACE_USAGE_LIMIT = 100;
+		const WORKSPACE_USAGE_POLL_MS = 5000;
+		const WORKSPACE_FORGET_REASON_MAX = 500;
+		const WORKSPACE_USAGE_SOURCE_LABELS = {
+			authorize: "授权校验",
+			wait: "等待领取",
+			backfill: "补录",
+		};
+		const WORKSPACE_EPISODE_SOURCE_LABELS = {
+			human: "人工",
+			goal: "目标",
+			schedule: "计划",
+			system: "系统",
+			"tool-result": "工具结果",
+			unknown: "未知",
+		};
+		const WORKSPACE_EPISODE_VISIBILITY_LABELS = {
+			private: "私有",
+			project: "项目",
+			global: "全局",
+		};
+		const WORKSPACE_EPISODE_LIFECYCLE_LABELS = {
+			active: "生效",
+			soft_deleted: "已遗忘",
 		};
 
 		function permissionTruncate(text) {
@@ -3583,11 +3958,971 @@ window.__ModuleLoader__.load({
 				],
 			});
 		}
+
+		function workspaceErrorMessage(error, fallback) {
+			const status = error && typeof error.status === "number" ? error.status : 0;
+			if (status === 401) return "登录已失效，请重新登录后再试。";
+			if (status === 403) return "当前账号无权执行此操作（仅 owner 可用）。";
+			if (status === 404) return "目标不存在或已被清理。";
+			return permissionErrorMessage(error, fallback);
+		}
+
+		// DSH 0.3 的 sessions.list 是快照对象；旧宿主或测试替身可能仍是函数或数组。
+		function workspaceSessionOptions(service = workspaceSessionService) {
+			if (!service) return [];
+			let list;
+			try {
+				list = service.list;
+			} catch {
+				return [];
+			}
+			let state;
+			try {
+				if (typeof list === "function") state = list();
+				else if (list && typeof list.getSnapshot === "function") state = list.getSnapshot();
+				else return [];
+			} catch {
+				return [];
+			}
+			const rows = [];
+			const push = (id, title) => {
+				const text = permissionText(id).trim();
+				if (text === "") return;
+				rows.push({ id: text, title: permissionText(title).trim() || text });
+			};
+			if (Array.isArray(state)) {
+				for (const item of state) {
+					const value = permissionObject(item);
+					push(value.id || value.sessionId, value.displayTitle || value.title);
+				}
+			} else {
+				const value = permissionObject(state);
+				const ids = Array.isArray(value.ids) ? value.ids : [];
+				const byId = permissionObject(value.byId);
+				for (const rawId of ids) {
+					const id = permissionText(rawId).trim();
+					if (id === "") continue;
+					const row = permissionObject(byId[id]);
+					push(id, row.displayTitle || row.title);
+				}
+			}
+			const seen = new Set();
+			return rows.filter((row) => {
+				if (seen.has(row.id)) return false;
+				seen.add(row.id);
+				return true;
+			});
+		}
+
+		function workspaceRefreshSessions() {
+			const service = workspaceSessionService;
+			if (!service || typeof service.refresh !== "function") return Promise.resolve();
+			try {
+				return Promise.resolve(service.refresh()).catch(() => {});
+			} catch {
+				return Promise.resolve();
+			}
+		}
+
+		function workspaceUsageStreamSnapshot(value) {
+			if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+			if (value.ok === false) return null;
+			if (!Array.isArray(value.usage)) return null;
+			return permissionObjects(value.usage);
+		}
+
+		function workspaceUsageView(usage) {
+			const value = permissionObject(usage);
+			return {
+				usageId: permissionText(value.usageId).trim(),
+				capability: permissionText(value.capability).trim() || "未知能力",
+				kindLabel: permissionLabel(value.kind, PERMISSION_KIND_LABELS),
+				sourceLabel: permissionLabel(value.source, WORKSPACE_USAGE_SOURCE_LABELS),
+				deviceId: permissionText(value.deviceId).trim(),
+				usedAt: formatPermissionTime(value.usedAt),
+				grantId: permissionText(value.grantId).trim(),
+				requestId: permissionText(value.requestId).trim(),
+				taskId: permissionText(value.taskId).trim(),
+				callId: permissionText(value.callId).trim(),
+				clientRequestId: permissionText(value.clientRequestId).trim(),
+				scope: permissionText(value.scope).trim(),
+				stopWhen: permissionText(value.stopWhen).trim(),
+				grantedBy: permissionText(value.grantedBy).trim(),
+				approvalId: permissionText(value.approvalId).trim(),
+			};
+		}
+
+		function workspaceUsageListState(input) {
+			const value = permissionObject(input);
+			const usage = permissionObjects(value.usage);
+			const loaded = value.loaded === true;
+			const loading = value.loading === true;
+			const forbidden = value.forbidden === true;
+			const error = permissionText(value.error);
+			const sessionId = permissionText(value.sessionId).trim();
+			if (forbidden) return { mode: "forbidden", usage: [] };
+			if (sessionId === "") return { mode: "no-session", usage: [] };
+			if (!loaded && (loading || error === "")) return { mode: "loading", usage: [] };
+			if (!loaded && error !== "") return { mode: "error", usage: [] };
+			if (usage.length === 0) return { mode: "empty", usage: [] };
+			return { mode: "list", usage };
+		}
+
+		function workspaceEpisodeView(episode) {
+			const value = permissionObject(episode);
+			const episodeId = Number(value.episodeId);
+			const transcript = permissionObjects(value.transcript);
+			const rawLifecycle = permissionText(value.lifecycle).trim();
+			const forgottenAt = value.forgottenAt;
+			const forgotten = rawLifecycle === "soft_deleted"
+				|| (forgottenAt !== null && forgottenAt !== undefined);
+			const lifecycle = rawLifecycle || (forgotten ? "soft_deleted" : "active");
+			const reflected = value.reflectedAt !== null && value.reflectedAt !== undefined;
+			const messages = transcript.map((message) => {
+				const role = permissionText(message.role).trim() === "assistant" ? "助手" : "用户";
+				return role + "：" + permissionText(message.text);
+			}).join("\n");
+			return {
+				episodeId: Number.isSafeInteger(episodeId) ? episodeId : null,
+				sessionId: permissionText(value.sessionId).trim(),
+				turn: permissionText(value.turn).trim(),
+				lifecycle,
+				lifecycleLabel: permissionLabel(lifecycle, WORKSPACE_EPISODE_LIFECYCLE_LABELS),
+				forgotten,
+				forgottenAt: forgotten ? formatPermissionTime(forgottenAt) : "",
+				forgottenReason: permissionText(value.forgottenReason).trim(),
+				sourceLabel: permissionLabel(value.source, WORKSPACE_EPISODE_SOURCE_LABELS),
+				visibilityLabel: permissionLabel(value.visibility, WORKSPACE_EPISODE_VISIBILITY_LABELS),
+				projectId: permissionText(value.projectId).trim(),
+				startedAt: formatPermissionTime(value.startedAt),
+				endedAt: formatPermissionTime(value.endedAt),
+				reflectionLabel: reflected ? "已反思" : "未反思",
+				reflectedAt: reflected ? formatPermissionTime(value.reflectedAt) : "",
+				attempts: permissionText(value.attempts).trim(),
+				endReason: permissionText(value.endReason).trim(),
+				toolOutcomeCount: Array.isArray(value.toolOutcomes) ? value.toolOutcomes.length : 0,
+				transcriptCount: transcript.length,
+				transcriptPreview: permissionTruncate(messages),
+			};
+		}
+
+		function workspaceEpisodeListState(input) {
+			const value = permissionObject(input);
+			const episodes = permissionObjects(value.episodes);
+			const loaded = value.loaded === true;
+			const loading = value.loading === true;
+			const forbidden = value.forbidden === true;
+			const error = permissionText(value.error);
+			if (forbidden) return { mode: "forbidden", episodes: [] };
+			if (!loaded && (loading || error === "")) return { mode: "loading", episodes: [] };
+			if (!loaded && error !== "") return { mode: "error", episodes: [] };
+			if (episodes.length === 0) return { mode: "empty", episodes: [] };
+			return { mode: "list", episodes };
+		}
+
+		function WorkspaceMeta({ label, value }) {
+			if (value === "" || value === null || value === undefined || value === "—") return null;
+			return jsx("div", {
+				className: "astronexus-ws-meta-item",
+				children: [
+					jsx("span", { className: "astronexus-ws-meta-key", children: label }),
+					jsx("span", { className: "astronexus-ws-meta-value", children: value }),
+				],
+			});
+		}
+
+		function WorkspaceUsageCard({ usage }) {
+			return jsx("li", {
+				className: "astronexus-ws-card",
+				children: [
+					jsx("div", {
+						className: "astronexus-ws-card-head",
+						children: [
+							jsx("span", { className: "astronexus-ws-card-title", children: usage.capability }),
+							jsx("span", { className: "astronexus-ws-chip", children: usage.kindLabel }),
+							jsx("span", { className: "astronexus-ws-chip", children: usage.sourceLabel }),
+						],
+					}),
+					jsx("div", {
+						className: "astronexus-ws-meta",
+						children: [
+							jsx(WorkspaceMeta, { key: "usedAt", label: "使用时间", value: usage.usedAt }),
+							jsx(WorkspaceMeta, { key: "device", label: "设备", value: usage.deviceId }),
+							jsx(WorkspaceMeta, { key: "grant", label: "授权", value: usage.grantId }),
+							jsx(WorkspaceMeta, { key: "request", label: "申请", value: usage.requestId }),
+							jsx(WorkspaceMeta, { key: "task", label: "任务", value: usage.taskId }),
+							jsx(WorkspaceMeta, { key: "call", label: "调用", value: usage.callId }),
+							jsx(WorkspaceMeta, { key: "clientRequest", label: "客户端请求", value: usage.clientRequestId }),
+							jsx(WorkspaceMeta, { key: "scope", label: "范围", value: usage.scope }),
+							jsx(WorkspaceMeta, { key: "stopWhen", label: "停止条件", value: usage.stopWhen }),
+							jsx(WorkspaceMeta, { key: "grantedBy", label: "批准人", value: usage.grantedBy }),
+							jsx(WorkspaceMeta, { key: "approval", label: "审批", value: usage.approvalId }),
+							jsx(WorkspaceMeta, { key: "usageId", label: "记录", value: usage.usageId }),
+						],
+					}),
+				],
+			});
+		}
+
+		function WorkspaceUsagePanel() {
+			const [sessions, setSessions] = useState(() => workspaceSessionOptions());
+			const [selectedId, setSelectedId] = useState("");
+			const [manualId, setManualId] = useState("");
+			const [usage, setUsage] = useState([]);
+			const [loaded, setLoaded] = useState(false);
+			const [loading, setLoading] = useState(false);
+			const [error, setError] = useState("");
+			const [forbidden, setForbidden] = useState(false);
+			const [reloadToken, setReloadToken] = useState(0);
+
+			useEffect(() => {
+				let unsubscribe = null;
+				const list = workspaceSessionService && workspaceSessionService.list;
+				const sync = () => setSessions(workspaceSessionOptions());
+				if (list && typeof list.subscribe === "function") {
+					try {
+						unsubscribe = list.subscribe(sync);
+					} catch {
+						unsubscribe = null;
+					}
+				}
+				void workspaceRefreshSessions().then(sync);
+				sync();
+				return () => {
+					if (typeof unsubscribe === "function") unsubscribe();
+				};
+			}, []);
+
+			useEffect(() => {
+				if (selectedId !== "") return;
+				if (sessions.length > 0) setSelectedId(sessions[0].id);
+			}, [sessions, selectedId]);
+
+			useEffect(() => {
+				if (forbidden) return;
+				if (selectedId === "") {
+					setUsage([]);
+					setLoaded(false);
+					setLoading(false);
+					setError("");
+					return;
+				}
+				let alive = true;
+				const controller = new AbortController();
+				setUsage([]);
+				setLoaded(false);
+				setLoading(true);
+				setError("");
+				(async () => {
+					try {
+						const payload = await permissionRequestJson(
+							WORKSPACE_PERMISSIONS_API + "/usage?sessionId=" + encodeURIComponent(selectedId) + "&limit=" + String(WORKSPACE_USAGE_LIMIT),
+							{ signal: controller.signal },
+						);
+						if (!alive) return;
+						setUsage(permissionObjects(payload.usage));
+						setLoaded(true);
+						setError("");
+						setForbidden(false);
+					} catch (failure) {
+						if (!alive || (failure && failure.name === "AbortError")) return;
+						const status = failure && typeof failure.status === "number" ? failure.status : 0;
+						if (status === 403) {
+							setForbidden(true);
+							setError("");
+						} else if (status === 401) {
+							setError("登录已失效，请重新登录后再试。");
+						} else {
+							setError("暂时无法读取权限使用记录，请稍后重试。");
+						}
+					} finally {
+						if (alive) setLoading(false);
+					}
+				})();
+				return () => {
+					alive = false;
+					controller.abort();
+				};
+			}, [selectedId, forbidden, reloadToken]);
+
+			useEffect(() => {
+				if (forbidden || selectedId === "") return;
+				let alive = true;
+				let source = null;
+				let pollTimer = null;
+				let pollController = null;
+				let pollBusy = false;
+
+				const apply = (payload) => {
+					const next = workspaceUsageStreamSnapshot(payload);
+					if (!alive || next === null) return false;
+					setUsage(next);
+					setLoaded(true);
+					setForbidden(false);
+					setError("");
+					return true;
+				};
+
+				const pollOnce = async () => {
+					if (!alive || pollBusy || (typeof document !== "undefined" && document.hidden)) return;
+					pollBusy = true;
+					const controller = new AbortController();
+					pollController = controller;
+					try {
+						const payload = await permissionRequestJson(
+							WORKSPACE_PERMISSIONS_API + "/usage?sessionId=" + encodeURIComponent(selectedId) + "&limit=" + String(WORKSPACE_USAGE_LIMIT),
+							{ signal: controller.signal },
+						);
+						apply(payload);
+					} catch (failure) {
+						if (failure && failure.name === "AbortError") return;
+					} finally {
+						if (pollController === controller) pollController = null;
+						pollBusy = false;
+					}
+				};
+
+				const stopPolling = () => {
+					if (pollTimer !== null) {
+						clearInterval(pollTimer);
+						pollTimer = null;
+					}
+					if (pollController) {
+						pollController.abort();
+						pollController = null;
+					}
+				};
+
+				const startPolling = () => {
+					if (!alive || pollTimer !== null || (typeof document !== "undefined" && document.hidden)) return;
+					pollTimer = setInterval(() => { void pollOnce(); }, WORKSPACE_USAGE_POLL_MS);
+					pollTimer.unref?.();
+				};
+
+				const onMessage = (event) => {
+					if (!alive || source === null) return;
+					let payload;
+					try {
+						payload = JSON.parse(event.data);
+					} catch {
+						return;
+					}
+					apply(payload);
+				};
+
+				const stopSource = () => {
+					if (source === null) return;
+					source.removeEventListener("permissions", onMessage);
+					source.onopen = null;
+					source.onerror = null;
+					source.close();
+					source = null;
+				};
+
+				const connect = () => {
+					if (!alive || typeof EventSource !== "function") {
+						startPolling();
+						return;
+					}
+					stopSource();
+					let created;
+					try {
+						created = new EventSource(
+							WORKSPACE_PERMISSIONS_API + "/stream?sessionId=" + encodeURIComponent(selectedId) + "&limit=" + String(WORKSPACE_USAGE_LIMIT),
+						);
+					} catch {
+						startPolling();
+						return;
+					}
+					source = created;
+					created.addEventListener("permissions", onMessage);
+					created.onopen = () => {
+						if (source !== created) return;
+						stopPolling();
+					};
+					created.onerror = () => {
+						if (source !== created) return;
+						if (typeof document === "undefined" || !document.hidden) startPolling();
+					};
+				};
+
+				const onVisibilityChange = () => {
+					if (document.hidden) {
+						stopPolling();
+						stopSource();
+						return;
+					}
+					stopPolling();
+					connect();
+					void pollOnce();
+				};
+
+				if (typeof document === "undefined" || !document.hidden) connect();
+				if (typeof document !== "undefined") {
+					document.addEventListener("visibilitychange", onVisibilityChange);
+				}
+				return () => {
+					alive = false;
+					stopPolling();
+					stopSource();
+					if (typeof document !== "undefined") {
+						document.removeEventListener("visibilitychange", onVisibilityChange);
+					}
+				};
+			}, [selectedId, forbidden, reloadToken]);
+
+			const refresh = useCallback(() => {
+				void workspaceRefreshSessions().then(() => setSessions(workspaceSessionOptions()));
+				setReloadToken((value) => value + 1);
+			}, []);
+			const applyManualSession = useCallback(() => {
+				const value = manualId.trim();
+				if (value === "") return;
+				setSelectedId(value);
+			}, [manualId]);
+
+			const state = workspaceUsageListState({
+				usage,
+				loaded,
+				loading: loading && !loaded,
+				error,
+				forbidden,
+				sessionId: selectedId,
+			});
+			const views = state.mode === "list" ? state.usage.map((item) => workspaceUsageView(item)) : [];
+			const selectedMissing = selectedId !== "" && !sessions.some((session) => session.id === selectedId);
+
+			return jsx("div", {
+				className: "astronexus-ws-panel",
+				children: [
+					jsx("div", {
+						className: "astronexus-ws-toolbar",
+						children: [
+							jsx("label", {
+								className: "astronexus-ws-field",
+								children: [
+									jsx("span", { className: "astronexus-ws-label", children: "会话" }),
+									sessions.length > 0
+										? jsx("select", {
+											className: "astronexus-ws-select",
+											value: selectedId,
+											onChange: (event) => {
+												const value = permissionText(event.target.value).trim();
+												if (value !== "") setSelectedId(value);
+											},
+											children: [
+												selectedMissing
+													? jsx("option", { value: selectedId, children: selectedId })
+													: null,
+												...sessions.map((session) => jsx("option", {
+													key: session.id,
+													value: session.id,
+													children: session.title === session.id
+														? session.id
+														: session.title + " · " + session.id,
+												})),
+											],
+										})
+										: jsx("span", {
+											className: "astronexus-ws-hint",
+											children: "当前没有可选择的会话，可在下方手动输入会话 ID。",
+										}),
+								],
+							}),
+							jsx("label", {
+								className: "astronexus-ws-field",
+								children: [
+									jsx("span", { className: "astronexus-ws-label", children: "手动输入会话 ID" }),
+									jsx("input", {
+										type: "text",
+										className: "astronexus-ws-input",
+										value: manualId,
+										placeholder: "输入后按回车或点击查看",
+										autoComplete: "off",
+										spellCheck: false,
+										onChange: (event) => setManualId(event.target.value),
+										onKeyDown: (event) => {
+											if (event.key === "Enter") {
+												event.preventDefault();
+												applyManualSession();
+											}
+										},
+									}),
+								],
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn astronexus-ws-btn--primary",
+								disabled: manualId.trim() === "",
+								onClick: applyManualSession,
+								children: "查看",
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn",
+								disabled: loading,
+								onClick: refresh,
+								children: loading ? "刷新中…" : "刷新",
+							}),
+						],
+					}),
+					error !== "" && state.mode === "list"
+						? jsx("p", { className: "astronexus-ws-error", role: "status", children: error })
+						: null,
+					loading && loaded
+						? jsx("p", { className: "astronexus-ws-hint", role: "status", children: "正在刷新权限使用记录…" })
+						: null,
+					state.mode === "forbidden"
+						? jsx("p", {
+							className: "astronexus-ws-error",
+							role: "alert",
+							children: "当前账号无权访问权限账本（仅 owner 可用）。",
+						})
+						: state.mode === "no-session"
+							? jsx("div", {
+								className: "astronexus-ws-empty",
+								children: [
+									jsx("p", { children: "尚未选择会话。" }),
+									jsx("p", { children: "从上方选择会话，或输入会话 ID 后查看权限使用记录。" }),
+								],
+							})
+							: state.mode === "loading"
+								? jsx("p", { className: "astronexus-ws-hint", role: "status", children: "正在加载权限使用记录…" })
+								: state.mode === "error"
+									? jsx("div", {
+										className: "astronexus-ws-empty",
+										children: [
+											jsx("p", { children: error || "暂时无法读取权限使用记录，请稍后重试。" }),
+											jsx("div", {
+												children: jsx("button", {
+													type: "button",
+													className: "astronexus-ws-btn",
+													onClick: refresh,
+													children: "重试",
+												}),
+											}),
+										],
+									})
+									: state.mode === "empty"
+										? jsx("div", {
+											className: "astronexus-ws-empty",
+											children: [
+												jsx("p", { children: "该会话还没有权限使用记录。" }),
+												jsx("p", { children: "设备通过授权执行操作后，记录会出现在这里，并通过 SSE 实时更新。" }),
+											],
+										})
+										: jsx("ul", {
+											className: "astronexus-ws-list",
+											children: views.map((usageView, index) => jsx(WorkspaceUsageCard, {
+												key: usageView.usageId || "usage-" + String(index),
+												usage: usageView,
+											})),
+										}),
+				],
+			});
+		}
+
+		function WorkspaceEpisodeCard({
+			episode,
+			confirming,
+			busy,
+			reason,
+			onReasonChange,
+			onAskForget,
+			onCancelForget,
+			onConfirmForget,
+		}) {
+			const title = episode.sessionId !== ""
+				? "会话 " + episode.sessionId + (episode.turn !== "" ? " · 第 " + episode.turn + " 轮" : "")
+				: "记忆片段";
+			const canForget = !episode.forgotten && episode.episodeId !== null;
+			return jsx("li", {
+				className: "astronexus-ws-card",
+				children: [
+					jsx("div", {
+						className: "astronexus-ws-card-head",
+						children: [
+							jsx("span", { className: "astronexus-ws-card-title", children: title }),
+							episode.episodeId !== null
+								? jsx("span", { className: "astronexus-ws-chip", children: "#" + String(episode.episodeId) })
+								: null,
+							jsx("span", {
+								className: "astronexus-ws-chip" + (episode.forgotten ? " astronexus-ws-chip--danger" : ""),
+								children: episode.lifecycleLabel,
+							}),
+						],
+					}),
+					jsx("div", {
+						className: "astronexus-ws-meta",
+						children: [
+							jsx(WorkspaceMeta, { key: "source", label: "来源", value: episode.sourceLabel }),
+							jsx(WorkspaceMeta, { key: "project", label: "项目", value: episode.projectId || "未指定" }),
+							jsx(WorkspaceMeta, { key: "visibility", label: "可见性", value: episode.visibilityLabel }),
+							jsx(WorkspaceMeta, { key: "started", label: "开始", value: episode.startedAt }),
+							jsx(WorkspaceMeta, { key: "ended", label: "结束", value: episode.endedAt }),
+							jsx(WorkspaceMeta, { key: "reflection", label: "反思", value: episode.reflectionLabel }),
+							jsx(WorkspaceMeta, { key: "reflectedAt", label: "反思时间", value: episode.reflectedAt }),
+							jsx(WorkspaceMeta, { key: "attempts", label: "尝试", value: episode.attempts }),
+							jsx(WorkspaceMeta, { key: "endReason", label: "结束原因", value: episode.endReason }),
+							jsx(WorkspaceMeta, { key: "tools", label: "工具结果", value: String(episode.toolOutcomeCount) }),
+							jsx(WorkspaceMeta, { key: "messages", label: "对话消息", value: String(episode.transcriptCount) }),
+							jsx(WorkspaceMeta, { key: "forgottenAt", label: "遗忘时间", value: episode.forgottenAt }),
+							jsx(WorkspaceMeta, { key: "forgottenReason", label: "遗忘原因", value: episode.forgottenReason }),
+						],
+					}),
+					episode.forgotten
+						? jsx("p", {
+							className: "astronexus-ws-tombstone",
+							children: "该记忆片段已遗忘，对话内容已清除，仅保留墓碑元数据。",
+						})
+						: episode.transcriptPreview !== ""
+							? jsx("pre", { className: "astronexus-ws-transcript", children: episode.transcriptPreview })
+							: jsx("p", { className: "astronexus-ws-hint", children: "没有可展示的对话内容。" }),
+					canForget
+						? confirming
+							? jsx("div", {
+								className: "astronexus-ws-confirm",
+								children: [
+									jsx("p", {
+										className: "astronexus-ws-confirm-text",
+										children: "遗忘后该片段的对话内容会被清除，只保留墓碑元数据，且无法恢复。",
+									}),
+									jsx("label", {
+										className: "astronexus-ws-field",
+										children: [
+											jsx("span", { className: "astronexus-ws-label", children: "原因（可选）" }),
+											jsx("input", {
+												type: "text",
+												className: "astronexus-ws-input",
+												value: reason,
+												maxLength: WORKSPACE_FORGET_REASON_MAX,
+												placeholder: "例如：不再需要这段记忆",
+												autoComplete: "off",
+												spellCheck: false,
+												disabled: busy,
+												onChange: (event) => onReasonChange(event.target.value),
+											}),
+										],
+									}),
+									jsx("div", {
+										className: "astronexus-ws-actions",
+										children: [
+											jsx("button", {
+												type: "button",
+												className: "astronexus-ws-btn astronexus-ws-btn--danger",
+												disabled: busy,
+												onClick: onConfirmForget,
+												children: busy ? "遗忘中…" : "确认遗忘",
+											}),
+											jsx("button", {
+												type: "button",
+												className: "astronexus-ws-btn",
+												disabled: busy,
+												onClick: onCancelForget,
+												children: "取消",
+											}),
+										],
+									}),
+								],
+							})
+							: jsx("div", {
+								className: "astronexus-ws-actions",
+								children: jsx("button", {
+									type: "button",
+									className: "astronexus-ws-btn astronexus-ws-btn--danger",
+									onClick: onAskForget,
+									children: "遗忘",
+								}),
+							})
+						: null,
+				],
+			});
+		}
+
+		function WorkspaceEpisodePanel() {
+			const [episodes, setEpisodes] = useState([]);
+			const [loaded, setLoaded] = useState(false);
+			const [loading, setLoading] = useState(true);
+			const [error, setError] = useState("");
+			const [forbidden, setForbidden] = useState(false);
+			const [actionError, setActionError] = useState("");
+			const [reloadToken, setReloadToken] = useState(0);
+			const [nextBeforeId, setNextBeforeId] = useState(null);
+			const [loadingMore, setLoadingMore] = useState(false);
+			const [confirmingId, setConfirmingId] = useState(null);
+			const [reason, setReason] = useState("");
+			const [busyId, setBusyId] = useState(null);
+
+			useEffect(() => {
+				let alive = true;
+				const controller = new AbortController();
+				setLoading(true);
+				setActionError("");
+				setConfirmingId(null);
+				setReason("");
+				(async () => {
+					try {
+						const payload = await permissionRequestJson(
+							WORKSPACE_MEMORY_API + "/episode/list?limit=" + String(WORKSPACE_EPISODE_PAGE) + "&includeForgotten=1",
+							{ signal: controller.signal },
+						);
+						if (!alive) return;
+						setEpisodes(permissionObjects(payload.episodes));
+						setNextBeforeId(typeof payload.nextBeforeId === "number" ? payload.nextBeforeId : null);
+						setLoaded(true);
+						setError("");
+						setForbidden(false);
+					} catch (failure) {
+						if (!alive || (failure && failure.name === "AbortError")) return;
+						const status = failure && typeof failure.status === "number" ? failure.status : 0;
+						if (status === 403) {
+							setForbidden(true);
+							setError("");
+						} else if (status === 401) {
+							setError("登录已失效，请重新登录后再试。");
+						} else {
+							setError("暂时无法读取记忆片段，请稍后重试。");
+						}
+					} finally {
+						if (alive) setLoading(false);
+					}
+				})();
+				return () => {
+					alive = false;
+					controller.abort();
+				};
+			}, [reloadToken]);
+
+			const refresh = useCallback(() => setReloadToken((value) => value + 1), []);
+
+			const loadMore = useCallback(async () => {
+				if (loadingMore || nextBeforeId === null) return;
+				setLoadingMore(true);
+				setActionError("");
+				try {
+					const payload = await permissionRequestJson(
+						WORKSPACE_MEMORY_API + "/episode/list?limit=" + String(WORKSPACE_EPISODE_PAGE)
+							+ "&includeForgotten=1&beforeId=" + encodeURIComponent(String(nextBeforeId)),
+					);
+					const extra = permissionObjects(payload.episodes);
+					setEpisodes((current) => {
+						const seen = new Set(current.map((item) => permissionText(permissionObject(item).episodeId)));
+						return current.concat(extra.filter((item) => {
+							const id = permissionText(permissionObject(item).episodeId);
+							if (seen.has(id)) return false;
+							seen.add(id);
+							return true;
+						}));
+					});
+					setNextBeforeId(typeof payload.nextBeforeId === "number" ? payload.nextBeforeId : null);
+				} catch (failure) {
+					setActionError(workspaceErrorMessage(failure, "加载更多记忆片段失败，请稍后重试。"));
+				} finally {
+					setLoadingMore(false);
+				}
+			}, [loadingMore, nextBeforeId]);
+
+			const forgetEpisode = useCallback(async (episodeId) => {
+				if (busyId !== null) return false;
+				const trimmed = reason.trim();
+				if (trimmed.length > WORKSPACE_FORGET_REASON_MAX) {
+					setActionError("遗忘原因不能超过 " + String(WORKSPACE_FORGET_REASON_MAX) + " 个字符。");
+					return false;
+				}
+				setBusyId(episodeId);
+				setActionError("");
+				try {
+					await permissionRequestJson(WORKSPACE_MEMORY_API + "/episode/forget", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							episodeId,
+							...(trimmed === "" ? {} : { reason: trimmed }),
+						}),
+					});
+					setConfirmingId(null);
+					setReason("");
+					setReloadToken((value) => value + 1);
+					return true;
+				} catch (failure) {
+					if (failure && failure.status === 409) {
+						setActionError("该记忆片段已经被遗忘，列表已刷新。");
+						setConfirmingId(null);
+						setReloadToken((value) => value + 1);
+						return false;
+					}
+					setActionError(workspaceErrorMessage(failure, "遗忘记忆片段失败，请稍后重试。"));
+					return false;
+				} finally {
+					setBusyId(null);
+				}
+			}, [busyId, reason]);
+
+			const state = workspaceEpisodeListState({
+				episodes,
+				loaded,
+				loading: loading && !loaded,
+				error,
+				forbidden,
+			});
+			const views = state.mode === "list" ? state.episodes.map((episode) => workspaceEpisodeView(episode)) : [];
+
+			return jsx("div", {
+				className: "astronexus-ws-panel",
+				children: [
+					jsx("div", {
+						className: "astronexus-ws-toolbar",
+						children: [
+							jsx("p", {
+								className: "astronexus-ws-hint",
+								children: "最新的记忆片段排在最前；已遗忘的片段只保留墓碑元数据。",
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn",
+								disabled: loading,
+								onClick: refresh,
+								children: loading ? "刷新中…" : "刷新",
+							}),
+						],
+					}),
+					error !== "" && state.mode === "list"
+						? jsx("p", { className: "astronexus-ws-error", role: "status", children: error })
+						: null,
+					actionError !== ""
+						? jsx("p", { className: "astronexus-ws-error", role: "alert", children: actionError })
+						: null,
+					loading && loaded
+						? jsx("p", { className: "astronexus-ws-hint", role: "status", children: "正在刷新记忆片段…" })
+						: null,
+					state.mode === "forbidden"
+						? jsx("p", {
+							className: "astronexus-ws-error",
+							role: "alert",
+							children: "当前账号无权访问记忆片段（仅 owner 可用）。",
+						})
+						: state.mode === "loading"
+							? jsx("p", { className: "astronexus-ws-hint", role: "status", children: "正在加载记忆片段…" })
+							: state.mode === "error"
+								? jsx("div", {
+									className: "astronexus-ws-empty",
+									children: [
+										jsx("p", { children: error || "暂时无法读取记忆片段，请稍后重试。" }),
+										jsx("div", {
+											children: jsx("button", {
+												type: "button",
+												className: "astronexus-ws-btn",
+												onClick: refresh,
+												children: "重试",
+											}),
+										}),
+									],
+								})
+								: state.mode === "empty"
+									? jsx("div", {
+										className: "astronexus-ws-empty",
+										children: [
+											jsx("p", { children: "还没有记忆片段。" }),
+											jsx("p", { children: "会话轮次结束后，片段会出现在这里；已遗忘的片段以墓碑形式保留。" }),
+										],
+									})
+									: jsx("ul", {
+										className: "astronexus-ws-list",
+										children: views.map((episodeView, index) => jsx(WorkspaceEpisodeCard, {
+											key: episodeView.episodeId === null ? "episode-" + String(index) : "episode-" + String(episodeView.episodeId),
+											episode: episodeView,
+											confirming: confirmingId !== null && confirmingId === episodeView.episodeId,
+											busy: busyId !== null && busyId === episodeView.episodeId,
+											reason,
+											onReasonChange: setReason,
+											onAskForget: () => {
+												setConfirmingId(episodeView.episodeId);
+												setReason("");
+												setActionError("");
+											},
+											onCancelForget: () => {
+												setConfirmingId(null);
+												setReason("");
+											},
+											onConfirmForget: () => {
+												void forgetEpisode(episodeView.episodeId);
+											},
+										})),
+									}),
+					state.mode === "list" && nextBeforeId !== null
+						? jsx("div", {
+							className: "astronexus-ws-footer",
+							children: [
+								jsx("button", {
+									type: "button",
+									className: "astronexus-ws-btn",
+									disabled: loadingMore,
+									onClick: () => { void loadMore(); },
+									children: loadingMore ? "加载中…" : "加载更多",
+								}),
+								loadingMore
+									? jsx("span", { className: "astronexus-ws-hint", children: "正在加载更早的记忆片段…" })
+									: null,
+							],
+						})
+						: null,
+				],
+			});
+		}
+
+		function WorkspaceSection() {
+			const [tab, setTab] = useState("usage");
+			const tabs = [
+				{ id: "usage", label: "权限使用" },
+				{ id: "episodes", label: "记忆片段" },
+			];
+			return jsx("section", {
+				className: "astronexus-ws-root",
+				"aria-label": "AstroNexus 工作区",
+				children: [
+					jsx("header", {
+						className: "astronexus-ws-header",
+						children: [
+							jsx("h2", { className: "astronexus-ws-title", children: "AstroNexus 工作区" }),
+							jsx("p", {
+								className: "astronexus-ws-subtitle",
+								children: "集中查看权限使用记录与记忆片段。仅 owner 可访问。",
+							}),
+						],
+					}),
+					jsx("div", {
+						className: "astronexus-ws-body",
+						children: [
+							jsx("nav", {
+								className: "astronexus-ws-nav",
+								"aria-label": "工作区导航",
+								children: tabs.map((item) => jsx("button", {
+									key: item.id,
+									type: "button",
+									className: "astronexus-ws-nav-item",
+									"aria-current": tab === item.id ? "page" : undefined,
+									onClick: () => setTab(item.id),
+									children: item.label,
+								})),
+							}),
+							jsx("div", {
+								className: "astronexus-ws-content",
+								children: tab === "usage"
+									? jsx(WorkspaceUsagePanel, { key: "usage" })
+									: jsx(WorkspaceEpisodePanel, { key: "episodes" }),
+							}),
+						],
+					}),
+				],
+			});
+		}
+
 		function apply(ctx) {
 			const tag = document.createElement("style");
 			tag.dataset.plugin = "@astronexus/dsh-plugin-ui";
-			tag.textContent = permissionsCss + devicesCss + tasksCss;
+			tag.textContent = permissionsCss + devicesCss + tasksCss + workspaceCss;
 			document.head.appendChild(tag);
+			workspaceSessionService = ctx && ctx.sessions ? ctx.sessions : null;
 			if (ctx && typeof ctx.effect === "function") {
 				ctx.effect(() => () => tag.remove());
 			}
@@ -3629,9 +4964,16 @@ window.__ModuleLoader__.load({
 						order: 31,
 						label: "任务",
 					}, TaskBoardSection);
+					const disposeWorkspace = ctx.slots.register({
+						name: "settings.section",
+						id: "astronexus-workspace",
+						order: 29,
+						label: "AstroNexus 工作区",
+					}, WorkspaceSection);
 					return () => {
 						if (typeof disposeTasks === "function") disposeTasks();
 						if (typeof disposeDevices === "function") disposeDevices();
+						if (typeof disposeWorkspace === "function") disposeWorkspace();
 					};
 				});
 			}
@@ -3680,6 +5022,16 @@ window.__ModuleLoader__.load({
 			taskStreamUpdate,
 			taskCancelRequest,
 			taskCancelErrorMessage,
+		});
+		exports.__workspaceTest = Object.freeze({
+			workspaceErrorMessage,
+			workspaceSessionOptions,
+			workspaceUsageStreamSnapshot,
+			workspaceUsageView,
+			workspaceUsageListState,
+			workspaceEpisodeView,
+			workspaceEpisodeListState,
+			WorkspaceSection,
 		});
 		exports.__sessionDeleteTest = Object.freeze({
 			createSessionDeleteContribution,

@@ -11,6 +11,8 @@ import { MAX_BODY_BYTES } from "@astronexus/dsh-domain/executor/protocol.ts";
 export const MEMORY_OWNER_PATH = "/_astronexus/memory";
 const DEFAULT_EXPORT_LIMIT = 50;
 const MAX_EXPORT_LIMIT = 500;
+const DEFAULT_LIST_LIMIT = 50;
+const MAX_LIST_LIMIT = 200;
 const MAX_BACKFILL_LIMIT = 100;
 const MAX_FORGET_REASON_CHARS = 500;
 const OWNER_ACTOR = "owner";
@@ -53,6 +55,42 @@ function queryLimit(query) {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_EXPORT_LIMIT) {
     throw new RouteError(400, `limit must be an integer between 1 and ${MAX_EXPORT_LIMIT}`, "INVALID_QUERY");
+  }
+  return parsed;
+}
+
+function queryListLimit(query) {
+  const raw = query.get("limit");
+  if (raw === null) return DEFAULT_LIST_LIMIT;
+  const value = raw.trim();
+  if (!/^[0-9]+$/.test(value)) {
+    throw new RouteError(
+      400,
+      `limit must be an integer between 1 and ${MAX_LIST_LIMIT}`,
+      "INVALID_QUERY",
+    );
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_LIST_LIMIT) {
+    throw new RouteError(
+      400,
+      `limit must be an integer between 1 and ${MAX_LIST_LIMIT}`,
+      "INVALID_QUERY",
+    );
+  }
+  return parsed;
+}
+
+function queryBeforeId(query) {
+  const raw = query.get("beforeId");
+  if (raw === null) return undefined;
+  const value = raw.trim();
+  if (!/^[0-9]+$/.test(value)) {
+    throw new RouteError(400, "beforeId must be a positive integer", "INVALID_QUERY");
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new RouteError(400, "beforeId must be a positive integer", "INVALID_QUERY");
   }
   return parsed;
 }
@@ -390,6 +428,29 @@ export function createOwnerHandler({ store, experience, episodes, backfill, audi
               limit,
             );
           }
+          return;
+        }
+        case "episode/list": {
+          if (method !== "GET") {
+            res.setHeader?.("allow", "GET");
+            sendJson(res, 405, { ok: false, error: { message: "method not allowed", code: "METHOD_NOT_ALLOWED" } });
+            return;
+          }
+          const limit = queryListLimit(route.query);
+          const beforeId = queryBeforeId(route.query);
+          const projectId = queryProjectId(route.query);
+          const includeForgotten = queryIncludeForgotten(route.query);
+          const page = await episodes.list({
+            limit,
+            ...(beforeId === undefined ? {} : { beforeId }),
+            ...(projectId === undefined ? {} : { projectId }),
+            ...(includeForgotten ? { includeForgotten: true } : {}),
+          });
+          sendJson(res, 200, {
+            ok: true,
+            episodes: page.episodes,
+            nextBeforeId: page.nextBeforeId,
+          });
           return;
         }
         case "forget": {

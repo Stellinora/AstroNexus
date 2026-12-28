@@ -1444,6 +1444,7 @@ test("memory owner HTTP route is registered with required auth and rejects non-o
         ["GET", "/export"],
         ["GET", "/experience/export"],
         ["GET", "/episode/export"],
+        ["GET", "/episode/list"],
         ["POST", "/forget", { memoryId: "m1" }],
         ["POST", "/experience/forget", { experienceId: "e1" }],
         ["POST", "/episode/forget", { episodeId: 1 }],
@@ -1506,6 +1507,82 @@ test("memory owner HTTP exports filter by projectId and enforce limit bounds", a
       assert.equal(result.body.error.code, "INVALID_QUERY");
     }
     const badMethod = await h.call("POST", "/export", {});
+    assert.equal(badMethod.status, 405);
+  } finally {
+    await h.close();
+  }
+});
+
+test("memory owner HTTP lists episodes newest first with tombstones and a cursor", async () => {
+  const h = await createMemoryHttpHarness();
+  try {
+    h.setPeer(OWNER_PEER);
+    const first = await h.seedEpisode("session-a", 1, "p1");
+    const second = await h.seedEpisode("session-b", 1, "p2");
+    const third = await h.seedEpisode("session-a", 2, "p1");
+
+    const forgotten = await h.call("POST", "/episode/forget", {
+      episodeId: second.episodeId,
+      reason: "owner cleanup",
+    });
+    assert.equal(forgotten.status, 200);
+
+    const active = await h.call("GET", "/episode/list?limit=50");
+    assert.equal(active.status, 200);
+    assert.equal(active.body.ok, true);
+    assert.deepEqual(
+      active.body.episodes.map((episode) => episode.episodeId),
+      [third.episodeId, first.episodeId],
+    );
+    assert.equal(active.body.nextBeforeId, null);
+
+    const all = await h.call("GET", "/episode/list?limit=50&includeForgotten=1");
+    assert.equal(all.status, 200);
+    assert.deepEqual(
+      all.body.episodes.map((episode) => episode.episodeId),
+      [third.episodeId, second.episodeId, first.episodeId],
+    );
+    const tombstone = all.body.episodes[1];
+    assert.equal(tombstone.lifecycle, "soft_deleted");
+    assert.equal(tombstone.forgottenReason, "owner cleanup");
+    assert.deepEqual(tombstone.transcript, []);
+
+    const page = await h.call("GET", "/episode/list?limit=2&includeForgotten=1");
+    assert.equal(page.status, 200);
+    assert.equal(page.body.episodes.length, 2);
+    assert.equal(page.body.nextBeforeId, second.episodeId);
+    const next = await h.call(
+      "GET",
+      `/episode/list?limit=2&includeForgotten=1&beforeId=${page.body.nextBeforeId}`,
+    );
+    assert.equal(next.status, 200);
+    assert.deepEqual(
+      next.body.episodes.map((episode) => episode.episodeId),
+      [first.episodeId],
+    );
+    assert.equal(next.body.nextBeforeId, null);
+
+    const scoped = await h.call("GET", "/episode/list?includeForgotten=1&projectId=p1");
+    assert.equal(scoped.status, 200);
+    assert.deepEqual(
+      scoped.body.episodes.map((episode) => episode.episodeId),
+      [third.episodeId, first.episodeId],
+    );
+
+    for (const bad of ["0", "201", "abc", "-1"]) {
+      const result = await h.call("GET", `/episode/list?limit=${bad}`);
+      assert.equal(result.status, 400, `limit=${bad}`);
+      assert.equal(result.body.error.code, "INVALID_QUERY");
+    }
+    for (const bad of ["0", "-1", "abc", "1.5"]) {
+      const result = await h.call("GET", `/episode/list?beforeId=${bad}`);
+      assert.equal(result.status, 400, `beforeId=${bad}`);
+      assert.equal(result.body.error.code, "INVALID_QUERY");
+    }
+    const badFlag = await h.call("GET", "/episode/list?includeForgotten=maybe");
+    assert.equal(badFlag.status, 400);
+    assert.equal(badFlag.body.error.code, "INVALID_QUERY");
+    const badMethod = await h.call("POST", "/episode/list", {});
     assert.equal(badMethod.status, 405);
   } finally {
     await h.close();
