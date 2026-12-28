@@ -33,7 +33,17 @@ function loadClientModule() {
 					});
 					return { jsx, jsxs: jsx };
 				}
-				if (id === "react") return {};
+				if (id === "react") {
+					return {
+						useState: (initial) => [
+							typeof initial === "function" ? initial() : initial,
+							() => {},
+						],
+						useEffect: () => {},
+						useCallback: (callback) => callback,
+						useRef: (value) => ({ current: value }),
+					};
+				}
 				throw new Error("unexpected require from client.js: " + id);
 			});
 			assert.ok(module.__tasksTest, "client.js did not export __tasksTest");
@@ -139,6 +149,7 @@ test("客户端插件把任务面板注册到标准 settings.section 插槽并�
 	const created = [];
 	const registrations = [];
 	const injected = [];
+	const localeRegistrations = [];
 	globalThis.document = {
 		title: "",
 		createElement() {
@@ -158,6 +169,12 @@ test("客户端插件把任务面板注册到标准 settings.section 插槽并�
 				const dispose = fn();
 				return typeof dispose === "function" ? dispose : undefined;
 			},
+			locale: {
+				register(namespace, dictionaries) {
+					localeRegistrations.push({ namespace, dictionaries });
+					return () => {};
+				},
+			},
 			slots: {
 				inject(key, callback) {
 					injected.push(key);
@@ -172,17 +189,25 @@ test("客户端插件把任务面板注册到标准 settings.section 插槽并�
 		});
 
 		assert.deepEqual(injected, ["conversation.session.panel.section", "settings.section"]);
+		assert.ok(module.inject.includes("locale"), "插件应注入 locale 服务");
+		assert.equal(localeRegistrations.length, 1, "应注册 zh/en 字典");
+		assert.equal(localeRegistrations[0].namespace, module.__i18nTest.NS);
+		assert.ok(localeRegistrations[0].dictionaries.zh, "应包含中文字典");
+		assert.ok(localeRegistrations[0].dictionaries.en, "应包含英文字典");
 		const tasks = registrations.find((entry) => entry.options.id === "astronexus-tasks");
 		assert.ok(tasks, "任务面板注册缺失");
 		assert.equal(tasks.options.name, "settings.section");
-		assert.equal(tasks.options.label, "任务");
+		assert.equal(typeof tasks.options.label, "function");
+		assert.equal(tasks.options.label(), "任务");
+		assert.equal(tasks.options.locale, module.__i18nTest.NS);
 		assert.equal(tasks.options.order, 31);
 		assert.equal(typeof tasks.component, "function");
 		assert.ok(registrations.some((entry) => entry.options.id === "astronexus-devices"), "设备面板注册应保留");
 		assert.ok(registrations.some((entry) => entry.options.id === "astronexus-permissions"), "权限面板注册应保留");
 		const permissions = registrations.find((entry) => entry.options.id === "astronexus-permissions");
 		assert.equal(permissions.options.name, "conversation.session.panel.section");
-		assert.equal(permissions.options.label, "权限");
+		assert.equal(typeof permissions.options.label, "function");
+		assert.equal(permissions.options.label(), "权限");
 		assert.equal(permissions.options.order, 300);
 		const style = created.find((element) => element.dataset.plugin === "@astronexus/dsh-plugin-ui");
 		assert.ok(style, "应注入客户端样式");
@@ -193,4 +218,51 @@ test("客户端插件把任务面板注册到标准 settings.section 插槽并�
 		if (previousMutationObserver === undefined) delete globalThis.MutationObserver;
 		else globalThis.MutationObserver = previousMutationObserver;
 	}
+});
+
+test("任务 helper 在 en 字典下输出英文状态、校验与错误提示", async () => {
+	const module = await loadClientModule();
+	const en = module.__i18nTest.translateFor("en");
+	const { taskView, taskCancelRequest, taskCancelErrorMessage } = module.__tasksTest;
+
+	assert.equal(taskView({ taskId: "t1", state: "pending" }, en).stateLabel, "Pending");
+	assert.equal(taskView({ taskId: "t1", state: "running" }, en).stateLabel, "Running");
+	assert.equal(taskView({ taskId: "t1", state: "done" }, en).stateLabel, "Done");
+	assert.equal(taskView({ taskId: "t1", state: "failed" }, en).stateLabel, "Failed");
+	assert.equal(taskView({ taskId: "t1", state: "cancelled" }, en).stateLabel, "Cancelled");
+	assert.equal(taskView({ taskId: "t1", state: "mystery" }, en).stateLabel, "mystery");
+	assert.equal(taskView({ taskId: "t1" }, en).stateLabel, "Unknown");
+	assert.equal(taskView({ taskId: "t1" }, en).objective, "(no objective)");
+
+	assert.throws(() => taskCancelRequest({ taskId: "  " }, en), /Task ID is missing/);
+	assert.match(taskCancelErrorMessage({ status: 401 }, "fallback", en), /session has expired/i);
+	assert.match(taskCancelErrorMessage({ status: 403 }, "fallback", en), /owner or the task's session/i);
+	assert.match(taskCancelErrorMessage({ status: 404 }, "fallback", en), /does not exist/i);
+	assert.match(taskCancelErrorMessage({ status: 409 }, "fallback", en), /has ended/i);
+});
+
+test("任务面板在 en/zh 字典下渲染对应文案", async () => {
+	const module = await loadClientModule();
+	const { TaskBoardSection } = module.__tasksTest;
+	const enText = JSON.stringify(TaskBoardSection({
+		t: module.__i18nTest.translateFor("en"),
+	}));
+	for (const expected of [
+		"Task board",
+		"Tasks",
+		"Read-only list of tasks delegated by devices; pending or running tasks can be stopped. Owner only.",
+		"Loading the task list…",
+		"Refreshing…",
+	]) {
+		assert.ok(enText.includes(expected), "英文任务面板应包含 " + expected);
+	}
+	for (const chinese of ["任务", "正在加载任务列表…", "刷新中…"]) {
+		assert.equal(enText.includes(chinese), false, "英文任务面板不应出现 " + chinese);
+	}
+
+	const zhText = JSON.stringify(TaskBoardSection({
+		t: module.__i18nTest.translateFor("zh"),
+	}));
+	assert.ok(zhText.includes("任务"));
+	assert.ok(zhText.includes("正在加载任务列表…"));
 });

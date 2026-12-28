@@ -36,7 +36,8 @@ function loadClientModule() {
 			});
 			assert.ok(module.__sessionDeleteTest, "client.js did not export __sessionDeleteTest");
 			assert.ok(Object.isFrozen(module.__sessionDeleteTest), "session delete test surface must be read-only");
-			return module.__sessionDeleteTest;
+			assert.ok(module.__i18nTest, "client.js did not export __i18nTest");
+			return Object.freeze({ ...module.__sessionDeleteTest, __i18nTest: module.__i18nTest });
 		})();
 	}
 	return modulePromise;
@@ -152,4 +153,27 @@ test("取消确认不发请求，活跃会话失败时抛错且不刷新", async
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
+});
+
+test("会话删除菜单、确认文案与错误提示在 en 字典下使用英文", async () => {
+	const { createSessionDeleteContribution, deleteSessionRequest, __i18nTest } = await loadClientModule();
+	const en = __i18nTest.translateFor("en");
+	let confirmText = "";
+	const contribution = createSessionDeleteContribution({
+		t: en,
+		confirm: (text) => {
+			confirmText = text;
+			return false;
+		},
+		refresh: async () => {},
+	});
+	const action = contribution.resolve({ sessionId: "session-1", displayTitle: "Release prep" })[0];
+	assert.equal(action.label, "Delete");
+	assert.equal(action.failureLabel, "Failed to delete session");
+	await action.run();
+	assert.match(confirmText, /Delete session “Release prep”\?/);
+	assert.match(confirmText, /cannot be undone/i);
+	assert.equal(/[\u4e00-\u9fff]/.test(confirmText), false);
+
+	await assert.rejects(deleteSessionRequest("", en), /Session ID is missing/);
 });

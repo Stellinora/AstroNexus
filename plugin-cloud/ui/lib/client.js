@@ -6,8 +6,767 @@ window.__ModuleLoader__.load({
 		const { jsx } = require("react/jsx-runtime");
 		const { useCallback, useEffect, useRef, useState } = require("react");
 
-		let permissionNotificationTitle = "AstroNexus 审批";
+		const NS = "astronexusUi";
+		const dictionaries = {
+			zh: {
+				"common.unknown": "未知",
+				"common.unknownDevice": "未知设备",
+				"common.unknownCapability": "未知能力",
+				"common.unknownStatus": "未知状态",
+				"common.notSpecified": "未说明",
+				"common.unnamedDevice": "未命名设备",
+				"common.listSeparator": "、",
+				"common.cancel": "取消",
+				"common.retry": "重试",
+				"common.refresh": "刷新",
+				"common.refreshing": "刷新中…",
+				"common.loading": "加载中…",
+				"common.operationFailed": "操作失败，请稍后重试。",
+				"common.pleaseRetry": "请稍后重试。",
+				"common.sessionExpired": "登录已失效，请重新登录后再试。",
+				"common.cannotConnect": "无法连接服务器，请稍后重试。",
+				"common.serverResponseInvalid": "服务器响应格式异常",
+				"common.requestFailed": "请求失败（HTTP {status}）",
+				"permission.kind.permanent": "永久",
+				"permission.kind.single": "单次",
+				"permission.kind.paragraph": "段落",
+				"permission.state.active": "生效",
+				"permission.state.consumed": "已使用",
+				"permission.state.revoked": "已撤销",
+				"permission.state.expired": "已过期",
+				"permission.status.pending": "待审批",
+				"permission.status.answered": "已答复",
+				"permission.status.delivered": "已送达",
+				"permission.status.granted": "已批准",
+				"permission.status.denied": "已拒绝",
+				"permission.status.expired": "已过期",
+				"permission.status.cancelled": "已取消",
+				"permission.status.canceled": "已取消",
+				"permission.decision.grant": "批准",
+				"permission.decision.deny": "拒绝",
+				"permission.intent.what": "要做什么",
+				"permission.intent.why": "为什么",
+				"permission.intent.how": "怎么做",
+				"permission.intent.risk": "风险",
+				"permission.intent.fallback": "失败回退",
+				"permission.intent.title": "申请目的",
+				"permission.serialization.undefined": "[未定义]",
+				"permission.serialization.function": "[函数]",
+				"permission.serialization.unshowable": "[无法显示]",
+				"permission.serialization.tooDeep": "[嵌套过深]",
+				"permission.serialization.circular": "[循环引用]",
+				"permission.serialization.unreadable": "[无法读取]",
+				"permission.serialization.unshowableObject": "[无法显示对象]",
+				"permission.serialization.truncated": "…（已截断）",
+				"permission.serialization.contentTruncated": "…（内容已截断）",
+				"permission.notification.title": "AstroNexus 审批",
+				"permission.notification.titleWithName": "{name} 审批",
+				"permission.notification.body": "设备 {device} 申请 {capability}",
+				"permission.notification.bodyWithIntent": "设备 {device} 申请 {capability}：{what}",
+				"permission.panel.aria": "设备权限申请",
+				"permission.panel.empty": "暂无授权请求",
+				"permission.notify.hint": "开启浏览器通知，有新审批时提醒。",
+				"permission.notify.enable": "开启通知",
+				"permission.section.pending": "设备权限申请",
+				"permission.section.grants": "已授予权限",
+				"permission.section.history": "请求历史",
+				"permission.count.pending": "待审批 {count} 条",
+				"permission.count.grants": "{count} 条",
+				"permission.count.grantsWithActive": "{count} 条，生效 {active} 条",
+				"permission.count.history": "{count} 条",
+				"permission.pending.title": "待审批权限申请",
+				"permission.history.decision": "决定：{decision}",
+				"permission.meta.device": "设备",
+				"permission.meta.task": "任务",
+				"permission.meta.requested": "申请",
+				"permission.meta.scope": "范围",
+				"permission.meta.stopWhen": "停止条件",
+				"permission.meta.created": "创建",
+				"permission.meta.answered": "答复",
+				"permission.meta.delivered": "送达",
+				"permission.meta.expires": "到期",
+				"permission.meta.answeredBy": "答复人",
+				"permission.meta.capability": "能力",
+				"permission.meta.kind": "类型",
+				"permission.meta.used": "使用",
+				"permission.meta.revoked": "撤销",
+				"permission.meta.reason": "原因",
+				"permission.action.permanent": "永久",
+				"permission.action.single": "单次",
+				"permission.action.paragraph": "段落",
+				"permission.action.deny": "不予",
+				"permission.paragraph.stopWhenLabel": "段落权限的停止条件（必填）",
+				"permission.paragraph.placeholder": "例如：完成本次迁移后",
+				"permission.paragraph.requiredHint": "为空不能提交段落授予；请填写停止条件。",
+				"permission.paragraph.confirm": "确认段落",
+				"permission.revoke.reasonLabel": "撤销原因",
+				"permission.revoke.reasonPlaceholder": "user revoked",
+				"permission.revoke.submit": "撤销授予",
+				"permission.error.load": "暂时无法读取设备权限状态，正在重试。",
+				"permission.error.history": "暂时无法刷新权限请求历史，正在重试。",
+				"permission.error.submit": "提交失败：{message}",
+				"permission.error.revoke": "撤销失败：{message}",
+				"device.title": "设备管理",
+				"device.aria": "设备管理",
+				"device.subtitle": "C1 设备身份、配对码与凭据。仅 owner 可操作。",
+				"device.kind.dsh": "DSH（当前 runner）",
+				"device.kind.device": "旧 device 身份（兼容）",
+				"device.status.active": "生效",
+				"device.status.revoked": "已吊销",
+				"device.source.paired": "配对",
+				"device.source.static": "静态导入",
+				"device.health.idle": "空闲",
+				"device.health.busy": "忙碌",
+				"device.enablement.enabled": "已启用",
+				"device.enablement.disabled": "已禁用",
+				"device.enablement.unconfigured": "未配置",
+				"device.online": "在线",
+				"device.offline": "离线",
+				"device.health.none": "无健康上报",
+				"device.health.task": "任务 {taskId}",
+				"device.tokenSummary": "生效 {active} / 待轮换 {pending} / 已吊销 {revoked}",
+				"device.rotation.inProgress": "轮换进行中",
+				"device.rotation.requested": "已请求轮换",
+				"device.rotation.notRequested": "未请求",
+				"device.route.primary": "主设备",
+				"device.route.advertised": "已通告",
+				"device.route.notAdvertised": "未通告",
+				"device.name.required": "设备名称不能为空。",
+				"device.name.tooLong": "设备名称不能超过 {max} 个字符。",
+				"device.id.required": "缺少设备 ID。",
+				"device.route.error.400": "路由参数无效（400），请检查输入。",
+				"device.route.error.403": "无权修改设备路由（仅 owner 可操作）。",
+				"device.route.error.404": "设备不存在或已被移除。",
+				"device.route.error.409": "路由配置冲突（409）：{message}",
+				"device.route.error.409Fallback": "请检查主设备或名称设置。",
+				"device.route.error.operation": "路由操作失败，请稍后重试。",
+				"device.operation.unknown": "未知设备操作。",
+				"device.load.error": "暂时无法读取设备列表，请稍后重试。",
+				"device.load.refreshing": "正在刷新设备列表…",
+				"device.load.loading": "正在加载设备列表…",
+				"device.forbidden": "当前账号无权访问设备管理（仅 owner 可用）。",
+				"device.empty.title": "还没有设备。",
+				"device.empty.hint": "生成一次性配对码，在设备端 runner 完成配对后会出现在这里。",
+				"device.meta.id": "设备 ID",
+				"device.meta.source": "来源",
+				"device.meta.lastSeen": "最近在线",
+				"device.meta.version": "版本",
+				"device.meta.health": "健康",
+				"device.meta.capabilities": "已授权能力",
+				"device.meta.declared": "声明能力",
+				"device.meta.routeProvider": "路由 Provider",
+				"device.meta.routeTool": "路由工具",
+				"device.meta.routeRequires": "路由依赖能力",
+				"device.meta.routeOnline": "路由在线",
+				"device.meta.tokens": "凭据",
+				"device.meta.rotation": "轮换",
+				"device.meta.created": "创建",
+				"device.meta.revokedAt": "吊销时间",
+				"device.meta.revokeReason": "吊销原因",
+				"device.rotation.withTime": "{state}（{time}）",
+				"device.name.placeholder": "设备名称",
+				"device.name.aria": "新设备名称",
+				"device.action.save": "保存名称",
+				"device.action.saving": "保存中…",
+				"device.action.rename": "重命名",
+				"device.action.setPrimary": "设为主设备",
+				"device.action.enableRoute": "启用路由",
+				"device.action.disableRoute": "禁用路由",
+				"device.action.clearOverride": "清除覆盖",
+				"device.action.rotate": "轮换凭据",
+				"device.action.revoke": "吊销",
+				"device.action.submitting": "提交中…",
+				"device.confirm.revoke.label": "确认吊销设备",
+				"device.confirm.revoke.title": "确认吊销该设备？",
+				"device.confirm.revoke.hint": "吊销后，该设备的现有凭据会被拒绝，该设备待处理的权限审批也会受到影响。此操作不可撤销，只能重新配对或重新导入。",
+				"device.confirm.revoke.button": "确认吊销",
+				"device.confirm.rotate.label": "确认轮换凭据",
+				"device.confirm.rotate.title": "确认请求轮换凭据？",
+				"device.confirm.rotate.hint": "请求后，设备将在下次认证时领取新 token；新 token 生效后旧 token 失效。该请求本身不会立即吊销旧凭据。",
+				"device.confirm.rotate.button": "确认轮换",
+				"device.confirm.routeDisable.label": "确认禁用设备路由",
+				"device.confirm.routeDisable.title": "确认禁用该设备的路由？",
+				"device.confirm.routeDisable.hint": "禁用后该设备的路由不再通告，依赖它的 agent 将无法通过该路由调用。之后可以再次启用。",
+				"device.confirm.routeDisable.button": "确认禁用",
+				"device.confirm.routeClear.label": "确认清除设备路由覆盖",
+				"device.confirm.routeClear.title": "确认清除该设备的路由覆盖？",
+				"device.confirm.routeClear.hint": "清除后，启用状态、主设备标记、provider/tool 名称与 requires 都会恢复为系统推导的默认值，包括手动设置的启用或主设备状态。",
+				"device.confirm.routeClear.button": "确认清除",
+				"device.pair.title": "配对设备",
+				"device.pair.hint": "生成一次性配对码，在设备端 runner 完成配对。配对码只显示一次，请勿转发或写入日志。",
+				"device.pair.label": "设备名称",
+				"device.pair.placeholder": "例如：书房的 Mini",
+				"device.pair.advanced": "高级选项（旧身份兼容）",
+				"device.pair.legacy": "使用旧 device 身份（非默认；当前 DSH runner 只公告 kind=dsh，选择后当前 runner 将无法完成配对）",
+				"device.pair.generate": "生成配对码",
+				"device.pair.generating": "生成中…",
+				"device.pair.codeChip": "一次性配对码",
+				"device.pair.meta.label": "设备名称",
+				"device.pair.meta.expires": "过期时间",
+				"device.pair.onceHint": "该配对码仅显示这一次；配对成功或过期后即失效，刷新或关闭页面后也无法再次查看。配对完成后请点击“移除显示的配对码”清除它。",
+				"device.pair.remove": "移除显示的配对码",
+				"device.pair.error.checkName": "请检查设备名称。",
+				"device.pair.error.generate": "生成配对码失败：{message}",
+				"task.title": "任务",
+				"task.aria": "任务",
+				"task.subtitle": "设备委托任务的只读列表；可停止待处理或运行中的任务。仅 owner 可操作。",
+				"task.status.pending": "待处理",
+				"task.status.running": "运行中",
+				"task.status.done": "已完成",
+				"task.status.failed": "失败",
+				"task.status.cancelled": "已取消",
+				"task.status.canceled": "已取消",
+				"task.status.unknown": "未知",
+				"task.objective.empty": "（无目标描述）",
+				"task.load.error": "暂时无法读取任务列表，请稍后重试。",
+				"task.load.refreshing": "正在刷新任务列表…",
+				"task.load.loading": "正在加载任务列表…",
+				"task.forbidden": "当前账号无权访问任务列表（仅 owner 可用）。",
+				"task.empty.title": "还没有任务。",
+				"task.empty.hint": "设备被委派任务后会出现在这里，列表通过 SSE 实时更新。",
+				"task.stop.confirm": "确定要停止任务「{objective}」吗？",
+				"task.stop.busy": "正在停止…",
+				"task.stop.button": "停止",
+				"task.meta.device": "设备 {value}",
+				"task.meta.model": "模型 {value}",
+				"task.meta.created": "创建 {value}",
+				"task.meta.ended": "结束 {value}",
+				"task.error.cancelFallback": "停止任务失败，请稍后重试。",
+				"task.error.cancel.403": "无权停止该任务（仅 owner 或任务所属会话可操作）。",
+				"task.error.cancel.404": "任务不存在或已被清理。",
+				"task.error.cancel.409": "任务已结束，无法停止。",
+				"task.error.missingId": "缺少任务 ID。",
+				"workspace.title": "AstroNexus 工作区",
+				"workspace.aria": "AstroNexus 工作区",
+				"workspace.subtitle": "集中查看权限使用记录与记忆片段。仅 owner 可访问。",
+				"workspace.nav.aria": "工作区导航",
+				"workspace.tab.usage": "权限使用",
+				"workspace.tab.episodes": "记忆片段",
+				"workspace.error.403": "当前账号无权执行此操作（仅 owner 可用）。",
+				"workspace.error.404": "目标不存在或已被清理。",
+				"workspace.usage.source.authorize": "授权校验",
+				"workspace.usage.source.wait": "等待领取",
+				"workspace.usage.source.backfill": "补录",
+				"workspace.usage.error.load": "暂时无法读取权限使用记录，请稍后重试。",
+				"workspace.usage.error.refreshing": "正在刷新权限使用记录…",
+				"workspace.usage.forbidden": "当前账号无权访问权限账本（仅 owner 可用）。",
+				"workspace.usage.noSession.title": "尚未选择会话。",
+				"workspace.usage.noSession.hint": "从上方选择会话，或输入会话 ID 后查看权限使用记录。",
+				"workspace.usage.loading": "正在加载权限使用记录…",
+				"workspace.usage.empty.title": "该会话还没有权限使用记录。",
+				"workspace.usage.empty.hint": "设备通过授权执行操作后，记录会出现在这里，并通过 SSE 实时更新。",
+				"workspace.usage.session.label": "会话",
+				"workspace.usage.noSessions": "当前没有可选择的会话，可在下方手动输入会话 ID。",
+				"workspace.usage.manualLabel": "手动输入会话 ID",
+				"workspace.usage.manualPlaceholder": "输入后按回车或点击查看",
+				"workspace.usage.view": "查看",
+				"workspace.usage.meta.usedAt": "使用时间",
+				"workspace.usage.meta.device": "设备",
+				"workspace.usage.meta.grant": "授权",
+				"workspace.usage.meta.request": "申请",
+				"workspace.usage.meta.task": "任务",
+				"workspace.usage.meta.call": "调用",
+				"workspace.usage.meta.clientRequest": "客户端请求",
+				"workspace.usage.meta.scope": "范围",
+				"workspace.usage.meta.stopWhen": "停止条件",
+				"workspace.usage.meta.grantedBy": "批准人",
+				"workspace.usage.meta.approval": "审批",
+				"workspace.usage.meta.usageId": "记录",
+				"workspace.episode.error.load": "暂时无法读取记忆片段，请稍后重试。",
+				"workspace.episode.error.refreshing": "正在刷新记忆片段…",
+				"workspace.episode.error.loading": "正在加载记忆片段…",
+				"workspace.episode.forbidden": "当前账号无权访问记忆片段（仅 owner 可用）。",
+				"workspace.episode.empty.title": "还没有记忆片段。",
+				"workspace.episode.empty.hint": "会话轮次结束后，片段会出现在这里；已遗忘的片段以墓碑形式保留。",
+				"workspace.episode.hint": "最新的记忆片段排在最前；已遗忘的片段只保留墓碑元数据。",
+				"workspace.episode.loadMore": "加载更多",
+				"workspace.episode.loadingMore": "正在加载更早的记忆片段…",
+				"workspace.episode.loadMoreError": "加载更多记忆片段失败，请稍后重试。",
+				"workspace.episode.forgetReasonTooLong": "遗忘原因不能超过 {max} 个字符。",
+				"workspace.episode.alreadyForgotten": "该记忆片段已经被遗忘，列表已刷新。",
+				"workspace.episode.forgetError": "遗忘记忆片段失败，请稍后重试。",
+				"workspace.episode.title.session": "会话 {sessionId}",
+				"workspace.episode.title.sessionTurn": "会话 {sessionId} · 第 {turn} 轮",
+				"workspace.episode.title.fallback": "记忆片段",
+				"workspace.episode.meta.source": "来源",
+				"workspace.episode.meta.project": "项目",
+				"workspace.episode.meta.visibility": "可见性",
+				"workspace.episode.meta.started": "开始",
+				"workspace.episode.meta.ended": "结束",
+				"workspace.episode.meta.reflection": "反思",
+				"workspace.episode.meta.reflectedAt": "反思时间",
+				"workspace.episode.meta.attempts": "尝试",
+				"workspace.episode.meta.endReason": "结束原因",
+				"workspace.episode.meta.tools": "工具结果",
+				"workspace.episode.meta.messages": "对话消息",
+				"workspace.episode.meta.forgottenAt": "遗忘时间",
+				"workspace.episode.meta.forgottenReason": "遗忘原因",
+				"workspace.episode.projectUnspecified": "未指定",
+				"workspace.episode.tombstone": "该记忆片段已遗忘，对话内容已清除，仅保留墓碑元数据。",
+				"workspace.episode.noTranscript": "没有可展示的对话内容。",
+				"workspace.episode.confirm.text": "遗忘后该片段的对话内容会被清除，只保留墓碑元数据，且无法恢复。",
+				"workspace.episode.reasonLabel": "原因（可选）",
+				"workspace.episode.reasonPlaceholder": "例如：不再需要这段记忆",
+				"workspace.episode.forgetBusy": "遗忘中…",
+				"workspace.episode.confirmForget": "确认遗忘",
+				"workspace.episode.forget": "遗忘",
+				"workspace.episode.role.assistant": "助手",
+				"workspace.episode.role.user": "用户",
+				"workspace.episode.transcriptLine": "{role}：{text}",
+				"workspace.episode.reflected": "已反思",
+				"workspace.episode.notReflected": "未反思",
+				"workspace.episode.lifecycle.active": "生效",
+				"workspace.episode.lifecycle.soft_deleted": "已遗忘",
+				"workspace.episode.source.human": "人工",
+				"workspace.episode.source.goal": "目标",
+				"workspace.episode.source.schedule": "计划",
+				"workspace.episode.source.system": "系统",
+				"workspace.episode.source.tool-result": "工具结果",
+				"workspace.episode.source.unknown": "未知",
+				"workspace.episode.visibility.private": "私有",
+				"workspace.episode.visibility.project": "项目",
+				"workspace.episode.visibility.global": "全局",
+				"sessionDelete.label": "删除",
+				"sessionDelete.failure": "删除会话失败",
+				"sessionDelete.confirm": "确定要删除会话「{title}」吗？删除后无法恢复。",
+				"sessionDelete.missingId": "缺少会话标识，无法删除会话。",
+				"sessionDelete.active": "会话仍在运行，请先停止会话中的任务后再删除。",
+				"sessionDelete.notConfirmed": "服务器未确认会话删除。",
+				"section.permissions": "权限",
+				"section.devices": "设备管理",
+				"section.tasks": "任务",
+				"section.workspace": "AstroNexus 工作区",
+			},
+			en: {
+				"common.unknown": "Unknown",
+				"common.unknownDevice": "Unknown device",
+				"common.unknownCapability": "Unknown capability",
+				"common.unknownStatus": "Unknown status",
+				"common.notSpecified": "Not specified",
+				"common.unnamedDevice": "Unnamed device",
+				"common.listSeparator": ", ",
+				"common.cancel": "Cancel",
+				"common.retry": "Retry",
+				"common.refresh": "Refresh",
+				"common.refreshing": "Refreshing…",
+				"common.loading": "Loading…",
+				"common.operationFailed": "Operation failed. Try again later.",
+				"common.pleaseRetry": "Try again later.",
+				"common.sessionExpired": "Your session has expired. Sign in again and retry.",
+				"common.cannotConnect": "Cannot reach the server. Try again later.",
+				"common.serverResponseInvalid": "Unexpected server response",
+				"common.requestFailed": "Request failed (HTTP {status})",
+				"permission.kind.permanent": "Permanent",
+				"permission.kind.single": "Once",
+				"permission.kind.paragraph": "Paragraph",
+				"permission.state.active": "Active",
+				"permission.state.consumed": "Used",
+				"permission.state.revoked": "Revoked",
+				"permission.state.expired": "Expired",
+				"permission.status.pending": "Pending",
+				"permission.status.answered": "Answered",
+				"permission.status.delivered": "Delivered",
+				"permission.status.granted": "Granted",
+				"permission.status.denied": "Denied",
+				"permission.status.expired": "Expired",
+				"permission.status.cancelled": "Cancelled",
+				"permission.status.canceled": "Cancelled",
+				"permission.decision.grant": "Grant",
+				"permission.decision.deny": "Deny",
+				"permission.intent.what": "What",
+				"permission.intent.why": "Why",
+				"permission.intent.how": "How",
+				"permission.intent.risk": "Risk",
+				"permission.intent.fallback": "Fallback",
+				"permission.intent.title": "Purpose",
+				"permission.serialization.undefined": "[undefined]",
+				"permission.serialization.function": "[function]",
+				"permission.serialization.unshowable": "[not displayable]",
+				"permission.serialization.tooDeep": "[nested too deeply]",
+				"permission.serialization.circular": "[circular reference]",
+				"permission.serialization.unreadable": "[unreadable]",
+				"permission.serialization.unshowableObject": "[unable to display object]",
+				"permission.serialization.truncated": "… (truncated)",
+				"permission.serialization.contentTruncated": "… (content truncated)",
+				"permission.notification.title": "AstroNexus approval",
+				"permission.notification.titleWithName": "{name} approval",
+				"permission.notification.body": "Device {device} requests {capability}",
+				"permission.notification.bodyWithIntent": "Device {device} requests {capability}: {what}",
+				"permission.panel.aria": "Device permission requests",
+				"permission.panel.empty": "No authorization requests",
+				"permission.notify.hint": "Turn on browser notifications to be alerted about new approvals.",
+				"permission.notify.enable": "Enable notifications",
+				"permission.section.pending": "Device permission requests",
+				"permission.section.grants": "Granted permissions",
+				"permission.section.history": "Request history",
+				"permission.count.pending": "{count} pending",
+				"permission.count.grants": "{count}",
+				"permission.count.grantsWithActive": "{count} total, {active} active",
+				"permission.count.history": "{count}",
+				"permission.pending.title": "Pending permission request",
+				"permission.history.decision": "Decision: {decision}",
+				"permission.meta.device": "Device",
+				"permission.meta.task": "Task",
+				"permission.meta.requested": "Requested",
+				"permission.meta.scope": "Scope",
+				"permission.meta.stopWhen": "Stop condition",
+				"permission.meta.created": "Created",
+				"permission.meta.answered": "Answered",
+				"permission.meta.delivered": "Delivered",
+				"permission.meta.expires": "Expires",
+				"permission.meta.answeredBy": "Answered by",
+				"permission.meta.capability": "Capability",
+				"permission.meta.kind": "Type",
+				"permission.meta.used": "Used",
+				"permission.meta.revoked": "Revoked",
+				"permission.meta.reason": "Reason",
+				"permission.action.permanent": "Permanent",
+				"permission.action.single": "Once",
+				"permission.action.paragraph": "Paragraph",
+				"permission.action.deny": "Deny",
+				"permission.paragraph.stopWhenLabel": "Stop condition for paragraph permission (required)",
+				"permission.paragraph.placeholder": "For example: after this migration finishes",
+				"permission.paragraph.requiredHint": "A paragraph grant needs a stop condition.",
+				"permission.paragraph.confirm": "Confirm paragraph",
+				"permission.revoke.reasonLabel": "Revocation reason",
+				"permission.revoke.reasonPlaceholder": "user revoked",
+				"permission.revoke.submit": "Revoke grant",
+				"permission.error.load": "Cannot read device permission status. Retrying.",
+				"permission.error.history": "Cannot refresh permission request history. Retrying.",
+				"permission.error.submit": "Submission failed: {message}",
+				"permission.error.revoke": "Revocation failed: {message}",
+				"device.title": "Devices",
+				"device.aria": "Device management",
+				"device.subtitle": "Device identities, pairing codes and credentials. Owner only.",
+				"device.kind.dsh": "DSH (current runner)",
+				"device.kind.device": "Legacy device identity (compatible)",
+				"device.status.active": "Active",
+				"device.status.revoked": "Revoked",
+				"device.source.paired": "Paired",
+				"device.source.static": "Static import",
+				"device.health.idle": "Idle",
+				"device.health.busy": "Busy",
+				"device.enablement.enabled": "Enabled",
+				"device.enablement.disabled": "Disabled",
+				"device.enablement.unconfigured": "Not configured",
+				"device.online": "Online",
+				"device.offline": "Offline",
+				"device.health.none": "No health report",
+				"device.health.task": "Task {taskId}",
+				"device.tokenSummary": "Active {active} / Pending rotation {pending} / Revoked {revoked}",
+				"device.rotation.inProgress": "Rotation in progress",
+				"device.rotation.requested": "Rotation requested",
+				"device.rotation.notRequested": "Not requested",
+				"device.route.primary": "Primary device",
+				"device.route.advertised": "Advertised",
+				"device.route.notAdvertised": "Not advertised",
+				"device.name.required": "Device name is required.",
+				"device.name.tooLong": "Device name must be {max} characters or fewer.",
+				"device.id.required": "Device ID is missing.",
+				"device.route.error.400": "Invalid route parameters (400). Check the input.",
+				"device.route.error.403": "You cannot change device routes (owner only).",
+				"device.route.error.404": "The device does not exist or was removed.",
+				"device.route.error.409": "Route configuration conflict (409): {message}",
+				"device.route.error.409Fallback": "Check the primary-device or name settings.",
+				"device.route.error.operation": "Route operation failed. Try again later.",
+				"device.operation.unknown": "Unknown device operation.",
+				"device.load.error": "Cannot read the device list. Try again later.",
+				"device.load.refreshing": "Refreshing the device list…",
+				"device.load.loading": "Loading the device list…",
+				"device.forbidden": "This account cannot access device management (owner only).",
+				"device.empty.title": "No devices yet.",
+				"device.empty.hint": "Generate a one-time pairing code; devices appear here after a runner pairs.",
+				"device.meta.id": "Device ID",
+				"device.meta.source": "Source",
+				"device.meta.lastSeen": "Last seen",
+				"device.meta.version": "Version",
+				"device.meta.health": "Health",
+				"device.meta.capabilities": "Allowed capabilities",
+				"device.meta.declared": "Declared capabilities",
+				"device.meta.routeProvider": "Route provider",
+				"device.meta.routeTool": "Route tool",
+				"device.meta.routeRequires": "Route requirements",
+				"device.meta.routeOnline": "Route online",
+				"device.meta.tokens": "Credentials",
+				"device.meta.rotation": "Rotation",
+				"device.meta.created": "Created",
+				"device.meta.revokedAt": "Revoked at",
+				"device.meta.revokeReason": "Revocation reason",
+				"device.rotation.withTime": "{state} ({time})",
+				"device.name.placeholder": "Device name",
+				"device.name.aria": "New device name",
+				"device.action.save": "Save name",
+				"device.action.saving": "Saving…",
+				"device.action.rename": "Rename",
+				"device.action.setPrimary": "Set as primary",
+				"device.action.enableRoute": "Enable route",
+				"device.action.disableRoute": "Disable route",
+				"device.action.clearOverride": "Clear override",
+				"device.action.rotate": "Rotate credentials",
+				"device.action.revoke": "Revoke",
+				"device.action.submitting": "Submitting…",
+				"device.confirm.revoke.label": "Confirm device revocation",
+				"device.confirm.revoke.title": "Revoke this device?",
+				"device.confirm.revoke.hint": "After revocation, the device's existing credentials are rejected and its pending permission requests are affected. This cannot be undone; pair or import the device again.",
+				"device.confirm.revoke.button": "Revoke device",
+				"device.confirm.rotate.label": "Confirm credential rotation",
+				"device.confirm.rotate.title": "Request credential rotation?",
+				"device.confirm.rotate.hint": "After the request, the device receives a new token at its next authentication; the old token stops working when the new one takes effect. This request does not revoke old credentials immediately.",
+				"device.confirm.rotate.button": "Request rotation",
+				"device.confirm.routeDisable.label": "Confirm route disablement",
+				"device.confirm.routeDisable.title": "Disable this device's route?",
+				"device.confirm.routeDisable.hint": "After disablement, the device's route is no longer advertised and agents that depend on it cannot call through it. You can enable it again later.",
+				"device.confirm.routeDisable.button": "Disable route",
+				"device.confirm.routeClear.label": "Confirm route override removal",
+				"device.confirm.routeClear.title": "Clear this device's route override?",
+				"device.confirm.routeClear.hint": "After clearing, enablement, the primary flag, provider/tool names and requires return to system-derived defaults, including manual enablement or primary settings.",
+				"device.confirm.routeClear.button": "Clear override",
+				"device.pair.title": "Pair a device",
+				"device.pair.hint": "Generate a one-time pairing code and pair it on the device runner. The code is shown only once; do not forward it or write it to logs.",
+				"device.pair.label": "Device name",
+				"device.pair.placeholder": "For example: Study Mini",
+				"device.pair.advanced": "Advanced (legacy identity compatibility)",
+				"device.pair.legacy": "Use the legacy device identity (not the default; the current DSH runner advertises kind=dsh only, so the current runner cannot pair when this is selected)",
+				"device.pair.generate": "Generate pairing code",
+				"device.pair.generating": "Generating…",
+				"device.pair.codeChip": "One-time pairing code",
+				"device.pair.meta.label": "Device name",
+				"device.pair.meta.expires": "Expires",
+				"device.pair.onceHint": "This pairing code is shown only once. It expires after pairing or when it times out, and you cannot view it again after refreshing or closing the page. After pairing, click “Remove displayed pairing code” to clear it.",
+				"device.pair.remove": "Remove displayed pairing code",
+				"device.pair.error.checkName": "Check the device name.",
+				"device.pair.error.generate": "Failed to generate the pairing code: {message}",
+				"task.title": "Tasks",
+				"task.aria": "Task board",
+				"task.subtitle": "Read-only list of tasks delegated by devices; pending or running tasks can be stopped. Owner only.",
+				"task.status.pending": "Pending",
+				"task.status.running": "Running",
+				"task.status.done": "Done",
+				"task.status.failed": "Failed",
+				"task.status.cancelled": "Cancelled",
+				"task.status.canceled": "Cancelled",
+				"task.status.unknown": "Unknown",
+				"task.objective.empty": "(no objective)",
+				"task.load.error": "Cannot read the task list. Try again later.",
+				"task.load.refreshing": "Refreshing the task list…",
+				"task.load.loading": "Loading the task list…",
+				"task.forbidden": "This account cannot access the task list (owner only).",
+				"task.empty.title": "No tasks yet.",
+				"task.empty.hint": "Tasks delegated to devices appear here; the list updates in real time over SSE.",
+				"task.stop.confirm": "Stop task “{objective}”?",
+				"task.stop.busy": "Stopping…",
+				"task.stop.button": "Stop",
+				"task.meta.device": "Device {value}",
+				"task.meta.model": "Model {value}",
+				"task.meta.created": "Created {value}",
+				"task.meta.ended": "Ended {value}",
+				"task.error.cancelFallback": "Failed to stop the task. Try again later.",
+				"task.error.cancel.403": "You cannot stop this task (owner or the task's session only).",
+				"task.error.cancel.404": "The task does not exist or was removed.",
+				"task.error.cancel.409": "The task has ended and cannot be stopped.",
+				"task.error.missingId": "Task ID is missing.",
+				"workspace.title": "AstroNexus workspace",
+				"workspace.aria": "AstroNexus workspace",
+				"workspace.subtitle": "View permission usage records and memory episodes in one place. Owner only.",
+				"workspace.nav.aria": "Workspace navigation",
+				"workspace.tab.usage": "Permission usage",
+				"workspace.tab.episodes": "Memory episodes",
+				"workspace.error.403": "This account cannot perform this action (owner only).",
+				"workspace.error.404": "The target does not exist or was removed.",
+				"workspace.usage.source.authorize": "Authorization check",
+				"workspace.usage.source.wait": "Awaiting claim",
+				"workspace.usage.source.backfill": "Backfill",
+				"workspace.usage.error.load": "Cannot read permission usage records. Try again later.",
+				"workspace.usage.error.refreshing": "Refreshing permission usage records…",
+				"workspace.usage.forbidden": "This account cannot access the permission ledger (owner only).",
+				"workspace.usage.noSession.title": "No session selected.",
+				"workspace.usage.noSession.hint": "Select a session above or enter a session ID to view permission usage.",
+				"workspace.usage.loading": "Loading permission usage records…",
+				"workspace.usage.empty.title": "This session has no permission usage records yet.",
+				"workspace.usage.empty.hint": "Records appear here after a device performs an authorized action and update in real time over SSE.",
+				"workspace.usage.session.label": "Session",
+				"workspace.usage.noSessions": "No sessions are available. Enter a session ID below.",
+				"workspace.usage.manualLabel": "Enter session ID",
+				"workspace.usage.manualPlaceholder": "Press Enter or click View",
+				"workspace.usage.view": "View",
+				"workspace.usage.meta.usedAt": "Used at",
+				"workspace.usage.meta.device": "Device",
+				"workspace.usage.meta.grant": "Grant",
+				"workspace.usage.meta.request": "Request",
+				"workspace.usage.meta.task": "Task",
+				"workspace.usage.meta.call": "Call",
+				"workspace.usage.meta.clientRequest": "Client request",
+				"workspace.usage.meta.scope": "Scope",
+				"workspace.usage.meta.stopWhen": "Stop condition",
+				"workspace.usage.meta.grantedBy": "Granted by",
+				"workspace.usage.meta.approval": "Approval",
+				"workspace.usage.meta.usageId": "Record",
+				"workspace.episode.error.load": "Cannot read memory episodes. Try again later.",
+				"workspace.episode.error.refreshing": "Refreshing memory episodes…",
+				"workspace.episode.error.loading": "Loading memory episodes…",
+				"workspace.episode.forbidden": "This account cannot access memory episodes (owner only).",
+				"workspace.episode.empty.title": "No memory episodes yet.",
+				"workspace.episode.empty.hint": "Episodes appear here after a session turn ends; forgotten episodes remain as tombstones.",
+				"workspace.episode.hint": "Newest memory episodes appear first; forgotten episodes keep only tombstone metadata.",
+				"workspace.episode.loadMore": "Load more",
+				"workspace.episode.loadingMore": "Loading older memory episodes…",
+				"workspace.episode.loadMoreError": "Failed to load more memory episodes. Try again later.",
+				"workspace.episode.forgetReasonTooLong": "The forget reason must be {max} characters or fewer.",
+				"workspace.episode.alreadyForgotten": "This memory episode was already forgotten; the list was refreshed.",
+				"workspace.episode.forgetError": "Failed to forget the memory episode. Try again later.",
+				"workspace.episode.title.session": "Session {sessionId}",
+				"workspace.episode.title.sessionTurn": "Session {sessionId} · Turn {turn}",
+				"workspace.episode.title.fallback": "Memory episode",
+				"workspace.episode.meta.source": "Source",
+				"workspace.episode.meta.project": "Project",
+				"workspace.episode.meta.visibility": "Visibility",
+				"workspace.episode.meta.started": "Started",
+				"workspace.episode.meta.ended": "Ended",
+				"workspace.episode.meta.reflection": "Reflection",
+				"workspace.episode.meta.reflectedAt": "Reflected at",
+				"workspace.episode.meta.attempts": "Attempts",
+				"workspace.episode.meta.endReason": "End reason",
+				"workspace.episode.meta.tools": "Tool results",
+				"workspace.episode.meta.messages": "Messages",
+				"workspace.episode.meta.forgottenAt": "Forgotten at",
+				"workspace.episode.meta.forgottenReason": "Forgotten reason",
+				"workspace.episode.projectUnspecified": "Unspecified",
+				"workspace.episode.tombstone": "This memory episode was forgotten; its transcript was cleared and only tombstone metadata remains.",
+				"workspace.episode.noTranscript": "No transcript to display.",
+				"workspace.episode.confirm.text": "Forgetting clears this episode's transcript, keeps only tombstone metadata, and cannot be undone.",
+				"workspace.episode.reasonLabel": "Reason (optional)",
+				"workspace.episode.reasonPlaceholder": "For example: no longer needed",
+				"workspace.episode.forgetBusy": "Forgetting…",
+				"workspace.episode.confirmForget": "Confirm forget",
+				"workspace.episode.forget": "Forget",
+				"workspace.episode.role.assistant": "Assistant",
+				"workspace.episode.role.user": "User",
+				"workspace.episode.transcriptLine": "{role}: {text}",
+				"workspace.episode.reflected": "Reflected",
+				"workspace.episode.notReflected": "Not reflected",
+				"workspace.episode.lifecycle.active": "Active",
+				"workspace.episode.lifecycle.soft_deleted": "Forgotten",
+				"workspace.episode.source.human": "Human",
+				"workspace.episode.source.goal": "Goal",
+				"workspace.episode.source.schedule": "Schedule",
+				"workspace.episode.source.system": "System",
+				"workspace.episode.source.tool-result": "Tool result",
+				"workspace.episode.source.unknown": "Unknown",
+				"workspace.episode.visibility.private": "Private",
+				"workspace.episode.visibility.project": "Project",
+				"workspace.episode.visibility.global": "Global",
+				"sessionDelete.label": "Delete",
+				"sessionDelete.failure": "Failed to delete session",
+				"sessionDelete.confirm": "Delete session “{title}”? This cannot be undone.",
+				"sessionDelete.missingId": "Session ID is missing; the session cannot be deleted.",
+				"sessionDelete.active": "The session is still running. Stop its work before deleting.",
+				"sessionDelete.notConfirmed": "The server did not confirm the deletion.",
+				"section.permissions": "Permissions",
+				"section.devices": "Devices",
+				"section.tasks": "Tasks",
+				"section.workspace": "AstroNexus workspace",
+			},
+		};
+		for (const locale of Object.keys(dictionaries)) Object.freeze(dictionaries[locale]);
+		Object.freeze(dictionaries);
+		const LOCALE_FALLBACKS = { zh: ["zh", "en"], en: ["en", "zh"] };
+		const MISSING_TEXT = "—";
+		let localeRuntime = null;
+		let permissionNotificationBrand = null;
 		let workspaceSessionService = null;
+
+		function interpolateText(template, params) {
+			if (!params) return template;
+			return template.replace(/\{(\w+)\}/g, (match, name) =>
+				Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match);
+		}
+
+		function dictionaryText(locale, key) {
+			const chain = LOCALE_FALLBACKS[locale] || LOCALE_FALLBACKS.en;
+			for (const candidate of chain) {
+				const dictionary = dictionaries[candidate];
+				if (dictionary && Object.prototype.hasOwnProperty.call(dictionary, key)) {
+					return dictionary[key];
+				}
+			}
+			return undefined;
+		}
+
+		function localTranslate(locale, key, params) {
+			const template = dictionaryText(locale, key);
+			if (typeof template !== "string") return MISSING_TEXT;
+			return interpolateText(template, params);
+		}
+
+		function currentLocaleId() {
+			if (localeRuntime && typeof localeRuntime.getLocale === "function") {
+				try {
+					const snapshot = localeRuntime.getLocale();
+					if (snapshot && typeof snapshot.active === "string" && snapshot.active !== "") {
+						return snapshot.active;
+					}
+				} catch {
+					// 读取 locale 快照失败时退回到文档语言或默认中文。
+				}
+			}
+			if (typeof document !== "undefined" && document.documentElement
+				&& typeof document.documentElement.lang === "string") {
+				const lang = document.documentElement.lang.toLowerCase();
+				if (lang.startsWith("en")) return "en";
+				if (lang.startsWith("zh")) return "zh";
+			}
+			return "zh";
+		}
+
+		function translatorLocale(translator) {
+			if (translator && typeof translator.locale === "string" && translator.locale !== "") {
+				return translator.locale;
+			}
+			return currentLocaleId();
+		}
+
+		function makeTranslator(raw, locale) {
+			const resolved = locale || translatorLocale(raw);
+			const translate = (key, params) => {
+				let text;
+				if (typeof raw === "function") {
+					try {
+						text = raw(key, params);
+					} catch {
+						text = undefined;
+					}
+				}
+				if (typeof text !== "string" || text === "" || text === key) {
+					text = localTranslate(resolved, key, params);
+				}
+				return text;
+			};
+			translate.locale = resolved;
+			return translate;
+		}
+
+		function componentTranslator(provided) {
+			if (typeof provided === "function") return makeTranslator(provided, translatorLocale(provided));
+			return makeTranslator(null, currentLocaleId());
+		}
+
+		function runtimeTranslator() {
+			let raw = null;
+			if (localeRuntime && typeof localeRuntime.bind === "function") {
+				try {
+					raw = localeRuntime.bind(NS);
+				} catch {
+					raw = null;
+				}
+			}
+			return makeTranslator(raw, currentLocaleId());
+		}
+
+		const defaultTranslate = makeTranslator(null, "zh");
+
+		function asTranslator(provided) {
+			return typeof provided === "function" ? provided : defaultTranslate;
+		}
 
 		function loadPermissionNotificationTitle() {
 			if (typeof fetch !== "function") return;
@@ -17,12 +776,26 @@ window.__ModuleLoader__.load({
 					if (!value || typeof value !== "object" || Array.isArray(value)) return;
 					const title = typeof value.notificationTitle === "string" && value.notificationTitle.trim() !== ""
 						? value.notificationTitle.trim()
-						: typeof value.name === "string" && value.name.trim() !== ""
-							? value.name.trim() + " 审批"
-							: "";
-					if (title !== "") permissionNotificationTitle = title;
+						: "";
+					if (title !== "") {
+						permissionNotificationBrand = { title };
+						return;
+					}
+					if (typeof value.name === "string" && value.name.trim() !== "") {
+						permissionNotificationBrand = { name: value.name.trim() };
+					}
 				})
 				.catch(() => {});
+		}
+
+		function permissionNotificationTitle(t) {
+			if (permissionNotificationBrand && permissionNotificationBrand.title) {
+				return permissionNotificationBrand.title;
+			}
+			if (permissionNotificationBrand && permissionNotificationBrand.name) {
+				return t("permission.notification.titleWithName", { name: permissionNotificationBrand.name });
+			}
+			return t("permission.notification.title");
 		}
 
 		const permissionsCss = `
@@ -1366,25 +2139,37 @@ window.__ModuleLoader__.load({
 }
 `;
 
-		const PERMISSION_KIND_LABELS = { permanent: "永久", single: "单次", paragraph: "段落" };
-		const PERMISSION_STATE_LABELS = { active: "生效", consumed: "已使用", revoked: "已撤销", expired: "已过期" };
-		const PERMISSION_REQUEST_STATUS_LABELS = {
-			pending: "待审批",
-			answered: "已答复",
-			delivered: "已送达",
-			granted: "已批准",
-			denied: "已拒绝",
-			expired: "已过期",
-			cancelled: "已取消",
-			canceled: "已取消",
+		const PERMISSION_KIND_LABELS = {
+			permanent: "permission.kind.permanent",
+			single: "permission.kind.single",
+			paragraph: "permission.kind.paragraph",
 		};
-		const PERMISSION_DECISION_LABELS = { grant: "批准", deny: "拒绝" };
+		const PERMISSION_STATE_LABELS = {
+			active: "permission.state.active",
+			consumed: "permission.state.consumed",
+			revoked: "permission.state.revoked",
+			expired: "permission.state.expired",
+		};
+		const PERMISSION_REQUEST_STATUS_LABELS = {
+			pending: "permission.status.pending",
+			answered: "permission.status.answered",
+			delivered: "permission.status.delivered",
+			granted: "permission.status.granted",
+			denied: "permission.status.denied",
+			expired: "permission.status.expired",
+			cancelled: "permission.status.cancelled",
+			canceled: "permission.status.canceled",
+		};
+		const PERMISSION_DECISION_LABELS = {
+			grant: "permission.decision.grant",
+			deny: "permission.decision.deny",
+		};
 		const PERMISSION_INTENT_FIELDS = [
-			["what", "要做什么"],
-			["why", "为什么"],
-			["how", "怎么做"],
-			["risk", "风险"],
-			["fallback", "失败回退"],
+			["what", "permission.intent.what"],
+			["why", "permission.intent.why"],
+			["how", "permission.intent.how"],
+			["risk", "permission.intent.risk"],
+			["fallback", "permission.intent.fallback"],
 		];
 		const PERMISSION_POLL_MS = 2000;
 		const PERMISSION_API = "/_astronexus/permissions";
@@ -1396,21 +2181,37 @@ window.__ModuleLoader__.load({
 		const PERMISSION_MAX_SERIALIZED_DEPTH = 8;
 		const DEVICE_API = "/_astronexus/devices";
 		const DEVICE_LABEL_MAX = 120;
-		const DEVICE_KIND_LABELS = { dsh: "DSH（当前 runner）", device: "旧 device 身份（兼容）" };
-		const DEVICE_STATUS_LABELS = { active: "生效", revoked: "已吊销" };
-		const DEVICE_SOURCE_LABELS = { paired: "配对", static: "静态导入" };
-		const DEVICE_HEALTH_LABELS = { idle: "空闲", busy: "忙碌" };
-		const DEVICE_ENABLEMENT_LABELS = { enabled: "已启用", disabled: "已禁用", unconfigured: "未配置" };
+		const DEVICE_KIND_LABELS = {
+			dsh: "device.kind.dsh",
+			device: "device.kind.device",
+		};
+		const DEVICE_STATUS_LABELS = {
+			active: "device.status.active",
+			revoked: "device.status.revoked",
+		};
+		const DEVICE_SOURCE_LABELS = {
+			paired: "device.source.paired",
+			static: "device.source.static",
+		};
+		const DEVICE_HEALTH_LABELS = {
+			idle: "device.health.idle",
+			busy: "device.health.busy",
+		};
+		const DEVICE_ENABLEMENT_LABELS = {
+			enabled: "device.enablement.enabled",
+			disabled: "device.enablement.disabled",
+			unconfigured: "device.enablement.unconfigured",
+		};
 		const TASK_API = "/_astronexus/tasks";
 		const TASK_OBJECTIVE_MAX = 120;
 		const TASK_STATUS_LABELS = {
-			pending: "待处理",
-			running: "运行中",
-			done: "已完成",
-			failed: "失败",
-			cancelled: "已取消",
-			canceled: "已取消",
-			unknown: "未知",
+			pending: "task.status.pending",
+			running: "task.status.running",
+			done: "task.status.done",
+			failed: "task.status.failed",
+			cancelled: "task.status.cancelled",
+			canceled: "task.status.canceled",
+			unknown: "task.status.unknown",
 		};
 		const WORKSPACE_MEMORY_API = "/_astronexus/memory";
 		const WORKSPACE_PERMISSIONS_API = "/_astronexus/permissions";
@@ -1419,38 +2220,38 @@ window.__ModuleLoader__.load({
 		const WORKSPACE_USAGE_POLL_MS = 5000;
 		const WORKSPACE_FORGET_REASON_MAX = 500;
 		const WORKSPACE_USAGE_SOURCE_LABELS = {
-			authorize: "授权校验",
-			wait: "等待领取",
-			backfill: "补录",
+			authorize: "workspace.usage.source.authorize",
+			wait: "workspace.usage.source.wait",
+			backfill: "workspace.usage.source.backfill",
 		};
 		const WORKSPACE_EPISODE_SOURCE_LABELS = {
-			human: "人工",
-			goal: "目标",
-			schedule: "计划",
-			system: "系统",
-			"tool-result": "工具结果",
-			unknown: "未知",
+			human: "workspace.episode.source.human",
+			goal: "workspace.episode.source.goal",
+			schedule: "workspace.episode.source.schedule",
+			system: "workspace.episode.source.system",
+			"tool-result": "workspace.episode.source.tool-result",
+			unknown: "workspace.episode.source.unknown",
 		};
 		const WORKSPACE_EPISODE_VISIBILITY_LABELS = {
-			private: "私有",
-			project: "项目",
-			global: "全局",
+			private: "workspace.episode.visibility.private",
+			project: "workspace.episode.visibility.project",
+			global: "workspace.episode.visibility.global",
 		};
 		const WORKSPACE_EPISODE_LIFECYCLE_LABELS = {
-			active: "生效",
-			soft_deleted: "已遗忘",
+			active: "workspace.episode.lifecycle.active",
+			soft_deleted: "workspace.episode.lifecycle.soft_deleted",
 		};
 
-		function permissionTruncate(text) {
+		function permissionTruncate(text, t = defaultTranslate) {
 			if (text.length <= PERMISSION_MAX_SERIALIZED_LENGTH) return text;
 			let end = PERMISSION_MAX_SERIALIZED_LENGTH;
 			const last = text.charCodeAt(end - 1);
 			if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-			return text.slice(0, end) + "…（已截断）";
+			return text.slice(0, end) + t("permission.serialization.truncated");
 		}
 
 		// scope/intent 可以是对象或数组；只在内存中做可读序列化，结果始终作为 React 文本显示。
-		function permissionSerializeObject(value) {
+		function permissionSerializeObject(value, t = defaultTranslate) {
 			const ancestors = new WeakSet();
 			let remaining = PERMISSION_MAX_SERIALIZED_ITEMS;
 			let truncated = false;
@@ -1462,15 +2263,15 @@ window.__ModuleLoader__.load({
 				if (type === "number") return Number.isFinite(item) ? String(item) : JSON.stringify(String(item));
 				if (type === "boolean") return item ? "true" : "false";
 				if (type === "bigint") return JSON.stringify(String(item));
-				if (type === "undefined") return "[未定义]";
-				if (type === "function") return "[函数]";
+				if (type === "undefined") return t("permission.serialization.undefined");
+				if (type === "function") return t("permission.serialization.function");
 				if (type === "symbol") return JSON.stringify(String(item));
-				if (type !== "object") return JSON.stringify("[无法显示]");
+				if (type !== "object") return JSON.stringify(t("permission.serialization.unshowable"));
 				if (depth >= PERMISSION_MAX_SERIALIZED_DEPTH) {
 					truncated = true;
-					return "[嵌套过深]";
+					return t("permission.serialization.tooDeep");
 				}
-				if (ancestors.has(item)) return "[循环引用]";
+				if (ancestors.has(item)) return t("permission.serialization.circular");
 				ancestors.add(item);
 				try {
 					if (Array.isArray(item)) {
@@ -1500,7 +2301,7 @@ window.__ModuleLoader__.load({
 						try {
 							child = item[key];
 						} catch (error) {
-							child = "[无法读取]";
+							child = t("permission.serialization.unreadable");
 						}
 						output.push(JSON.stringify(key) + ": " + walk(child, depth + 1));
 					}
@@ -1514,22 +2315,23 @@ window.__ModuleLoader__.load({
 			try {
 				text = walk(value, 0);
 			} catch (error) {
-				return "[无法显示对象]";
+				return t("permission.serialization.unshowableObject");
 			}
-			if (truncated) text += "…（内容已截断）";
+			if (truncated) text += t("permission.serialization.contentTruncated");
 			return text;
 		}
 
-		function permissionText(value) {
+		function permissionText(value, t = defaultTranslate) {
+			t = asTranslator(t);
 			if (typeof value === "string") return value;
 			if (typeof value === "number") return String(value);
 			if (typeof value === "boolean") return value ? "true" : "false";
 			if (value === null || value === undefined) return "";
 			if (typeof value === "bigint") return String(value);
 			if (typeof value === "symbol") return String(value);
-			if (typeof value === "function") return "[函数]";
-			if (typeof value === "object") return permissionTruncate(permissionSerializeObject(value));
-			return "[无法显示]";
+			if (typeof value === "function") return t("permission.serialization.function");
+			if (typeof value === "object") return permissionTruncate(permissionSerializeObject(value, t), t);
+			return t("permission.serialization.unshowable");
 		}
 
 		function permissionObject(value) {
@@ -1584,36 +2386,38 @@ window.__ModuleLoader__.load({
 			return { fresh, seen };
 		}
 
-		function permissionNotificationSnippet(value, max) {
-			const text = permissionText(value).trim().replace(/\s+/g, " ");
+		function permissionNotificationSnippet(value, max, t = defaultTranslate) {
+			const text = permissionText(value, t).trim().replace(/\s+/g, " ");
 			const chars = Array.from(text);
 			if (chars.length <= max) return text;
 			return chars.slice(0, max).join("") + "…";
 		}
 
-		function permissionNotificationContent(request) {
+		function permissionNotificationContent(request, t = defaultTranslate) {
+			t = asTranslator(t);
 			const value = permissionObject(request);
-			const device = permissionNotificationSnippet(value.deviceId, 40) || "未知设备";
-			const capability = permissionNotificationSnippet(value.capability, 60) || "未知能力";
+			const device = permissionNotificationSnippet(value.deviceId, 40, t) || t("common.unknownDevice");
+			const capability = permissionNotificationSnippet(value.capability, 60, t) || t("common.unknownCapability");
 			const intent = permissionObject(value.intent);
-			const what = permissionNotificationSnippet(intent.what, PERMISSION_NOTIFICATION_INTENT_MAX);
+			const what = permissionNotificationSnippet(intent.what, PERMISSION_NOTIFICATION_INTENT_MAX, t);
 			const body = what === ""
-				? "设备 " + device + " 申请 " + capability
-				: "设备 " + device + " 申请 " + capability + "：" + what;
+				? t("permission.notification.body", { device, capability })
+				: t("permission.notification.bodyWithIntent", { device, capability, what });
 			return {
-				title: permissionNotificationTitle,
+				title: permissionNotificationTitle(t),
 				body,
 			};
 		}
 
-		function permissionNotificationPlan(input) {
+		function permissionNotificationPlan(input, t = defaultTranslate) {
+			t = asTranslator(t);
 			const value = permissionObject(input);
 			const tracked = permissionNewPending(value.seen, value.pending);
 			const decision = permissionNotificationDecision(value.notification);
 			const notifications = decision === "notify"
 				? tracked.fresh.map((request) => ({
 					requestId: permissionText(request.requestId),
-					...permissionNotificationContent(request),
+					...permissionNotificationContent(request, t),
 				}))
 				: [];
 			return { seen: tracked.seen, notifications, decision };
@@ -1649,14 +2453,16 @@ window.__ModuleLoader__.load({
 			}
 		}
 
-		function permissionLabel(value, labels) {
-			const key = permissionText(value);
-			if (Object.prototype.hasOwnProperty.call(labels, key)) return labels[key];
-			return key || "未知";
+		function permissionLabel(value, labels, t = defaultTranslate) {
+			t = asTranslator(t);
+			const key = permissionText(value, t);
+			if (Object.prototype.hasOwnProperty.call(labels, key)) return t(labels[key]);
+			return key || t("common.unknown");
 		}
 
-		function formatPermissionTime(value) {
-			const raw = permissionText(value).trim();
+		function formatPermissionTime(value, t = defaultTranslate) {
+			t = asTranslator(t);
+			const raw = permissionText(value, t).trim();
 			if (raw === "") return "—";
 			let date;
 			if (typeof value === "number" || /^[0-9]+(?:\.[0-9]+)?$/.test(raw)) {
@@ -1668,7 +2474,8 @@ window.__ModuleLoader__.load({
 			}
 			if (Number.isNaN(date.getTime())) return raw;
 			try {
-				return date.toLocaleString("zh-CN", {
+				const locale = translatorLocale(t) === "zh" ? "zh-CN" : "en-US";
+				return date.toLocaleString(locale, {
 					year: "numeric",
 					month: "2-digit",
 					day: "2-digit",
@@ -1747,41 +2554,43 @@ window.__ModuleLoader__.load({
 		}
 
 		// 终态请求的展示模型；所有字段都在这里转为安全的可读字符串，组件只按文本渲染。
-		function permissionHistoryView(request) {
+		function permissionHistoryView(request, t = defaultTranslate) {
+			t = asTranslator(t);
 			const value = permissionObject(request);
 			const intent = permissionObject(value.intent);
-			const status = permissionText(value.status).trim();
+			const status = permissionText(value.status, t).trim();
 			const statusKey = status.toLowerCase();
-			const decision = permissionText(value.decision).trim();
+			const decision = permissionText(value.decision, t).trim();
 			const decisionKey = decision.toLowerCase();
 			return {
-				requestId: permissionText(value.requestId),
-				capability: permissionText(value.capability) || "未知能力",
-				deviceId: permissionText(value.deviceId) || "未知设备",
-				taskId: permissionText(value.taskId) || "—",
+				requestId: permissionText(value.requestId, t),
+				capability: permissionText(value.capability, t) || t("common.unknownCapability"),
+				deviceId: permissionText(value.deviceId, t) || t("common.unknownDevice"),
+				taskId: permissionText(value.taskId, t) || "—",
 				status: statusKey,
 				statusLabel: statusKey === ""
-					? "未知状态"
-					: permissionLabel(statusKey, PERMISSION_REQUEST_STATUS_LABELS),
+					? t("common.unknownStatus")
+					: permissionLabel(statusKey, PERMISSION_REQUEST_STATUS_LABELS, t),
 				stateClass: permissionHistoryStatusClass(statusKey),
 				decisionLabel: decisionKey === ""
 					? "—"
-					: permissionLabel(decisionKey, PERMISSION_DECISION_LABELS),
-				requestedLabel: permissionLabel(value.requested, PERMISSION_KIND_LABELS),
-				scope: permissionText(value.scope) || "—",
-				stopWhen: permissionText(value.stopWhen) || "—",
-				answeredBy: permissionText(value.answeredBy) || "—",
-				createdAt: formatPermissionTime(value.createdAt),
-				answeredAt: formatPermissionTime(value.answeredAt),
-				deliveredAt: formatPermissionTime(value.deliveredAt),
-				expiresAt: formatPermissionTime(value.expiresAt),
-				intentWhat: permissionText(intent.what) || "未说明",
+					: permissionLabel(decisionKey, PERMISSION_DECISION_LABELS, t),
+				requestedLabel: permissionLabel(value.requested, PERMISSION_KIND_LABELS, t),
+				scope: permissionText(value.scope, t) || "—",
+				stopWhen: permissionText(value.stopWhen, t) || "—",
+				answeredBy: permissionText(value.answeredBy, t) || "—",
+				createdAt: formatPermissionTime(value.createdAt, t),
+				answeredAt: formatPermissionTime(value.answeredAt, t),
+				deliveredAt: formatPermissionTime(value.deliveredAt, t),
+				expiresAt: formatPermissionTime(value.expiresAt, t),
+				intentWhat: permissionText(intent.what, t) || t("common.notSpecified"),
 			};
 		}
 
 		// 终态历史行的纯渲染函数（不包含任何回答/撤销交互）；导出供 Node 展示测试直接检查元素树。
-		function permissionHistoryRow(request) {
-			const view = permissionHistoryView(request);
+		function permissionHistoryRow(request, t = defaultTranslate) {
+			t = asTranslator(t);
+			const view = permissionHistoryView(request, t);
 			const stateClass = view.stateClass === ""
 				? "astronexus-perm-state"
 				: "astronexus-perm-state " + view.stateClass;
@@ -1797,7 +2606,7 @@ window.__ModuleLoader__.load({
 							view.decisionLabel !== "—"
 								? jsx("span", {
 									className: "astronexus-perm-chip",
-									children: "决定：" + view.decisionLabel,
+									children: t("permission.history.decision", { decision: view.decisionLabel }),
 								})
 								: null,
 						],
@@ -1805,16 +2614,16 @@ window.__ModuleLoader__.load({
 					jsx("div", {
 						className: "astronexus-perm-meta",
 						children: [
-							jsx(PermissionMeta, { key: "device", label: "设备", value: view.deviceId }),
-							jsx(PermissionMeta, { key: "task", label: "任务", value: view.taskId }),
-							jsx(PermissionMeta, { key: "requested", label: "申请", value: view.requestedLabel }),
-							jsx(PermissionMeta, { key: "scope", label: "范围", value: view.scope }),
-							jsx(PermissionMeta, { key: "stopWhen", label: "停止条件", value: view.stopWhen }),
-							jsx(PermissionMeta, { key: "created", label: "创建", value: view.createdAt }),
-							jsx(PermissionMeta, { key: "answered", label: "答复", value: view.answeredAt }),
-							jsx(PermissionMeta, { key: "delivered", label: "送达", value: view.deliveredAt }),
-							jsx(PermissionMeta, { key: "expires", label: "到期", value: view.expiresAt }),
-							jsx(PermissionMeta, { key: "answeredBy", label: "答复人", value: view.answeredBy }),
+							jsx(PermissionMeta, { key: "device", label: t("permission.meta.device"), value: view.deviceId }),
+							jsx(PermissionMeta, { key: "task", label: t("permission.meta.task"), value: view.taskId }),
+							jsx(PermissionMeta, { key: "requested", label: t("permission.meta.requested"), value: view.requestedLabel }),
+							jsx(PermissionMeta, { key: "scope", label: t("permission.meta.scope"), value: view.scope }),
+							jsx(PermissionMeta, { key: "stopWhen", label: t("permission.meta.stopWhen"), value: view.stopWhen }),
+							jsx(PermissionMeta, { key: "created", label: t("permission.meta.created"), value: view.createdAt }),
+							jsx(PermissionMeta, { key: "answered", label: t("permission.meta.answered"), value: view.answeredAt }),
+							jsx(PermissionMeta, { key: "delivered", label: t("permission.meta.delivered"), value: view.deliveredAt }),
+							jsx(PermissionMeta, { key: "expires", label: t("permission.meta.expires"), value: view.expiresAt }),
+							jsx(PermissionMeta, { key: "answeredBy", label: t("permission.meta.answeredBy"), value: view.answeredBy }),
 						],
 					}),
 					jsx("div", {
@@ -1822,7 +2631,7 @@ window.__ModuleLoader__.load({
 						children: jsx("div", {
 							className: "astronexus-perm-intent-row",
 							children: [
-								jsx("span", { className: "astronexus-perm-intent-key", children: "申请目的" }),
+								jsx("span", { className: "astronexus-perm-intent-key", children: t("permission.intent.title") }),
 								jsx("span", { className: "astronexus-perm-intent-value", children: view.intentWhat }),
 							],
 						}),
@@ -1831,11 +2640,12 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		function PermissionHistoryRow({ request }) {
-			return permissionHistoryRow(request);
+		function PermissionHistoryRow({ request, t: providedT }) {
+			const t = componentTranslator(providedT);
+			return permissionHistoryRow(request, t);
 		}
 
-		async function permissionRequestJson(url, options) {
+		async function permissionRequestJson(url, options, t = defaultTranslate) {
 			const { headers, ...rest } = options || {};
 			let response;
 			try {
@@ -1847,7 +2657,7 @@ window.__ModuleLoader__.load({
 				});
 			} catch (failure) {
 				if (failure && failure.name === "AbortError") throw failure;
-				throw new Error("无法连接服务器，请稍后重试。");
+				throw new Error(t("common.cannotConnect"));
 			}
 			let payload = null;
 			try {
@@ -1859,7 +2669,9 @@ window.__ModuleLoader__.load({
 				let message = "";
 				if (payload && payload.error && typeof payload.error.message === "string") message = payload.error.message;
 				if (message === "") {
-					message = response.ok ? "服务器响应格式异常" : "请求失败（HTTP " + String(response.status) + "）";
+					message = response.ok
+						? t("common.serverResponseInvalid")
+						: t("common.requestFailed", { status: response.status });
 				}
 				const error = new Error(message);
 				error.status = response.status;
@@ -1870,9 +2682,9 @@ window.__ModuleLoader__.load({
 
 		const SESSION_DELETE_PATH = "/_astronexus/sessions/delete";
 
-		async function deleteSessionRequest(sessionId) {
+		async function deleteSessionRequest(sessionId, t = defaultTranslate) {
 			if (typeof sessionId !== "string" || sessionId === "") {
-				throw new Error("缺少会话标识，无法删除会话。");
+				throw new Error(t("sessionDelete.missingId"));
 			}
 			let payload;
 			try {
@@ -1880,10 +2692,10 @@ window.__ModuleLoader__.load({
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({ sessionId, confirm: sessionId }),
-				});
+				}, t);
 			} catch (failure) {
 				if (failure && failure.status === 409) {
-					const error = new Error("会话仍在运行，请先停止会话中的任务后再删除。");
+					const error = new Error(t("sessionDelete.active"));
 					error.status = 409;
 					error.cause = failure;
 					throw error;
@@ -1891,13 +2703,14 @@ window.__ModuleLoader__.load({
 				throw failure;
 			}
 			if (!payload || payload.ok !== true || payload.deleted !== true) {
-				throw new Error("服务器未确认会话删除。");
+				throw new Error(t("sessionDelete.notConfirmed"));
 			}
 			return payload;
 		}
 
 		function createSessionDeleteContribution(options) {
 			const settings = options || {};
+			const t = componentTranslator(settings.t);
 			const confirm = typeof settings.confirm === "function"
 				? settings.confirm
 				: (text) => window.confirm(text);
@@ -1914,13 +2727,13 @@ window.__ModuleLoader__.load({
 					const displayTitle = target.displayTitle ? String(target.displayTitle) : sessionId;
 					return [{
 						id: "delete",
-						label: "删除",
+						label: t("sessionDelete.label"),
 						danger: true,
 						separatorBefore: true,
-						failureLabel: "删除会话失败",
+						failureLabel: t("sessionDelete.failure"),
 						run: async () => {
-							if (!confirm("确定要删除会话「" + displayTitle + "」吗？删除后无法恢复。")) return;
-							await deleteSessionRequest(sessionId);
+							if (!confirm(t("sessionDelete.confirm", { title: displayTitle }))) return;
+							await deleteSessionRequest(sessionId, t);
 							await refresh(sessionId);
 						},
 					}];
@@ -1950,38 +2763,40 @@ window.__ModuleLoader__.load({
 			return { devices: permissionObjects(value.devices) };
 		}
 
-		function deviceCapabilitiesText(value) {
+		function deviceCapabilitiesText(value, t = defaultTranslate) {
+			t = asTranslator(t);
 			const items = Array.isArray(value) ? value : [];
 			const parts = [];
 			for (const item of items) {
-				const text = permissionText(item).trim();
+				const text = permissionText(item, t).trim();
 				if (text !== "") parts.push(text);
 			}
-			return parts.length > 0 ? parts.join("、") : "—";
+			return parts.length > 0 ? parts.join(t("common.listSeparator")) : "—";
 		}
 
 		// 设备摘要只挑选可展示的元数据字段；不读取、不拼接任何 raw token / hash / 凭据字段。
-		function deviceView(device) {
+		function deviceView(device, t = defaultTranslate) {
+			t = asTranslator(t);
 			const value = permissionObject(device);
-			const agentId = permissionText(value.agentId).trim();
-			const label = permissionText(value.label).trim() || agentId || "未命名设备";
-			const kind = permissionText(value.kind).trim() || "unknown";
-			const status = permissionText(value.status).trim().toLowerCase() || "unknown";
-			const source = permissionText(value.source).trim();
+			const agentId = permissionText(value.agentId, t).trim();
+			const label = permissionText(value.label, t).trim() || agentId || t("common.unnamedDevice");
+			const kind = permissionText(value.kind, t).trim() || "unknown";
+			const status = permissionText(value.status, t).trim().toLowerCase() || "unknown";
+			const source = permissionText(value.source, t).trim();
 			const online = value.online === true;
 			const health = status === "active" ? permissionObject(value.health) : {};
-			const healthStatus = permissionText(health.status).trim();
-			const healthTask = permissionText(health.taskId).trim();
+			const healthStatus = permissionText(health.status, t).trim();
+			const healthTask = permissionText(health.taskId, t).trim();
 			const tokens = permissionObjects(value.tokens);
 			const tokenCounts = { active: 0, pending: 0, revoked: 0 };
 			for (const token of tokens) {
-				const state = permissionText(token.state).trim();
+				const state = permissionText(token.state, t).trim();
 				if (Object.prototype.hasOwnProperty.call(tokenCounts, state)) tokenCounts[state] += 1;
 			}
 			const rotationRequested = value.rotationRequestedAt !== null && value.rotationRequestedAt !== undefined;
 			const rawRoute = permissionObject(value.route);
 			const hasRoute = value.route !== null && typeof value.route === "object" && !Array.isArray(value.route);
-			const routeEnablement = permissionText(rawRoute.enablement).trim();
+			const routeEnablement = permissionText(rawRoute.enablement, t).trim();
 			const routeOnline = rawRoute.online === true;
 			const routeAdvertised = rawRoute.advertised === true;
 			const routePrimary = rawRoute.primary === true;
@@ -1989,100 +2804,108 @@ window.__ModuleLoader__.load({
 				agentId,
 				label,
 				kind,
-				kindLabel: permissionLabel(kind, DEVICE_KIND_LABELS),
+				kindLabel: permissionLabel(kind, DEVICE_KIND_LABELS, t),
 				kindLegacy: kind === "device",
 				status,
-				statusLabel: permissionLabel(status, DEVICE_STATUS_LABELS),
+				statusLabel: permissionLabel(status, DEVICE_STATUS_LABELS, t),
 				statusClass: status === "revoked" ? "astronexus-device-chip--revoked" : "astronexus-device-chip--active",
 				online,
-				onlineLabel: online ? "在线" : "离线",
+				onlineLabel: online ? t("device.online") : t("device.offline"),
 				onlineClass: online ? "astronexus-device-chip--online" : "astronexus-device-chip--offline",
 				source,
-				sourceLabel: source === "" ? "—" : permissionLabel(source, DEVICE_SOURCE_LABELS),
+				sourceLabel: source === "" ? "—" : permissionLabel(source, DEVICE_SOURCE_LABELS, t),
 				healthStatus,
-				healthLabel: healthStatus === "" ? "无健康上报" : permissionLabel(healthStatus, DEVICE_HEALTH_LABELS),
-				healthDetail: healthStatus === "busy" && healthTask !== "" ? "任务 " + healthTask : "—",
-				version: permissionText(value.version).trim() || "—",
-				capabilities: deviceCapabilitiesText(value.allow),
-				declared: deviceCapabilitiesText(value.declared),
-				tokenSummary: "生效 " + String(tokenCounts.active)
-					+ " / 待轮换 " + String(tokenCounts.pending)
-					+ " / 已吊销 " + String(tokenCounts.revoked),
+				healthLabel: healthStatus === ""
+					? t("device.health.none")
+					: permissionLabel(healthStatus, DEVICE_HEALTH_LABELS, t),
+				healthDetail: healthStatus === "busy" && healthTask !== ""
+					? t("device.health.task", { taskId: healthTask })
+					: "—",
+				version: permissionText(value.version, t).trim() || "—",
+				capabilities: deviceCapabilitiesText(value.allow, t),
+				declared: deviceCapabilitiesText(value.declared, t),
+				tokenSummary: t("device.tokenSummary", {
+					active: tokenCounts.active,
+					pending: tokenCounts.pending,
+					revoked: tokenCounts.revoked,
+				}),
 				rotationPending: value.rotationPending === true,
 				rotationRequested,
 				rotationState: value.rotationPending === true
-					? "轮换进行中"
-					: rotationRequested ? "已请求轮换" : "未请求",
-				rotationRequestedAt: rotationRequested ? formatPermissionTime(value.rotationRequestedAt) : "—",
-				lastSeenAt: formatPermissionTime(value.lastSeenAt),
-				createdAt: formatPermissionTime(value.createdAt),
-				revokedAt: formatPermissionTime(value.revokedAt),
-				revokeReason: permissionText(value.revokeReason).trim() || "—",
+					? t("device.rotation.inProgress")
+					: rotationRequested ? t("device.rotation.requested") : t("device.rotation.notRequested"),
+				rotationRequestedAt: rotationRequested ? formatPermissionTime(value.rotationRequestedAt, t) : "—",
+				lastSeenAt: formatPermissionTime(value.lastSeenAt, t),
+				createdAt: formatPermissionTime(value.createdAt, t),
+				revokedAt: formatPermissionTime(value.revokedAt, t),
+				revokeReason: permissionText(value.revokeReason, t).trim() || "—",
 				canRotate: status === "active" && value.rotationPending !== true && !rotationRequested,
 				canRevoke: status === "active",
 				route: {
 					present: hasRoute,
 					primary: routePrimary,
-					primaryLabel: routePrimary ? "主设备" : "",
+					primaryLabel: routePrimary ? t("device.route.primary") : "",
 					enabled: rawRoute.enabled === true,
 					enablement: routeEnablement,
 					enablementLabel: routeEnablement === ""
-						? "未配置"
-						: permissionLabel(routeEnablement, DEVICE_ENABLEMENT_LABELS),
-					providerName: permissionText(rawRoute.providerName).trim() || "—",
-					toolName: permissionText(rawRoute.toolName).trim() || "—",
-					requires: deviceCapabilitiesText(rawRoute.requires),
+						? t("device.enablement.unconfigured")
+						: permissionLabel(routeEnablement, DEVICE_ENABLEMENT_LABELS, t),
+					providerName: permissionText(rawRoute.providerName, t).trim() || "—",
+					toolName: permissionText(rawRoute.toolName, t).trim() || "—",
+					requires: deviceCapabilitiesText(rawRoute.requires, t),
 					online: routeOnline,
-					onlineLabel: routeOnline ? "在线" : "离线",
+					onlineLabel: routeOnline ? t("device.online") : t("device.offline"),
 					advertised: routeAdvertised,
-					advertisedLabel: routeAdvertised ? "已通告" : "未通告",
+					advertisedLabel: routeAdvertised ? t("device.route.advertised") : t("device.route.notAdvertised"),
 				},
 			};
 		}
 
-		function deviceTrimmedLabel(value) {
-			const label = permissionText(value).trim();
-			if (label === "") throw new Error("设备名称不能为空。");
-			if (label.length > DEVICE_LABEL_MAX) throw new Error("设备名称不能超过 " + String(DEVICE_LABEL_MAX) + " 个字符。");
+		function deviceTrimmedLabel(value, t = defaultTranslate) {
+			const label = permissionText(value, t).trim();
+			if (label === "") throw new Error(t("device.name.required"));
+			if (label.length > DEVICE_LABEL_MAX) {
+				throw new Error(t("device.name.tooLong", { max: DEVICE_LABEL_MAX }));
+			}
 			return label;
 		}
 
-		function deviceAgentId(value) {
-			const agentId = permissionText(value).trim();
-			if (agentId === "") throw new Error("缺少设备 ID。");
+		function deviceAgentId(value, t = defaultTranslate) {
+			const agentId = permissionText(value, t).trim();
+			if (agentId === "") throw new Error(t("device.id.required"));
 			return agentId;
 		}
 
 		// 默认省略 kind，让 store 按当前部署的默认值（dsh）落库；旧身份只在显式选择时发送。
-		function devicePairRequest(input) {
+		function devicePairRequest(input, t = defaultTranslate) {
 			const value = permissionObject(input);
-			const body = { label: deviceTrimmedLabel(value.label) };
+			const body = { label: deviceTrimmedLabel(value.label, t) };
 			if (value.legacyKind === true) body.kind = "device";
 			return body;
 		}
 
-		function deviceRenameRequest(agentId, label) {
-			return { agentId: deviceAgentId(agentId), label: deviceTrimmedLabel(label) };
+		function deviceRenameRequest(agentId, label, t = defaultTranslate) {
+			return { agentId: deviceAgentId(agentId, t), label: deviceTrimmedLabel(label, t) };
 		}
 
-		function deviceRevokeRequest(agentId) {
-			return { agentId: deviceAgentId(agentId) };
+		function deviceRevokeRequest(agentId, t = defaultTranslate) {
+			return { agentId: deviceAgentId(agentId, t) };
 		}
 
-		function deviceRotateRequest(agentId) {
-			return { agentId: deviceAgentId(agentId) };
+		function deviceRotateRequest(agentId, t = defaultTranslate) {
+			return { agentId: deviceAgentId(agentId, t) };
 		}
 
-		function deviceRouteEnableRequest(agentId, enabled) {
-			return { agentId: deviceAgentId(agentId), enabled: enabled === true };
+		function deviceRouteEnableRequest(agentId, enabled, t = defaultTranslate) {
+			return { agentId: deviceAgentId(agentId, t), enabled: enabled === true };
 		}
 
-		function deviceRoutePrimaryRequest(agentId) {
-			return { agentId: deviceAgentId(agentId), primary: true };
+		function deviceRoutePrimaryRequest(agentId, t = defaultTranslate) {
+			return { agentId: deviceAgentId(agentId, t), primary: true };
 		}
 
-		function deviceRouteClearRequest(agentId) {
-			return { agentId: deviceAgentId(agentId), clear: true };
+		function deviceRouteClearRequest(agentId, t = defaultTranslate) {
+			return { agentId: deviceAgentId(agentId, t), clear: true };
 		}
 
 		// 禁用与清除覆盖需要二次确认；启用与设为主设备直接执行。
@@ -2091,28 +2914,31 @@ window.__ModuleLoader__.load({
 		}
 
 		// 路由操作失败按 HTTP 状态给出可操作提示；409 的冲突说明来自服务端，保留原文。
-		function deviceRouteErrorMessage(error, fallback) {
+		function deviceRouteErrorMessage(error, fallback, t = defaultTranslate) {
 			const status = error && typeof error.status === "number" ? error.status : 0;
-			if (status === 400) return "路由参数无效（400），请检查输入。";
-			if (status === 401) return "登录已失效，请重新登录后再试。";
-			if (status === 403) return "无权修改设备路由（仅 owner 可操作）。";
-			if (status === 404) return "设备不存在或已被移除。";
+			if (status === 400) return t("device.route.error.400");
+			if (status === 401) return t("common.sessionExpired");
+			if (status === 403) return t("device.route.error.403");
+			if (status === 404) return t("device.route.error.404");
 			if (status === 409) {
-				return "路由配置冲突（409）：" + permissionErrorMessage(error, "请检查主设备或名称设置。");
+				return t("device.route.error.409", {
+					message: permissionErrorMessage(error, t("device.route.error.409Fallback")),
+				});
 			}
 			return permissionErrorMessage(error, fallback);
 		}
 
-		function devicePairingView(pairing) {
+		function devicePairingView(pairing, t = defaultTranslate) {
+			t = asTranslator(t);
 			const value = permissionObject(pairing);
-			const kind = permissionText(value.kind).trim() || "dsh";
+			const kind = permissionText(value.kind, t).trim() || "dsh";
 			return {
-				code: permissionText(value.code),
-				expiresAt: formatPermissionTime(value.expiresAt),
-				label: permissionText(value.label).trim() || "未命名设备",
+				code: permissionText(value.code, t),
+				expiresAt: formatPermissionTime(value.expiresAt, t),
+				label: permissionText(value.label, t).trim() || t("common.unnamedDevice"),
 				kind,
-				kindLabel: permissionLabel(kind, DEVICE_KIND_LABELS),
-				agentId: permissionText(value.agentId).trim(),
+				kindLabel: permissionLabel(kind, DEVICE_KIND_LABELS, t),
+				agentId: permissionText(value.agentId, t).trim(),
 			};
 		}
 
@@ -2135,37 +2961,38 @@ window.__ModuleLoader__.load({
 		}
 
 		// 任务投影的展示模型：全部字段在这里转为只读文本，组件不拼接原始对象。
-		function taskView(task) {
+		function taskView(task, t = defaultTranslate) {
+			t = asTranslator(t);
 			const value = permissionObject(task);
-			const state = permissionText(value.state).trim().toLowerCase() || "unknown";
-			const provider = permissionText(value.provider).trim();
-			const model = permissionText(value.model).trim();
-			const objective = permissionText(value.objective).trim();
+			const state = permissionText(value.state, t).trim().toLowerCase() || "unknown";
+			const provider = permissionText(value.provider, t).trim();
+			const model = permissionText(value.model, t).trim();
+			const objective = permissionText(value.objective, t).trim();
 			return {
-				taskId: permissionText(value.taskId).trim(),
-				agentId: permissionText(value.agentId).trim() || "—",
+				taskId: permissionText(value.taskId, t).trim(),
+				agentId: permissionText(value.agentId, t).trim() || "—",
 				state,
-				stateLabel: permissionLabel(state, TASK_STATUS_LABELS),
+				stateLabel: permissionLabel(state, TASK_STATUS_LABELS, t),
 				stateClass: "astronexus-task-chip--" + state,
-				objective: objective === "" ? "（无目标描述）" : taskTruncateObjective(objective),
+				objective: objective === "" ? t("task.objective.empty") : taskTruncateObjective(objective),
 				objectiveFull: objective,
 				modelLabel: provider !== "" && model !== "" ? provider + "/" + model : model || provider || "—",
-				createdAt: formatPermissionTime(value.createdAt),
-				endedAt: formatPermissionTime(value.endedAt),
+				createdAt: formatPermissionTime(value.createdAt, t),
+				endedAt: formatPermissionTime(value.endedAt, t),
 				canStop: state === "pending" || state === "running",
 			};
 		}
 
 		// 只保留带 taskId 的有效投影，按创建时间倒序；非法条目直接丢弃。
-		function taskViews(tasks) {
+		function taskViews(tasks, t = defaultTranslate) {
 			const items = permissionObjects(tasks)
 				.map((task) => ({ task, sortKey: taskCreatedSortKey(task) }))
-				.filter((entry) => permissionText(entry.task.taskId).trim() !== "")
+				.filter((entry) => permissionText(entry.task.taskId, t).trim() !== "")
 				.sort((left, right) => right.sortKey - left.sortKey);
-			return items.map((entry) => taskView(entry.task));
+			return items.map((entry) => taskView(entry.task, t));
 		}
 
-		function taskListState(input) {
+		function taskListState(input, t = defaultTranslate) {
 			const value = permissionObject(input);
 			const tasks = permissionObjects(value.tasks);
 			const loaded = value.loaded === true;
@@ -2175,7 +3002,7 @@ window.__ModuleLoader__.load({
 			if (forbidden) return { mode: "forbidden", tasks: [] };
 			if (!loaded && (loading || error === "")) return { mode: "loading", tasks: [] };
 			if (!loaded && error !== "") return { mode: "error", tasks: [] };
-			if (taskViews(tasks).length === 0) return { mode: "empty", tasks: [] };
+			if (taskViews(tasks, t).length === 0) return { mode: "empty", tasks: [] };
 			return { mode: "list", tasks };
 		}
 
@@ -2187,19 +3014,19 @@ window.__ModuleLoader__.load({
 			return { tasks: permissionObjects(value.tasks) };
 		}
 
-		function taskCancelRequest(input) {
+		function taskCancelRequest(input, t = defaultTranslate) {
 			const value = permissionObject(input);
-			const taskId = permissionText(value.taskId).trim();
-			if (taskId === "") throw new Error("缺少任务 ID。");
+			const taskId = permissionText(value.taskId, t).trim();
+			if (taskId === "") throw new Error(t("task.error.missingId"));
 			return { taskId };
 		}
 
-		function taskCancelErrorMessage(error, fallback) {
+		function taskCancelErrorMessage(error, fallback, t = defaultTranslate) {
 			const status = error && typeof error.status === "number" ? error.status : 0;
-			if (status === 401) return "登录已失效，请重新登录后再试。";
-			if (status === 403) return "无权停止该任务（仅 owner 或任务所属会话可操作）。";
-			if (status === 404) return "任务不存在或已被清理。";
-			if (status === 409) return "任务已结束，无法停止。";
+			if (status === 401) return t("common.sessionExpired");
+			if (status === 403) return t("task.error.cancel.403");
+			if (status === 404) return t("task.error.cancel.404");
+			if (status === 409) return t("task.error.cancel.409");
 			return permissionErrorMessage(error, fallback);
 		}
 
@@ -2213,11 +3040,12 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		function PendingRequestCard({ request, onAnswer }) {
+		function PendingRequestCard({ request, onAnswer, t: providedT }) {
+			const t = componentTranslator(providedT);
 			const [busy, setBusy] = useState(false);
 			const [paragraphOpen, setParagraphOpen] = useState(false);
 			const [stopWhen, setStopWhen] = useState("");
-			const requestId = permissionText(request.requestId);
+			const requestId = permissionText(request.requestId, t);
 			const intent = permissionObject(request.intent);
 			const canSubmit = requestId !== "";
 			const trimmedStopWhen = stopWhen.trim();
@@ -2238,7 +3066,7 @@ window.__ModuleLoader__.load({
 
 			const openParagraph = () => {
 				if (busy || paragraphOpen) return;
-				setStopWhen(permissionText(request.stopWhen));
+				setStopWhen(permissionText(request.stopWhen, t));
 				setParagraphOpen(true);
 			};
 
@@ -2259,36 +3087,36 @@ window.__ModuleLoader__.load({
 					jsx("div", {
 						className: "astronexus-perm-card-head",
 						children: [
-							jsx("span", { className: "astronexus-perm-card-title", children: "待审批权限申请" }),
+							jsx("span", { className: "astronexus-perm-card-title", children: t("permission.pending.title") }),
 							jsx("span", {
 								className: "astronexus-perm-chip",
-								children: permissionLabel(request.requested, PERMISSION_KIND_LABELS),
+								children: permissionLabel(request.requested, PERMISSION_KIND_LABELS, t),
 							}),
 						],
 					}),
 					jsx("div", {
 						className: "astronexus-perm-meta",
 						children: [
-							jsx(PermissionMeta, { key: "device", label: "设备", value: permissionText(request.deviceId) || "未知" }),
-							jsx(PermissionMeta, { key: "task", label: "任务", value: permissionText(request.taskId) || "—" }),
-							jsx(PermissionMeta, { key: "capability", label: "能力", value: permissionText(request.capability) || "—" }),
-							jsx(PermissionMeta, { key: "scope", label: "范围", value: permissionText(request.scope) || "—" }),
-							jsx(PermissionMeta, { key: "requested", label: "申请", value: permissionLabel(request.requested, PERMISSION_KIND_LABELS) }),
-							jsx(PermissionMeta, { key: "created", label: "创建", value: formatPermissionTime(request.createdAt) }),
-							jsx(PermissionMeta, { key: "expires", label: "到期", value: formatPermissionTime(request.expiresAt) }),
+							jsx(PermissionMeta, { key: "device", label: t("permission.meta.device"), value: permissionText(request.deviceId, t) || t("common.unknown") }),
+							jsx(PermissionMeta, { key: "task", label: t("permission.meta.task"), value: permissionText(request.taskId, t) || "—" }),
+							jsx(PermissionMeta, { key: "capability", label: t("permission.meta.capability"), value: permissionText(request.capability, t) || "—" }),
+							jsx(PermissionMeta, { key: "scope", label: t("permission.meta.scope"), value: permissionText(request.scope, t) || "—" }),
+							jsx(PermissionMeta, { key: "requested", label: t("permission.meta.requested"), value: permissionLabel(request.requested, PERMISSION_KIND_LABELS, t) }),
+							jsx(PermissionMeta, { key: "created", label: t("permission.meta.created"), value: formatPermissionTime(request.createdAt, t) }),
+							jsx(PermissionMeta, { key: "expires", label: t("permission.meta.expires"), value: formatPermissionTime(request.expiresAt, t) }),
 						],
 					}),
 					jsx("div", {
 						className: "astronexus-perm-intent",
-						children: PERMISSION_INTENT_FIELDS.map(([field, label]) =>
+						children: PERMISSION_INTENT_FIELDS.map(([field, labelKey]) =>
 							jsx("div", {
 								key: field,
 								className: "astronexus-perm-intent-row",
 								children: [
-									jsx("span", { className: "astronexus-perm-intent-key", children: label }),
+									jsx("span", { className: "astronexus-perm-intent-key", children: t(labelKey) }),
 									jsx("span", {
 										className: "astronexus-perm-intent-value",
-										children: permissionText(intent[field]) || "未说明",
+										children: permissionText(intent[field], t) || t("common.notSpecified"),
 									}),
 								],
 							}),
@@ -2302,14 +3130,14 @@ window.__ModuleLoader__.load({
 								className: "astronexus-perm-btn",
 								disabled: busy || !canSubmit,
 								onClick: () => { void submit("grant", "permanent"); },
-								children: "永久",
+								children: t("permission.action.permanent"),
 							}),
 							jsx("button", {
 								type: "button",
 								className: "astronexus-perm-btn",
 								disabled: busy || !canSubmit,
 								onClick: () => { void submit("grant", "single"); },
-								children: "单次",
+								children: t("permission.action.single"),
 							}),
 							jsx("button", {
 								type: "button",
@@ -2317,14 +3145,14 @@ window.__ModuleLoader__.load({
 								disabled: busy || !canSubmit,
 								onClick: openParagraph,
 								"aria-expanded": paragraphOpen,
-								children: "段落",
+								children: t("permission.action.paragraph"),
 							}),
 							jsx("button", {
 								type: "button",
 								className: "astronexus-perm-btn",
 								disabled: busy || !canSubmit,
 								onClick: () => { void submit("deny"); },
-								children: "不予",
+								children: t("permission.action.deny"),
 							}),
 						],
 					}),
@@ -2335,12 +3163,12 @@ window.__ModuleLoader__.load({
 								jsx("label", {
 									className: "astronexus-perm-field",
 									children: [
-										jsx("span", { className: "astronexus-perm-label", children: "段落权限的停止条件（必填）" }),
+										jsx("span", { className: "astronexus-perm-label", children: t("permission.paragraph.stopWhenLabel") }),
 										jsx("input", {
 											type: "text",
 											className: "astronexus-perm-input",
 											value: stopWhen,
-											placeholder: "例如：完成本次迁移后",
+											placeholder: t("permission.paragraph.placeholder"),
 											autoFocus: true,
 											autoComplete: "off",
 											spellCheck: false,
@@ -2351,7 +3179,7 @@ window.__ModuleLoader__.load({
 									],
 								}),
 								trimmedStopWhen === ""
-									? jsx("span", { className: "astronexus-perm-hint", children: "为空不能提交段落授予；请填写停止条件。" })
+									? jsx("span", { className: "astronexus-perm-hint", children: t("permission.paragraph.requiredHint") })
 									: null,
 								jsx("div", {
 									className: "astronexus-perm-actions",
@@ -2361,14 +3189,14 @@ window.__ModuleLoader__.load({
 											className: "astronexus-perm-btn astronexus-perm-btn--primary",
 											disabled: busy || !canSubmit || trimmedStopWhen === "",
 											onClick: submitParagraph,
-											children: "确认段落",
+											children: t("permission.paragraph.confirm"),
 										}),
 										jsx("button", {
 											type: "button",
 											className: "astronexus-perm-btn",
 											disabled: busy,
 											onClick: () => setParagraphOpen(false),
-											children: "取消",
+											children: t("common.cancel"),
 										}),
 									],
 								}),
@@ -2379,11 +3207,12 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		function GrantRow({ grant, onRevoke }) {
+		function GrantRow({ grant, onRevoke, t: providedT }) {
+			const t = componentTranslator(providedT);
 			const [reason, setReason] = useState("user revoked");
 			const [busy, setBusy] = useState(false);
-			const grantId = permissionText(grant.grantId);
-			const state = permissionText(grant.state);
+			const grantId = permissionText(grant.grantId, t);
+			const state = permissionText(grant.state, t);
 			const canRevoke = state === "active" && grantId !== "";
 			const stateClass = state === "active" || state === "consumed" || state === "revoked" || state === "expired"
 				? "astronexus-perm-state--" + state
@@ -2415,26 +3244,26 @@ window.__ModuleLoader__.load({
 						children: [
 							jsx("span", {
 								className: "astronexus-perm-card-title",
-								children: permissionText(grant.capability) || "未知能力",
+								children: permissionText(grant.capability, t) || t("common.unknownCapability"),
 							}),
 							jsx("span", {
 								className: "astronexus-perm-state" + (stateClass === "" ? "" : " " + stateClass),
-								children: permissionLabel(state, PERMISSION_STATE_LABELS),
+								children: permissionLabel(state, PERMISSION_STATE_LABELS, t),
 							}),
 						],
 					}),
 					jsx("div", {
 						className: "astronexus-perm-meta",
 						children: [
-							jsx(PermissionMeta, { key: "device", label: "设备", value: permissionText(grant.deviceId) || "未知" }),
-							jsx(PermissionMeta, { key: "kind", label: "类型", value: permissionLabel(grant.kind, PERMISSION_KIND_LABELS) }),
-							jsx(PermissionMeta, { key: "scope", label: "范围", value: permissionText(grant.scope) || "—" }),
-							jsx(PermissionMeta, { key: "stopWhen", label: "停止条件", value: permissionText(grant.stopWhen) || "—" }),
-							jsx(PermissionMeta, { key: "created", label: "创建", value: formatPermissionTime(grant.createdAt) }),
-							jsx(PermissionMeta, { key: "used", label: "使用", value: formatPermissionTime(grant.usedAt) }),
-							jsx(PermissionMeta, { key: "revoked", label: "撤销", value: formatPermissionTime(grant.revokedAt) }),
-							jsx(PermissionMeta, { key: "reason", label: "原因", value: permissionText(grant.revokeReason) || "—" }),
-							jsx(PermissionMeta, { key: "expires", label: "到期", value: formatPermissionTime(grant.expiresAt) }),
+							jsx(PermissionMeta, { key: "device", label: t("permission.meta.device"), value: permissionText(grant.deviceId, t) || t("common.unknown") }),
+							jsx(PermissionMeta, { key: "kind", label: t("permission.meta.kind"), value: permissionLabel(grant.kind, PERMISSION_KIND_LABELS, t) }),
+							jsx(PermissionMeta, { key: "scope", label: t("permission.meta.scope"), value: permissionText(grant.scope, t) || "—" }),
+							jsx(PermissionMeta, { key: "stopWhen", label: t("permission.meta.stopWhen"), value: permissionText(grant.stopWhen, t) || "—" }),
+							jsx(PermissionMeta, { key: "created", label: t("permission.meta.created"), value: formatPermissionTime(grant.createdAt, t) }),
+							jsx(PermissionMeta, { key: "used", label: t("permission.meta.used"), value: formatPermissionTime(grant.usedAt, t) }),
+							jsx(PermissionMeta, { key: "revoked", label: t("permission.meta.revoked"), value: formatPermissionTime(grant.revokedAt, t) }),
+							jsx(PermissionMeta, { key: "reason", label: t("permission.meta.reason"), value: permissionText(grant.revokeReason, t) || "—" }),
+							jsx(PermissionMeta, { key: "expires", label: t("permission.meta.expires"), value: formatPermissionTime(grant.expiresAt, t) }),
 						],
 					}),
 					canRevoke
@@ -2444,12 +3273,12 @@ window.__ModuleLoader__.load({
 								jsx("label", {
 									className: "astronexus-perm-field",
 									children: [
-										jsx("span", { className: "astronexus-perm-label", children: "撤销原因" }),
+										jsx("span", { className: "astronexus-perm-label", children: t("permission.revoke.reasonLabel") }),
 										jsx("input", {
 											type: "text",
 											className: "astronexus-perm-input",
 											value: reason,
-											placeholder: "user revoked",
+											placeholder: t("permission.revoke.reasonPlaceholder"),
 											autoComplete: "off",
 											spellCheck: false,
 											disabled: busy,
@@ -2466,7 +3295,7 @@ window.__ModuleLoader__.load({
 											className: "astronexus-perm-btn astronexus-perm-btn--primary",
 											disabled: busy,
 											onClick: () => { void revoke(); },
-											children: "撤销授予",
+											children: t("permission.revoke.submit"),
 										}),
 									],
 								}),
@@ -2477,7 +3306,8 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		function PermissionsPanel({ sessionId, inPanel = false }) {
+		function PermissionsPanel({ sessionId, inPanel = false, t: providedT }) {
+			const t = componentTranslator(providedT);
 			const [pending, setPending] = useState([]);
 			const [grants, setGrants] = useState([]);
 			const [history, setHistory] = useState([]);
@@ -2527,8 +3357,8 @@ window.__ModuleLoader__.load({
 					try {
 						const encodedSession = encodeURIComponent(sessionId);
 						const [pendingPayload, grantsPayload] = await Promise.all([
-							permissionRequestJson(PERMISSION_API + "/pending?sessionId=" + encodedSession, { signal }),
-							permissionRequestJson(PERMISSION_API + "/grants?sessionId=" + encodedSession, { signal }),
+							permissionRequestJson(PERMISSION_API + "/pending?sessionId=" + encodedSession, { signal }, t),
+							permissionRequestJson(PERMISSION_API + "/grants?sessionId=" + encodedSession, { signal }, t),
 						]);
 						if (!alive) return;
 						setPending(permissionObjects(pendingPayload.requests));
@@ -2542,7 +3372,7 @@ window.__ModuleLoader__.load({
 					} catch (failure) {
 						if (!alive) return;
 						if (failure && failure.name === "AbortError") return;
-						setLoadError("暂时无法读取设备权限状态，正在重试。");
+						setLoadError(t("permission.error.load"));
 					} finally {
 						if (controller && controller.signal === signal) inFlight = false;
 					}
@@ -2589,7 +3419,7 @@ window.__ModuleLoader__.load({
 						notification: permissionBrowserNotification(),
 						seen: notifiedPending.current,
 						pending: snapshot.pending,
-					});
+					}, t);
 					notifiedPending.current = notificationPlan.seen;
 					for (const item of notificationPlan.notifications) showPermissionNotification(item);
 					setPending(snapshot.pending);
@@ -2675,6 +3505,7 @@ window.__ModuleLoader__.load({
 							PERMISSION_API + "/requests?sessionId=" + encodedSession
 								+ "&limit=" + String(PERMISSION_HISTORY_FETCH_LIMIT),
 							{ signal },
+							t,
 						);
 						if (!alive || signal.aborted) return;
 						setHistory(permissionObjects(payload.requests));
@@ -2683,7 +3514,7 @@ window.__ModuleLoader__.load({
 						if (!alive || signal.aborted) return;
 						if (failure && failure.name === "AbortError") return;
 						// 保留上一次成功加载的历史；失败只在历史区提示，不清空列表、不覆盖待审批错误。
-						setHistoryError("暂时无法刷新权限请求历史，正在重试。");
+						setHistoryError(t("permission.error.history"));
 					} finally {
 						if (controller && controller.signal === signal) inFlight = false;
 					}
@@ -2738,9 +3569,11 @@ window.__ModuleLoader__.load({
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify(body),
-					});
+					}, t);
 				} catch (failure) {
-					setActionError("提交失败：" + permissionErrorMessage(failure, "请稍后重试。"));
+					setActionError(t("permission.error.submit", {
+						message: permissionErrorMessage(failure, t("common.pleaseRetry")),
+					}));
 					throw failure;
 				} finally {
 					reload();
@@ -2759,9 +3592,11 @@ window.__ModuleLoader__.load({
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify(body),
-					});
+					}, t);
 				} catch (failure) {
-					setActionError("撤销失败：" + permissionErrorMessage(failure, "请稍后重试。"));
+					setActionError(t("permission.error.revoke", {
+						message: permissionErrorMessage(failure, t("common.pleaseRetry")),
+					}));
 					throw failure;
 				} finally {
 					reload();
@@ -2785,13 +3620,13 @@ window.__ModuleLoader__.load({
 
 			return jsx("section", {
 				className: "astronexus-perm-root" + (inPanel ? " astronexus-perm-root--panel" : ""),
-				"aria-label": "设备权限申请",
+				"aria-label": t("permission.panel.aria"),
 				children: [
 					!panel.visible
 						? jsx("p", {
 							className: "astronexus-perm-hint",
 							role: "status",
-							children: "暂无授权请求",
+							children: t("permission.panel.empty"),
 						})
 						: null,
 					actionError
@@ -2803,13 +3638,13 @@ window.__ModuleLoader__.load({
 							children: [
 								jsx("span", {
 									className: "astronexus-perm-hint",
-									children: "开启浏览器通知，有新审批时提醒。",
+									children: t("permission.notify.hint"),
 								}),
 								jsx("button", {
 									type: "button",
 									className: "astronexus-perm-btn",
 									onClick: requestNotifications,
-									children: "开启通知",
+									children: t("permission.notify.enable"),
 								}),
 							],
 						})
@@ -2821,19 +3656,20 @@ window.__ModuleLoader__.load({
 								jsx("div", {
 									className: "astronexus-perm-heading",
 									children: [
-										jsx("span", { children: "设备权限申请" }),
+										jsx("span", { children: t("permission.section.pending") }),
 										jsx("span", {
 											className: "astronexus-perm-count",
-											children: "待审批 " + String(pending.length) + " 条",
+											children: t("permission.count.pending", { count: pending.length }),
 										}),
 									],
 								}),
 								jsx("ul", {
 									className: "astronexus-perm-list astronexus-perm-list--pending",
 									children: pending.map((request, index) => jsx(PendingRequestCard, {
-										key: permissionText(request.requestId) || "pending-" + String(index),
+										key: permissionText(request.requestId, t) || "pending-" + String(index),
 										request,
 										onAnswer: answer,
+										t,
 									})),
 								}),
 							],
@@ -2850,11 +3686,15 @@ window.__ModuleLoader__.load({
 									onClick: () => setGrantsOpen((open) => !open),
 									children: [
 										jsx("span", { className: "astronexus-perm-chevron", "aria-hidden": true, children: grantsOpen ? "▾" : "▸" }),
-										jsx("span", { children: "已授予权限" }),
+										jsx("span", { children: t("permission.section.grants") }),
 										jsx("span", {
 											className: "astronexus-perm-count",
-											children: String(grants.length) + " 条"
-												+ (activeGrantCount > 0 ? "，生效 " + String(activeGrantCount) + " 条" : ""),
+											children: activeGrantCount > 0
+												? t("permission.count.grantsWithActive", {
+													count: grants.length,
+													active: activeGrantCount,
+												})
+												: t("permission.count.grants", { count: grants.length }),
 										}),
 									],
 								}),
@@ -2862,9 +3702,10 @@ window.__ModuleLoader__.load({
 									? jsx("ul", {
 										className: "astronexus-perm-list astronexus-perm-list--grants",
 										children: grants.map((grant, index) => jsx(GrantRow, {
-											key: permissionText(grant.grantId) || "grant-" + String(index),
+											key: permissionText(grant.grantId, t) || "grant-" + String(index),
 											grant,
 											onRevoke: revoke,
+											t,
 										})),
 									})
 									: null,
@@ -2882,10 +3723,10 @@ window.__ModuleLoader__.load({
 									onClick: () => setHistoryOpen((open) => !open),
 									children: [
 										jsx("span", { className: "astronexus-perm-chevron", "aria-hidden": true, children: historyOpen ? "▾" : "▸" }),
-										jsx("span", { children: "请求历史" }),
+										jsx("span", { children: t("permission.section.history") }),
 										jsx("span", {
 											className: "astronexus-perm-count",
-											children: String(historyRows.length) + " 条",
+											children: t("permission.count.history", { count: historyRows.length }),
 										}),
 									],
 								}),
@@ -2893,8 +3734,9 @@ window.__ModuleLoader__.load({
 									? jsx("ul", {
 										className: "astronexus-perm-list astronexus-perm-list--history",
 										children: historyRows.map((request, index) => jsx(PermissionHistoryRow, {
-											key: permissionText(request.requestId) || "history-" + String(index),
+											key: permissionText(request.requestId, t) || "history-" + String(index),
 											request,
+											t,
 										})),
 									})
 									: null,
@@ -2915,9 +3757,10 @@ window.__ModuleLoader__.load({
 		}
 
 		function DevicePermissionsSection(props) {
-			const sessionId = permissionText(props && props.sessionId);
+			const t = componentTranslator(props && props.t);
+			const sessionId = permissionText(props && props.sessionId, t);
 			if (sessionId === "") return null;
-			return jsx(PermissionsPanel, { key: sessionId, sessionId, inPanel: true });
+			return jsx(PermissionsPanel, { key: sessionId, sessionId, inPanel: true, t });
 		}
 
 		function DeviceMeta({ label, value }) {
@@ -2930,7 +3773,8 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		function DeviceCard({ device, onAction }) {
+		function DeviceCard({ device, onAction, t: providedT }) {
+			const t = componentTranslator(providedT);
 			const [editing, setEditing] = useState(false);
 			const [draft, setDraft] = useState(device.label);
 			const [confirm, setConfirm] = useState("");
@@ -2950,48 +3794,48 @@ window.__ModuleLoader__.load({
 					setConfirm("");
 					setEditing(false);
 				} catch (failure) {
-					setError(permissionErrorMessage(failure, "操作失败，请稍后重试。"));
+					setError(permissionErrorMessage(failure, t("common.operationFailed")));
 				} finally {
 					setBusy(false);
 				}
 			};
 
-			const healthText = device.healthLabel === "无健康上报" || device.healthDetail === "—"
+			const healthText = device.healthStatus === "" || device.healthDetail === "—"
 				? device.healthLabel
 				: device.healthLabel + " · " + device.healthDetail;
 			const route = device.route;
 			const showRoute = route.present === true;
 			const confirmInfo = confirm === "revoke"
 				? {
-					label: "确认吊销设备",
-					title: "确认吊销该设备？",
-					hint: "吊销后，该设备的现有凭据会被拒绝，该设备待处理的权限审批也会受到影响。此操作不可撤销，只能重新配对或重新导入。",
+					label: t("device.confirm.revoke.label"),
+					title: t("device.confirm.revoke.title"),
+					hint: t("device.confirm.revoke.hint"),
 					buttonClass: "astronexus-device-btn--danger",
-					buttonLabel: "确认吊销",
+					buttonLabel: t("device.confirm.revoke.button"),
 				}
 				: confirm === "rotate"
 					? {
-						label: "确认轮换凭据",
-						title: "确认请求轮换凭据？",
-						hint: "请求后，设备将在下次认证时领取新 token；新 token 生效后旧 token 失效。该请求本身不会立即吊销旧凭据。",
+						label: t("device.confirm.rotate.label"),
+						title: t("device.confirm.rotate.title"),
+						hint: t("device.confirm.rotate.hint"),
 						buttonClass: "astronexus-device-btn--primary",
-						buttonLabel: "确认轮换",
+						buttonLabel: t("device.confirm.rotate.button"),
 					}
 					: confirm === "route-disable"
 						? {
-							label: "确认禁用设备路由",
-							title: "确认禁用该设备的路由？",
-							hint: "禁用后该设备的路由不再通告，依赖它的 agent 将无法通过该路由调用。之后可以再次启用。",
+							label: t("device.confirm.routeDisable.label"),
+							title: t("device.confirm.routeDisable.title"),
+							hint: t("device.confirm.routeDisable.hint"),
 							buttonClass: "astronexus-device-btn--danger",
-							buttonLabel: "确认禁用",
+							buttonLabel: t("device.confirm.routeDisable.button"),
 						}
 						: confirm === "route-clear"
 							? {
-								label: "确认清除设备路由覆盖",
-								title: "确认清除该设备的路由覆盖？",
-								hint: "清除后，启用状态、主设备标记、provider/tool 名称与 requires 都会恢复为系统推导的默认值，包括手动设置的启用或主设备状态。",
+								label: t("device.confirm.routeClear.label"),
+								title: t("device.confirm.routeClear.title"),
+								hint: t("device.confirm.routeClear.hint"),
 								buttonClass: "astronexus-device-btn--danger",
-								buttonLabel: "确认清除",
+								buttonLabel: t("device.confirm.routeClear.button"),
 							}
 							: null;
 
@@ -3020,39 +3864,42 @@ window.__ModuleLoader__.load({
 					jsx("div", {
 						className: "astronexus-device-meta",
 						children: [
-							jsx(DeviceMeta, { key: "id", label: "设备 ID", value: device.agentId || "—" }),
-							jsx(DeviceMeta, { key: "source", label: "来源", value: device.sourceLabel }),
-							jsx(DeviceMeta, { key: "lastSeen", label: "最近在线", value: device.lastSeenAt }),
-							jsx(DeviceMeta, { key: "version", label: "版本", value: device.version }),
-							jsx(DeviceMeta, { key: "health", label: "健康", value: healthText }),
-							jsx(DeviceMeta, { key: "capabilities", label: "已授权能力", value: device.capabilities }),
-							jsx(DeviceMeta, { key: "declared", label: "声明能力", value: device.declared }),
+							jsx(DeviceMeta, { key: "id", label: t("device.meta.id"), value: device.agentId || "—" }),
+							jsx(DeviceMeta, { key: "source", label: t("device.meta.source"), value: device.sourceLabel }),
+							jsx(DeviceMeta, { key: "lastSeen", label: t("device.meta.lastSeen"), value: device.lastSeenAt }),
+							jsx(DeviceMeta, { key: "version", label: t("device.meta.version"), value: device.version }),
+							jsx(DeviceMeta, { key: "health", label: t("device.meta.health"), value: healthText }),
+							jsx(DeviceMeta, { key: "capabilities", label: t("device.meta.capabilities"), value: device.capabilities }),
+							jsx(DeviceMeta, { key: "declared", label: t("device.meta.declared"), value: device.declared }),
 							showRoute
-								? jsx(DeviceMeta, { key: "route-provider", label: "路由 Provider", value: route.providerName })
+								? jsx(DeviceMeta, { key: "route-provider", label: t("device.meta.routeProvider"), value: route.providerName })
 								: null,
 							showRoute
-								? jsx(DeviceMeta, { key: "route-tool", label: "路由工具", value: route.toolName })
+								? jsx(DeviceMeta, { key: "route-tool", label: t("device.meta.routeTool"), value: route.toolName })
 								: null,
 							showRoute
-								? jsx(DeviceMeta, { key: "route-requires", label: "路由依赖能力", value: route.requires })
+								? jsx(DeviceMeta, { key: "route-requires", label: t("device.meta.routeRequires"), value: route.requires })
 								: null,
 							showRoute
-								? jsx(DeviceMeta, { key: "route-online", label: "路由在线", value: route.onlineLabel })
+								? jsx(DeviceMeta, { key: "route-online", label: t("device.meta.routeOnline"), value: route.onlineLabel })
 								: null,
-							jsx(DeviceMeta, { key: "tokens", label: "凭据", value: device.tokenSummary }),
+							jsx(DeviceMeta, { key: "tokens", label: t("device.meta.tokens"), value: device.tokenSummary }),
 							jsx(DeviceMeta, {
 								key: "rotation",
-								label: "轮换",
+								label: t("device.meta.rotation"),
 								value: device.rotationRequested
-									? device.rotationState + "（" + device.rotationRequestedAt + "）"
+									? t("device.rotation.withTime", {
+										state: device.rotationState,
+										time: device.rotationRequestedAt,
+									})
 									: device.rotationState,
 							}),
-							jsx(DeviceMeta, { key: "created", label: "创建", value: device.createdAt }),
+							jsx(DeviceMeta, { key: "created", label: t("device.meta.created"), value: device.createdAt }),
 							device.status === "revoked"
-								? jsx(DeviceMeta, { key: "revokedAt", label: "吊销时间", value: device.revokedAt })
+								? jsx(DeviceMeta, { key: "revokedAt", label: t("device.meta.revokedAt"), value: device.revokedAt })
 								: null,
 							device.status === "revoked"
-								? jsx(DeviceMeta, { key: "revokeReason", label: "吊销原因", value: device.revokeReason })
+								? jsx(DeviceMeta, { key: "revokeReason", label: t("device.meta.revokeReason"), value: device.revokeReason })
 								: null,
 						],
 					}),
@@ -3065,8 +3912,8 @@ window.__ModuleLoader__.load({
 									className: "astronexus-device-input",
 									value: draft,
 									maxLength: DEVICE_LABEL_MAX,
-									placeholder: "设备名称",
-									"aria-label": "新设备名称",
+									placeholder: t("device.name.placeholder"),
+									"aria-label": t("device.name.aria"),
 									disabled: busy,
 									onChange: (event) => setDraft(event.target.value),
 								}),
@@ -3075,7 +3922,7 @@ window.__ModuleLoader__.load({
 									className: "astronexus-device-btn astronexus-device-btn--primary",
 									disabled: busy,
 									onClick: () => { void run("rename", { agentId: device.agentId, label: draft }); },
-									children: busy ? "保存中…" : "保存名称",
+									children: busy ? t("device.action.saving") : t("device.action.save"),
 								}),
 								jsx("button", {
 									type: "button",
@@ -3086,7 +3933,7 @@ window.__ModuleLoader__.load({
 										setError("");
 										setDraft(device.label);
 									},
-									children: "取消",
+									children: t("common.cancel"),
 								}),
 							],
 						})
@@ -3103,7 +3950,7 @@ window.__ModuleLoader__.load({
 										setError("");
 										setEditing(true);
 									},
-									children: "重命名",
+									children: t("device.action.rename"),
 								}),
 								showRoute && !route.primary
 									? jsx("button", {
@@ -3111,7 +3958,7 @@ window.__ModuleLoader__.load({
 										className: "astronexus-device-btn",
 										disabled: busy,
 										onClick: () => { void run("route-primary", { agentId: device.agentId }); },
-										children: "设为主设备",
+										children: t("device.action.setPrimary"),
 									})
 									: null,
 								showRoute && route.enablement !== "enabled"
@@ -3120,7 +3967,7 @@ window.__ModuleLoader__.load({
 										className: "astronexus-device-btn",
 										disabled: busy,
 										onClick: () => { void run("route-enable", { agentId: device.agentId }); },
-										children: "启用路由",
+										children: t("device.action.enableRoute"),
 									})
 									: null,
 								showRoute && route.enablement !== "disabled"
@@ -3132,7 +3979,7 @@ window.__ModuleLoader__.load({
 											setConfirm(deviceRouteConfirmation("route-disable"));
 											setError("");
 										},
-										children: "禁用路由",
+										children: t("device.action.disableRoute"),
 									})
 									: null,
 								showRoute
@@ -3144,7 +3991,7 @@ window.__ModuleLoader__.load({
 											setConfirm(deviceRouteConfirmation("route-clear"));
 											setError("");
 										},
-										children: "清除覆盖",
+										children: t("device.action.clearOverride"),
 									})
 									: null,
 								device.canRotate
@@ -3156,7 +4003,7 @@ window.__ModuleLoader__.load({
 											setConfirm("rotate");
 											setError("");
 										},
-										children: "轮换凭据",
+										children: t("device.action.rotate"),
 									})
 									: null,
 								device.canRevoke
@@ -3168,7 +4015,7 @@ window.__ModuleLoader__.load({
 											setConfirm("revoke");
 											setError("");
 										},
-										children: "吊销",
+										children: t("device.action.revoke"),
 									})
 									: null,
 							],
@@ -3195,7 +4042,7 @@ window.__ModuleLoader__.load({
 											className: "astronexus-device-btn " + confirmInfo.buttonClass,
 											disabled: busy,
 											onClick: () => { void run(confirm, { agentId: device.agentId }); },
-											children: busy ? "提交中…" : confirmInfo.buttonLabel,
+											children: busy ? t("device.action.submitting") : confirmInfo.buttonLabel,
 										}),
 										jsx("button", {
 											type: "button",
@@ -3205,7 +4052,7 @@ window.__ModuleLoader__.load({
 												setConfirm("");
 												setError("");
 											},
-											children: "取消",
+											children: t("common.cancel"),
 										}),
 									],
 								}),
@@ -3219,22 +4066,23 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		function DevicePairingCard() {
+		function DevicePairingCard(props) {
+			const t = componentTranslator(props && props.t);
 			const [label, setLabel] = useState("");
 			const [legacyKind, setLegacyKind] = useState(false);
 			const [busy, setBusy] = useState(false);
 			const [error, setError] = useState("");
 			const [pairing, setPairing] = useState(null);
-			const view = pairing === null ? null : devicePairingView(pairing);
+			const view = pairing === null ? null : devicePairingView(pairing, t);
 
 			const generate = async () => {
 				if (busy) return;
 				setError("");
 				let body;
 				try {
-					body = devicePairRequest({ label, legacyKind });
+					body = devicePairRequest({ label, legacyKind }, t);
 				} catch (failure) {
-					setError(permissionErrorMessage(failure, "请检查设备名称。"));
+					setError(permissionErrorMessage(failure, t("device.pair.error.checkName")));
 					return;
 				}
 				setBusy(true);
@@ -3243,12 +4091,14 @@ window.__ModuleLoader__.load({
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify(body),
-					});
+					}, t);
 					setPairing(permissionObject(payload.pairing));
 					setLabel("");
 					setLegacyKind(false);
 				} catch (failure) {
-					setError("生成配对码失败：" + permissionErrorMessage(failure, "请稍后重试。"));
+					setError(t("device.pair.error.generate", {
+						message: permissionErrorMessage(failure, t("common.pleaseRetry")),
+					}));
 				} finally {
 					setBusy(false);
 				}
@@ -3257,22 +4107,22 @@ window.__ModuleLoader__.load({
 			return jsx("div", {
 				className: "astronexus-device-panel",
 				children: [
-					jsx("h3", { className: "astronexus-device-panel-title", children: "配对设备" }),
+					jsx("h3", { className: "astronexus-device-panel-title", children: t("device.pair.title") }),
 					jsx("p", {
 						className: "astronexus-device-hint",
-						children: "生成一次性配对码，在设备端 runner 完成配对。配对码只显示一次，请勿转发或写入日志。",
+						children: t("device.pair.hint"),
 					}),
 					jsx("div", {
 						className: "astronexus-device-field",
 						children: [
-							jsx("label", { className: "astronexus-device-label", children: "设备名称" }),
+							jsx("label", { className: "astronexus-device-label", children: t("device.pair.label") }),
 							jsx("input", {
 								type: "text",
 								className: "astronexus-device-input",
 								value: label,
 								maxLength: DEVICE_LABEL_MAX,
-								placeholder: "例如：书房的 Mini",
-								"aria-label": "新设备名称",
+								placeholder: t("device.pair.placeholder"),
+								"aria-label": t("device.name.aria"),
 								disabled: busy,
 								onChange: (event) => setLabel(event.target.value),
 							}),
@@ -3281,7 +4131,7 @@ window.__ModuleLoader__.load({
 					jsx("details", {
 						className: "astronexus-device-advanced",
 						children: [
-							jsx("summary", { children: "高级选项（旧身份兼容）" }),
+							jsx("summary", { children: t("device.pair.advanced") }),
 							jsx("div", {
 								className: "astronexus-device-advanced-body",
 								children: jsx("label", {
@@ -3294,7 +4144,7 @@ window.__ModuleLoader__.load({
 											onChange: (event) => setLegacyKind(event.target.checked),
 										}),
 										jsx("span", {
-											children: "使用旧 device 身份（非默认；当前 DSH runner 只公告 kind=dsh，选择后当前 runner 将无法完成配对）",
+											children: t("device.pair.legacy"),
 										}),
 									],
 								}),
@@ -3308,7 +4158,7 @@ window.__ModuleLoader__.load({
 							className: "astronexus-device-btn astronexus-device-btn--primary",
 							disabled: busy,
 							onClick: () => { void generate(); },
-							children: busy ? "生成中…" : "生成配对码",
+							children: busy ? t("device.pair.generating") : t("device.pair.generate"),
 						}),
 					}),
 					error !== ""
@@ -3323,20 +4173,20 @@ window.__ModuleLoader__.load({
 									className: "astronexus-device-actions",
 									children: [
 										jsx("span", { className: "astronexus-device-chip", children: view.kindLabel }),
-										jsx("span", { className: "astronexus-device-chip", children: "一次性配对码" }),
+										jsx("span", { className: "astronexus-device-chip", children: t("device.pair.codeChip") }),
 									],
 								}),
 								jsx("code", { className: "astronexus-device-code", children: view.code }),
 								jsx("div", {
 									className: "astronexus-device-meta",
 									children: [
-										jsx(DeviceMeta, { key: "label", label: "设备名称", value: view.label }),
-										jsx(DeviceMeta, { key: "expires", label: "过期时间", value: view.expiresAt }),
+										jsx(DeviceMeta, { key: "label", label: t("device.pair.meta.label"), value: view.label }),
+										jsx(DeviceMeta, { key: "expires", label: t("device.pair.meta.expires"), value: view.expiresAt }),
 									],
 								}),
 								jsx("p", {
 									className: "astronexus-device-hint",
-									children: "该配对码仅显示这一次；配对成功或过期后即失效，刷新或关闭页面后也无法再次查看。配对完成后请点击“移除显示的配对码”清除它。",
+									children: t("device.pair.onceHint"),
 								}),
 								jsx("div", {
 									className: "astronexus-device-actions",
@@ -3344,7 +4194,7 @@ window.__ModuleLoader__.load({
 										type: "button",
 										className: "astronexus-device-btn",
 										onClick: () => setPairing(null),
-										children: "移除显示的配对码",
+										children: t("device.pair.remove"),
 									}),
 								}),
 							],
@@ -3354,7 +4204,8 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		function DeviceManagementSection() {
+		function DeviceManagementSection(props) {
+			const t = componentTranslator(props && props.t);
 			const [devices, setDevices] = useState([]);
 			const [loaded, setLoaded] = useState(false);
 			const [loading, setLoading] = useState(true);
@@ -3368,7 +4219,7 @@ window.__ModuleLoader__.load({
 				setLoading(true);
 				(async () => {
 					try {
-						const payload = await permissionRequestJson(DEVICE_API + "/list", { signal: controller.signal });
+						const payload = await permissionRequestJson(DEVICE_API + "/list", { signal: controller.signal }, t);
 						if (!alive) return;
 						setDevices(permissionObjects(payload.devices));
 						setLoaded(true);
@@ -3381,9 +4232,9 @@ window.__ModuleLoader__.load({
 							setForbidden(true);
 							setError("");
 						} else if (status === 401) {
-							setError("登录已失效，请重新登录后再试。");
+							setError(t("common.sessionExpired"));
 						} else {
-							setError("暂时无法读取设备列表，请稍后重试。");
+							setError(t("device.load.error"));
 						}
 					} finally {
 						if (alive) setLoading(false);
@@ -3402,36 +4253,42 @@ window.__ModuleLoader__.load({
 				let body;
 				if (action === "rename") {
 					route = "rename";
-					body = deviceRenameRequest(input.agentId, input.label);
+					body = deviceRenameRequest(input.agentId, input.label, t);
 				} else if (action === "revoke") {
 					route = "revoke";
-					body = deviceRevokeRequest(input.agentId);
+					body = deviceRevokeRequest(input.agentId, t);
 				} else if (action === "rotate") {
 					route = "rotate";
-					body = deviceRotateRequest(input.agentId);
+					body = deviceRotateRequest(input.agentId, t);
 				} else if (action === "route-enable") {
 					route = "route";
-					body = deviceRouteEnableRequest(input.agentId, true);
+					body = deviceRouteEnableRequest(input.agentId, true, t);
 				} else if (action === "route-disable") {
 					route = "route";
-					body = deviceRouteEnableRequest(input.agentId, false);
+					body = deviceRouteEnableRequest(input.agentId, false, t);
 				} else if (action === "route-primary") {
 					route = "route";
-					body = deviceRoutePrimaryRequest(input.agentId);
+					body = deviceRoutePrimaryRequest(input.agentId, t);
 				} else if (action === "route-clear") {
 					route = "route";
-					body = deviceRouteClearRequest(input.agentId);
+					body = deviceRouteClearRequest(input.agentId, t);
 				} else {
-					throw new Error("未知设备操作。");
+					throw new Error(t("device.operation.unknown"));
 				}
 				try {
 					await permissionRequestJson(DEVICE_API + "/" + route, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify(body),
-					});
+					}, t);
 				} catch (failure) {
-					if (route === "route") throw new Error(deviceRouteErrorMessage(failure, "路由操作失败，请稍后重试。"));
+					if (route === "route") {
+						throw new Error(deviceRouteErrorMessage(
+							failure,
+							t("device.route.error.operation"),
+							t,
+						));
+					}
 					throw failure;
 				}
 				setReloadToken((value) => value + 1);
@@ -3463,7 +4320,7 @@ window.__ModuleLoader__.load({
 					try {
 						const payload = await permissionRequestJson(DEVICE_API + "/list", {
 							signal: controller.signal,
-						});
+						}, t);
 						apply(payload);
 					} catch (failure) {
 						if (failure && failure.name === "AbortError") return;
@@ -3561,12 +4418,12 @@ window.__ModuleLoader__.load({
 				error,
 				forbidden,
 			});
-			const views = state.mode === "list" ? state.devices.map((device) => deviceView(device)) : [];
+			const views = state.mode === "list" ? state.devices.map((device) => deviceView(device, t)) : [];
 			const canPair = state.mode === "empty" || state.mode === "list";
 
 			return jsx("section", {
 				className: "astronexus-device-root",
-				"aria-label": "设备管理",
+				"aria-label": t("device.aria"),
 				children: [
 					jsx("div", {
 						className: "astronexus-device-header",
@@ -3574,10 +4431,10 @@ window.__ModuleLoader__.load({
 							jsx("div", {
 								className: "astronexus-device-heading",
 								children: [
-									jsx("h2", { className: "astronexus-device-title", children: "设备管理" }),
+									jsx("h2", { className: "astronexus-device-title", children: t("device.title") }),
 									jsx("p", {
 										className: "astronexus-device-subtitle",
-										children: "C1 设备身份、配对码与凭据。仅 owner 可操作。",
+										children: t("device.subtitle"),
 									}),
 								],
 							}),
@@ -3586,7 +4443,7 @@ window.__ModuleLoader__.load({
 								className: "astronexus-device-btn",
 								disabled: loading,
 								onClick: refresh,
-								children: loading ? "刷新中…" : "刷新",
+								children: loading ? t("common.refreshing") : t("common.refresh"),
 							}),
 						],
 					}),
@@ -3594,28 +4451,28 @@ window.__ModuleLoader__.load({
 						? jsx("p", { className: "astronexus-device-error", role: "status", children: error })
 						: null,
 					loading && loaded
-						? jsx("p", { className: "astronexus-device-hint", role: "status", children: "正在刷新设备列表…" })
+						? jsx("p", { className: "astronexus-device-hint", role: "status", children: t("device.load.refreshing") })
 						: null,
 					state.mode === "forbidden"
 						? jsx("p", {
 							className: "astronexus-device-error",
 							role: "alert",
-							children: "当前账号无权访问设备管理（仅 owner 可用）。",
+							children: t("device.forbidden"),
 						})
 						: state.mode === "loading"
-							? jsx("p", { className: "astronexus-device-hint", role: "status", children: "正在加载设备列表…" })
+							? jsx("p", { className: "astronexus-device-hint", role: "status", children: t("device.load.loading") })
 							: state.mode === "error"
 								? jsx("div", {
 									className: "astronexus-device-empty",
 									children: [
-										jsx("p", { children: error || "暂时无法读取设备列表，请稍后重试。" }),
+										jsx("p", { children: error || t("device.load.error") }),
 										jsx("div", {
 											className: "astronexus-device-actions",
 											children: jsx("button", {
 												type: "button",
 												className: "astronexus-device-btn",
 												onClick: refresh,
-												children: "重试",
+												children: t("common.retry"),
 											}),
 										}),
 									],
@@ -3624,9 +4481,9 @@ window.__ModuleLoader__.load({
 									? jsx("div", {
 										className: "astronexus-device-empty",
 										children: [
-											jsx("p", { children: "还没有设备。" }),
+											jsx("p", { children: t("device.empty.title") }),
 											jsx("p", {
-												children: "生成一次性配对码，在设备端 runner 完成配对后会出现在这里。",
+												children: t("device.empty.hint"),
 											}),
 										],
 									})
@@ -3636,18 +4493,20 @@ window.__ModuleLoader__.load({
 											key: view.agentId || "device-" + String(index),
 											device: view,
 											onAction: mutate,
+											t,
 										})),
 									}),
-					canPair ? jsx(DevicePairingCard, {}) : null,
+					canPair ? jsx(DevicePairingCard, { t }) : null,
 				],
 			});
 		}
 
-		function TaskRow({ task, onStop }) {
+		function TaskRow({ task, onStop, t: providedT }) {
+			const t = componentTranslator(providedT);
 			const [busy, setBusy] = useState(false);
 			const stop = async () => {
 				if (busy || !task.canStop) return;
-				if (!confirm("确定要停止任务「" + (task.objectiveFull || task.objective) + "」吗？")) return;
+				if (!confirm(t("task.stop.confirm", { objective: task.objectiveFull || task.objective }))) return;
 				setBusy(true);
 				try {
 					await onStop(task.taskId);
@@ -3672,7 +4531,7 @@ window.__ModuleLoader__.load({
 									className: "astronexus-task-btn astronexus-task-btn--danger",
 									disabled: busy,
 									onClick: () => { void stop(); },
-									children: busy ? "正在停止…" : "停止",
+									children: busy ? t("task.stop.busy") : t("task.stop.button"),
 								})
 								: null,
 						],
@@ -3684,17 +4543,18 @@ window.__ModuleLoader__.load({
 								className: "astronexus-task-chip " + task.stateClass,
 								children: task.stateLabel,
 							}),
-							jsx("span", { className: "astronexus-task-meta-item", children: "设备 " + task.agentId }),
-							jsx("span", { className: "astronexus-task-meta-item", children: "模型 " + task.modelLabel }),
-							jsx("span", { className: "astronexus-task-meta-item", children: "创建 " + task.createdAt }),
-							jsx("span", { className: "astronexus-task-meta-item", children: "结束 " + task.endedAt }),
+							jsx("span", { className: "astronexus-task-meta-item", children: t("task.meta.device", { value: task.agentId }) }),
+							jsx("span", { className: "astronexus-task-meta-item", children: t("task.meta.model", { value: task.modelLabel }) }),
+							jsx("span", { className: "astronexus-task-meta-item", children: t("task.meta.created", { value: task.createdAt }) }),
+							jsx("span", { className: "astronexus-task-meta-item", children: t("task.meta.ended", { value: task.endedAt }) }),
 						],
 					}),
 				],
 			});
 		}
 
-		function TaskBoardSection() {
+		function TaskBoardSection(props) {
+			const t = componentTranslator(props && props.t);
 			const [tasks, setTasks] = useState([]);
 			const [loaded, setLoaded] = useState(false);
 			const [loading, setLoading] = useState(true);
@@ -3709,7 +4569,7 @@ window.__ModuleLoader__.load({
 				setLoading(true);
 				(async () => {
 					try {
-						const payload = await permissionRequestJson(TASK_API + "/list?limit=100", { signal: controller.signal });
+						const payload = await permissionRequestJson(TASK_API + "/list?limit=100", { signal: controller.signal }, t);
 						if (!alive) return;
 						setTasks(permissionObjects(payload.tasks));
 						setLoaded(true);
@@ -3722,9 +4582,9 @@ window.__ModuleLoader__.load({
 							setForbidden(true);
 							setError("");
 						} else if (status === 401) {
-							setError("登录已失效，请重新登录后再试。");
+							setError(t("common.sessionExpired"));
 						} else {
-							setError("暂时无法读取任务列表，请稍后重试。");
+							setError(t("task.load.error"));
 						}
 					} finally {
 						if (alive) setLoading(false);
@@ -3740,16 +4600,16 @@ window.__ModuleLoader__.load({
 			const stopTask = useCallback(async (taskId) => {
 				setActionError("");
 				try {
-					const body = taskCancelRequest({ taskId });
+					const body = taskCancelRequest({ taskId }, t);
 					await permissionRequestJson(TASK_API + "/cancel", {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify(body),
-					});
+					}, t);
 					setReloadToken((value) => value + 1);
 					return true;
 				} catch (failure) {
-					setActionError(taskCancelErrorMessage(failure, "停止任务失败，请稍后重试。"));
+					setActionError(taskCancelErrorMessage(failure, t("task.error.cancelFallback"), t));
 					return false;
 				}
 			}, []);
@@ -3780,7 +4640,7 @@ window.__ModuleLoader__.load({
 					try {
 						const payload = await permissionRequestJson(TASK_API + "/list?limit=100", {
 							signal: controller.signal,
-						});
+						}, t);
 						apply(payload);
 					} catch (failure) {
 						if (failure && failure.name === "AbortError") return;
@@ -3877,11 +4737,11 @@ window.__ModuleLoader__.load({
 				error,
 				forbidden,
 			});
-			const views = state.mode === "list" ? taskViews(state.tasks) : [];
+			const views = state.mode === "list" ? taskViews(state.tasks, t) : [];
 
 			return jsx("section", {
 				className: "astronexus-task-root",
-				"aria-label": "任务",
+				"aria-label": t("task.aria"),
 				children: [
 					jsx("div", {
 						className: "astronexus-task-header",
@@ -3889,10 +4749,10 @@ window.__ModuleLoader__.load({
 							jsx("div", {
 								className: "astronexus-task-heading",
 								children: [
-									jsx("h2", { className: "astronexus-task-title", children: "任务" }),
+									jsx("h2", { className: "astronexus-task-title", children: t("task.title") }),
 									jsx("p", {
 										className: "astronexus-task-subtitle",
-										children: "设备委托任务的只读列表；可停止待处理或运行中的任务。仅 owner 可操作。",
+										children: t("task.subtitle"),
 									}),
 								],
 							}),
@@ -3901,7 +4761,7 @@ window.__ModuleLoader__.load({
 								className: "astronexus-task-btn",
 								disabled: loading,
 								onClick: refresh,
-								children: loading ? "刷新中…" : "刷新",
+								children: loading ? t("common.refreshing") : t("common.refresh"),
 							}),
 						],
 					}),
@@ -3912,27 +4772,27 @@ window.__ModuleLoader__.load({
 						? jsx("p", { className: "astronexus-task-error", role: "alert", children: actionError })
 						: null,
 					loading && loaded
-						? jsx("p", { className: "astronexus-task-hint", role: "status", children: "正在刷新任务列表…" })
+						? jsx("p", { className: "astronexus-task-hint", role: "status", children: t("task.load.refreshing") })
 						: null,
 					state.mode === "forbidden"
 						? jsx("p", {
 							className: "astronexus-task-error",
 							role: "alert",
-							children: "当前账号无权访问任务列表（仅 owner 可用）。",
+							children: t("task.forbidden"),
 						})
 						: state.mode === "loading"
-							? jsx("p", { className: "astronexus-task-hint", role: "status", children: "正在加载任务列表…" })
+							? jsx("p", { className: "astronexus-task-hint", role: "status", children: t("task.load.loading") })
 							: state.mode === "error"
 								? jsx("div", {
 									className: "astronexus-task-empty",
 									children: [
-										jsx("p", { children: error || "暂时无法读取任务列表，请稍后重试。" }),
+										jsx("p", { children: error || t("task.load.error") }),
 										jsx("div", {
 											children: jsx("button", {
 												type: "button",
 												className: "astronexus-task-btn",
 												onClick: refresh,
-												children: "重试",
+												children: t("common.retry"),
 											}),
 										}),
 									],
@@ -3941,9 +4801,9 @@ window.__ModuleLoader__.load({
 									? jsx("div", {
 										className: "astronexus-task-empty",
 										children: [
-											jsx("p", { children: "还没有任务。" }),
+											jsx("p", { children: t("task.empty.title") }),
 											jsx("p", {
-												children: "设备被委派任务后会出现在这里，列表通过 SSE 实时更新。",
+												children: t("task.empty.hint"),
 											}),
 										],
 									})
@@ -3953,17 +4813,18 @@ window.__ModuleLoader__.load({
 											key: task.taskId || "task-" + String(index),
 											task,
 											onStop: stopTask,
+											t,
 										})),
 									}),
 				],
 			});
 		}
 
-		function workspaceErrorMessage(error, fallback) {
+		function workspaceErrorMessage(error, fallback, t = defaultTranslate) {
 			const status = error && typeof error.status === "number" ? error.status : 0;
-			if (status === 401) return "登录已失效，请重新登录后再试。";
-			if (status === 403) return "当前账号无权执行此操作（仅 owner 可用）。";
-			if (status === 404) return "目标不存在或已被清理。";
+			if (status === 401) return t("common.sessionExpired");
+			if (status === 403) return t("workspace.error.403");
+			if (status === 404) return t("workspace.error.404");
 			return permissionErrorMessage(error, fallback);
 		}
 
@@ -4031,24 +4892,25 @@ window.__ModuleLoader__.load({
 			return permissionObjects(value.usage);
 		}
 
-		function workspaceUsageView(usage) {
+		function workspaceUsageView(usage, t = defaultTranslate) {
+			t = asTranslator(t);
 			const value = permissionObject(usage);
 			return {
-				usageId: permissionText(value.usageId).trim(),
-				capability: permissionText(value.capability).trim() || "未知能力",
-				kindLabel: permissionLabel(value.kind, PERMISSION_KIND_LABELS),
-				sourceLabel: permissionLabel(value.source, WORKSPACE_USAGE_SOURCE_LABELS),
-				deviceId: permissionText(value.deviceId).trim(),
-				usedAt: formatPermissionTime(value.usedAt),
-				grantId: permissionText(value.grantId).trim(),
-				requestId: permissionText(value.requestId).trim(),
-				taskId: permissionText(value.taskId).trim(),
-				callId: permissionText(value.callId).trim(),
-				clientRequestId: permissionText(value.clientRequestId).trim(),
-				scope: permissionText(value.scope).trim(),
-				stopWhen: permissionText(value.stopWhen).trim(),
-				grantedBy: permissionText(value.grantedBy).trim(),
-				approvalId: permissionText(value.approvalId).trim(),
+				usageId: permissionText(value.usageId, t).trim(),
+				capability: permissionText(value.capability, t).trim() || t("common.unknownCapability"),
+				kindLabel: permissionLabel(value.kind, PERMISSION_KIND_LABELS, t),
+				sourceLabel: permissionLabel(value.source, WORKSPACE_USAGE_SOURCE_LABELS, t),
+				deviceId: permissionText(value.deviceId, t).trim(),
+				usedAt: formatPermissionTime(value.usedAt, t),
+				grantId: permissionText(value.grantId, t).trim(),
+				requestId: permissionText(value.requestId, t).trim(),
+				taskId: permissionText(value.taskId, t).trim(),
+				callId: permissionText(value.callId, t).trim(),
+				clientRequestId: permissionText(value.clientRequestId, t).trim(),
+				scope: permissionText(value.scope, t).trim(),
+				stopWhen: permissionText(value.stopWhen, t).trim(),
+				grantedBy: permissionText(value.grantedBy, t).trim(),
+				approvalId: permissionText(value.approvalId, t).trim(),
 			};
 		}
 
@@ -4068,41 +4930,47 @@ window.__ModuleLoader__.load({
 			return { mode: "list", usage };
 		}
 
-		function workspaceEpisodeView(episode) {
+		function workspaceEpisodeView(episode, t = defaultTranslate) {
+			t = asTranslator(t);
 			const value = permissionObject(episode);
 			const episodeId = Number(value.episodeId);
 			const transcript = permissionObjects(value.transcript);
-			const rawLifecycle = permissionText(value.lifecycle).trim();
+			const rawLifecycle = permissionText(value.lifecycle, t).trim();
 			const forgottenAt = value.forgottenAt;
 			const forgotten = rawLifecycle === "soft_deleted"
 				|| (forgottenAt !== null && forgottenAt !== undefined);
 			const lifecycle = rawLifecycle || (forgotten ? "soft_deleted" : "active");
 			const reflected = value.reflectedAt !== null && value.reflectedAt !== undefined;
 			const messages = transcript.map((message) => {
-				const role = permissionText(message.role).trim() === "assistant" ? "助手" : "用户";
-				return role + "：" + permissionText(message.text);
+				const role = permissionText(message.role, t).trim() === "assistant"
+					? t("workspace.episode.role.assistant")
+					: t("workspace.episode.role.user");
+				return t("workspace.episode.transcriptLine", {
+					role,
+					text: permissionText(message.text, t),
+				});
 			}).join("\n");
 			return {
 				episodeId: Number.isSafeInteger(episodeId) ? episodeId : null,
-				sessionId: permissionText(value.sessionId).trim(),
-				turn: permissionText(value.turn).trim(),
+				sessionId: permissionText(value.sessionId, t).trim(),
+				turn: permissionText(value.turn, t).trim(),
 				lifecycle,
-				lifecycleLabel: permissionLabel(lifecycle, WORKSPACE_EPISODE_LIFECYCLE_LABELS),
+				lifecycleLabel: permissionLabel(lifecycle, WORKSPACE_EPISODE_LIFECYCLE_LABELS, t),
 				forgotten,
-				forgottenAt: forgotten ? formatPermissionTime(forgottenAt) : "",
-				forgottenReason: permissionText(value.forgottenReason).trim(),
-				sourceLabel: permissionLabel(value.source, WORKSPACE_EPISODE_SOURCE_LABELS),
-				visibilityLabel: permissionLabel(value.visibility, WORKSPACE_EPISODE_VISIBILITY_LABELS),
-				projectId: permissionText(value.projectId).trim(),
-				startedAt: formatPermissionTime(value.startedAt),
-				endedAt: formatPermissionTime(value.endedAt),
-				reflectionLabel: reflected ? "已反思" : "未反思",
-				reflectedAt: reflected ? formatPermissionTime(value.reflectedAt) : "",
-				attempts: permissionText(value.attempts).trim(),
-				endReason: permissionText(value.endReason).trim(),
+				forgottenAt: forgotten ? formatPermissionTime(forgottenAt, t) : "",
+				forgottenReason: permissionText(value.forgottenReason, t).trim(),
+				sourceLabel: permissionLabel(value.source, WORKSPACE_EPISODE_SOURCE_LABELS, t),
+				visibilityLabel: permissionLabel(value.visibility, WORKSPACE_EPISODE_VISIBILITY_LABELS, t),
+				projectId: permissionText(value.projectId, t).trim(),
+				startedAt: formatPermissionTime(value.startedAt, t),
+				endedAt: formatPermissionTime(value.endedAt, t),
+				reflectionLabel: reflected ? t("workspace.episode.reflected") : t("workspace.episode.notReflected"),
+				reflectedAt: reflected ? formatPermissionTime(value.reflectedAt, t) : "",
+				attempts: permissionText(value.attempts, t).trim(),
+				endReason: permissionText(value.endReason, t).trim(),
 				toolOutcomeCount: Array.isArray(value.toolOutcomes) ? value.toolOutcomes.length : 0,
 				transcriptCount: transcript.length,
-				transcriptPreview: permissionTruncate(messages),
+				transcriptPreview: permissionTruncate(messages, t),
 			};
 		}
 
@@ -4131,7 +4999,8 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		function WorkspaceUsageCard({ usage }) {
+		function WorkspaceUsageCard({ usage, t: providedT }) {
+			const t = componentTranslator(providedT);
 			return jsx("li", {
 				className: "astronexus-ws-card",
 				children: [
@@ -4146,25 +5015,26 @@ window.__ModuleLoader__.load({
 					jsx("div", {
 						className: "astronexus-ws-meta",
 						children: [
-							jsx(WorkspaceMeta, { key: "usedAt", label: "使用时间", value: usage.usedAt }),
-							jsx(WorkspaceMeta, { key: "device", label: "设备", value: usage.deviceId }),
-							jsx(WorkspaceMeta, { key: "grant", label: "授权", value: usage.grantId }),
-							jsx(WorkspaceMeta, { key: "request", label: "申请", value: usage.requestId }),
-							jsx(WorkspaceMeta, { key: "task", label: "任务", value: usage.taskId }),
-							jsx(WorkspaceMeta, { key: "call", label: "调用", value: usage.callId }),
-							jsx(WorkspaceMeta, { key: "clientRequest", label: "客户端请求", value: usage.clientRequestId }),
-							jsx(WorkspaceMeta, { key: "scope", label: "范围", value: usage.scope }),
-							jsx(WorkspaceMeta, { key: "stopWhen", label: "停止条件", value: usage.stopWhen }),
-							jsx(WorkspaceMeta, { key: "grantedBy", label: "批准人", value: usage.grantedBy }),
-							jsx(WorkspaceMeta, { key: "approval", label: "审批", value: usage.approvalId }),
-							jsx(WorkspaceMeta, { key: "usageId", label: "记录", value: usage.usageId }),
+							jsx(WorkspaceMeta, { key: "usedAt", label: t("workspace.usage.meta.usedAt"), value: usage.usedAt }),
+							jsx(WorkspaceMeta, { key: "device", label: t("workspace.usage.meta.device"), value: usage.deviceId }),
+							jsx(WorkspaceMeta, { key: "grant", label: t("workspace.usage.meta.grant"), value: usage.grantId }),
+							jsx(WorkspaceMeta, { key: "request", label: t("workspace.usage.meta.request"), value: usage.requestId }),
+							jsx(WorkspaceMeta, { key: "task", label: t("workspace.usage.meta.task"), value: usage.taskId }),
+							jsx(WorkspaceMeta, { key: "call", label: t("workspace.usage.meta.call"), value: usage.callId }),
+							jsx(WorkspaceMeta, { key: "clientRequest", label: t("workspace.usage.meta.clientRequest"), value: usage.clientRequestId }),
+							jsx(WorkspaceMeta, { key: "scope", label: t("workspace.usage.meta.scope"), value: usage.scope }),
+							jsx(WorkspaceMeta, { key: "stopWhen", label: t("workspace.usage.meta.stopWhen"), value: usage.stopWhen }),
+							jsx(WorkspaceMeta, { key: "grantedBy", label: t("workspace.usage.meta.grantedBy"), value: usage.grantedBy }),
+							jsx(WorkspaceMeta, { key: "approval", label: t("workspace.usage.meta.approval"), value: usage.approvalId }),
+							jsx(WorkspaceMeta, { key: "usageId", label: t("workspace.usage.meta.usageId"), value: usage.usageId }),
 						],
 					}),
 				],
 			});
 		}
 
-		function WorkspaceUsagePanel() {
+		function WorkspaceUsagePanel(props) {
+			const t = componentTranslator(props && props.t);
 			const [sessions, setSessions] = useState(() => workspaceSessionOptions());
 			const [selectedId, setSelectedId] = useState("");
 			const [manualId, setManualId] = useState("");
@@ -4218,6 +5088,7 @@ window.__ModuleLoader__.load({
 						const payload = await permissionRequestJson(
 							WORKSPACE_PERMISSIONS_API + "/usage?sessionId=" + encodeURIComponent(selectedId) + "&limit=" + String(WORKSPACE_USAGE_LIMIT),
 							{ signal: controller.signal },
+							t,
 						);
 						if (!alive) return;
 						setUsage(permissionObjects(payload.usage));
@@ -4231,9 +5102,9 @@ window.__ModuleLoader__.load({
 							setForbidden(true);
 							setError("");
 						} else if (status === 401) {
-							setError("登录已失效，请重新登录后再试。");
+							setError(t("common.sessionExpired"));
 						} else {
-							setError("暂时无法读取权限使用记录，请稍后重试。");
+							setError(t("workspace.usage.error.load"));
 						}
 					} finally {
 						if (alive) setLoading(false);
@@ -4272,6 +5143,7 @@ window.__ModuleLoader__.load({
 						const payload = await permissionRequestJson(
 							WORKSPACE_PERMISSIONS_API + "/usage?sessionId=" + encodeURIComponent(selectedId) + "&limit=" + String(WORKSPACE_USAGE_LIMIT),
 							{ signal: controller.signal },
+							t,
 						);
 						apply(payload);
 					} catch (failure) {
@@ -4389,7 +5261,7 @@ window.__ModuleLoader__.load({
 				forbidden,
 				sessionId: selectedId,
 			});
-			const views = state.mode === "list" ? state.usage.map((item) => workspaceUsageView(item)) : [];
+			const views = state.mode === "list" ? state.usage.map((item) => workspaceUsageView(item, t)) : [];
 			const selectedMissing = selectedId !== "" && !sessions.some((session) => session.id === selectedId);
 
 			return jsx("div", {
@@ -4401,13 +5273,13 @@ window.__ModuleLoader__.load({
 							jsx("label", {
 								className: "astronexus-ws-field",
 								children: [
-									jsx("span", { className: "astronexus-ws-label", children: "会话" }),
+									jsx("span", { className: "astronexus-ws-label", children: t("workspace.usage.session.label") }),
 									sessions.length > 0
 										? jsx("select", {
 											className: "astronexus-ws-select",
 											value: selectedId,
 											onChange: (event) => {
-												const value = permissionText(event.target.value).trim();
+												const value = permissionText(event.target.value, t).trim();
 												if (value !== "") setSelectedId(value);
 											},
 											children: [
@@ -4425,19 +5297,19 @@ window.__ModuleLoader__.load({
 										})
 										: jsx("span", {
 											className: "astronexus-ws-hint",
-											children: "当前没有可选择的会话，可在下方手动输入会话 ID。",
+											children: t("workspace.usage.noSessions"),
 										}),
 								],
 							}),
 							jsx("label", {
 								className: "astronexus-ws-field",
 								children: [
-									jsx("span", { className: "astronexus-ws-label", children: "手动输入会话 ID" }),
+									jsx("span", { className: "astronexus-ws-label", children: t("workspace.usage.manualLabel") }),
 									jsx("input", {
 										type: "text",
 										className: "astronexus-ws-input",
 										value: manualId,
-										placeholder: "输入后按回车或点击查看",
+										placeholder: t("workspace.usage.manualPlaceholder"),
 										autoComplete: "off",
 										spellCheck: false,
 										onChange: (event) => setManualId(event.target.value),
@@ -4455,14 +5327,14 @@ window.__ModuleLoader__.load({
 								className: "astronexus-ws-btn astronexus-ws-btn--primary",
 								disabled: manualId.trim() === "",
 								onClick: applyManualSession,
-								children: "查看",
+								children: t("workspace.usage.view"),
 							}),
 							jsx("button", {
 								type: "button",
 								className: "astronexus-ws-btn",
 								disabled: loading,
 								onClick: refresh,
-								children: loading ? "刷新中…" : "刷新",
+								children: loading ? t("common.refreshing") : t("common.refresh"),
 							}),
 						],
 					}),
@@ -4470,35 +5342,35 @@ window.__ModuleLoader__.load({
 						? jsx("p", { className: "astronexus-ws-error", role: "status", children: error })
 						: null,
 					loading && loaded
-						? jsx("p", { className: "astronexus-ws-hint", role: "status", children: "正在刷新权限使用记录…" })
+						? jsx("p", { className: "astronexus-ws-hint", role: "status", children: t("workspace.usage.error.refreshing") })
 						: null,
 					state.mode === "forbidden"
 						? jsx("p", {
 							className: "astronexus-ws-error",
 							role: "alert",
-							children: "当前账号无权访问权限账本（仅 owner 可用）。",
+							children: t("workspace.usage.forbidden"),
 						})
 						: state.mode === "no-session"
 							? jsx("div", {
 								className: "astronexus-ws-empty",
 								children: [
-									jsx("p", { children: "尚未选择会话。" }),
-									jsx("p", { children: "从上方选择会话，或输入会话 ID 后查看权限使用记录。" }),
+									jsx("p", { children: t("workspace.usage.noSession.title") }),
+									jsx("p", { children: t("workspace.usage.noSession.hint") }),
 								],
 							})
 							: state.mode === "loading"
-								? jsx("p", { className: "astronexus-ws-hint", role: "status", children: "正在加载权限使用记录…" })
+								? jsx("p", { className: "astronexus-ws-hint", role: "status", children: t("workspace.usage.loading") })
 								: state.mode === "error"
 									? jsx("div", {
 										className: "astronexus-ws-empty",
 										children: [
-											jsx("p", { children: error || "暂时无法读取权限使用记录，请稍后重试。" }),
+											jsx("p", { children: error || t("workspace.usage.error.load") }),
 											jsx("div", {
 												children: jsx("button", {
 													type: "button",
 													className: "astronexus-ws-btn",
 													onClick: refresh,
-													children: "重试",
+													children: t("common.retry"),
 												}),
 											}),
 										],
@@ -4507,8 +5379,8 @@ window.__ModuleLoader__.load({
 										? jsx("div", {
 											className: "astronexus-ws-empty",
 											children: [
-												jsx("p", { children: "该会话还没有权限使用记录。" }),
-												jsx("p", { children: "设备通过授权执行操作后，记录会出现在这里，并通过 SSE 实时更新。" }),
+												jsx("p", { children: t("workspace.usage.empty.title") }),
+												jsx("p", { children: t("workspace.usage.empty.hint") }),
 											],
 										})
 										: jsx("ul", {
@@ -4516,6 +5388,7 @@ window.__ModuleLoader__.load({
 											children: views.map((usageView, index) => jsx(WorkspaceUsageCard, {
 												key: usageView.usageId || "usage-" + String(index),
 												usage: usageView,
+												t,
 											})),
 										}),
 				],
@@ -4531,10 +5404,17 @@ window.__ModuleLoader__.load({
 			onAskForget,
 			onCancelForget,
 			onConfirmForget,
+			t: providedT,
 		}) {
+			const t = componentTranslator(providedT);
 			const title = episode.sessionId !== ""
-				? "会话 " + episode.sessionId + (episode.turn !== "" ? " · 第 " + episode.turn + " 轮" : "")
-				: "记忆片段";
+				? episode.turn !== ""
+					? t("workspace.episode.title.sessionTurn", {
+						sessionId: episode.sessionId,
+						turn: episode.turn,
+					})
+					: t("workspace.episode.title.session", { sessionId: episode.sessionId })
+				: t("workspace.episode.title.fallback");
 			const canForget = !episode.forgotten && episode.episodeId !== null;
 			return jsx("li", {
 				className: "astronexus-ws-card",
@@ -4555,29 +5435,29 @@ window.__ModuleLoader__.load({
 					jsx("div", {
 						className: "astronexus-ws-meta",
 						children: [
-							jsx(WorkspaceMeta, { key: "source", label: "来源", value: episode.sourceLabel }),
-							jsx(WorkspaceMeta, { key: "project", label: "项目", value: episode.projectId || "未指定" }),
-							jsx(WorkspaceMeta, { key: "visibility", label: "可见性", value: episode.visibilityLabel }),
-							jsx(WorkspaceMeta, { key: "started", label: "开始", value: episode.startedAt }),
-							jsx(WorkspaceMeta, { key: "ended", label: "结束", value: episode.endedAt }),
-							jsx(WorkspaceMeta, { key: "reflection", label: "反思", value: episode.reflectionLabel }),
-							jsx(WorkspaceMeta, { key: "reflectedAt", label: "反思时间", value: episode.reflectedAt }),
-							jsx(WorkspaceMeta, { key: "attempts", label: "尝试", value: episode.attempts }),
-							jsx(WorkspaceMeta, { key: "endReason", label: "结束原因", value: episode.endReason }),
-							jsx(WorkspaceMeta, { key: "tools", label: "工具结果", value: String(episode.toolOutcomeCount) }),
-							jsx(WorkspaceMeta, { key: "messages", label: "对话消息", value: String(episode.transcriptCount) }),
-							jsx(WorkspaceMeta, { key: "forgottenAt", label: "遗忘时间", value: episode.forgottenAt }),
-							jsx(WorkspaceMeta, { key: "forgottenReason", label: "遗忘原因", value: episode.forgottenReason }),
+							jsx(WorkspaceMeta, { key: "source", label: t("workspace.episode.meta.source"), value: episode.sourceLabel }),
+							jsx(WorkspaceMeta, { key: "project", label: t("workspace.episode.meta.project"), value: episode.projectId || t("workspace.episode.projectUnspecified") }),
+							jsx(WorkspaceMeta, { key: "visibility", label: t("workspace.episode.meta.visibility"), value: episode.visibilityLabel }),
+							jsx(WorkspaceMeta, { key: "started", label: t("workspace.episode.meta.started"), value: episode.startedAt }),
+							jsx(WorkspaceMeta, { key: "ended", label: t("workspace.episode.meta.ended"), value: episode.endedAt }),
+							jsx(WorkspaceMeta, { key: "reflection", label: t("workspace.episode.meta.reflection"), value: episode.reflectionLabel }),
+							jsx(WorkspaceMeta, { key: "reflectedAt", label: t("workspace.episode.meta.reflectedAt"), value: episode.reflectedAt }),
+							jsx(WorkspaceMeta, { key: "attempts", label: t("workspace.episode.meta.attempts"), value: episode.attempts }),
+							jsx(WorkspaceMeta, { key: "endReason", label: t("workspace.episode.meta.endReason"), value: episode.endReason }),
+							jsx(WorkspaceMeta, { key: "tools", label: t("workspace.episode.meta.tools"), value: String(episode.toolOutcomeCount) }),
+							jsx(WorkspaceMeta, { key: "messages", label: t("workspace.episode.meta.messages"), value: String(episode.transcriptCount) }),
+							jsx(WorkspaceMeta, { key: "forgottenAt", label: t("workspace.episode.meta.forgottenAt"), value: episode.forgottenAt }),
+							jsx(WorkspaceMeta, { key: "forgottenReason", label: t("workspace.episode.meta.forgottenReason"), value: episode.forgottenReason }),
 						],
 					}),
 					episode.forgotten
 						? jsx("p", {
 							className: "astronexus-ws-tombstone",
-							children: "该记忆片段已遗忘，对话内容已清除，仅保留墓碑元数据。",
+							children: t("workspace.episode.tombstone"),
 						})
 						: episode.transcriptPreview !== ""
 							? jsx("pre", { className: "astronexus-ws-transcript", children: episode.transcriptPreview })
-							: jsx("p", { className: "astronexus-ws-hint", children: "没有可展示的对话内容。" }),
+							: jsx("p", { className: "astronexus-ws-hint", children: t("workspace.episode.noTranscript") }),
 					canForget
 						? confirming
 							? jsx("div", {
@@ -4585,18 +5465,18 @@ window.__ModuleLoader__.load({
 								children: [
 									jsx("p", {
 										className: "astronexus-ws-confirm-text",
-										children: "遗忘后该片段的对话内容会被清除，只保留墓碑元数据，且无法恢复。",
+										children: t("workspace.episode.confirm.text"),
 									}),
 									jsx("label", {
 										className: "astronexus-ws-field",
 										children: [
-											jsx("span", { className: "astronexus-ws-label", children: "原因（可选）" }),
+											jsx("span", { className: "astronexus-ws-label", children: t("workspace.episode.reasonLabel") }),
 											jsx("input", {
 												type: "text",
 												className: "astronexus-ws-input",
 												value: reason,
 												maxLength: WORKSPACE_FORGET_REASON_MAX,
-												placeholder: "例如：不再需要这段记忆",
+												placeholder: t("workspace.episode.reasonPlaceholder"),
 												autoComplete: "off",
 												spellCheck: false,
 												disabled: busy,
@@ -4612,14 +5492,14 @@ window.__ModuleLoader__.load({
 												className: "astronexus-ws-btn astronexus-ws-btn--danger",
 												disabled: busy,
 												onClick: onConfirmForget,
-												children: busy ? "遗忘中…" : "确认遗忘",
+												children: busy ? t("workspace.episode.forgetBusy") : t("workspace.episode.confirmForget"),
 											}),
 											jsx("button", {
 												type: "button",
 												className: "astronexus-ws-btn",
 												disabled: busy,
 												onClick: onCancelForget,
-												children: "取消",
+												children: t("common.cancel"),
 											}),
 										],
 									}),
@@ -4631,7 +5511,7 @@ window.__ModuleLoader__.load({
 									type: "button",
 									className: "astronexus-ws-btn astronexus-ws-btn--danger",
 									onClick: onAskForget,
-									children: "遗忘",
+									children: t("workspace.episode.forget"),
 								}),
 							})
 						: null,
@@ -4639,7 +5519,8 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		function WorkspaceEpisodePanel() {
+		function WorkspaceEpisodePanel(props) {
+			const t = componentTranslator(props && props.t);
 			const [episodes, setEpisodes] = useState([]);
 			const [loaded, setLoaded] = useState(false);
 			const [loading, setLoading] = useState(true);
@@ -4665,6 +5546,7 @@ window.__ModuleLoader__.load({
 						const payload = await permissionRequestJson(
 							WORKSPACE_MEMORY_API + "/episode/list?limit=" + String(WORKSPACE_EPISODE_PAGE) + "&includeForgotten=1",
 							{ signal: controller.signal },
+							t,
 						);
 						if (!alive) return;
 						setEpisodes(permissionObjects(payload.episodes));
@@ -4679,9 +5561,9 @@ window.__ModuleLoader__.load({
 							setForbidden(true);
 							setError("");
 						} else if (status === 401) {
-							setError("登录已失效，请重新登录后再试。");
+							setError(t("common.sessionExpired"));
 						} else {
-							setError("暂时无法读取记忆片段，请稍后重试。");
+							setError(t("workspace.episode.error.load"));
 						}
 					} finally {
 						if (alive) setLoading(false);
@@ -4703,6 +5585,8 @@ window.__ModuleLoader__.load({
 					const payload = await permissionRequestJson(
 						WORKSPACE_MEMORY_API + "/episode/list?limit=" + String(WORKSPACE_EPISODE_PAGE)
 							+ "&includeForgotten=1&beforeId=" + encodeURIComponent(String(nextBeforeId)),
+						undefined,
+						t,
 					);
 					const extra = permissionObjects(payload.episodes);
 					setEpisodes((current) => {
@@ -4716,7 +5600,11 @@ window.__ModuleLoader__.load({
 					});
 					setNextBeforeId(typeof payload.nextBeforeId === "number" ? payload.nextBeforeId : null);
 				} catch (failure) {
-					setActionError(workspaceErrorMessage(failure, "加载更多记忆片段失败，请稍后重试。"));
+					setActionError(workspaceErrorMessage(
+						failure,
+						t("workspace.episode.loadMoreError"),
+						t,
+					));
 				} finally {
 					setLoadingMore(false);
 				}
@@ -4726,7 +5614,9 @@ window.__ModuleLoader__.load({
 				if (busyId !== null) return false;
 				const trimmed = reason.trim();
 				if (trimmed.length > WORKSPACE_FORGET_REASON_MAX) {
-					setActionError("遗忘原因不能超过 " + String(WORKSPACE_FORGET_REASON_MAX) + " 个字符。");
+					setActionError(t("workspace.episode.forgetReasonTooLong", {
+						max: WORKSPACE_FORGET_REASON_MAX,
+					}));
 					return false;
 				}
 				setBusyId(episodeId);
@@ -4739,19 +5629,23 @@ window.__ModuleLoader__.load({
 							episodeId,
 							...(trimmed === "" ? {} : { reason: trimmed }),
 						}),
-					});
+					}, t);
 					setConfirmingId(null);
 					setReason("");
 					setReloadToken((value) => value + 1);
 					return true;
 				} catch (failure) {
 					if (failure && failure.status === 409) {
-						setActionError("该记忆片段已经被遗忘，列表已刷新。");
+						setActionError(t("workspace.episode.alreadyForgotten"));
 						setConfirmingId(null);
 						setReloadToken((value) => value + 1);
 						return false;
 					}
-					setActionError(workspaceErrorMessage(failure, "遗忘记忆片段失败，请稍后重试。"));
+					setActionError(workspaceErrorMessage(
+						failure,
+						t("workspace.episode.forgetError"),
+						t,
+					));
 					return false;
 				} finally {
 					setBusyId(null);
@@ -4765,7 +5659,7 @@ window.__ModuleLoader__.load({
 				error,
 				forbidden,
 			});
-			const views = state.mode === "list" ? state.episodes.map((episode) => workspaceEpisodeView(episode)) : [];
+			const views = state.mode === "list" ? state.episodes.map((episode) => workspaceEpisodeView(episode, t)) : [];
 
 			return jsx("div", {
 				className: "astronexus-ws-panel",
@@ -4775,14 +5669,14 @@ window.__ModuleLoader__.load({
 						children: [
 							jsx("p", {
 								className: "astronexus-ws-hint",
-								children: "最新的记忆片段排在最前；已遗忘的片段只保留墓碑元数据。",
+								children: t("workspace.episode.hint"),
 							}),
 							jsx("button", {
 								type: "button",
 								className: "astronexus-ws-btn",
 								disabled: loading,
 								onClick: refresh,
-								children: loading ? "刷新中…" : "刷新",
+								children: loading ? t("common.refreshing") : t("common.refresh"),
 							}),
 						],
 					}),
@@ -4793,27 +5687,27 @@ window.__ModuleLoader__.load({
 						? jsx("p", { className: "astronexus-ws-error", role: "alert", children: actionError })
 						: null,
 					loading && loaded
-						? jsx("p", { className: "astronexus-ws-hint", role: "status", children: "正在刷新记忆片段…" })
+						? jsx("p", { className: "astronexus-ws-hint", role: "status", children: t("workspace.episode.error.refreshing") })
 						: null,
 					state.mode === "forbidden"
 						? jsx("p", {
 							className: "astronexus-ws-error",
 							role: "alert",
-							children: "当前账号无权访问记忆片段（仅 owner 可用）。",
+							children: t("workspace.episode.forbidden"),
 						})
 						: state.mode === "loading"
-							? jsx("p", { className: "astronexus-ws-hint", role: "status", children: "正在加载记忆片段…" })
+							? jsx("p", { className: "astronexus-ws-hint", role: "status", children: t("workspace.episode.error.loading") })
 							: state.mode === "error"
 								? jsx("div", {
 									className: "astronexus-ws-empty",
 									children: [
-										jsx("p", { children: error || "暂时无法读取记忆片段，请稍后重试。" }),
+										jsx("p", { children: error || t("workspace.episode.error.load") }),
 										jsx("div", {
 											children: jsx("button", {
 												type: "button",
 												className: "astronexus-ws-btn",
 												onClick: refresh,
-												children: "重试",
+												children: t("common.retry"),
 											}),
 										}),
 									],
@@ -4822,8 +5716,8 @@ window.__ModuleLoader__.load({
 									? jsx("div", {
 										className: "astronexus-ws-empty",
 										children: [
-											jsx("p", { children: "还没有记忆片段。" }),
-											jsx("p", { children: "会话轮次结束后，片段会出现在这里；已遗忘的片段以墓碑形式保留。" }),
+											jsx("p", { children: t("workspace.episode.empty.title") }),
+											jsx("p", { children: t("workspace.episode.empty.hint") }),
 										],
 									})
 									: jsx("ul", {
@@ -4847,6 +5741,7 @@ window.__ModuleLoader__.load({
 											onConfirmForget: () => {
 												void forgetEpisode(episodeView.episodeId);
 											},
+											t,
 										})),
 									}),
 					state.mode === "list" && nextBeforeId !== null
@@ -4858,10 +5753,10 @@ window.__ModuleLoader__.load({
 									className: "astronexus-ws-btn",
 									disabled: loadingMore,
 									onClick: () => { void loadMore(); },
-									children: loadingMore ? "加载中…" : "加载更多",
+									children: loadingMore ? t("common.loading") : t("workspace.episode.loadMore"),
 								}),
 								loadingMore
-									? jsx("span", { className: "astronexus-ws-hint", children: "正在加载更早的记忆片段…" })
+									? jsx("span", { className: "astronexus-ws-hint", children: t("workspace.episode.loadingMore") })
 									: null,
 							],
 						})
@@ -4870,23 +5765,24 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		function WorkspaceSection() {
+		function WorkspaceSection(props) {
+			const t = componentTranslator(props && props.t);
 			const [tab, setTab] = useState("usage");
 			const tabs = [
-				{ id: "usage", label: "权限使用" },
-				{ id: "episodes", label: "记忆片段" },
+				{ id: "usage", label: t("workspace.tab.usage") },
+				{ id: "episodes", label: t("workspace.tab.episodes") },
 			];
 			return jsx("section", {
 				className: "astronexus-ws-root",
-				"aria-label": "AstroNexus 工作区",
+				"aria-label": t("workspace.aria"),
 				children: [
 					jsx("header", {
 						className: "astronexus-ws-header",
 						children: [
-							jsx("h2", { className: "astronexus-ws-title", children: "AstroNexus 工作区" }),
+							jsx("h2", { className: "astronexus-ws-title", children: t("workspace.title") }),
 							jsx("p", {
 								className: "astronexus-ws-subtitle",
-								children: "集中查看权限使用记录与记忆片段。仅 owner 可访问。",
+								children: t("workspace.subtitle"),
 							}),
 						],
 					}),
@@ -4895,7 +5791,7 @@ window.__ModuleLoader__.load({
 						children: [
 							jsx("nav", {
 								className: "astronexus-ws-nav",
-								"aria-label": "工作区导航",
+								"aria-label": t("workspace.nav.aria"),
 								children: tabs.map((item) => jsx("button", {
 									key: item.id,
 									type: "button",
@@ -4908,8 +5804,8 @@ window.__ModuleLoader__.load({
 							jsx("div", {
 								className: "astronexus-ws-content",
 								children: tab === "usage"
-									? jsx(WorkspaceUsagePanel, { key: "usage" })
-									: jsx(WorkspaceEpisodePanel, { key: "episodes" }),
+									? jsx(WorkspaceUsagePanel, { key: "usage", t })
+									: jsx(WorkspaceEpisodePanel, { key: "episodes", t }),
 							}),
 						],
 					}),
@@ -4918,6 +5814,7 @@ window.__ModuleLoader__.load({
 		}
 
 		function apply(ctx) {
+			localeRuntime = ctx && ctx.locale ? ctx.locale : null;
 			const tag = document.createElement("style");
 			tag.dataset.plugin = "@astronexus/dsh-plugin-ui";
 			tag.textContent = permissionsCss + devicesCss + tasksCss + workspaceCss;
@@ -4926,6 +5823,14 @@ window.__ModuleLoader__.load({
 			if (ctx && typeof ctx.effect === "function") {
 				ctx.effect(() => () => tag.remove());
 			}
+			if (ctx && ctx.locale && typeof ctx.locale.register === "function") {
+				if (typeof ctx.effect === "function") {
+					ctx.effect(() => ctx.locale.register(NS, dictionaries), "astronexus ui: dictionaries");
+				} else {
+					ctx.locale.register(NS, dictionaries);
+				}
+			}
+			const t = runtimeTranslator();
 			loadPermissionNotificationTitle();
 			if (ctx && ctx.contextMenus && typeof ctx.contextMenus.register === "function") {
 				const refreshSessions = async () => {
@@ -4936,7 +5841,7 @@ window.__ModuleLoader__.load({
 						console.warn("[astronexus] refresh sessions failed", failure);
 					}
 				};
-				const contribution = createSessionDeleteContribution({ refresh: refreshSessions });
+				const contribution = createSessionDeleteContribution({ refresh: refreshSessions, t });
 				if (typeof ctx.effect === "function") {
 					ctx.effect(() => ctx.contextMenus.register(contribution));
 				} else {
@@ -4949,26 +5854,30 @@ window.__ModuleLoader__.load({
 						name: "conversation.session.panel.section",
 						id: "astronexus-permissions",
 						order: 300,
-						label: "权限",
+						label: () => t("section.permissions"),
+						locale: NS,
 					}, DevicePermissionsSection));
 				ctx.slots.inject("settings.section", () => {
 					const disposeDevices = ctx.slots.register({
 						name: "settings.section",
 						id: "astronexus-devices",
 						order: 30,
-						label: "设备管理",
+						label: () => t("section.devices"),
+						locale: NS,
 					}, DeviceManagementSection);
 					const disposeTasks = ctx.slots.register({
 						name: "settings.section",
 						id: "astronexus-tasks",
 						order: 31,
-						label: "任务",
+						label: () => t("section.tasks"),
+						locale: NS,
 					}, TaskBoardSection);
 					const disposeWorkspace = ctx.slots.register({
 						name: "settings.section",
 						id: "astronexus-workspace",
 						order: 29,
-						label: "AstroNexus 工作区",
+						label: () => t("section.workspace"),
+						locale: NS,
 					}, WorkspaceSection);
 					return () => {
 						if (typeof disposeTasks === "function") disposeTasks();
@@ -4980,6 +5889,15 @@ window.__ModuleLoader__.load({
 		}
 
 		// 只读测试入口：供 Node 单测验证纯展示 helper，UI 运行时不读取。
+		exports.__i18nTest = Object.freeze({
+			NS,
+			dictionaries,
+			translateFor(locale) {
+				return makeTranslator(null, locale);
+			},
+			makeTranslator,
+			componentTranslator,
+		});
 		exports.__permissionsTest = Object.freeze({
 			permissionText,
 			permissionObjects,
@@ -4995,6 +5913,8 @@ window.__ModuleLoader__.load({
 			permissionNewPending,
 			permissionNotificationContent,
 			permissionNotificationPlan,
+			DevicePermissionsSection,
+			PermissionsPanel,
 		});
 		exports.__devicesTest = Object.freeze({
 			DEVICE_LABEL_MAX,
@@ -5012,6 +5932,7 @@ window.__ModuleLoader__.load({
 			deviceRouteClearRequest,
 			deviceRouteConfirmation,
 			deviceRouteErrorMessage,
+			DeviceManagementSection,
 		});
 		exports.__tasksTest = Object.freeze({
 			TASK_OBJECTIVE_MAX,
@@ -5022,6 +5943,7 @@ window.__ModuleLoader__.load({
 			taskStreamUpdate,
 			taskCancelRequest,
 			taskCancelErrorMessage,
+			TaskBoardSection,
 		});
 		exports.__workspaceTest = Object.freeze({
 			workspaceErrorMessage,
@@ -5038,7 +5960,7 @@ window.__ModuleLoader__.load({
 			deleteSessionRequest,
 		});
 		exports.apply = apply;
-		exports.inject = ["slots", "contextMenus", "sessions"];
+		exports.inject = ["slots", "contextMenus", "sessions", "locale"];
 		exports.name = "astronexus-ui";
 		return module.exports;
 	},

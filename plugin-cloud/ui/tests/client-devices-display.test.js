@@ -33,7 +33,17 @@ function loadClientModule() {
 					});
 					return { jsx, jsxs: jsx };
 				}
-				if (id === "react") return {};
+				if (id === "react") {
+					return {
+						useState: (initial) => [
+							typeof initial === "function" ? initial() : initial,
+							() => {},
+						],
+						useEffect: () => {},
+						useCallback: (callback) => callback,
+						useRef: (value) => ({ current: value }),
+					};
+				}
 				throw new Error("unexpected require from client.js: " + id);
 			});
 			assert.ok(module.__devicesTest, "client.js did not export __devicesTest");
@@ -206,6 +216,7 @@ test("客户端插件把设备管理注册到标准 settings.section 插槽并�
 	const created = [];
 	const registrations = [];
 	const injected = [];
+	const localeRegistrations = [];
 	const effects = [];
 	globalThis.document = {
 		title: "",
@@ -227,6 +238,12 @@ test("客户端插件把设备管理注册到标准 settings.section 插槽并�
 				if (typeof dispose === "function") effects.push(dispose);
 				return dispose;
 			},
+			locale: {
+				register(namespace, dictionaries) {
+					localeRegistrations.push({ namespace, dictionaries });
+					return () => {};
+				},
+			},
 			slots: {
 				inject(key, callback) {
 					injected.push(key);
@@ -241,16 +258,25 @@ test("客户端插件把设备管理注册到标准 settings.section 插槽并�
 		});
 
 		assert.deepEqual(injected, ["conversation.session.panel.section", "settings.section"]);
+		assert.ok(module.inject.includes("locale"), "插件应注入 locale 服务");
+		assert.equal(localeRegistrations.length, 1, "应注册 zh/en 字典");
+		assert.equal(localeRegistrations[0].namespace, module.__i18nTest.NS);
+		assert.ok(localeRegistrations[0].dictionaries.zh, "应包含中文字典");
+		assert.ok(localeRegistrations[0].dictionaries.en, "应包含英文字典");
 		const devices = registrations.find((entry) => entry.options.name === "settings.section");
 		assert.ok(devices, "settings.section 注册缺失");
 		assert.equal(devices.options.id, "astronexus-devices");
-		assert.equal(devices.options.label, "设备管理");
+		assert.equal(typeof devices.options.label, "function");
+		assert.equal(devices.options.label(), "设备管理");
+		assert.equal(devices.options.locale, module.__i18nTest.NS);
 		assert.equal(devices.options.order, 30);
 		assert.equal(typeof devices.component, "function");
 		assert.ok(registrations.some((entry) => entry.options.id === "astronexus-permissions"), "原有权限面板注册应保留");
 		const permissions = registrations.find((entry) => entry.options.id === "astronexus-permissions");
 		assert.equal(permissions.options.name, "conversation.session.panel.section");
-		assert.equal(permissions.options.label, "权限");
+		assert.equal(typeof permissions.options.label, "function");
+		assert.equal(permissions.options.label(), "权限");
+		assert.equal(permissions.options.locale, module.__i18nTest.NS);
 		assert.equal(permissions.options.order, 300);
 		const style = created.find((element) => element.dataset.plugin === "@astronexus/dsh-plugin-ui");
 		assert.ok(style, "应注入客户端样式");
@@ -362,6 +388,111 @@ test("设备摘要投影路由字段：provider、tool、启用状态、主设�
 	assert.equal(absent.route.present, false);
 	assert.equal(absent.route.enablementLabel, "未配置");
 	assert.equal(absent.route.providerName, "—");
+});
+
+test("设备 helper 在 en 字典下输出英文标签、校验文案与错误提示", async () => {
+	const module = await loadClientModule();
+	const en = module.__i18nTest.translateFor("en");
+	const {
+		DEVICE_LABEL_MAX,
+		deviceView,
+		devicePairRequest,
+		devicePairingView,
+		deviceRouteErrorMessage,
+	} = module.__devicesTest;
+
+	const view = deviceView({
+		agentId: "device-1",
+		label: "Pixel",
+		kind: "dsh",
+		status: "active",
+		source: "paired",
+		online: true,
+		health: { status: "busy", taskId: "task-42" },
+		allow: ["shell", "notify"],
+		declared: ["shell"],
+		tokens: [
+			{ state: "active", token: "SECRET-TOKEN" },
+			{ state: "pending", token: "SECRET-PENDING" },
+			{ state: "revoked" },
+		],
+		rotationRequestedAt: null,
+		route: {
+			agentId: "device-1",
+			primary: true,
+			enabled: true,
+			enablement: "enabled",
+			providerName: "astronexus-device-device-1",
+			toolName: "device_delegate_device_1",
+			requires: ["shell", "notify"],
+			online: true,
+			advertised: true,
+		},
+	}, en);
+	assert.equal(view.kindLabel, "DSH (current runner)");
+	assert.equal(view.statusLabel, "Active");
+	assert.equal(view.onlineLabel, "Online");
+	assert.equal(view.sourceLabel, "Paired");
+	assert.equal(view.healthLabel, "Busy");
+	assert.equal(view.healthDetail, "Task task-42");
+	assert.equal(view.capabilities, "shell, notify");
+	assert.equal(view.tokenSummary, "Active 1 / Pending rotation 1 / Revoked 1");
+	assert.equal(view.rotationState, "Not requested");
+	assert.equal(view.route.primaryLabel, "Primary device");
+	assert.equal(view.route.enablementLabel, "Enabled");
+	assert.equal(view.route.advertisedLabel, "Advertised");
+	assert.equal(view.route.onlineLabel, "Online");
+	assert.equal(view.route.requires, "shell, notify");
+
+	const serialized = JSON.stringify(view);
+	for (const secret of ["SECRET-TOKEN", "SECRET-PENDING"]) {
+		assert.equal(serialized.includes(secret), false, "设备摘要不得泄露 " + secret);
+	}
+
+	assert.throws(() => devicePairRequest({ label: " " }, en), /Device name is required/);
+	assert.throws(
+		() => devicePairRequest({ label: "x".repeat(DEVICE_LABEL_MAX + 1) }, en),
+		/Device name must be/,
+	);
+
+	const pairing = devicePairingView({ code: "legacy-code", kind: "device" }, en);
+	assert.equal(pairing.kindLabel, "Legacy device identity (compatible)");
+	assert.equal(pairing.label, "Unnamed device");
+
+	assert.match(deviceRouteErrorMessage({ status: 400 }, "fallback", en), /Invalid route parameters \(400\)/);
+	assert.match(deviceRouteErrorMessage({ status: 401 }, "fallback", en), /session has expired/i);
+	assert.match(deviceRouteErrorMessage({ status: 403 }, "fallback", en), /owner only/i);
+	assert.match(deviceRouteErrorMessage({ status: 404 }, "fallback", en), /does not exist/i);
+	assert.match(
+		deviceRouteErrorMessage(Object.assign(new Error("primary-name-mismatch"), { status: 409 }), "fallback", en),
+		/Route configuration conflict \(409\): primary-name-mismatch/,
+	);
+});
+
+test("设备面板在 en/zh 字典下渲染对应文案", async () => {
+	const module = await loadClientModule();
+	const { DeviceManagementSection } = module.__devicesTest;
+	const enText = JSON.stringify(DeviceManagementSection({
+		t: module.__i18nTest.translateFor("en"),
+	}));
+	for (const expected of [
+		"Device management",
+		"Devices",
+		"Device identities, pairing codes and credentials. Owner only.",
+		"Loading the device list…",
+		"Refreshing…",
+	]) {
+		assert.ok(enText.includes(expected), "英文设备面板应包含 " + expected);
+	}
+	for (const chinese of ["设备管理", "正在加载设备列表…", "刷新中…"]) {
+		assert.equal(enText.includes(chinese), false, "英文设备面板不应出现 " + chinese);
+	}
+
+	const zhText = JSON.stringify(DeviceManagementSection({
+		t: module.__i18nTest.translateFor("zh"),
+	}));
+	assert.ok(zhText.includes("设备管理"));
+	assert.ok(zhText.includes("正在加载设备列表…"));
 });
 
 test("路由请求体符合 gateway /route 约定且禁用/清除需要确认", async () => {

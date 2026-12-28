@@ -270,6 +270,7 @@ test("客户端插件把工作区注册到标准 settings.section 并保留既�
 	const created = [];
 	const registrations = [];
 	const injected = [];
+	const localeRegistrations = [];
 	globalThis.document = {
 		title: "",
 		createElement() {
@@ -297,6 +298,12 @@ test("客户端插件把工作区注册到标准 settings.section 并保留既�
 				const dispose = fn();
 				return typeof dispose === "function" ? dispose : undefined;
 			},
+			locale: {
+				register(namespace, dictionaries) {
+					localeRegistrations.push({ namespace, dictionaries });
+					return () => {};
+				},
+			},
 			sessions,
 			slots: {
 				inject(key, callback) {
@@ -312,10 +319,17 @@ test("客户端插件把工作区注册到标准 settings.section 并保留既�
 		});
 
 		assert.deepEqual(injected, ["conversation.session.panel.section", "settings.section"]);
+		assert.ok(module.inject.includes("locale"), "插件应注入 locale 服务");
+		assert.equal(localeRegistrations.length, 1, "应注册 zh/en 字典");
+		assert.equal(localeRegistrations[0].namespace, module.__i18nTest.NS);
+		assert.ok(localeRegistrations[0].dictionaries.zh, "应包含中文字典");
+		assert.ok(localeRegistrations[0].dictionaries.en, "应包含英文字典");
 		const workspace = registrations.find((entry) => entry.options.id === "astronexus-workspace");
 		assert.ok(workspace, "工作区注册缺失");
 		assert.equal(workspace.options.name, "settings.section");
-		assert.equal(workspace.options.label, "AstroNexus 工作区");
+		assert.equal(typeof workspace.options.label, "function");
+		assert.equal(workspace.options.label(), "AstroNexus 工作区");
+		assert.equal(workspace.options.locale, module.__i18nTest.NS);
 		assert.equal(workspace.options.order, 29);
 		assert.equal(typeof workspace.component, "function");
 		assert.ok(registrations.some((entry) => entry.options.id === "astronexus-devices"), "设备管理注册应保留");
@@ -336,4 +350,107 @@ test("客户端插件把工作区注册到标准 settings.section 并保留既�
 		if (previousMutationObserver === undefined) delete globalThis.MutationObserver;
 		else globalThis.MutationObserver = previousMutationObserver;
 	}
+});
+
+test("i18n 字典键集合一致、只读，并在缺键时不回退为原始 key", async () => {
+	const { __i18nTest } = await loadClientModule();
+	const { dictionaries, translateFor, makeTranslator, NS } = __i18nTest;
+
+	assert.equal(NS, "astronexusUi");
+	assert.deepEqual(Object.keys(dictionaries.zh).sort(), Object.keys(dictionaries.en).sort());
+	assert.ok(Object.keys(dictionaries.zh).length > 100);
+	assert.ok(Object.isFrozen(dictionaries));
+	assert.ok(Object.isFrozen(dictionaries.zh));
+	assert.ok(Object.isFrozen(dictionaries.en));
+
+	const zh = translateFor("zh");
+	const en = translateFor("en");
+	assert.equal(zh("workspace.title"), "AstroNexus 工作区");
+	assert.equal(en("workspace.title"), "AstroNexus workspace");
+	assert.equal(zh("missing.key"), "—");
+	assert.equal(en("missing.key"), "—");
+
+	// DSH 的 t 在缺键时会原样返回 key；包装层必须回退到字典，不能把 key 渲染给用户。
+	const rawKeyT = makeTranslator((key) => key, "en");
+	assert.equal(rawKeyT("workspace.title"), "AstroNexus workspace");
+	assert.equal(rawKeyT("missing.key"), "—");
+});
+
+test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面", async () => {
+	const { __workspaceTest, __i18nTest } = await loadClientModule();
+	const en = __i18nTest.translateFor("en");
+	const enTree = __workspaceTest.WorkspaceSection({ t: en });
+	const enStrings = collectStrings(enTree);
+	for (const expected of [
+		"AstroNexus workspace",
+		"View permission usage records and memory episodes in one place. Owner only.",
+		"Permission usage",
+		"Memory episodes",
+	]) {
+		assert.ok(enStrings.includes(expected), "英文工作区应包含 " + expected);
+	}
+	const enElements = collectElements(enTree);
+	const enNav = enElements.find((element) => element.props.className === "astronexus-ws-nav");
+	assert.equal(enNav.props["aria-label"], "Workspace navigation");
+	assert.equal(
+		enElements.find((element) => element.props["aria-current"] === "page").props.children,
+		"Permission usage",
+	);
+	for (const chinese of ["权限使用", "记忆片段", "工作区导航", "AstroNexus 工作区"]) {
+		assert.equal(enStrings.includes(chinese), false, "英文界面不应出现 " + chinese);
+	}
+
+	const zhTree = __workspaceTest.WorkspaceSection({ t: __i18nTest.translateFor("zh") });
+	const zhStrings = collectStrings(zhTree);
+	assert.ok(zhStrings.includes("AstroNexus 工作区"));
+	assert.ok(zhStrings.includes("权限使用"));
+	assert.ok(zhStrings.includes("记忆片段"));
+
+	// 即使宿主提供的 t 只会回显 key，也不能把 "workspace.title" 之类的原始 key 渲染出来。
+	const rawTree = __workspaceTest.WorkspaceSection({ t: (key) => key });
+	const rawStrings = collectStrings(rawTree);
+	assert.ok(rawStrings.includes("AstroNexus 工作区"));
+	assert.equal(rawStrings.some((text) => text === "workspace.title"), false);
+	assert.equal(rawStrings.some((text) => text === "workspace.subtitle"), false);
+});
+
+test("工作区 helper 使用 en 字典时输出英文标签并保留用户数据原文", async () => {
+	const { __workspaceTest, __i18nTest } = await loadClientModule();
+	const en = __i18nTest.translateFor("en");
+
+	const usage = __workspaceTest.workspaceUsageView({
+		usageId: "u1",
+		capability: "dsh.tool.bash",
+		kind: "permanent",
+		source: "wait",
+		usedAt: 1766000000000,
+	}, en);
+	assert.equal(usage.kindLabel, "Permanent");
+	assert.equal(usage.sourceLabel, "Awaiting claim");
+
+	const episode = __workspaceTest.workspaceEpisodeView({
+		episodeId: 7,
+		sessionId: "s1",
+		turn: 2,
+		transcript: [{ role: "user", text: "你好", seq: 1 }],
+		source: "human",
+		projectId: "p1",
+		visibility: "project",
+		startedAt: 1_000,
+		endedAt: 2_000,
+		reflectedAt: null,
+		attempts: 0,
+		lifecycle: "active",
+		forgottenAt: null,
+	}, en);
+	assert.equal(episode.lifecycleLabel, "Active");
+	assert.equal(episode.sourceLabel, "Human");
+	assert.equal(episode.visibilityLabel, "Project");
+	assert.equal(episode.reflectionLabel, "Not reflected");
+	assert.match(episode.transcriptPreview, /User: 你好/);
+
+	assert.match(__workspaceTest.workspaceErrorMessage({ status: 401 }, "fallback", en), /session has expired/i);
+	assert.match(__workspaceTest.workspaceErrorMessage({ status: 403 }, "fallback", en), /owner only/i);
+	assert.match(__workspaceTest.workspaceErrorMessage({ status: 404 }, "fallback", en), /does not exist/i);
+	assert.equal(__workspaceTest.workspaceErrorMessage(new Error("具体错误"), "fallback", en), "具体错误");
 });

@@ -33,12 +33,23 @@ function loadClientModule() {
 					});
 					return { jsx, jsxs: jsx };
 				}
-				if (id === "react") return {};
+				if (id === "react") {
+					return {
+						useState: (initial) => [
+							typeof initial === "function" ? initial() : initial,
+							() => {},
+						],
+						useEffect: () => {},
+						useCallback: (callback) => callback,
+						useRef: (value) => ({ current: value }),
+					};
+				}
 				throw new Error("unexpected require from client.js: " + id);
 			});
 			assert.ok(module.__permissionsTest, "client.js did not export __permissionsTest");
 			assert.ok(Object.isFrozen(module.__permissionsTest), "test helper surface must be read-only");
-			return module.__permissionsTest;
+			assert.ok(module.__i18nTest, "client.js did not export __i18nTest");
+			return Object.freeze({ ...module.__permissionsTest, __i18nTest: module.__i18nTest });
 		})();
 	}
 	return modulePromise;
@@ -220,7 +231,7 @@ test("终态历史过滤 pending、区分状态并展示决定/时间/设备/cap
 	assert.ok(history.every((request) => request.requestId !== "req-pending"));
 	assert.ok(history.every((request) => request.status !== "pending"));
 
-	const views = history.map(permissionHistoryView);
+	const views = history.map((request) => permissionHistoryView(request));
 	const answered = views.find((view) => view.requestId === "req-answered");
 	assert.equal(answered.statusLabel, "已答复");
 	assert.equal(answered.decisionLabel, "批准");
@@ -488,4 +499,102 @@ test("permissionStreamSnapshot turns pushed SSE payloads into panel state", asyn
 	assert.equal(permissionStreamSnapshot([]), null);
 	assert.equal(permissionStreamSnapshot("bad"), null);
 	assert.deepEqual(permissionStreamSnapshot({}), { pending: [], grants: [], requests: [] });
+});
+
+test("权限 helper 在 en 字典下输出英文标签，缺键回退不渲染原始 key", async () => {
+	const { permissionText, permissionLabel, __i18nTest } = await loadClientModule();
+	const en = __i18nTest.translateFor("en");
+
+	const cyclic = { name: "loop" };
+	cyclic.self = cyclic;
+	const cyclicText = permissionText(cyclic, en);
+	assert.match(cyclicText, /loop/);
+	assert.match(cyclicText, /\[circular reference\]/);
+	assert.equal(permissionText(() => {}, en), "[function]");
+	assert.equal(permissionText(undefined, en), "");
+
+	const labels = {
+		grant: "permission.decision.grant",
+		deny: "permission.decision.deny",
+	};
+	assert.equal(permissionLabel("grant", labels, en), "Grant");
+	assert.equal(permissionLabel("mystery", labels, en), "mystery");
+	assert.equal(permissionLabel("", labels, en), "Unknown");
+	assert.equal(en("missing.key"), "—");
+});
+
+test("终态历史在 en 字典下展示英文标签且不生成危险元素", async () => {
+	const { permissionHistoryRow, permissionHistoryView, __i18nTest } = await loadClientModule();
+	const en = __i18nTest.translateFor("en");
+	const request = {
+		requestId: "req-history-en",
+		status: "denied",
+		decision: "deny",
+		deviceId: "client1",
+		taskId: "task-9",
+		capability: "dsh.tool.bash",
+		requested: "paragraph",
+		scope: { command: "systemctl restart api" },
+		stopWhen: "完成部署后",
+		intent: { what: "重启服务" },
+		createdAt: 1766000000000,
+		answeredAt: 1766000001000,
+		answeredBy: "owner",
+	};
+
+	const view = permissionHistoryView(request, en);
+	assert.equal(view.statusLabel, "Denied");
+	assert.equal(view.decisionLabel, "Deny");
+	assert.equal(view.requestedLabel, "Paragraph");
+
+	const row = permissionHistoryRow(request, en);
+	const nodes = flattenElementNodes(row);
+	assert.equal(nodes.filter((node) => node.type === "button").length, 0, "终态历史不能有回答按钮");
+	for (const node of nodes) {
+		const props = node.props || {};
+		assert.equal(Object.prototype.hasOwnProperty.call(props, "onClick"), false);
+		assert.equal(Object.prototype.hasOwnProperty.call(props, "onAnswer"), false);
+		assert.equal(Object.prototype.hasOwnProperty.call(props, "onRevoke"), false);
+		assert.equal(props.dangerouslySetInnerHTML, undefined);
+	}
+	const strings = renderedStrings(row);
+	for (const expected of [
+		"Denied",
+		"Decision: Deny",
+		"dsh.tool.bash",
+		"client1",
+		"task-9",
+		"systemctl restart api",
+		"完成部署后",
+		"重启服务",
+		"owner",
+		"Purpose",
+	]) {
+		assert.ok(strings.some((text) => text.includes(expected)), "英文历史行应展示 " + expected);
+	}
+	for (const chinese of ["已拒绝", "决定：", "申请目的", "设备", "任务"]) {
+		assert.equal(strings.some((text) => text.includes(chinese)), false, "英文历史行不应出现 " + chinese);
+	}
+});
+
+test("权限面板在 en/zh 字典下渲染对应文案", async () => {
+	const { PermissionsPanel, __i18nTest } = await loadClientModule();
+	const enStrings = renderedStrings(PermissionsPanel({
+		sessionId: "session-1",
+		inPanel: true,
+		t: __i18nTest.translateFor("en"),
+	}));
+	assert.ok(enStrings.includes("Device permission requests"));
+	assert.ok(enStrings.includes("No authorization requests"));
+	for (const chinese of ["设备权限申请", "暂无授权请求"]) {
+		assert.equal(enStrings.includes(chinese), false, "英文权限面板不应出现 " + chinese);
+	}
+
+	const zhStrings = renderedStrings(PermissionsPanel({
+		sessionId: "session-1",
+		inPanel: true,
+		t: __i18nTest.translateFor("zh"),
+	}));
+	assert.ok(zhStrings.includes("设备权限申请"));
+	assert.ok(zhStrings.includes("暂无授权请求"));
 });

@@ -36,7 +36,8 @@ function loadClientModule() {
 				throw new Error("unexpected require from client.js: " + id);
 			});
 			assert.ok(module.__permissionsTest, "client.js did not export __permissionsTest");
-			return module.__permissionsTest;
+			assert.ok(module.__i18nTest, "client.js did not export __i18nTest");
+			return Object.freeze({ ...module.__permissionsTest, __i18nTest: module.__i18nTest });
 		})();
 	}
 	return modulePromise;
@@ -168,4 +169,34 @@ test("通知计划：新 pending 且授权时生成通知；未授权或已见�
 	assert.equal(pendingPermission.decision, "request");
 	assert.deepEqual(pendingPermission.notifications, []);
 	assert.deepEqual([...pendingPermission.seen].sort(), ["r1", "r2"]);
+});
+
+test("通知内容与计划在 en 字典下使用英文标题和正文", async () => {
+	const { permissionNotificationContent, permissionNotificationPlan, __i18nTest } = await loadClientModule();
+	const en = __i18nTest.translateFor("en");
+
+	const content = permissionNotificationContent({
+		requestId: "r1",
+		deviceId: "client-01",
+		capability: "dsh.tool.bash",
+		intent: { what: "run migrations" },
+	}, en);
+	assert.equal(content.title, "AstroNexus approval");
+	assert.equal(content.body, "Device client-01 requests dsh.tool.bash: run migrations");
+
+	const fallback = permissionNotificationContent(null, en);
+	assert.equal(fallback.title, "AstroNexus approval");
+	assert.equal(fallback.body, "Device Unknown device requests Unknown capability");
+	assert.equal(en("missing.key"), "—");
+
+	const granted = fakeNotification("granted");
+	const plan = permissionNotificationPlan({
+		notification: granted,
+		seen: new Set(),
+		pending: [{ requestId: "r1", deviceId: "d1", capability: "cap1" }],
+	}, en);
+	assert.equal(plan.decision, "notify");
+	assert.equal(plan.notifications.length, 1);
+	assert.equal(plan.notifications[0].title, "AstroNexus approval");
+	assert.equal(plan.notifications[0].body, "Device d1 requests cap1");
 });
