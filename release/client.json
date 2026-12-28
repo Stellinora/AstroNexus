@@ -15,5 +15,10 @@
     "compatibility": "^0.3.0-rc.2",
     "validated": "0.3.0-rc.4"
   },
-  "node": ">=24"
+  "node": ">=24",
+  "update": {
+    "protocol": "v1",
+    "minimumClientVersion": "0.1.6",
+    "requiresUpdater": true
+  }
 }

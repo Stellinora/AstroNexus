@@ -27,9 +27,7 @@ helper 需要独立安装并常驻；它不能由 DSH 宿主内的插件自己�
    `profile`、`dshBin`、`restart`、`trustedKeysFile`。云端/请求文件不能提供这些值。
    `requestDir` 默认应与 client-agent 的
    `${DSH_HOME:-~/.dsh}/astronexus-updater/requests` 对齐。
-4. 固定发布公钥。`keys/client-release-keys.json` 是本地信任根，当前故意为空
-   （fail closed）。发布负责人必须把官方 Ed25519 公钥（base64 的 32 字节 raw key）
-   写入本地副本，并通过 `trustedKeysFile` 指向它。**不要**从云端下载信任根。
+4. 固定发布公钥。`keys/client-release-keys.json` 是仓库固定信任根；部署 helper 时把同一份公钥复制到本地持久目录，并通过 `trustedKeysFile` 指向它。**不要**从云端下载信任根。私钥只放 release environment secret，不进 helper/仓库。
    格式与云端 catalog 验证器共用：
    ```json
    {

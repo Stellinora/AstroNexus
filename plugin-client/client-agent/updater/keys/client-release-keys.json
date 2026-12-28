@@ -1,4 +1,10 @@
 {
   "schemaVersion": 1,
-  "keys": []
+  "keys": [
+    {
+      "keyId": "client-release-2026",
+      "algorithm": "ed25519",
+      "publicKey": "bjz5bZHvhOk1UK0luogaLgItqMNQSm5Po9YKvomCxDM="
+    }
+  ]
 }

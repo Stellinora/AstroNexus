@@ -17,7 +17,8 @@ repository or on a device. The file format is shared with the cloud catalog veri
 }
 ```
 
-The checked-in file intentionally has no keys (fail closed). The release owner must populate
-it with the official public key before auto-update is enabled; multiple keyIds support
-rotation. A device's helper reads its local pinned copy via `trustedKeysFile` in the helper
-config and never downloads trust material from the cloud.
+The checked-in file pins the official public key(s) for this release line. Keep the same
+keyIds in the cloud gateway trust root and in the device helper's local copy; multiple
+keyIds support rotation. Private keys never belong in this repository or on a device. A
+device helper reads its local pinned copy via `trustedKeysFile` and never downloads trust
+material from the cloud.

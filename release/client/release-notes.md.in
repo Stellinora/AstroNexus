@@ -33,11 +33,13 @@ npm registry 发布物，通过 GitHub Release 上的 npm 风格 tarball 分发�
 | 资产 | 说明 |
 |---|---|
 | `@TARBALL_ASSET@` | 版本化 DSH NEXT 插件 tarball（由 `pnpm pack` 生成，含 Host 入口、Client 配置页、lib、locale、icon、README，以及自带的 `@deepseek-ai/schemastery` 运行时依赖） |
-| `@MANIFEST_ASSET@` | 机器可读清单（产品/包版本、DSH 兼容、tarball SHA-256、依赖、来源提交） |
+| `@MANIFEST_ASSET@` | 机器可读 v2 清单（产品/包版本、DSH 兼容、tarball URL/SHA-256/size、update 最低版本与 updater 要求、来源提交、signing keyId） |
+| `@SIGNATURE_ASSET@` | 对 manifest 精确字节的 Ed25519 分离签名（base64 文本，keyId `@SIGNING_KEY_ID@`） |
 
-本 Release 只发布插件 tarball 和 manifest；manifest 中的 `package.sha256` 可用于核对 tarball。不单独
-发布安装脚本、INSTALL.md、release notes 文件或独立 `SHA256SUMS` 资产；release notes 仍显示在 GitHub
-Release 页面。
+本 Release 只发布插件 tarball、manifest 和分离签名；manifest 中的 `package.sha256` 可用于核对
+tarball，`@SIGNATURE_ASSET@` 应使用固定公钥（helper 的 `trustedKeysFile` 或云端
+`clientReleaseSigningKeys`）校验，不要信任从同一个 Release 下载的公钥。不单独发布安装脚本、
+INSTALL.md、release notes 文件或独立 `SHA256SUMS` 资产；release notes 仍显示在 GitHub Release 页面。
 
 ## 安装前提
 

@@ -23,7 +23,13 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { createHash } from "node:crypto";
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  sign as signBytes,
+  verify as verifyBytes,
+} from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -36,6 +42,7 @@ const USAGE = `client release metadata and asset builder
   meta  Validate release/client.json against the client package and print CI outputs.
   pack  Validate metadata and pack the client-agent tarball without staging release assets.
   build Validate metadata, pack (or consume a prebuilt) tarball, and stage release assets.
+  verify Verify a signed manifest against pinned public keys and an optional tarball.
 
   meta options:
     --mode release|verification   Default: release
@@ -51,6 +58,24 @@ const USAGE = `client release metadata and asset builder
     --prebuilt-tarball <file>     Use a tarball produced by pack instead of running pnpm pack
     --run-id <id>                 Optional workflow run id
     --generated-at <UTC time>     Optional YYYY-MM-DDTHH:MM:SSZ override
+    --signing-key-file <file>     Ed25519 private key (PEM or base64 raw 32-byte seed)
+    --signing-key-id <id>         Signing key id recorded in manifest.signing.keyId
+
+  verify options:
+    --manifest <file>             Required; exact manifest bytes
+    --signature <file>            Default: <manifest>.sig
+    --keys <file>                 Pinned public keys JSON; default:
+                                  plugin-client/client-agent/updater/keys/client-release-keys.json
+    --tarball <file>              Optional; verify package.sha256 and package.size
+    --version <version>           Optional; require the manifest version to match
+
+  Signing:
+    Release builds require an Ed25519 private key and key id. Verification builds may omit
+    both and remain unsigned.
+      CLIENT_RELEASE_SIGNING_PRIVATE_KEY       PEM or base64 raw 32-byte Ed25519 seed
+      CLIENT_RELEASE_SIGNING_PRIVATE_KEY_FILE  Path to a key file (lower priority than
+                                               --signing-key-file)
+      CLIENT_RELEASE_SIGNING_KEY_ID            Key id recorded in signing.keyId
 
   pack options:
     --mode release|verification   Default: release
@@ -62,6 +87,10 @@ const USAGE = `client release metadata and asset builder
     node release/scripts/client-release.mjs build --mode release --out /tmp/client-assets \\
       --commit <40-hex> --source-ref refs/tags/client-v0.1.6 \\
       --prebuilt-tarball /tmp/client-pack/astronexus-client-0.1.6.tgz
+    node release/scripts/client-release.mjs verify \\
+      --manifest /tmp/client-assets/astronexus-client-0.1.6.manifest.json \\
+      --tarball /tmp/client-assets/astronexus-client-0.1.6.tgz \\
+      --keys plugin-client/client-agent/updater/keys/client-release-keys.json
 
   Prerequisites: pnpm (unless build uses --prebuilt-tarball) and GNU tar on PATH.
   The workflow pins pnpm 12.15.0.`
@@ -69,8 +98,18 @@ const USAGE = `client release metadata and asset builder
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?$/;
 const EXACT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/;
+const STABLE_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const SCOPED_PACKAGE_NAME = /^@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/;
 const REPOSITORY_SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SIGNING_KEY_ID = /^\S{1,128}$/;
+
+// 云端 verifier 与 updater helper 都只接受固定官方仓库；本地签名/校验也必须 fail closed。
+const OFFICIAL_CLIENT_REPOSITORY = "Stellinora/AstroNexus";
+// 发布工作流在 release job 里用仓库内 pinned 公钥复核签名；文件必须包含官方公钥（fail closed）。
+const DEFAULT_PUBLIC_KEYS_FILE = "plugin-client/client-agent/updater/keys/client-release-keys.json";
+// Ed25519 私钥 seed / 公钥的 DER 前缀；只用于把 raw 32 字节输入转成 KeyObject。
+const ED25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 // 这些文件是 client-agent host 插件在当前发布形态下的最小发布集合。新增/改名发布文件时
 // 应同步更新本列表与 infra/tests/client-release.test.ts。
@@ -81,6 +120,7 @@ const REQUIRED_TARBALL_ENTRIES = [
   "package/cordis.patch.yml",
   "package/icon.svg",
   "package/README.md",
+  "package/lib/approval-bridge.js",
   "package/lib/config-schema.js",
   "package/lib/config-values.js",
   "package/lib/constants.js",
@@ -91,8 +131,31 @@ const REQUIRED_TARBALL_ENTRIES = [
   "package/lib/plugin.js",
   "package/lib/redact.js",
   "package/lib/runtime.js",
+  "package/lib/updater.js",
   "package/locale/en.json",
   "package/locale/zh.json",
+  "package/updater/README.md",
+  "package/updater/config.example.json",
+  "package/updater/package.json",
+  "package/updater/bin/astronexus-updater.mjs",
+  "package/updater/lib/config.js",
+  "package/updater/lib/constants.js",
+  "package/updater/lib/download.js",
+  "package/updater/lib/errors.js",
+  "package/updater/lib/health.js",
+  "package/updater/lib/manifest.js",
+  "package/updater/lib/process.js",
+  "package/updater/lib/profile.js",
+  "package/updater/lib/report.js",
+  "package/updater/lib/request.js",
+  "package/updater/lib/restart.js",
+  "package/updater/lib/runner.js",
+  "package/updater/lib/semver.js",
+  "package/updater/lib/service.js",
+  "package/updater/keys/README.md",
+  "package/updater/keys/client-release-keys.json",
+  "package/updater/service/astronexus-dsh-headless.service.in",
+  "package/updater/service/astronexus-updater.service.in",
 ];
 
 // 这些运行时依赖通过 package.json 的 bundledDependencies 随 tarball 自包含（pnpm pack 会把
@@ -241,6 +304,10 @@ function loadMetadata() {
     "repository must be owner/name",
   );
   check(
+    meta.repository === OFFICIAL_CLIENT_REPOSITORY,
+    `repository must be the official client release repository ${OFFICIAL_CLIENT_REPOSITORY}`,
+  );
+  check(
     typeof meta.package?.name === "string" && SCOPED_PACKAGE_NAME.test(meta.package.name),
     "package.name must be a scoped package name such as @scope/name",
   );
@@ -254,6 +321,31 @@ function loadMetadata() {
     "dsh.validated must be an exact DSH version such as 0.3.0-rc.2",
   );
   check(typeof meta.node === "string" && meta.node.length > 0, "node must be a non-empty Node engine range");
+  check(
+    meta.update !== null && typeof meta.update === "object" && !Array.isArray(meta.update),
+    "update must be an object",
+  );
+  if (meta.update !== null && typeof meta.update === "object" && !Array.isArray(meta.update)) {
+    check(
+      typeof meta.update.protocol === "string" && /^[a-z][a-z0-9-]*$/.test(meta.update.protocol),
+      "update.protocol must be lowercase [a-z0-9-]",
+    );
+    check(
+      isStableSemver(meta.update.minimumClientVersion),
+      "update.minimumClientVersion must be a stable SemVer",
+    );
+    check(
+      typeof meta.update.requiresUpdater === "boolean",
+      "update.requiresUpdater must be true or false",
+    );
+    if (
+      isStableSemver(meta.update.minimumClientVersion) &&
+      isStableSemver(meta.version) &&
+      compareStableVersions(meta.update.minimumClientVersion, meta.version) > 0
+    ) {
+      errors.push("update.minimumClientVersion must not exceed version");
+    }
+  }
 
   let packageJson = null;
   let packageDir = null;
@@ -369,6 +461,375 @@ function sha256File(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
+function isStableSemver(value) {
+  return typeof value === "string" && STABLE_SEMVER.test(value);
+}
+
+function compareStableVersions(left, right) {
+  const a = left.split(".").map(Number);
+  const b = right.split(".").map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    if (a[index] !== b[index]) return a[index] < b[index] ? -1 : 1;
+  }
+  return 0;
+}
+
+function firstNonEmpty(...values) {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
+  }
+  return undefined;
+}
+
+function parseSigningPrivateKey(text) {
+  const trimmed = String(text).trim();
+  if (trimmed === "") throw new Error("signing private key is empty");
+  if (trimmed.startsWith("-----BEGIN")) {
+    let key;
+    try {
+      key = createPrivateKey(trimmed);
+    } catch {
+      throw new Error("signing private key PEM is not valid");
+    }
+    if (key.asymmetricKeyType !== "ed25519") {
+      throw new Error("signing private key must be Ed25519");
+    }
+    return key;
+  }
+  const compact = trimmed.replace(/\s+/g, "");
+  let raw;
+  if (/^[0-9a-fA-F]{64}$/.test(compact)) {
+    raw = Buffer.from(compact, "hex");
+  } else {
+    const base64 = compact.replace(/-/g, "+").replace(/_/g, "/");
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+      throw new Error("signing private key is not PEM, hex, or base64");
+    }
+    let padded = base64;
+    while (padded.length % 4 !== 0) padded += "=";
+    raw = Buffer.from(padded, "base64");
+  }
+  if (raw.length !== 32) {
+    throw new Error("signing private key must be a raw 32-byte Ed25519 seed");
+  }
+  let key;
+  try {
+    key = createPrivateKey({
+      key: Buffer.concat([ED25519_PKCS8_PREFIX, raw]),
+      format: "der",
+      type: "pkcs8",
+    });
+  } catch {
+    throw new Error("signing private key is not a valid Ed25519 seed");
+  }
+  if (key.asymmetricKeyType !== "ed25519") {
+    throw new Error("signing private key must be Ed25519");
+  }
+  return key;
+}
+
+function resolveSigningConfig(options, mode) {
+  const keyId = firstNonEmpty(options["signing-key-id"], process.env.CLIENT_RELEASE_SIGNING_KEY_ID);
+  const keyFile = firstNonEmpty(
+    options["signing-key-file"],
+    process.env.CLIENT_RELEASE_SIGNING_PRIVATE_KEY_FILE,
+  );
+  const keyValue = firstNonEmpty(process.env.CLIENT_RELEASE_SIGNING_PRIVATE_KEY);
+  const provided = keyId !== undefined || keyFile !== undefined || keyValue !== undefined;
+  if (!provided) {
+    if (mode === "release") {
+      throw new Error(
+        "release builds require CLIENT_RELEASE_SIGNING_PRIVATE_KEY or CLIENT_RELEASE_SIGNING_PRIVATE_KEY_FILE and CLIENT_RELEASE_SIGNING_KEY_ID",
+      );
+    }
+    return null;
+  }
+  if (keyId === undefined) {
+    throw new Error("CLIENT_RELEASE_SIGNING_KEY_ID is required when signing");
+  }
+  if (!SIGNING_KEY_ID.test(keyId)) {
+    throw new Error("signing key id must be 1-128 non-whitespace characters");
+  }
+  let keyText;
+  if (keyFile !== undefined) {
+    const resolved = resolve(keyFile);
+    if (!existsSync(resolved) || !statSync(resolved).isFile()) {
+      throw new Error(`signing key file is not a file: ${keyFile}`);
+    }
+    keyText = readFileSync(resolved, "utf8");
+  } else if (keyValue !== undefined) {
+    keyText = keyValue;
+  } else {
+    throw new Error(
+      "signing private key is missing; set CLIENT_RELEASE_SIGNING_PRIVATE_KEY or CLIENT_RELEASE_SIGNING_PRIVATE_KEY_FILE",
+    );
+  }
+  return { keyId, privateKey: parseSigningPrivateKey(keyText) };
+}
+
+function normalizePinnedPublicKey(value) {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error("pinned public key is missing");
+  }
+  const text = value.trim();
+  if (text.startsWith("-----BEGIN")) {
+    let key;
+    try {
+      key = createPublicKey(text);
+    } catch {
+      throw new Error("pinned public key PEM is not valid");
+    }
+    if (key.asymmetricKeyType !== "ed25519") {
+      throw new Error("pinned public key must be Ed25519");
+    }
+    return key;
+  }
+  const compact = text.replace(/\s+/g, "");
+  let raw;
+  if (/^[0-9a-fA-F]{64}$/.test(compact)) {
+    raw = Buffer.from(compact, "hex");
+  } else {
+    const base64 = compact.replace(/-/g, "+").replace(/_/g, "/");
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+      throw new Error("pinned public key is not PEM, hex, or base64");
+    }
+    let padded = base64;
+    while (padded.length % 4 !== 0) padded += "=";
+    const decoded = Buffer.from(padded, "base64");
+    if (decoded.length === 32) {
+      raw = decoded;
+    } else if (decoded.length === 44 && decoded.subarray(0, 12).equals(ED25519_SPKI_PREFIX)) {
+      let key;
+      try {
+        key = createPublicKey({ key: decoded, format: "der", type: "spki" });
+      } catch {
+        throw new Error("pinned public key SPKI is not valid");
+      }
+      if (key.asymmetricKeyType !== "ed25519") {
+        throw new Error("pinned public key must be Ed25519");
+      }
+      return key;
+    } else {
+      throw new Error("pinned public key must be a raw 32-byte Ed25519 key");
+    }
+  }
+  let key;
+  try {
+    key = createPublicKey({
+      key: Buffer.concat([ED25519_SPKI_PREFIX, raw]),
+      format: "der",
+      type: "spki",
+    });
+  } catch {
+    throw new Error("pinned public key is not a valid Ed25519 key");
+  }
+  if (key.asymmetricKeyType !== "ed25519") {
+    throw new Error("pinned public key must be Ed25519");
+  }
+  return key;
+}
+
+function loadPinnedPublicKeys(path) {
+  const resolved = resolve(path);
+  if (!existsSync(resolved) || !statSync(resolved).isFile()) {
+    throw new Error(`pinned public key file is not a file: ${path}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(resolved, "utf8"));
+  } catch {
+    throw new Error("pinned public key file is not valid JSON");
+  }
+  let entries;
+  if (Array.isArray(parsed)) {
+    entries = parsed;
+  } else if (parsed !== null && typeof parsed === "object" && Array.isArray(parsed.keys)) {
+    entries = parsed.keys;
+  } else if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+    entries = Object.entries(parsed).map(([keyId, publicKey]) => ({ keyId, publicKey }));
+  } else {
+    throw new Error("pinned public key file must be an array, map, or {keys: [...]} object");
+  }
+  const keys = new Map();
+  for (const entry of entries) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error("pinned public key entry must be an object");
+    }
+    const keyId = entry.keyId;
+    if (typeof keyId !== "string" || !SIGNING_KEY_ID.test(keyId)) {
+      throw new Error("pinned public key needs a valid keyId");
+    }
+    if (entry.algorithm !== undefined && entry.algorithm !== "ed25519") {
+      throw new Error("pinned public key algorithm must be ed25519");
+    }
+    if (keys.has(keyId)) throw new Error(`duplicate pinned signing keyId: ${keyId}`);
+    keys.set(keyId, normalizePinnedPublicKey(entry.publicKey ?? entry.key ?? entry.publicKeyPem));
+  }
+  if (keys.size === 0) throw new Error("no pinned client release signing keys are configured");
+  return keys;
+}
+
+function decodeManifestSignature(bytes) {
+  const buffer = Buffer.from(bytes);
+  if (buffer.length === 64) return buffer;
+  const text = buffer.toString("utf8").trim();
+  if (/^[0-9a-fA-F]{128}$/.test(text)) return Buffer.from(text, "hex");
+  const compact = text.replace(/\s+/g, "");
+  const base64 = compact.replace(/-/g, "+").replace(/_/g, "/");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+    throw new Error("manifest signature is not base64, hex, or raw bytes");
+  }
+  let padded = base64;
+  while (padded.length % 4 !== 0) padded += "=";
+  const decoded = Buffer.from(padded, "base64");
+  if (decoded.length !== 64) throw new Error("manifest signature must be 64 bytes");
+  return decoded;
+}
+
+function runVerify(argv) {
+  const options = parseOptions(argv);
+  ensureKnownOptions(options, new Set(["manifest", "signature", "keys", "tarball", "version"]));
+  if (!options.manifest) throw new Error("--manifest is required");
+
+  const manifestPath = resolve(options.manifest);
+  const signaturePath = resolve(options.signature ?? `${manifestPath}.sig`);
+  const keysPath = resolve(options.keys ?? join(ROOT, DEFAULT_PUBLIC_KEYS_FILE));
+  if (!existsSync(manifestPath) || !statSync(manifestPath).isFile()) {
+    throw new Error(`manifest is not a file: ${options.manifest}`);
+  }
+  if (!existsSync(signaturePath) || !statSync(signaturePath).isFile()) {
+    throw new Error(`signature is not a file: ${options.signature ?? `${manifestPath}.sig`}`);
+  }
+
+  const manifestBytes = readFileSync(manifestPath);
+  let parsed;
+  try {
+    parsed = JSON.parse(manifestBytes.toString("utf8"));
+  } catch {
+    throw new Error("manifest is not valid JSON");
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("manifest must be a JSON object");
+  }
+
+  const signing = parsed.signing;
+  if (signing === null || typeof signing !== "object" || Array.isArray(signing)) {
+    throw new Error("manifest signing metadata is missing");
+  }
+  if (signing.algorithm !== "ed25519") {
+    throw new Error("manifest signing.algorithm must be ed25519");
+  }
+  if (typeof signing.keyId !== "string" || !SIGNING_KEY_ID.test(signing.keyId)) {
+    throw new Error("manifest signing.keyId is invalid");
+  }
+  const keys = loadPinnedPublicKeys(keysPath);
+  const key = keys.get(signing.keyId);
+  if (key === undefined) {
+    throw new Error(`manifest signing.keyId is not pinned: ${signing.keyId}`);
+  }
+  if (!verifyBytes(null, manifestBytes, key, decodeManifestSignature(readFileSync(signaturePath)))) {
+    throw new Error("manifest signature does not match the pinned key");
+  }
+
+  if (parsed.schemaVersion !== 2) throw new Error("manifest schemaVersion must be 2");
+  if (parsed.line !== "client") throw new Error("manifest line must be client");
+  if (typeof parsed.version !== "string" || !EXACT_SEMVER.test(parsed.version)) {
+    throw new Error("manifest version must be an exact SemVer");
+  }
+  if (options.version !== undefined && parsed.version !== options.version) {
+    throw new Error(`manifest version ${parsed.version} does not match --version ${options.version}`);
+  }
+  if (parsed.tag !== `client-v${parsed.version}`) {
+    throw new Error("manifest tag must be client-v<version>");
+  }
+
+  const pkg = parsed.package;
+  if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) {
+    throw new Error("manifest package is missing");
+  }
+  if (typeof pkg.name !== "string" || pkg.name.trim() === "") {
+    throw new Error("manifest package.name is missing");
+  }
+  if (pkg.version !== undefined && pkg.version !== parsed.version) {
+    throw new Error("manifest package.version must equal version");
+  }
+  if (pkg.tarball !== `astronexus-client-${parsed.version}.tgz`) {
+    throw new Error("manifest package.tarball is not the canonical asset name");
+  }
+  if (
+    pkg.url !==
+    `https://github.com/${OFFICIAL_CLIENT_REPOSITORY}/releases/download/${parsed.tag}/${pkg.tarball}`
+  ) {
+    throw new Error("manifest package.url is not the official release URL");
+  }
+  if (typeof pkg.sha256 !== "string" || !/^[0-9a-fA-F]{64}$/.test(pkg.sha256)) {
+    throw new Error("manifest package.sha256 must be 64 hex characters");
+  }
+  if (!Number.isSafeInteger(pkg.size) || pkg.size <= 0) {
+    throw new Error("manifest package.size must be a positive integer");
+  }
+
+  const dsh = parsed.dsh;
+  if (dsh === null || typeof dsh !== "object" || Array.isArray(dsh)) {
+    throw new Error("manifest dsh is missing");
+  }
+  if (typeof dsh.compatibility !== "string" || dsh.compatibility.trim() === "") {
+    throw new Error("manifest dsh.compatibility is missing");
+  }
+
+  const update = parsed.update;
+  if (update === null || typeof update !== "object" || Array.isArray(update)) {
+    throw new Error("manifest update is missing");
+  }
+  if (typeof update.protocol !== "string" || update.protocol.trim() === "") {
+    throw new Error("manifest update.protocol is missing");
+  }
+  if (!isStableSemver(update.minimumClientVersion)) {
+    throw new Error("manifest update.minimumClientVersion must be a stable SemVer");
+  }
+  if (typeof update.requiresUpdater !== "boolean") {
+    throw new Error("manifest update.requiresUpdater must be a boolean");
+  }
+  if (parsed.minimumClientVersion !== update.minimumClientVersion) {
+    throw new Error("manifest minimumClientVersion must equal update.minimumClientVersion");
+  }
+  if (parsed.requiresUpdater !== update.requiresUpdater) {
+    throw new Error("manifest requiresUpdater must equal update.requiresUpdater");
+  }
+
+  const source = parsed.source;
+  if (source === null || typeof source !== "object" || Array.isArray(source)) {
+    throw new Error("manifest source is missing");
+  }
+  if (source.repository !== OFFICIAL_CLIENT_REPOSITORY) {
+    throw new Error("manifest source.repository is not official");
+  }
+  if (source.ref !== `refs/tags/${parsed.tag}`) {
+    throw new Error("manifest source.ref must be refs/tags/<tag>");
+  }
+  if (typeof source.commit !== "string" || !/^[0-9a-f]{40}$/.test(source.commit)) {
+    throw new Error("manifest source.commit must be a 40-hex commit");
+  }
+
+  if (options.tarball !== undefined) {
+    const tarballPath = resolve(options.tarball);
+    if (!existsSync(tarballPath) || !statSync(tarballPath).isFile()) {
+      throw new Error(`tarball is not a file: ${options.tarball}`);
+    }
+    const digest = sha256File(tarballPath);
+    if (digest.toLowerCase() !== pkg.sha256.toLowerCase()) {
+      throw new Error("tarball SHA-256 does not match manifest");
+    }
+    if (statSync(tarballPath).size !== pkg.size) {
+      throw new Error("tarball size does not match manifest");
+    }
+  }
+
+  console.log(
+    `[client-release] verified manifest ${parsed.version} signed by ${signing.keyId} (${keys.size} pinned key(s))`,
+  );
+}
+
 function renderTemplate(template, variables, sourceName) {
   let rendered = template;
   for (const [key, value] of Object.entries(variables)) {
@@ -466,7 +927,20 @@ function validateTarball(tarballPath, packageDir) {
 
 function runBuild(argv) {
   const options = parseOptions(argv);
-  ensureKnownOptions(options, new Set(["mode", "out", "commit", "source-ref", "prebuilt-tarball", "run-id", "generated-at"]));
+  ensureKnownOptions(
+    options,
+    new Set([
+      "mode",
+      "out",
+      "commit",
+      "source-ref",
+      "prebuilt-tarball",
+      "run-id",
+      "generated-at",
+      "signing-key-file",
+      "signing-key-id",
+    ]),
+  );
   const mode = parseMode(options.mode);
   const { meta, packageDir } = loadMetadata();
 
@@ -488,6 +962,7 @@ function runBuild(argv) {
   if (mode === "release" && sourceRef !== `refs/tags/${meta.tag}`) {
     throw new Error(`release builds require --source-ref refs/tags/${meta.tag}, got ${sourceRef}`);
   }
+  const signing = resolveSigningConfig(options, mode);
 
   const prebuiltTarball = options["prebuilt-tarball"];
   let prebuiltPath = null;
@@ -510,6 +985,7 @@ function runBuild(argv) {
   const packageStem = mode === "release" ? `astronexus-client-${meta.version}` : `astronexus-client-${meta.version}-verification`;
   const tarballAsset = `${packageStem}.tgz`;
   const manifestAsset = `${packageStem}.manifest.json`;
+  const signatureAsset = signing === null ? null : `${manifestAsset}.sig`;
   const installAsset = mode === "release" ? "INSTALL.md" : null;
   const notesAsset = mode === "release" ? "RELEASE_NOTES.md" : null;
   const installScriptAsset = mode === "release" ? `client-install-${meta.version}.sh` : null;
@@ -540,9 +1016,11 @@ function runBuild(argv) {
 
     const packageJson = validateTarball(join(resolvedOut, tarballAsset), packageDir);
     const tarballSha256 = sha256File(join(resolvedOut, tarballAsset));
+    const tarballSize = statSync(join(resolvedOut, tarballAsset)).size;
+    const tarballUrl = `https://github.com/${meta.repository}/releases/download/${meta.tag}/${tarballAsset}`;
 
     const manifest = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       line: "client",
       product: meta.product,
       version: meta.version,
@@ -554,7 +1032,9 @@ function runBuild(argv) {
         name: packageJson.name,
         version: packageJson.version,
         tarball: tarballAsset,
+        url: tarballUrl,
         sha256: tarballSha256,
+        size: tarballSize,
         private: packageJson.private === true,
         dependencies: packageJson.dependencies ?? {},
       },
@@ -563,16 +1043,33 @@ function runBuild(argv) {
         validated: meta.dsh.validated,
         node: meta.node,
       },
+      update: {
+        protocol: meta.update.protocol,
+        minimumClientVersion: meta.update.minimumClientVersion,
+        requiresUpdater: meta.update.requiresUpdater,
+      },
+      // The cloud verifier and the updater helper read these top-level aliases. Keep them in
+      // sync with update.* so a v2 manifest is accepted by both consumers.
+      minimumClientVersion: meta.update.minimumClientVersion,
+      requiresUpdater: meta.update.requiresUpdater,
       source: {
         repository: meta.repository,
         commit,
         ref: sourceRef,
         ...(runId ? { workflowRun: runId } : {}),
       },
+      ...(signing === null
+        ? {}
+        : { signing: { algorithm: "ed25519", keyId: signing.keyId } }),
       generatedAt,
     };
     const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
-    writeFileSync(join(resolvedOut, manifestAsset), manifestText);
+    const manifestBytes = Buffer.from(manifestText, "utf8");
+    writeFileSync(join(resolvedOut, manifestAsset), manifestBytes);
+    if (signing !== null) {
+      const signature = signBytes(null, manifestBytes, signing.privateKey);
+      writeFileSync(join(resolvedOut, signatureAsset), `${signature.toString("base64")}\n`);
+    }
 
     if (mode === "release") {
       const variables = {
@@ -590,6 +1087,9 @@ function runBuild(argv) {
         TARBALL_ASSET: tarballAsset,
         TARBALL_SHA256: tarballSha256,
         MANIFEST_ASSET: manifestAsset,
+        SIGNATURE_ASSET: signatureAsset ?? "",
+        SIGNING_KEY_ID: signing?.keyId ?? "",
+        SIGNING_ALGORITHM: "ed25519",
         INSTALL_ASSET: installAsset,
         NOTES_ASSET: notesAsset,
         INSTALL_SCRIPT_ASSET: installScriptAsset,
@@ -615,7 +1115,14 @@ function runBuild(argv) {
       chmodSync(join(resolvedOut, installScriptAsset), 0o755);
     }
 
-    const expectedAssets = [tarballAsset, manifestAsset, installAsset, notesAsset, installScriptAsset]
+    const expectedAssets = [
+      tarballAsset,
+      manifestAsset,
+      signatureAsset,
+      installAsset,
+      notesAsset,
+      installScriptAsset,
+    ]
       .filter(Boolean)
       .sort();
     const stagedAssets = readdirSync(resolvedOut).sort();
@@ -631,6 +1138,11 @@ function runBuild(argv) {
     console.log(`[client-release] built ${mode} package ${meta.package.name}@${meta.version} from ${commit}`);
     for (const file of [...stagedAssets, "SHA256SUMS"]) console.log(`[client-release] asset: ${file}`);
     console.log(`[client-release] tarball sha256: ${tarballSha256}`);
+    if (signing !== null) {
+      console.log(`[client-release] manifest signed with key id: ${signing.keyId}`);
+    } else {
+      console.log("[client-release] manifest is unsigned (verification build)");
+    }
     console.log(`[client-release] output: ${resolvedOut}`);
   } finally {
     rmSync(workDir, { recursive: true, force: true });
@@ -692,6 +1204,7 @@ function main() {
   if (command === "meta") runMeta(rest);
   else if (command === "pack") runPack(rest);
   else if (command === "build") runBuild(rest);
+  else if (command === "verify") runVerify(rest);
   else throw new Error(`unknown command ${command}\n\n${USAGE}`);
 }
 

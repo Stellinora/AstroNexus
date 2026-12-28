@@ -10,7 +10,8 @@ ARG DSH_VERSION=0.3.0-rc.4
 
 ENV DSH_HOME=/home/dsh/.dsh \
     NODE_ENV=production \
-    NPM_CONFIG_UPDATE_NOTIFIER=false
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
+    ASTRONEXUS_CLIENT_RELEASE_SIGNING_KEYS_PATH=/opt/astronexus/client-release-keys.json
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends patch ca-certificates \
@@ -73,6 +74,7 @@ COPY plugin-cloud/web-search ./web-search
 COPY plugin-client/device-permission ./device-permission
 # 工作区信任根：独立包，和 bundle 分开装，避免又挤成一个包
 COPY plugin-cloud/workspace ./workspace
+COPY plugin-client/client-agent/updater/keys/client-release-keys.json /opt/astronexus/client-release-keys.json
 COPY core/brand ./brand
 COPY core/patches ./patches
 COPY infra/docker/log-redaction-core.mjs /opt/astronexus/log-redaction-core.mjs

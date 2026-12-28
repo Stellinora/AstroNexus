@@ -5,7 +5,8 @@
 > DSH 兼容：`@DSH_COMPATIBILITY@`（本版在 `@DSH_VALIDATED@` 上验证）　Node：`@NODE_ENGINE@`
 > GitHub Release 标签：`@RELEASE_TAG@`
 > Tarball：`@TARBALL_ASSET@`（SHA-256 `@TARBALL_SHA256@`）
-> 包清单：`@MANIFEST_ASSET@`　校验和：`SHA256SUMS`　发布说明：`@NOTES_ASSET@`
+> 包清单：`@MANIFEST_ASSET@`　签名：`@SIGNATURE_ASSET@`（@SIGNING_ALGORITHM@，keyId `@SIGNING_KEY_ID@`）
+> 校验和：`SHA256SUMS`　发布说明：`@NOTES_ASSET@`
 
 本包是 DSH NEXT 的 Host 插件加一个最小 Client 配置页，**不是云端服务镜像**。它通过 GitHub Release
 上的 npm 风格 tarball 分发，未发布到 npm registry，包内 `private` 保持原样。DSH Desktop 用
@@ -73,6 +74,15 @@ bash @INSTALL_SCRIPT_ASSET@ --profile <profile>
 脚本校验 tarball 后执行 `dsh plugin --profile <profile> add`，tarball 默认保留在
 `${DSH_HOME:-$HOME/.dsh}/astronexus-client-agent/releases/@PRODUCT_VERSION@/`；`--download-dir`、
 `--download-only`、`DSH_BIN` 与 `ASTRO_RELEASE_BASE_URL` 分别调整目录、只下载、dsh 路径与镜像源。
+
+## 验证 manifest 签名
+
+Release 同时发布 `@SIGNATURE_ASSET@`：它是对 `@MANIFEST_ASSET@` **精确文件字节**的 Ed25519
+分离签名（base64 文本）。请使用受信任的固定公钥（updater helper 的 `trustedKeysFile` 或云端
+`clientReleaseSigningKeys`）校验签名，不要信任从同一个 Release 下载的公钥。签名通过后再用
+manifest 的 `package.sha256` 与 `package.size` 核对 tarball；`@SIGNING_KEY_ID@` 必须匹配固定
+公钥中的 keyId，未知 keyId、缺失签名或哈希/大小不一致都应拒绝安装。安装脚本只校验内嵌
+tarball SHA-256，不替代发布签名校验。
 
 ## 安装后
 

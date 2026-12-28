@@ -14,7 +14,7 @@ cloud 不生成 `latest` 镜像标签，发布包固定到 `tag@digest`。
 Release 资产：
 
 - cloud：`astronexus-cloud-<版本>.tar.gz`、`astronexus-cloud-<版本>.manifest.json`、`cloud-deploy-<版本>.sh`。
-- client-agent：`astronexus-client-<版本>.tgz`、`astronexus-client-<版本>.manifest.json`（不发布 npm）。
+- client-agent：`astronexus-client-<版本>.tgz`、`astronexus-client-<版本>.manifest.json`、`astronexus-client-<版本>.manifest.json.sig`（不发布 npm）。
 
 安装与部署见 [Client Agent 说明](../plugin-client/client-agent/README.md)、[云端部署说明](../infra/docker/README.md)。
 
@@ -41,6 +41,14 @@ Release 资产：
 2. 提交并推送到 `main`；确认 `client-agent-release` Environment 与 `client-v*` 标签保护。
 3. 在目标提交创建并推送 `client-v<版本>` 标签。
 4. 构建插件 tarball 后自动创建 GitHub Release；不执行 npm publish。
+
+### client-agent 签名契约
+
+- 私钥只放 GitHub Environment `client-agent-release` 的 secret `CLIENT_RELEASE_SIGNING_PRIVATE_KEY`（PEM PKCS8 或 base64 的 raw 32 字节 Ed25519 seed）。
+- key id 放同一 environment 的 variable `CLIENT_RELEASE_SIGNING_KEY_ID`（也接受同名 secret，例如 `client-release-1`）；manifest 的 `signing.keyId` 必须与固定公钥中的 keyId 一致。
+- 本地等价环境变量：`CLIENT_RELEASE_SIGNING_PRIVATE_KEY` 或 `CLIENT_RELEASE_SIGNING_PRIVATE_KEY_FILE`（也可用 `--signing-key-file`）加 `CLIENT_RELEASE_SIGNING_KEY_ID`。release 模式缺任一项失败；verification 模式可无签名。
+- 本地复核：`node release/scripts/client-release.mjs verify --manifest <manifest> --signature <manifest>.sig --tarball <tgz> --keys <pinned-keys.json> --version <版本>`。
+- 固定公钥位置：仓库内 `plugin-client/client-agent/updater/keys/client-release-keys.json`（release workflow 用它复核签名），云端 gateway 的 `clientReleaseSigningKeys` / `clientReleaseSigningKeysPath` / `ASTRONEXUS_CLIENT_RELEASE_SIGNING_KEYS_PATH` / `ASTRONEXUS_CLIENT_RELEASE_SIGNING_KEYS`，设备 helper 的 `trustedKeysFile`。公钥固定在仓库/云端/helper；私钥值不进仓库、不进聊天，只放 GitHub Environment secret，由 release owner 配置。
 
 ### 通用
 

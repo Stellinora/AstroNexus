@@ -22,6 +22,7 @@ jobs:
     if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: client-agent-release
     permissions:
       actions: read
       contents: read
@@ -104,8 +105,18 @@ jobs:
           RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
           SOURCE_SHA: ${{ steps.meta.outputs.source_sha }}
           SOURCE_REF: ${{ steps.meta.outputs.source_ref }}
+          CLIENT_RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.CLIENT_RELEASE_SIGNING_PRIVATE_KEY }}
+          CLIENT_RELEASE_SIGNING_KEY_ID: ${{ vars.CLIENT_RELEASE_SIGNING_KEY_ID || secrets.CLIENT_RELEASE_SIGNING_KEY_ID || 'client-release-2026' }}
         run: |
           set -euo pipefail
+          if [ -z "${CLIENT_RELEASE_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::CLIENT_RELEASE_SIGNING_PRIVATE_KEY is missing; refusing to build an unsigned stable client release"
+            exit 1
+          fi
+          if [ -z "${CLIENT_RELEASE_SIGNING_KEY_ID:-}" ]; then
+            echo "::error::CLIENT_RELEASE_SIGNING_KEY_ID is missing; refusing to build an unsigned stable client release"
+            exit 1
+          fi
           build_dir="$RUNNER_TEMP/client-agent-build"
           mapfile -t tarballs < <(find "$build_dir" -maxdepth 1 -type f -name '*.tgz')
           if [ "${#tarballs[@]}" -ne 1 ]; then
@@ -118,6 +129,19 @@ jobs:
             --source-ref "$SOURCE_REF" \
             --prebuilt-tarball "${tarballs[0]}" \
             --run-id "$GITHUB_RUN_ID"
+
+      - name: Verify signed client release manifest
+        env:
+          PRODUCT_VERSION: ${{ steps.meta.outputs.product_version }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/client-release-assets"
+          node release/scripts/client-release.mjs verify \
+            --manifest "$assets/astronexus-client-${PRODUCT_VERSION}.manifest.json" \
+            --signature "$assets/astronexus-client-${PRODUCT_VERSION}.manifest.json.sig" \
+            --tarball "$assets/astronexus-client-${PRODUCT_VERSION}.tgz" \
+            --keys "plugin-client/client-agent/updater/keys/client-release-keys.json" \
+            --version "$PRODUCT_VERSION"
 
       - name: Upload release assets
         uses: actions/upload-artifact@v4.6.2
@@ -138,11 +162,30 @@ jobs:
       contents: write
     environment: client-agent-release
     steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
       - name: Download release assets
         uses: actions/download-artifact@v4.3.0
         with:
           name: client-release-assets
           path: ${{ runner.temp }}/client-release-assets
+
+      - name: Verify signed manifest before publish
+        env:
+          PRODUCT_VERSION: ${{ needs.package.outputs.product_version }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/client-release-assets"
+          node release/scripts/client-release.mjs verify \
+            --manifest "$assets/astronexus-client-${PRODUCT_VERSION}.manifest.json" \
+            --signature "$assets/astronexus-client-${PRODUCT_VERSION}.manifest.json.sig" \
+            --tarball "$assets/astronexus-client-${PRODUCT_VERSION}.tgz" \
+            --keys "plugin-client/client-agent/updater/keys/client-release-keys.json" \
+            --version "$PRODUCT_VERSION"
 
       - name: Verify tag, manifest and checksums; publish GitHub release
         env:
@@ -172,8 +215,9 @@ jobs:
 
           tarball="astronexus-client-${PRODUCT_VERSION}.tgz"
           manifest="astronexus-client-${PRODUCT_VERSION}.manifest.json"
+          signature="${manifest}.sig"
           install_script="client-install-${PRODUCT_VERSION}.sh"
-          for file in "$tarball" "$manifest" INSTALL.md RELEASE_NOTES.md "$install_script" SHA256SUMS; do
+          for file in "$tarball" "$manifest" "$signature" INSTALL.md RELEASE_NOTES.md "$install_script" SHA256SUMS; do
             [ -f "$assets/$file" ] || { echo "::error::release asset is missing: $file"; exit 1; }
           done
 
@@ -183,7 +227,8 @@ jobs:
             "\"tag\": \"${RELEASE_TAG}\"" \
             "\"name\": \"${PACKAGE_NAME}\"" \
             "\"compatibility\": \"${DSH_COMPATIBILITY}\"" \
-            "\"distribution\": \"github-release\""; do
+            "\"distribution\": \"github-release\"" \
+            "\"algorithm\": \"ed25519\""; do
             grep -Fq "$needle" "$assets/$manifest" \
               || { echo "::error::release manifest is missing: $needle"; exit 1; }
           done
@@ -200,8 +245,8 @@ jobs:
           else
             release_args+=(--latest)
           fi
-          # Publish only the plugin tarball and its manifest.
+          # Publish only the plugin tarball, its manifest and the detached Ed25519 signature.
           # Install helper, INSTALL.md, release notes and checksums remain internal.
           ( cd "$assets" && gh release create "$RELEASE_TAG" \
-              "$tarball" "$manifest" \
+              "$tarball" "$manifest" "$signature" \
               "${release_args[@]}" )
