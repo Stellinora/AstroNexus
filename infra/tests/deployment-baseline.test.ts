@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -17,6 +17,8 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const docker = (name: string) => readFileSync(new URL(`../docker/${name}`, import.meta.url), "utf8");
+const redactorPath = fileURLToPath(new URL("../docker/log-redactor.mjs", import.meta.url));
+const supervisorPath = fileURLToPath(new URL("../docker/log-supervisor.mjs", import.meta.url));
 
 /**
  * B6/B7 deployment baseline. These files are the only tracked deployment templates; the
@@ -932,7 +934,14 @@ test("B6: the entrypoint preloads the log redactor for the official DSH process"
   assert.match(entrypoint, /--import=file:\/\/\/opt\/astronexus\/log-redactor\.mjs/);
   assert.match(entrypoint, /exec dsh "\$\{args\[@\]\}" "\$@"/);
   const dockerfile = readFileSync(new URL("../docker/Dockerfile", import.meta.url), "utf8");
+  assert.match(dockerfile, /COPY infra\/docker\/log-redaction-core\.mjs \/opt\/astronexus\/log-redaction-core\.mjs/);
   assert.match(dockerfile, /COPY infra\/docker\/log-redactor\.mjs \/opt\/astronexus\/log-redactor\.mjs/);
+  assert.match(dockerfile, /COPY infra\/docker\/log-supervisor\.mjs \/opt\/astronexus\/log-supervisor\.mjs/);
+  assert.match(
+    dockerfile,
+    /ENTRYPOINT \["\/opt\/astronexus\/log-supervisor\.mjs"\]/,
+    "the container entrypoint must be the process-agnostic redaction supervisor",
+  );
 });
 
 test("B6: the log redactor hides owner bootstrap tokens from logs and keeps them in a 0600 file", () => {
@@ -940,7 +949,7 @@ test("B6: the log redactor hides owner bootstrap tokens from logs and keeps them
   try {
     const redactor = fileURLToPath(new URL("../docker/log-redactor.mjs", import.meta.url));
     const bootstrapFile = join(tmp, "owner-bootstrap-url");
-    writeFileSync(bootstrapFile, "stale-token-from-previous-start\n", { mode: 0o644 });
+    writeFileSync(bootstrapFile, "", { mode: 0o600 });
     const token = "owner-secret-token-123";
     const nodeOptions = `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(redactor).href}`.trim();
     const run = spawnSync(
@@ -954,7 +963,6 @@ test("B6: the log redactor hides owner bootstrap tokens from logs and keeps them
           ...process.env,
           DSH_OWNER_BOOTSTRAP_FILE: bootstrapFile,
           NODE_OPTIONS: nodeOptions,
-          DSH_LOG_REDACTOR_READY: "",
         },
         encoding: "utf8",
       },
@@ -968,7 +976,6 @@ test("B6: the log redactor hides owner bootstrap tokens from logs and keeps them
     assert.match(run.stdout, /starting server/);
     assert.equal(statSync(bootstrapFile).mode & 0o777, 0o600, "only the container user may read the full URL");
     const captured = readFileSync(bootstrapFile, "utf8");
-    assert.equal(captured.includes("stale-token-from-previous-start"), false, "a restart replaces the old token");
     assert.match(captured, new RegExp(`\\?token=${token}&mode=login`));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -1005,7 +1012,6 @@ test("B6: the log redactor covers URL, JSON, Bearer, key=value and provider-key 
         ...process.env,
         DSH_OWNER_BOOTSTRAP_FILE: bootstrapFile,
         NODE_OPTIONS: nodeOptions,
-        DSH_LOG_REDACTOR_READY: "",
       },
       encoding: "utf8",
     });
@@ -1050,7 +1056,296 @@ test("B6: the entrypoint preloads the redactor before any early dsh/plugin/cli c
     assert.ok(first !== -1, `${marker} must exist`);
     assert.ok(preload < first, `redactor preload must precede first ${marker}`);
   }
-  assert.match(entrypoint, /unset DSH_LOG_REDACTOR_READY/, "a supervisor restart must not reuse the ready flag");
+  const captureReset = entrypoint.indexOf("install -m 600 /dev/null");
+  assert.ok(captureReset !== -1, "the entrypoint must reset the raw capture file at startup");
+  assert.ok(captureReset < preload, "the capture reset must precede the Node preload");
+  assert.match(entrypoint, /DSH_OWNER_BOOTSTRAP_FILE/);
+  assert.equal(
+    entrypoint.includes("unset DSH_LOG_REDACTOR_READY"),
+    false,
+    "truncation is owned by the supervisor/entrypoint, not by an env flag that DSH child scrubbing removes",
+  );
+});
+
+test("B6: the Node preload appends to the raw capture instead of truncating it", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-log-redactor-append-"));
+  try {
+    const bootstrapFile = join(tmp, "owner-bootstrap-url");
+    writeFileSync(bootstrapFile, "previous-start-token\n", { mode: 0o600 });
+    const token = "append-only-secret-token-123";
+    const nodeOptions = `--import=${pathToFileURL(redactorPath).href}`;
+    const run = spawnSync(process.execPath, ["-e", `console.log("url ?token=${token}&mode=login")`], {
+      env: {
+        ...process.env,
+        DSH_OWNER_BOOTSTRAP_FILE: bootstrapFile,
+        NODE_OPTIONS: nodeOptions,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.includes(token), false);
+    const captured = readFileSync(bootstrapFile, "utf8");
+    assert.match(captured, /previous-start-token/, "the preload must not wipe an earlier capture");
+    assert.match(captured, new RegExp(`\\?token=${token}&mode=login`));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("B6: the container supervisor redacts non-Node child stdout/stderr and resets the 0600 raw capture", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-log-supervisor-nonnode-"));
+  try {
+    const captureFile = join(tmp, "owner-bootstrap-url");
+    writeFileSync(captureFile, "stale-token-from-previous-start\n", { mode: 0o644 });
+    const token = "nonnode-secret-token-123";
+    const child = join(tmp, "child.sh");
+    writeFileSync(
+      child,
+      [
+        "#!/bin/sh",
+        `printf 'child stdout token=%s\\n' '${token}'`,
+        `printf 'child stderr token=%s\\n' '${token}' >&2`,
+        `printf 'child partial token=%s' '${token}'`,
+      ].join("\n") + "\n",
+      { mode: 0o755 },
+    );
+    const run = spawnSync(process.execPath, [supervisorPath], {
+      env: {
+        ...process.env,
+        NODE_OPTIONS: "",
+        DSH_LOG_SUPERVISOR_CHILD: child,
+        DSH_OWNER_BOOTSTRAP_FILE: captureFile,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const combined = `${run.stdout}\n${run.stderr}`;
+    assert.equal(combined.includes(token), false, "non-Node output must not reach Docker logs");
+    assert.match(run.stdout, /token=<redacted>/);
+    assert.match(run.stderr, /token=<redacted>/);
+    assert.match(run.stdout, /child partial token=<redacted>/, "a final line without a newline must still be redacted");
+    assert.equal(statSync(captureFile).mode & 0o777, 0o600, "the raw capture must be owner-only");
+    const captured = readFileSync(captureFile, "utf8");
+    assert.equal(captured.includes("stale-token-from-previous-start"), false, "a restart replaces the old token");
+    assert.match(captured, new RegExp(`child stdout token=${token}`));
+    assert.match(captured, new RegExp(`child stderr token=${token}`));
+    assert.match(captured, new RegExp(`child partial token=${token}`));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("B6: the container supervisor redacts Node child output without relying on the preload", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-log-supervisor-node-"));
+  try {
+    const captureFile = join(tmp, "owner-bootstrap-url");
+    const token = "node-child-secret-token-123";
+    const child = join(tmp, "node-child.sh");
+    writeFileSync(
+      child,
+      [
+        "#!/bin/sh",
+        `exec node -e 'console.log("node ?token=${token}&mode=login"); console.error("node stderr token=${token}")'`,
+      ].join("\n") + "\n",
+      { mode: 0o755 },
+    );
+    const run = spawnSync(process.execPath, [supervisorPath], {
+      env: {
+        ...process.env,
+        NODE_OPTIONS: "",
+        DSH_LOG_SUPERVISOR_CHILD: child,
+        DSH_OWNER_BOOTSTRAP_FILE: captureFile,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const combined = `${run.stdout}\n${run.stderr}`;
+    assert.equal(combined.includes(token), false, "Node child output must not reach Docker logs");
+    assert.match(run.stdout, /\?token=<redacted>&mode=login/);
+    assert.match(run.stderr, /node stderr token=<redacted>/);
+    const captured = readFileSync(captureFile, "utf8");
+    assert.match(captured, new RegExp(`\\?token=${token}&mode=login`));
+    assert.match(captured, new RegExp(`node stderr token=${token}`));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("B6: the container supervisor and Node preload share one raw capture without duplicates", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-log-supervisor-preload-"));
+  try {
+    const captureFile = join(tmp, "owner-bootstrap-url");
+    const token = "preloaded-child-secret-token-123";
+    const child = join(tmp, "preloaded-child.sh");
+    writeFileSync(
+      child,
+      [
+        "#!/bin/sh",
+        `exec node -e 'console.log("node ?token=${token}&mode=login"); console.log("(token=${token})")'`,
+      ].join("\n") + "\n",
+      { mode: 0o755 },
+    );
+    const run = spawnSync(process.execPath, [supervisorPath], {
+      env: {
+        ...process.env,
+        NODE_OPTIONS: `--import=${pathToFileURL(redactorPath).href}`,
+        DSH_LOG_SUPERVISOR_CHILD: child,
+        DSH_OWNER_BOOTSTRAP_FILE: captureFile,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(`${run.stdout}\n${run.stderr}`.includes(token), false);
+    assert.match(
+      run.stdout,
+      /\(token=<redacted>/,
+      "the preload's redacted output must pass through the supervisor unchanged",
+    );
+    const captured = readFileSync(captureFile, "utf8");
+    assert.equal(
+      captured.split(token).length - 1,
+      2,
+      "each raw line must be captured exactly once",
+    );
+    assert.equal(
+      captured.includes("<redacted>"),
+      false,
+      "a line redacted by the Node preload must not be captured again by the supervisor",
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("B6: the container supervisor forwards command arguments and child exit codes", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-log-supervisor-exit-"));
+  try {
+    const child = join(tmp, "exit.sh");
+    writeFileSync(
+      child,
+      ["#!/bin/sh", "printf 'args:%s\\n' \"$*\"", "exit 42"].join("\n") + "\n",
+      { mode: 0o755 },
+    );
+    const run = spawnSync(process.execPath, [supervisorPath, "--trusted-host", "127.0.0.1"], {
+      env: {
+        ...process.env,
+        NODE_OPTIONS: "",
+        DSH_LOG_SUPERVISOR_CHILD: child,
+        DSH_OWNER_BOOTSTRAP_FILE: join(tmp, "owner-bootstrap-url"),
+      },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 42, "the supervisor must preserve the child exit code");
+    assert.match(run.stdout, /args:--trusted-host 127\.0\.0\.1/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("B6: the container supervisor fails closed on a missing entrypoint or unwritable raw capture", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-log-supervisor-startup-"));
+  try {
+    const missingRun = spawnSync(process.execPath, [supervisorPath], {
+      env: {
+        ...process.env,
+        NODE_OPTIONS: "",
+        DSH_LOG_SUPERVISOR_CHILD: join(tmp, "missing-entrypoint.sh"),
+        DSH_OWNER_BOOTSTRAP_FILE: join(tmp, "owner-bootstrap-url"),
+      },
+      encoding: "utf8",
+    });
+    assert.equal(missingRun.status, 127, "a missing entrypoint must fail closed");
+    assert.match(missingRun.stderr, /log-redactor/);
+
+    const marker = join(tmp, "child-started");
+    const child = join(tmp, "marker.sh");
+    writeFileSync(child, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+    const blocker = join(tmp, "blocker");
+    writeFileSync(blocker, "not a directory\n");
+    const blockedRun = spawnSync(process.execPath, [supervisorPath], {
+      env: {
+        ...process.env,
+        NODE_OPTIONS: "",
+        DSH_LOG_SUPERVISOR_CHILD: child,
+        DSH_OWNER_BOOTSTRAP_FILE: join(blocker, "owner-bootstrap-url"),
+      },
+      encoding: "utf8",
+    });
+    assert.equal(blockedRun.status, 1, "an unwritable raw capture must fail closed");
+    assert.match(blockedRun.stderr, /无法准备原始日志捕获文件/);
+    assert.equal(existsSync(marker), false, "the child must not start without a raw capture file");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("B6: the container supervisor forwards SIGTERM to the child process group", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "astro-log-supervisor-signal-"));
+  const pidFile = join(tmp, "child.pid");
+  const child = join(tmp, "child.sh");
+  writeFileSync(
+    child,
+    [
+      "#!/bin/sh",
+      "trap 'exit 7' TERM",
+      `echo $$ > '${pidFile}'`,
+      "echo ready",
+      "while :; do sleep 1; done",
+    ].join("\n") + "\n",
+    { mode: 0o755 },
+  );
+  const supervisor = spawn(process.execPath, [supervisorPath], {
+    env: {
+      ...process.env,
+      NODE_OPTIONS: "",
+      DSH_LOG_SUPERVISOR_CHILD: child,
+      DSH_OWNER_BOOTSTRAP_FILE: join(tmp, "owner-bootstrap-url"),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  supervisor.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  supervisor.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  try {
+    const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+      let signaled = false;
+      const timer = setTimeout(() => {
+        supervisor.kill("SIGKILL");
+        reject(new Error(`supervisor did not exit in time; stdout=${stdout} stderr=${stderr}`));
+      }, 10000);
+      supervisor.on("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      supervisor.on("close", (code, signal) => {
+        clearTimeout(timer);
+        resolve({ code, signal });
+      });
+      supervisor.stdout.on("data", () => {
+        if (!signaled && stdout.includes("ready")) {
+          signaled = true;
+          supervisor.kill("SIGTERM");
+        }
+      });
+    });
+    assert.equal(result.code, 7, "the child's signal-handler exit code must be preserved");
+    assert.equal(result.signal, null);
+  } finally {
+    if (supervisor.exitCode === null && supervisor.signalCode === null) supervisor.kill("SIGKILL");
+    if (existsSync(pidFile)) {
+      try {
+        process.kill(-Number(readFileSync(pidFile, "utf8").trim()), "SIGKILL");
+      } catch {
+        // 子进程已经退出。
+      }
+    }
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("B6: production compose does not override the image entrypoint and keeps json-file logs", () => {

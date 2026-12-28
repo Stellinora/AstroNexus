@@ -36,7 +36,7 @@ ASTRO_IMAGE=ghcr.io/stellinora/astronexus-dsh:<已发布的不可变 tag>
 | 设备身份 | 一次性配对码（仅存哈希）换设备 token；token 在 runner 状态文件（0600），云端设备库只存哈希 | 不进浏览器、worker env、任务载荷、日志、备份或 `cordis.patch.yml` |
 | 模型 provider key | 云端 `dsh.env` 的 `OPENCODE_API_KEY`；设备各自本地配置 | 云端不下发；不进另一侧、设备库、日志、备份 |
 
-- 启动日志已由入口预加载的 `log-redactor.mjs` 脱敏为 `token=<redacted>`；完整 owner 引导链接只存在容器内 `/tmp/astronexus-owner-bootstrap-url`（0600，不进卷/备份），用 `docker exec <容器名> cat /tmp/astronexus-owner-bootstrap-url` 受控读取。脱敏只覆盖 Node/JS 进程的 stdout/stderr，不覆盖非 Node 子进程直写、绕过输出或历史日志，这些路径靠容器权限、卷访问控制与日志存储隔离。
+- 启动日志由镜像入口 `log-supervisor.mjs` 脱敏为 `token=<redacted>`（覆盖所有继承 stdout/stderr 的 Node 与非 Node 子进程），`log-redactor.mjs` 预加载作为 Node 进程内纵深防御；完整 owner 引导链接只存在容器内 `/tmp/astronexus-owner-bootstrap-url`（0600，不进卷/备份），用 `docker exec <容器名> cat /tmp/astronexus-owner-bootstrap-url` 受控读取。仍不覆盖子进程绕过 stdout/stderr 直写文件/syslog/`/proc/1/fd/1`、历史日志以及非 UTF-8/加密编码，这些路径靠容器权限、卷访问控制与日志存储隔离。
 - 设备配对默认 `kind=dsh`；配对码一次性、默认 10 分钟过期，兑换成功即轮换/撤销旧 token。`--kind device` 只保留给显式旧设备身份。
 - 备份排除任意层级 `cordis.patch.yml`、卷根 `.env`/`.env.*`、`.credentials*`、`*.key`、`*.pem`；恢复后需从独立渠道放回部署配置与 provider key，owner 需重新登录。
 - `DSH_BIND_ADDR` 的直接 HTTP 入口只监听可信网卡；公网/NPM 入口由 `DSH_PUBLIC_URL` 与 `DSH_TRUSTED_HOST` 提供，两条入口都经过 DSH Host 栅栏与 owner/设备鉴权。

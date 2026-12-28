@@ -1,99 +1,45 @@
-// B6：生产日志不得包含凭据。DSH 0.3 启动时会把带一次性启动令牌的 owner 引导 URL
-// （`?token=...`）打印到 stdout/stderr。entrypoint 以 NODE_OPTIONS=--import 预加载本模块，
-// 进程内改写 stdout/stderr，把凭据值替换为 <redacted> 后再写日志；被脱敏的原始行只追加到
-// 容器内 0600 文件（默认 /tmp/astronexus-owner-bootstrap-url，不进入卷/备份），由受控主机上
-// 的 owner 通过 `docker exec <容器名> cat <文件>` 读取完整引导链接。
+// B6：Node/JS 进程内的 stdout/stderr 脱敏预加载器。
 //
-// 匹配范围（有意的保守边界，避免误伤普通日志）：
-//   - URL query/fragment：`?token=`、`&token=`、`#token=`、`access_token`、`api_key`、`secret`；
-//   - JSON 字符串键值：`"token"`/`"accessToken"`/`"api_key"`/`"secret"`/`"password"` 等；
-//   - HTTP 头与日志：`Authorization: Bearer <value>`（任意 `Bearer <value>`）；
-//   - 键值对：`token=...`、`api_key=...`、`secret=...`、`password=...`；
-//   - 常见密钥前缀：`sk-`、`ghp_`、`github_pat_`、`xox[baprs]-`、`AIza`。
-// 只处理经过 Node 进程 stdout/stderr（含其 Node 子进程，NODE_OPTIONS 继承）的文本。
-// 不覆盖：非 Node 子进程直接写 fd/文件、绕过 stdout/stderr 的 fs/syslog 直写，以及
-// 已经落盘的历史日志。它也不解析任意自定义编码/加密值，不能替代日志访问控制。
-import { appendFileSync, chmodSync, mkdirSync, writeFileSync, writeSync } from "node:fs";
-import { dirname } from "node:path";
+// DSH 0.3 启动时会把带一次性启动令牌的 owner 引导 URL（`?token=...`）打印到 stdout/stderr。
+// entrypoint 以 NODE_OPTIONS=--import 预加载本模块，在 Node 进程内改写 stdout/stderr，把
+// 凭据值替换为 <redacted> 后再写日志；被脱敏的原始行追加到容器内 0600 文件（默认
+// /tmp/astronexus-owner-bootstrap-url，不进入卷/备份），由受控主机上的 owner 通过
+// `docker exec <容器名> cat <文件>` 读取完整引导链接。
+//
+// 进程无关的兜底由 log-supervisor.mjs 提供：它包住整个容器入口，拦截所有继承
+// stdout/stderr 的 Node 与非 Node 子进程输出。本预加载器保留为进程内纵深防御，覆盖
+// 未经过主管的 Node 进程以及主管启动前/旁路的 Node 输出。
+//
+// 本模块只追加，不截断捕获文件；重启时的截断由 supervisor 或 entrypoint 负责。DSH
+// 子进程会清洗掉 DSH_* 环境变量，若在这里按环境变量判断“首个进程”就会误清空已经
+// 捕获的 owner 引导链接。
+//
+// 匹配范围与边界见 log-redaction-core.mjs。文件/syslog 直写、历史日志、非 UTF-8/加密
+// 编码不在覆盖范围内；这些路径靠容器权限、卷访问控制与日志存储隔离。
+import { appendFileSync, writeSync } from "node:fs";
+import { bootstrapFile, captureHint, ensureCaptureFile, redactLine } from "./log-redaction-core.mjs";
 
-const bootstrapFile =
-  process.env.DSH_OWNER_BOOTSTRAP_FILE || "/tmp/astronexus-owner-bootstrap-url";
-const REDACTIONS = [
-  // URL query/fragment 中的一次性 token 与常见凭据参数。
-  {
-    pattern: /([?#&](?:access_)?token=)([A-Za-z0-9._~%+=-]+)/gi,
-    replace: (_match, prefix) => `${prefix}<redacted>`,
-  },
-  {
-    pattern: /([?#&](?:api[_-]?key|secret|password)=)([A-Za-z0-9._~%+=-]+)/gi,
-    replace: (_match, prefix) => `${prefix}<redacted>`,
-  },
-  // JSON 字符串键值（token/accessToken/deviceToken/api_key/secret/password 等）。
-  {
-    pattern:
-      /("(?:[A-Za-z0-9_-]*?(?:token|api[_-]?key|secret|password))"\s*:\s*")((?:[^"\\]|\\.)*)(")/gi,
-    replace: (_match, prefix, _value, suffix) => `${prefix}<redacted>${suffix}`,
-  },
-  // HTTP Authorization 头与日志中的 Bearer 凭据。
-  {
-    pattern: /\b(Bearer\s+)([A-Za-z0-9._~%+/-]+=*)/gi,
-    replace: (_match, prefix) => `${prefix}<redacted>`,
-  },
-  // 普通 key=value 日志（token=、access_token=、api_key=、secret=、password=）。
-  {
-    pattern:
-      /(\b(?:access_?token|token|api[_-]?key|secret|password)\s*=\s*)([^\s"'&,;]+)/gi,
-    replace: (_match, prefix) => `${prefix}<redacted>`,
-  },
-  // 常见 provider/平台密钥前缀，保留前缀便于定位来源。
-  {
-    pattern: /\b(sk-|ghp_|github_pat_|xox[baprs]-|AIza)([A-Za-z0-9_-]{8,})/g,
-    replace: (_match, prefix) => `${prefix}<redacted>`,
-  },
-];
+const captureFile = bootstrapFile();
+ensureCaptureFile(captureFile);
 
-// 只有首个 Node 进程（entrypoint 启动的 dsh）重建捕获文件；DSH 派生的 Node 子进程继承
-// DSH_LOG_REDACTOR_READY 后只追加，不会截断已经捕获的引导链接。
-if (!process.env.DSH_LOG_REDACTOR_READY) {
-  mkdirSync(dirname(bootstrapFile), { recursive: true, mode: 0o700 });
-  writeFileSync(bootstrapFile, "", { mode: 0o600 });
-  chmodSync(bootstrapFile, 0o600);
-  process.env.DSH_LOG_REDACTOR_READY = "1";
-}
-
-let hinted = false;
 const originalWrite = {
   stdout: process.stdout.write.bind(process.stdout),
   stderr: process.stderr.write.bind(process.stderr),
 };
 const pending = { stdout: "", stderr: "" };
-
-function redact(line) {
-  let found = false;
-  let clean = line;
-  for (const { pattern, replace } of REDACTIONS) {
-    clean = clean.replace(pattern, (...args) => {
-      found = true;
-      return replace(...args);
-    });
-  }
-  return { found, clean };
-}
+let hinted = false;
 
 function emitLine(line, streamName) {
-  const { found, clean } = redact(line);
+  const { found, clean } = redactLine(line);
   if (!found) {
     originalWrite[streamName](`${line}\n`);
     return;
   }
-  appendFileSync(bootstrapFile, `${line}\n`, { mode: 0o600, encoding: "utf8" });
+  appendFileSync(captureFile, `${line}\n`, { mode: 0o600, encoding: "utf8" });
   originalWrite[streamName](`${clean}\n`);
   if (!hinted) {
     hinted = true;
-    originalWrite.stderr(
-      `[log-redactor] owner 引导链接中的一次性 token 已隐藏；完整内容只在容器内 ${bootstrapFile}（0600），` +
-        `请在受控主机上执行 docker exec <容器名> cat ${bootstrapFile} 读取。\n`,
-    );
+    originalWrite.stderr(captureHint(captureFile));
   }
 }
 
@@ -125,10 +71,10 @@ process.on("exit", () => {
     if (!pending[name]) continue;
     const line = pending[name].replace(/\r$/, "");
     pending[name] = "";
-    const { found, clean } = redact(line);
+    const { found, clean } = redactLine(line);
     if (found) {
       try {
-        appendFileSync(bootstrapFile, `${line}\n`, { mode: 0o600, encoding: "utf8" });
+        appendFileSync(captureFile, `${line}\n`, { mode: 0o600, encoding: "utf8" });
       } catch {
         // 捕获文件不可写时仍不把原始 token 写进日志。
       }

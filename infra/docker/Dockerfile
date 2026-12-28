@@ -75,10 +75,12 @@ COPY plugin-client/device-permission ./device-permission
 COPY plugin-cloud/workspace ./workspace
 COPY core/brand ./brand
 COPY core/patches ./patches
+COPY infra/docker/log-redaction-core.mjs /opt/astronexus/log-redaction-core.mjs
 COPY infra/docker/log-redactor.mjs /opt/astronexus/log-redactor.mjs
+COPY infra/docker/log-supervisor.mjs /opt/astronexus/log-supervisor.mjs
 COPY infra/docker/profile-migrate.mjs /opt/astronexus/profile-migrate.mjs
 COPY infra/docker/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
+RUN chmod 755 /usr/local/bin/docker-entrypoint.sh /opt/astronexus/log-supervisor.mjs
 
 # 仓库里用 workspace:* 互相引用，镜像里没有 workspace，所以靠这条 symlink 农场解析：
 # 任何 /opt/astronexus/* 下的包向上找 node_modules 都能找到 @astronexus/dsh-domain。
@@ -190,4 +192,5 @@ RUN ln -sfn /workspace /home/dsh/workspaces
 USER dsh
 WORKDIR /workspace
 EXPOSE 3080
-ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+# 容器级 stdout/stderr 脱敏主管：包住真正入口，覆盖 Node 与非 Node 子进程输出。
+ENTRYPOINT ["/opt/astronexus/log-supervisor.mjs"]
