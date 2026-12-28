@@ -6,13 +6,61 @@ window.__ModuleLoader__.load({
 		const { jsx } = require("react/jsx-runtime");
 		const { useEffect, useRef, useState } = require("react");
 
+		const NS = "astronexusIdentity";
 		const MODE_ORDER = ["plan", "chat", "build"];
-		const MODE_LABELS = { plan: "计划", chat: "对话", build: "构建" };
-		const MODE_DESCRIPTIONS = {
-			plan: "计划：只读探索与设计",
-			chat: "对话：只读问答",
-			build: "构建：正常执行",
-		};
+		const dictionaries = Object.freeze({
+			zh: Object.freeze({
+				modePlan: "计划",
+				modeChat: "对话",
+				modeBuild: "构建",
+				modePlanDescription: "计划：只读探索与设计",
+				modeChatDescription: "对话：只读问答",
+				modeBuildDescription: "构建：正常执行",
+				planModeOnAria: "计划模式已开启，点击关闭",
+				modeMenuAria: "会话模式：{mode}",
+				unknownModeCommand: "未知命令：/mode {mode}",
+				unknownPlanOffCommand: "未知命令：/plan off",
+			}),
+			en: Object.freeze({
+				modePlan: "Plan",
+				modeChat: "Chat",
+				modeBuild: "Build",
+				modePlanDescription: "Plan: read-only exploration and design",
+				modeChatDescription: "Chat: read-only Q&A",
+				modeBuildDescription: "Build: normal execution",
+				planModeOnAria: "Plan mode is on; click to turn it off",
+				modeMenuAria: "Session mode: {mode}",
+				unknownModeCommand: "unknown command: /mode {mode}",
+				unknownPlanOffCommand: "unknown command: /plan off",
+			}),
+		});
+		const MODE_LABEL_KEYS = Object.freeze({
+			plan: "modePlan",
+			chat: "modeChat",
+			build: "modeBuild",
+		});
+		const MODE_DESCRIPTION_KEYS = Object.freeze({
+			plan: "modePlanDescription",
+			chat: "modeChatDescription",
+			build: "modeBuildDescription",
+		});
+		// Kept for the existing test/export surface. Runtime UI reads the
+		// active locale through the `t` seat instead of these constants.
+		const MODE_LABELS = Object.freeze({
+			plan: dictionaries.zh.modePlan,
+			chat: dictionaries.zh.modeChat,
+			build: dictionaries.zh.modeBuild,
+		});
+
+		function fallbackTranslate(key, params) {
+			const template = Object.prototype.hasOwnProperty.call(dictionaries.zh, key)
+				? dictionaries.zh[key]
+				: key;
+			if (!params) return template;
+			return template.replace(/\{(\w+)\}/g, (match, name) => (
+				name in params ? String(params[name]) : match
+			));
+		}
 
 		const css = `
 .astronexus-mode-wrap {
@@ -144,7 +192,8 @@ window.__ModuleLoader__.load({
 }
 `;
 
-		function ModeChip({ sessionId, useProjection, useAccess, locked, setMode, exitPlan }) {
+		function ModeChip({ sessionId, useProjection, useAccess, locked, setMode, exitPlan, t }) {
+			const translate = typeof t === "function" ? t : fallbackTranslate;
 			const stored = useProjection("astronexusMode");
 			const plan = useProjection("plan");
 			const canExecute = useAccess === undefined || useAccess("commands/execute") !== false;
@@ -217,10 +266,10 @@ window.__ModuleLoader__.load({
 							key: "chip",
 							type: "button",
 							className: "astronexus-mode-chip astronexus-mode-chip--plan",
-							"aria-label": "计划模式已开启，点击关闭",
+							"aria-label": translate("planModeOnAria"),
 							disabled: locked === true || busy || !canExecute,
 							onClick: () => { void exit(); },
-							children: "计划",
+							children: translate(MODE_LABEL_KEYS.plan),
 						}),
 						error !== null ? jsx("span", {
 							key: "error",
@@ -233,7 +282,10 @@ window.__ModuleLoader__.load({
 				});
 			}
 
-			const items = MODE_ORDER.map((id) => ({ id, label: MODE_LABELS[id] }));
+			const items = MODE_ORDER.map((id) => ({
+				id,
+				label: translate(MODE_LABEL_KEYS[id]),
+			}));
 			return jsx("span", {
 				ref: rootRef,
 				className: "astronexus-mode-wrap",
@@ -244,15 +296,15 @@ window.__ModuleLoader__.load({
 						className: "astronexus-mode-chip"
 							+ (mode === "plan" ? " astronexus-mode-chip--plan" : "")
 							+ (mode === "chat" ? " astronexus-mode-chip--chat" : ""),
-						"aria-label": "会话模式：" + MODE_LABELS[mode],
+						"aria-label": translate("modeMenuAria", { mode: translate(MODE_LABEL_KEYS[mode]) }),
 						"aria-haspopup": "menu",
 						"aria-expanded": open,
 						disabled: locked === true || busy || !canExecute,
-						title: MODE_DESCRIPTIONS[mode],
+						title: translate(MODE_DESCRIPTION_KEYS[mode]),
 						onClick: () => setOpen((value) => !value),
 						children: [
 							jsx("span", { key: "dot", className: "astronexus-mode-dot", "aria-hidden": true }),
-							jsx("span", { key: "label", children: MODE_LABELS[mode] }),
+							jsx("span", { key: "label", children: translate(MODE_LABEL_KEYS[mode]) }),
 							jsx("span", { key: "caret", className: "astronexus-mode-caret", "aria-hidden": true, children: "▾" }),
 						],
 					}),
@@ -297,21 +349,33 @@ window.__ModuleLoader__.load({
 			if (ctx && typeof ctx.effect === "function") {
 				ctx.effect(() => () => tag.remove());
 			}
+			if (ctx && ctx.locale && typeof ctx.locale.register === "function") {
+				const register = () => ctx.locale.register(NS, dictionaries);
+				if (typeof ctx.effect === "function") {
+					ctx.effect(register, "astronexus-identity: dictionaries");
+				} else {
+					register();
+				}
+			}
+			const translate = ctx && ctx.locale && typeof ctx.locale.bind === "function"
+				? ctx.locale.bind(NS)
+				: fallbackTranslate;
 			if (!ctx || !ctx.slots || typeof ctx.slots.inject !== "function") return;
 			ctx.slots.inject("conversation.input.plan", () => ctx.slots.register({
 				name: "conversation.input.plan",
 				priority: -1,
+				locale: NS,
 				inject: (sessionId) => ({
 					setMode: async (mode) => {
 						const result = await ctx.remote.commands.execute(sessionId, `/mode ${mode}`, []);
 						if (!result.ok) return `${result.error.message} (${result.error.code})`;
-						if (result.value === undefined) return `unknown command: /mode ${mode}`;
+						if (result.value === undefined) return translate("unknownModeCommand", { mode });
 						return null;
 					},
 					exitPlan: async () => {
 						const result = await ctx.remote.commands.execute(sessionId, "/plan off", []);
 						if (!result.ok) return `${result.error.message} (${result.error.code})`;
-						if (result.value === undefined) return "unknown command: /plan off";
+						if (result.value === undefined) return translate("unknownPlanOffCommand");
 						return null;
 					},
 				}),
@@ -321,10 +385,11 @@ window.__ModuleLoader__.load({
 		exports.__modeTest = Object.freeze({
 			MODE_ORDER,
 			MODE_LABELS,
+			dictionaries,
 			modeLabel: (id) => MODE_LABELS[id] || id,
 		});
 		exports.apply = apply;
-		exports.inject = ["slots", "remote", "remote.commands"];
+		exports.inject = ["slots", "remote", "remote.commands", "locale"];
 		exports.name = "astronexus-identity";
 		return module.exports;
 	},

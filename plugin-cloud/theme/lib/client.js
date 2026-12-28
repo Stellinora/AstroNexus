@@ -6,10 +6,32 @@ window.__ModuleLoader__.load({
 		const { jsx } = require("react/jsx-runtime");
 		const { useCallback, useEffect, useRef, useState } = require("react");
 
+		const NS = "astronexusTheme";
+		const dictionaries = Object.freeze({
+			zh: Object.freeze({
+				notificationTitle: "AstroNexus 审批",
+				previewBadge: "预览版",
+			}),
+			en: Object.freeze({
+				notificationTitle: "AstroNexus approval",
+				previewBadge: "Preview",
+			}),
+		});
+
+		function fallbackTranslate(key, params) {
+			const template = Object.prototype.hasOwnProperty.call(dictionaries.zh, key)
+				? dictionaries.zh[key]
+				: key;
+			if (!params) return template;
+			return template.replace(/\{(\w+)\}/g, (match, name) => (
+				name in params ? String(params[name]) : match
+			));
+		}
+
 		const BRAND_DEFAULTS = Object.freeze({
 			name: "AstroNexus",
 			title: "AstroNexus",
-			notificationTitle: "AstroNexus 审批",
+			notificationTitle: dictionaries.zh.notificationTitle,
 			mark: "/favicon.svg",
 			markDark: "/favicon-dark.svg",
 			favicon: "/favicon.svg",
@@ -18,7 +40,40 @@ window.__ModuleLoader__.load({
 			manifest: "/manifest.webmanifest",
 		});
 		let brandState = { ...BRAND_DEFAULTS };
+		let brandNotificationTitleFromServer = false;
+		let translateTheme = fallbackTranslate;
+		let translateCommon = null;
 		const brandListeners = new Set();
+
+		function localizedNotificationTitle() {
+			const value = translateTheme("notificationTitle");
+			return typeof value === "string" && value.trim() !== "" && value !== "notificationTitle"
+				? value.trim()
+				: BRAND_DEFAULTS.notificationTitle;
+		}
+
+		function applyLocalizedNotificationTitle() {
+			if (brandNotificationTitleFromServer) return;
+			const next = localizedNotificationTitle();
+			if (brandState.notificationTitle === next) return;
+			brandState = { ...brandState, notificationTitle: next };
+			for (const listener of brandListeners) listener();
+		}
+
+		function previewBadgeLabels(t, commonT) {
+			const labels = new Set();
+			const add = (value, key) => {
+				if (typeof value !== "string") return;
+				const text = value.trim();
+				if (text === "" || text === key) return;
+				labels.add(text);
+			};
+			if (typeof t === "function") add(t("previewBadge"), "previewBadge");
+			if (typeof commonT === "function") add(commonT("hero.preview"), "hero.preview");
+			add(dictionaries.zh.previewBadge, "previewBadge");
+			add(dictionaries.en.previewBadge, "previewBadge");
+			return [...labels];
+		}
 
 		function useBrand() {
 			const [, setRevision] = useState(0);
@@ -110,7 +165,11 @@ window.__ModuleLoader__.load({
 							next[key] = value[key].trim();
 						}
 					}
+					brandNotificationTitleFromServer = next.notificationTitle !== undefined;
 					brandState = { ...brandState, ...next };
+					if (!brandNotificationTitleFromServer) {
+						brandState = { ...brandState, notificationTitle: localizedNotificationTitle() };
+					}
 					for (const listener of brandListeners) listener();
 					applyBrandToDocument();
 				})
@@ -259,8 +318,9 @@ body[data-ds-dark-theme] .astronexus-brand-mark__dark {
 		function hidePreviewBadge() {
 			const hero = document.querySelector('[class*="hero"]');
 			if (!hero) return;
+			const labels = previewBadgeLabels(translateTheme, translateCommon);
 			for (const el of hero.querySelectorAll("span,div")) {
-				if (el.children.length === 0 && (el.textContent === "预览版" || el.textContent === "Preview")) {
+				if (el.children.length === 0 && labels.includes(el.textContent)) {
 					el.style.display = "none";
 				}
 			}
@@ -272,6 +332,28 @@ body[data-ds-dark-theme] .astronexus-brand-mark__dark {
 			document.head.appendChild(tag);
 			if (ctx && typeof ctx.effect === "function") {
 				ctx.effect(() => () => tag.remove());
+			}
+			if (ctx && ctx.locale && typeof ctx.locale.register === "function") {
+				const register = () => ctx.locale.register(NS, dictionaries);
+				if (typeof ctx.effect === "function") {
+					ctx.effect(register, "astronexus-theme: dictionaries");
+				} else {
+					register();
+				}
+			}
+			if (ctx && ctx.locale && typeof ctx.locale.bind === "function") {
+				translateTheme = ctx.locale.bind(NS);
+				translateCommon = ctx.locale.bind("common");
+			}
+			applyLocalizedNotificationTitle();
+			if (ctx && ctx.locale && typeof ctx.locale.subscribe === "function" && typeof ctx.effect === "function") {
+				ctx.effect(
+					() => ctx.locale.subscribe(() => {
+						applyLocalizedNotificationTitle();
+						hidePreviewBadge();
+					}),
+					"astronexus-theme: locale",
+				);
 			}
 			loadBrand();
 			if (ctx && ctx.slots) {
@@ -302,9 +384,11 @@ body[data-ds-dark-theme] .astronexus-brand-mark__dark {
 		exports.__brandTest = Object.freeze({
 			BRAND_DEFAULTS,
 			brandIconType,
+			dictionaries,
+			previewBadgeLabels,
 		});
 		exports.apply = apply;
-		exports.inject = ["slots"];
+		exports.inject = ["slots", "locale"];
 		exports.name = "astronexus-theme";
 		return module.exports;
 	},
