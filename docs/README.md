@@ -2,7 +2,7 @@
 
 AstroNexus 的当前架构、使用与运维文档。云端 DSH 是唯一交互入口和会话 / 记忆权威，设备只作为出站能力端。
 
-当前已发布：云端 `0.2.3`（`cloud-v0.2.3`），客户端 `0.1.6`（`client-v0.1.6`）；仓库目标：云端 `0.2.4` / 客户端 `0.2.0`（未发布）。DSH `0.3.0-rc.4`，Node `24.22.3`。下载与发布资产见 [release/README.md](../release/README.md)。
+当前已发布：云端 `0.2.4`（`cloud-v0.2.4`），客户端 `0.2.0`（`client-v0.2.0`）；DSH `0.3.0-rc.4`，Node `24.22.3`。下载与发布资产见 [release/README.md](../release/README.md)。
 
 ## 架构
 
