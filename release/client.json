@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "line": "client",
   "product": "AstroNexus Client Agent",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "channel": "stable",
   "prerelease": false,
-  "tag": "client-v0.1.5",
+  "tag": "client-v0.1.6",
   "repository": "Stellinora/AstroNexus",
   "package": {
     "name": "@astronexus/dsh-client-agent",

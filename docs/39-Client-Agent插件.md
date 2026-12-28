@@ -1,6 +1,6 @@
 # 39 · Client Agent 插件
 
-`@astronexus/dsh-client-agent`：把本机 DSH 宿主接入云端成为设备，长轮询领取任务并在本地隔离 Agent/session 中执行、回报结果。当前版本 `0.1.5`（`client-v0.1.5`），`private: true`，由 GitHub Release tarball 分发；DSH `^0.3.0-rc.2`（验证 `0.3.0-rc.4`），Node `>=24`。
+`@astronexus/dsh-client-agent`：把本机 DSH 宿主接入云端成为设备，长轮询领取任务并在本地隔离 Agent/session 中执行、回报结果。当前版本 `0.1.6`（`client-v0.1.6`），`private: true`，由 GitHub Release tarball 分发；DSH `^0.3.0-rc.2`（验证 `0.3.0-rc.4`），Node `>=24`。
 
 ## 安装
 

@@ -10,13 +10,8 @@ npm registry 发布物，通过 GitHub Release 上的 npm 风格 tarball 分发�
 
 ## 本版变化（@PRODUCT_VERSION@）
 
-- **任务默认权限预设**：新增 `permissionPreset` 配置，默认 `danger-full-access`，云端委派任务按
-  本地用户权限执行；可覆盖预设或留空沿用部署默认。配合 DSH 补丁
-  `0005-decouple-approval-from-preset.patch`，切换权限预设只改 `sandbox/mode` 与
-  `permission/preset`，不再连带改写 `approvalPolicy`。
-- 云端侧的主工作区根默认 `cwd`、能力展示区分“未声明/被路由拒绝”、离线快速失败与超时返回
-  `taskId`/`state`、记忆污染治理和 workspace 测试统计见同版本 `cloud-v@PRODUCT_VERSION@` Release
-  notes。
+- **C7 即时取消**：任务运行期间新增 `/cancel-wait` 长轮询 watcher；云端 owner 取消可立即到达设备并中止本地任务；旧云端/旧网关没有该路由时回退 heartbeat。瞬时网络错误按退避重试，任务结束或取消时清理 watcher。
+- 0.1.5 的任务权限预设等能力继续保留；与云端 0.2.1+ 配合可获得即时取消，旧云端仍安全回退 heartbeat。
 
 ## 版本信息
 
@@ -102,6 +97,7 @@ workspace target 的任务不要求本机填写 `allowedRoots` / `workingDirecto
 
 ## 验证状态与已知边界（@CHANNEL@）
 
+- **0.1.6 验证**：新增 C7 watcher、heartbeat 回退、瞬时错误重试和任务中止的单元测试；真实设备端 C7 验收仍需在设备上完成。
 - 本版本的 tarball SHA-256 可对照 manifest 复核。发布工程在隔离的 DSH `@DSH_VALIDATED@` 临时
   profile 中验证官方 `dsh plugin --profile <profile> add <tarball>` 安装，以及解压后从内层
   `package/` 加载插件入口（自带 `node_modules/` 中的 `@deepseek-ai/schemastery`）；`--dump-config`
