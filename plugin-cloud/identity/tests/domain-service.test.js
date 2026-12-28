@@ -1068,6 +1068,312 @@ test("owner workspaceRoots canonicalize symlinks before allowing a session direc
 	}
 });
 
+test("native ordinary new sessions enforce workspaceRoots and fail closed on missing cwd", async () => {
+	const base = mkdtempSync(join(tmpdir(), "astronexus-native-roots-"));
+	const root = join(base, "allowed");
+	const outside = join(base, "outside");
+	mkdirSync(root);
+	mkdirSync(outside);
+	try {
+		const host = await createHost({
+			now: 10_000,
+			config: {
+				defaultDomainId: "scoped",
+				domains: [
+					{
+						id: "scoped",
+						defaultMode: "build",
+						allowedModes: ["build"],
+						workspaceRoots: [root],
+					},
+				],
+			},
+		});
+		const allowed = await host.createSession({ cwd: join(root, "project") });
+		assert.equal(host.domains.sessionDomain(allowed.sessionId).domainId, "scoped");
+		assert.equal(host.agents.get(allowed.sessionId).session.header.cwd, join(root, "project"));
+
+		await assert.rejects(
+			host.createSession({ cwd: join(outside, "project") }),
+			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
+		);
+		assert.equal(host.sessionController.requests.at(-1).cwd, join(outside, "project"));
+
+		// A native ordinary session without a cwd cannot be admitted to a restricted domain.
+		assert.throws(
+			() => host.emit("session/created", makeSession("native-missing-cwd", { createdAt: 20_000 })),
+			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_REQUIRED",
+		);
+	} finally {
+		rmSync(base, { recursive: true, force: true });
+	}
+});
+
+test("native fork, schedule and subagent sessions enforce inherited domain workspaceRoots", async () => {
+	const base = mkdtempSync(join(tmpdir(), "astronexus-native-inherited-"));
+	const root = join(base, "allowed");
+	const outside = join(base, "outside");
+	mkdirSync(root);
+	mkdirSync(outside);
+	try {
+		const host = await createHost({
+			now: 10_000,
+			config: {
+				domains: [
+					{
+						id: "scoped",
+						defaultMode: "build",
+						allowedModes: ["build"],
+						workspaceRoots: [root],
+					},
+				],
+			},
+		});
+		seedBinding(host.dbPath, {
+			sessionId: "parent",
+			domainId: "scoped",
+			source: "owner",
+		});
+		host.emit(
+			"session/created",
+			makeSession("parent", { createdAt: 20_000, cwd: join(root, "project") }),
+		);
+
+		// Ordinary fork: the DSH patch pre-binds the child and its header has no parent link.
+		host.domains.inheritFork("fork-allowed", "parent");
+		host.emit(
+			"session/created",
+			makeSession("fork-allowed", { createdAt: 20_000, cwd: join(root, "project") }),
+		);
+		assert.equal(host.domains.sessionDomain("fork-allowed").source, "fork");
+
+		host.domains.inheritFork("fork-denied", "parent");
+		assert.throws(
+			() =>
+				host.emit(
+					"session/created",
+					makeSession("fork-denied", { createdAt: 20_000, cwd: join(outside, "project") }),
+				),
+			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
+		);
+
+		// Schedule `new`/`new_once`: the schedule patch pre-binds the reserved session id.
+		host.domains.bindSchedule("schedule-1", "parent");
+		host.domains.inheritSchedule("schedule-allowed", "schedule-1");
+		host.emit(
+			"session/created",
+			makeSession("schedule-allowed", { createdAt: 20_000, cwd: join(root, "project") }),
+		);
+		assert.equal(host.domains.sessionDomain("schedule-allowed").source, "schedule");
+
+		host.domains.inheritSchedule("schedule-denied", "schedule-1");
+		assert.throws(
+			() =>
+				host.emit(
+					"session/created",
+					makeSession("schedule-denied", { createdAt: 20_000, cwd: join(outside, "project") }),
+				),
+			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
+		);
+
+		// Subagents inherit through SessionHeader.parentSession.
+		host.emit(
+			"session/created",
+			makeSession("subagent-allowed", {
+				createdAt: 20_000,
+				cwd: join(root, "project"),
+				origin: "subagent",
+				parentSession: "parent",
+			}),
+		);
+		assert.equal(host.domains.sessionDomain("subagent-allowed").source, "subagent");
+
+		assert.throws(
+			() =>
+				host.emit(
+					"session/created",
+					makeSession("subagent-denied", {
+						createdAt: 20_000,
+						cwd: join(outside, "project"),
+						origin: "subagent",
+						parentSession: "parent",
+					}),
+				),
+			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
+		);
+
+		// Missing cwd on an inherited restricted domain fails closed too.
+		host.domains.inheritFork("fork-missing-cwd", "parent");
+		assert.throws(
+			() =>
+				host.emit(
+					"session/created",
+					makeSession("fork-missing-cwd", { createdAt: 20_000 }),
+				),
+			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_REQUIRED",
+		);
+
+		// The unrestricted default domain is unaffected, including a session without a cwd.
+		host.emit("session/created", makeSession("default-session", { createdAt: 20_000 }));
+		assert.equal(host.domains.sessionDomain("default-session").domainId, "default");
+	} finally {
+		rmSync(base, { recursive: true, force: true });
+	}
+});
+
+test("native workspaceRoots canonicalize symlinks before admitting a session", async () => {
+	const base = mkdtempSync(join(tmpdir(), "astronexus-native-symlink-"));
+	const root = join(base, "allowed");
+	const outside = join(base, "outside");
+	mkdirSync(root);
+	mkdirSync(outside);
+	symlinkSync(outside, join(root, "link"), "dir");
+	try {
+		const host = await createHost({
+			now: 10_000,
+			config: {
+				defaultDomainId: "scoped",
+				domains: [
+					{
+						id: "scoped",
+						defaultMode: "build",
+						allowedModes: ["build"],
+						workspaceRoots: [root],
+					},
+				],
+			},
+		});
+		assert.throws(
+			() =>
+				host.emit(
+					"session/created",
+					makeSession("symlink-escape", {
+						createdAt: 20_000,
+						cwd: join(root, "link", "project"),
+					}),
+				),
+			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
+		);
+		host.emit(
+			"session/created",
+			makeSession("symlink-inside", { createdAt: 20_000, cwd: join(root, "project") }),
+		);
+		assert.equal(host.domains.sessionDomain("symlink-inside").domainId, "scoped");
+	} finally {
+		rmSync(base, { recursive: true, force: true });
+	}
+});
+
+test("an existing restricted-domain session outside its roots is blocked from every tool", async () => {
+	const base = mkdtempSync(join(tmpdir(), "astronexus-native-guard-"));
+	const root = join(base, "allowed");
+	const outside = join(base, "outside");
+	mkdirSync(root);
+	mkdirSync(outside);
+	try {
+		const host = await createHost({
+			now: 10_000,
+			config: {
+				domains: [
+					{
+						id: "scoped",
+						defaultMode: "build",
+						allowedModes: ["build"],
+						workspaceRoots: [root],
+					},
+				],
+			},
+		});
+		seedBinding(host.dbPath, {
+			sessionId: "restored-outside",
+			domainId: "scoped",
+			source: "owner",
+		});
+		const restored = makeSession("restored-outside", {
+			createdAt: 20_000,
+			cwd: join(outside, "project"),
+		});
+		const restoredAgent = { id: restored.id, session: restored };
+		host.agents.byId.set(restored.id, restoredAgent);
+		// Simulate a session that was already live/restored before the creation hook could veto.
+		assert.equal(
+			host.guards[0]({ agent: restoredAgent, name: "read" }).info.code,
+			"DOMAIN_WORKSPACE_ROOT_DENIED",
+		);
+		assert.equal(
+			host.guards[0]({ agent: restoredAgent, name: "bash" }).info.code,
+			"DOMAIN_WORKSPACE_ROOT_DENIED",
+		);
+
+		seedBinding(host.dbPath, {
+			sessionId: "restored-inside",
+			domainId: "scoped",
+			source: "owner",
+		});
+		const inside = makeSession("restored-inside", {
+			createdAt: 20_000,
+			cwd: join(root, "project"),
+		});
+		const insideAgent = { id: inside.id, session: inside };
+		host.agents.byId.set(inside.id, insideAgent);
+		assert.equal(host.guards[0]({ agent: insideAgent, name: "read" }), undefined);
+	} finally {
+		rmSync(base, { recursive: true, force: true });
+	}
+});
+
+test("owner quarantine resolution into a restricted domain stays subject to workspaceRoots", async () => {
+	const base = mkdtempSync(join(tmpdir(), "astronexus-resolve-roots-"));
+	const root = join(base, "allowed");
+	const outside = join(base, "outside");
+	mkdirSync(root);
+	mkdirSync(outside);
+	try {
+		const host = await createHost({
+			now: 10_000,
+			config: {
+				domains: [
+					{
+						id: "scoped",
+						defaultMode: "build",
+						allowedModes: ["build"],
+						workspaceRoots: [root],
+					},
+				],
+			},
+		});
+		for (const [sessionId, cwd] of [
+			["resolved-outside", join(outside, "project")],
+			["resolved-inside", join(root, "project")],
+		]) {
+			const session = makeSession(sessionId, {
+				createdAt: 20_000,
+				isSeeded: true,
+				cwd,
+			});
+			host.emit("session/created", session);
+			assert.equal(host.domains.sessionDomain(sessionId).domainId, "quarantine");
+			const response = await host.callRoute("POST", "/_astronexus/domains/resolve", {
+				sessionId,
+				domainId: "scoped",
+			});
+			assert.equal(response.status, 200);
+			const agent = { id: sessionId, session };
+			host.agents.byId.set(sessionId, agent);
+			if (sessionId === "resolved-outside") {
+				assert.equal(
+					host.guards[0]({ agent, name: "read" }).info.code,
+					"DOMAIN_WORKSPACE_ROOT_DENIED",
+				);
+			} else {
+				assert.equal(host.guards[0]({ agent, name: "read" }), undefined);
+			}
+		}
+	} finally {
+		rmSync(base, { recursive: true, force: true });
+	}
+});
+
 test("owner route verifies the returned session id and rejects a mismatch", async () => {
 	const host = await createHost({
 		now: 10_000,

@@ -16,6 +16,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { DOMAIN_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+import {
+  canonicalizeWorkspacePathSync,
+  canonicalizeWorkspaceRootsSync,
+  targetWithinWorkspaceRoots,
+  workspaceRootsUsable,
+} from "@astronexus/dsh-domain/identity/workspace-roots.ts";
 
 import {
   createDomainRuntime,
@@ -100,6 +106,53 @@ function domainUnavailable(message = "Session domain is unavailable.") {
   const error = new Error(message);
   error.code = "DOMAIN_UNAVAILABLE";
   return error;
+}
+
+function domainWorkspaceError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+/**
+ * Enforce a domain's non-empty `workspaceRoots` against one session's recorded working
+ * directory. The roots and target are canonicalized synchronously so a symlinked ancestor
+ * cannot turn an apparently in-root directory into an escape. A missing, relative or
+ * unreadable target fails closed; domains without `workspaceRoots` are untouched.
+ */
+function assertSessionWorkspaceRoot(domain, session) {
+  const roots = domain && Array.isArray(domain.workspaceRoots) ? domain.workspaceRoots : [];
+  if (roots.length === 0) return;
+  if (!workspaceRootsUsable(roots)) {
+    throw domainWorkspaceError(
+      "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE",
+      `domain "${domain.id}" workspaceRoots must contain only absolute paths`,
+    );
+  }
+  const header = session && session.header && typeof session.header === "object"
+    ? session.header
+    : {};
+  const cwd = typeof header.cwd === "string" ? header.cwd : "";
+  if (cwd.trim() === "") {
+    throw domainWorkspaceError(
+      "DOMAIN_WORKSPACE_ROOT_REQUIRED",
+      `session in domain "${domain.id}" has no working directory; workspaceRoots cannot be enforced`,
+    );
+  }
+  const canonicalRoots = canonicalizeWorkspaceRootsSync(roots);
+  const canonicalCwd = canonicalizeWorkspacePathSync(cwd);
+  if (canonicalRoots === undefined || canonicalCwd === undefined) {
+    throw domainWorkspaceError(
+      "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE",
+      `domain "${domain.id}" workspaceRoots could not be resolved safely`,
+    );
+  }
+  if (!targetWithinWorkspaceRoots(canonicalRoots, canonicalCwd)) {
+    throw domainWorkspaceError(
+      "DOMAIN_WORKSPACE_ROOT_DENIED",
+      `session directory "${cwd}" is outside the workspaceRoots of domain "${domain.id}"`,
+    );
+  }
 }
 
 function moreRestrictive(left, right) {
@@ -710,6 +763,23 @@ export async function apply(ctx, rawConfig = {}) {
           info: { name: exec.name, code: "DOMAIN_UNRESOLVED" },
         };
       }
+      // Defense in depth for sessions that predate this check or were restored/live when the
+      // policy was introduced: a session outside its domain workspaceRoots may not use any
+      // tool, including read-only ones, until the owner resolves it to a matching domain.
+      try {
+        assertSessionWorkspaceRoot(domain, agent.session);
+      } catch (error) {
+        const code = error && typeof error.code === "string"
+          ? error.code
+          : "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE";
+        const reason = error instanceof Error
+          ? error.message
+          : "Session working directory is outside the domain workspaceRoots.";
+        return {
+          reason,
+          info: { name: exec.name, code, reason },
+        };
+      }
       if (domain.tools.deny.includes(toolName)) {
         const reason = `Domain "${domain.id}" does not allow tool "${toolName}".`;
         return {
@@ -775,10 +845,16 @@ export async function apply(ctx, rawConfig = {}) {
         if (sessionId === "") return;
         const before = domainRuntime.getSession(sessionId);
         const binding = domainRuntime.ensureBinding(session);
-        if (before !== undefined || binding === undefined) return;
-        if (binding.domainId === QUARANTINE_DOMAIN_ID) return;
+        if (binding === undefined || binding.domainId === QUARANTINE_DOMAIN_ID) return;
         const domain = domainRuntime.getDomain(binding.domainId);
-        if (!domain || domain.defaultMode === "build") return;
+        // A binding to a domain the owner no longer configures is already blocked by the tool
+        // guard (DOMAIN_UNRESOLVED); keep the historical admission behavior for that case.
+        if (!domain) return;
+        // Native DSH ordinary, fork, schedule and subagent sessions all enter the store
+        // through this announcement. A synchronous throw vetoes creation before the session
+        // can be used, so a restricted domain never admits an unverified cwd.
+        assertSessionWorkspaceRoot(domain, session);
+        if (before !== undefined || domain.defaultMode === "build") return;
         const fresh = session.seq === 0 ||
           (Array.isArray(session.events) && session.events.length === 0);
         if (fresh) modeService.queueDefault(session, domain.defaultMode);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -14,6 +14,10 @@ import {
 import { DomainBindingError } from "../identity/contracts.ts";
 import { SqliteDomainStore } from "../identity/sqlite-store.ts";
 import {
+  canonicalizeWorkspacePath,
+  canonicalizeWorkspacePathSync,
+  canonicalizeWorkspaceRoots,
+  canonicalizeWorkspaceRootsSync,
   isAbsoluteWorkspacePath,
   targetWithinWorkspaceRoots,
   workspacePathWithin,
@@ -269,4 +273,36 @@ test("workspace root policy uses absolute path containment and fails closed on u
   assert.equal(targetWithinWorkspaceRoots(["/srv/a", "workspace-id"], "/srv/a/c"), false);
   assert.equal(workspaceRootsUsable(["/srv/a"]), true);
   assert.equal(workspaceRootsUsable(["/srv/a", "relative"]), false);
+});
+
+test("workspace path canonicalization resolves symlinks and reattaches missing tails", async () => {
+  const base = mkdtempSync(join(tmpdir(), "astronexus-workspace-roots-"));
+  const root = join(base, "allowed");
+  const outside = join(base, "outside");
+  mkdirSync(root);
+  mkdirSync(outside);
+  symlinkSync(outside, join(root, "link"), "dir");
+  try {
+    const canonicalRoot = await canonicalizeWorkspacePath(root);
+    const canonicalOutside = await canonicalizeWorkspacePath(outside);
+    assert.ok(canonicalRoot);
+    assert.ok(canonicalOutside);
+    assert.equal(await canonicalizeWorkspacePath(join(root, "project")), join(canonicalRoot, "project"));
+    assert.equal(
+      await canonicalizeWorkspacePath(join(root, "link", "project")),
+      join(canonicalOutside, "project"),
+    );
+    assert.equal(
+      canonicalizeWorkspacePathSync(join(root, "link", "project")),
+      join(canonicalOutside, "project"),
+    );
+    assert.equal(await canonicalizeWorkspacePath("relative"), undefined);
+    assert.equal(canonicalizeWorkspacePathSync("relative"), undefined);
+    assert.deepEqual(await canonicalizeWorkspaceRoots([root]), [canonicalRoot]);
+    assert.deepEqual(canonicalizeWorkspaceRootsSync([root]), [canonicalRoot]);
+    assert.equal(await canonicalizeWorkspaceRoots([root, "relative"]), undefined);
+    assert.equal(canonicalizeWorkspaceRootsSync([root, "relative"]), undefined);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });

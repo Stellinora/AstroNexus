@@ -13,11 +13,11 @@
  * Mutations are audited in the shared `memory.db` append-only session_ops_audit table.
  */
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
-import { posix, win32 } from "node:path";
 
 import { DomainBindingError } from "@astronexus/dsh-domain/identity/contracts.ts";
 import {
+  canonicalizeWorkspacePath,
+  canonicalizeWorkspaceRoots,
   targetWithinWorkspaceRoots,
   workspacePathStyle,
   workspaceRootsUsable,
@@ -67,43 +67,6 @@ function mapControllerError(error) {
   if (code === "gateway/internal") return new HttpError(502, "session creation failed", code);
   if (code !== undefined) return new HttpError(400, message, code);
   return new HttpError(500, "session creation failed", "SESSION_CREATE_FAILED");
-}
-
-/**
- * Resolve the existing prefix of a local path through realpath and re-attach a missing tail.
- * A symlinked ancestor therefore cannot make an apparently in-root cwd escape the root. A
- * path that cannot be inspected (permission error, unexpected failure) returns undefined so
- * the caller fails closed.
- */
-async function canonicalizeLocalPath(value) {
-  const style = workspacePathStyle(value);
-  if (style === undefined) return undefined;
-  const path = style === "win32" ? win32 : posix;
-  let current = path.resolve(value);
-  const tail = [];
-  for (let depth = 0; depth < 4096; depth += 1) {
-    try {
-      const real = await realpath(current);
-      return path.join(real, ...tail.reverse());
-    } catch (error) {
-      if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") return undefined;
-      const parent = path.dirname(current);
-      if (parent === current) return path.normalize(value);
-      tail.push(path.basename(current));
-      current = parent;
-    }
-  }
-  return undefined;
-}
-
-async function canonicalizeLocalRoots(roots) {
-  const canonical = [];
-  for (const root of roots) {
-    const resolved = await canonicalizeLocalPath(root);
-    if (resolved === undefined) return undefined;
-    canonical.push(resolved);
-  }
-  return canonical;
 }
 
 /**
@@ -274,8 +237,8 @@ export function createDomainOwnerHandler({
         message: `domain "${domain.id}" workspaceRoots require an absolute session directory`,
       };
     }
-    const canonicalRoots = await canonicalizeLocalRoots(roots);
-    const canonicalTarget = await canonicalizeLocalPath(target);
+    const canonicalRoots = await canonicalizeWorkspaceRoots(roots);
+    const canonicalTarget = await canonicalizeWorkspacePath(target);
     if (canonicalRoots === undefined || canonicalTarget === undefined) {
       return {
         ok: false,
@@ -473,7 +436,7 @@ export function createDomainOwnerHandler({
       if (agent) {
         const headerCwd = agent.session?.header?.cwd;
         const canonicalCreated = typeof headerCwd === "string"
-          ? await canonicalizeLocalPath(headerCwd)
+          ? await canonicalizeWorkspacePath(headerCwd)
           : undefined;
         if (
           canonicalCreated === undefined
