@@ -47,7 +47,7 @@ test("status route is an exact GET route that exposes only runtime status", asyn
     },
   };
   const snapshot = {
-    version: "0.1.6",
+    version: "0.2.0",
     state: "connected",
     connected: true,
     configured: true,

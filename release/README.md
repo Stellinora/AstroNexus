@@ -1,6 +1,6 @@
 # 发行线与发布
 
-cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。手机端 Android 客户端将另开一条发布线（尚未实现）；iOS 不发布官方包，只保留源码与构建说明。当前已发布 cloud 0.2.3，client-agent 为 0.1.6；多租户明确不做。
+cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。手机端 Android 客户端将另开一条发布线（尚未实现）；iOS 不发布官方包，只保留源码与构建说明。当前已发布 cloud 0.2.3，client-agent 为 0.1.6；仓库目标 cloud 0.2.4 / client-agent 0.2.0（未发布）；多租户明确不做。
 
 ## 当前已发布
 
@@ -9,7 +9,7 @@ cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `clou
 | cloud | 0.2.3 | [`cloud-v0.2.3`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.2.3) | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.2.3@sha256:07ae3772b40b3733714d661037edde1135e589a3af306cac2c0942b2afcb58c5` | 基座 `0.3.0-rc.4` | `24.22.3` |
 | client-agent | 0.1.6 | [`client-v0.1.6`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.1.6) | `@astronexus/dsh-client-agent`（GitHub Release tarball） | 兼容 `^0.3.0-rc.2`，已验证 `0.3.0-rc.4` | `>=24` |
 
-cloud 不生成 `latest` 镜像标签，发布包固定到 `tag@digest`。
+`release/cloud.json` 已切到 `0.2.4` / `cloud-v0.2.4`，`release/client.json` 已切到 `0.2.0` / `client-v0.2.0`（均未发布）；本表仍是当前已发布版本。cloud 不生成 `latest` 镜像标签，发布包固定到 `tag@digest`。
 
 Release 资产：
 
