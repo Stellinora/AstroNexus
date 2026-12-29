@@ -54,7 +54,7 @@
           port: 3090
         upstream:
           protocol: http
-          host: 127.0.0.1
+          host: !!js process.env.CLIENT_GATEWAY_UPSTREAM_HOST || '127.0.0.1'
           port: 3080
         ownerAuth:
           secretEnv: CLIENT_GATEWAY_OWNER_SECRET

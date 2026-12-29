@@ -141,7 +141,11 @@ if [[ "$profile" != "worker" && -f /opt/astronexus/gateway/cli.mjs ]]; then
 fi
 
 if [[ "$profile" == *-web ]]; then
-  args+=(--no-open --host "$(hostname -i | awk '{print $1}')")
+  dsh_host="$(hostname -i | awk '{print $1}')"
+  args+=(--no-open --host "$dsh_host")
+  # The Client Gateway relays to the same Web listener; inside the container it
+  # is bound to the container IP, not loopback.
+  export CLIENT_GATEWAY_UPSTREAM_HOST="${CLIENT_GATEWAY_UPSTREAM_HOST:-$dsh_host}"
   if [[ -n "${DSH_PUBLIC_URL:-}" ]]; then
     args+=(--public-url "$DSH_PUBLIC_URL")
   fi

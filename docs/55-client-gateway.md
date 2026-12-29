@@ -172,6 +172,7 @@ Gateway 将 owner token 映射到 owner 身份；以下路由 owner-only：
 
 - Web bundle 已装配 `astronexus-client-gateway` 行；默认 `disabled`，仅当 `CLIENT_GATEWAY_OWNER_SECRET` 和 `CLIENT_GATEWAY_TOKEN_SECRET` 同时存在时启用。
 - 启用前设置：`CLIENT_GATEWAY_ALLOWED_HOSTS`、`CLIENT_GATEWAY_ALLOWED_ORIGINS`（空 = 仅 Android/原生 bearer）、两个 secret；Gateway 监听 3090，DSH 上游仍 3080。
+- 容器内 entrypoint 会把 `CLIENT_GATEWAY_UPSTREAM_HOST` 设为 DSH Web 的容器 IP；手工部署时按实际监听地址设置。
 - Gateway 不终止 TLS；生产必须放在 TLS 反代之后。
 - `allowedOrigins` 为空时独立 Web 会被 CORS 拒绝；client-ui 上线前配置其 origin。
 
