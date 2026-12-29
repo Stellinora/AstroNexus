@@ -245,6 +245,19 @@ export function loadConfig(raw = {}, env = process.env) {
     { min: 1, max: 2_147_483_647, fallback: 30 * 24 * 60 * 60 },
   );
 
+  const pairingConfig = raw.pairing ?? {};
+  const pairingTtlSeconds = integer(
+    pairingConfig.ttlSeconds ?? env.CLIENT_GATEWAY_PAIRING_TTL_SECONDS,
+    "pairing.ttlSeconds",
+    { min: 1, max: 86_400, fallback: 300 },
+  );
+  const pairingGatewayUrlRaw = optionalString(
+    pairingConfig.gatewayUrl ?? env.CLIENT_GATEWAY_PAIRING_GATEWAY_URL,
+    "pairing.gatewayUrl",
+  );
+  const pairingGatewayUrl =
+    pairingGatewayUrlRaw === undefined ? undefined : origin(pairingGatewayUrlRaw, "pairing.gatewayUrl");
+
   const cookies = raw.cookies ?? {};
   const cookieSecure = boolean(cookies.secure, "cookies.secure", false);
   const cookieSameSite = cookies.sameSite ?? "Strict";
@@ -332,6 +345,10 @@ export function loadConfig(raw = {}, env = process.env) {
       signingSecret,
       accessTtlSeconds,
       refreshTtlSeconds,
+    },
+    pairing: {
+      ttlSeconds: pairingTtlSeconds,
+      gatewayUrl: pairingGatewayUrl,
     },
     cookies: {
       secure: cookieSecure,

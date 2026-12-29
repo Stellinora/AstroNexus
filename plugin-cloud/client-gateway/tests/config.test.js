@@ -95,3 +95,23 @@ test("loadConfig rejects SameSite=None without Secure cookies", () => {
   assert.equal(config.cookies.sameSite, "None");
   assert.equal(config.cookies.secure, true);
 });
+
+test("loadConfig validates pairing lifetime and the optional QR gateway origin", () => {
+  const config = loadConfig(
+    base({ pairing: { ttlSeconds: 120, gatewayUrl: "https://gateway.example.com" } }),
+    {},
+  );
+  assert.equal(config.pairing.ttlSeconds, 120);
+  assert.equal(config.pairing.gatewayUrl, "https://gateway.example.com");
+  const fromEnv = loadConfig(base(), {
+    CLIENT_GATEWAY_PAIRING_TTL_SECONDS: "45",
+    CLIENT_GATEWAY_PAIRING_GATEWAY_URL: "https://pair.example.com",
+  });
+  assert.equal(fromEnv.pairing.ttlSeconds, 45);
+  assert.equal(fromEnv.pairing.gatewayUrl, "https://pair.example.com");
+  assert.throws(() => loadConfig(base({ pairing: { ttlSeconds: 0 } }), {}), /integer/);
+  assert.throws(
+    () => loadConfig(base({ pairing: { gatewayUrl: "https://gateway.example.com/path" } }), {}),
+    /origin/,
+  );
+});

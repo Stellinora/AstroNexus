@@ -13,11 +13,17 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+import { generatePairingCode, hashPairingCode, normalizePairingCode } from "./pairing.js";
+
 const ISSUER = "astronexus-client-gateway";
 const AUDIENCE = "astronexus-client";
 const ACCESS_TYPE = "access";
 const REFRESH_PREFIX = "agw_rt_";
 const STATE_VERSION = 1;
+const SESSION_PREFIX = "ags_";
+const PAIRING_PREFIX = "agp_";
+const SESSION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const PAIRING_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Names fixed by the public contract. */
 export const COOKIE = Object.freeze({
@@ -74,11 +80,31 @@ export function newCsrfToken() {
 }
 
 function defaultState() {
-  return { version: STATE_VERSION, epoch: 0, refreshTokens: {}, revokedAccess: {} };
+  return {
+    version: STATE_VERSION,
+    epoch: 0,
+    refreshTokens: {},
+    revokedAccess: {},
+    sessions: {},
+    pairingCodes: {},
+  };
 }
 
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function normalizeCreator(creator) {
+  const kind = creator?.kind === "pairing" ? "pairing" : "owner";
+  const auth = typeof creator?.auth === "string" && creator.auth !== "" ? creator.auth.slice(0, 64) : "owner";
+  const normalized = { kind, auth };
+  if (typeof creator?.principal === "string" && creator.principal !== "") {
+    normalized.principal = creator.principal.slice(0, 64);
+  }
+  if (kind === "pairing" && typeof creator?.pairingId === "string" && creator.pairingId !== "") {
+    normalized.pairingId = creator.pairingId.slice(0, 128);
+  }
+  return normalized;
 }
 
 /** Access and refresh token lifecycle, with revocation persisted for restarts. */
@@ -91,6 +117,7 @@ export class TokenStore {
     accessTtlSeconds,
     refreshTtlSeconds,
     statePath,
+    pairingTtlSeconds = 300,
     now = Date.now,
     log = () => {},
   }) {
@@ -98,6 +125,8 @@ export class TokenStore {
     this.accessTtlSeconds = accessTtlSeconds;
     this.refreshTtlSeconds = refreshTtlSeconds;
     this.statePath = statePath;
+    this.pairingTtlSeconds =
+      Number.isSafeInteger(pairingTtlSeconds) && pairingTtlSeconds > 0 ? pairingTtlSeconds : 300;
     this.now = now;
     this.log = log;
     this.signingKeyFingerprint = createHash("sha256").update(signingSecret).digest("hex");
@@ -110,6 +139,8 @@ export class TokenStore {
       // discard every refresh token so rotation is a complete session reset.
       this.state.epoch += 1;
       this.state.refreshTokens = {};
+      this.state.sessions = {};
+      this.state.pairingCodes = {};
       this.state.signingKeyFingerprint = this.signingKeyFingerprint;
       this.save();
     }
@@ -130,11 +161,17 @@ export class TokenStore {
       parsed.epoch < 0 ||
       !isRecord(parsed.refreshTokens) ||
       !isRecord(parsed.revokedAccess) ||
+      (parsed.sessions !== undefined && !isRecord(parsed.sessions)) ||
+      (parsed.pairingCodes !== undefined && !isRecord(parsed.pairingCodes)) ||
       (parsed.signingKeyFingerprint !== undefined && typeof parsed.signingKeyFingerprint !== "string")
     ) {
       throw new Error("client-gateway: token state file has an unsupported format");
     }
-    return parsed;
+    return {
+      ...parsed,
+      sessions: isRecord(parsed.sessions) ? parsed.sessions : {},
+      pairingCodes: isRecord(parsed.pairingCodes) ? parsed.pairingCodes : {},
+    };
   }
 
   save() {
@@ -155,9 +192,71 @@ export class TokenStore {
     for (const [jti, expiresAt] of Object.entries(this.state.revokedAccess)) {
       if (typeof expiresAt !== "number" || expiresAt <= current) delete this.state.revokedAccess[jti];
     }
+    for (const [id, session] of Object.entries(this.state.sessions)) {
+      if (!isRecord(session) || typeof session.expiresAt !== "number") {
+        delete this.state.sessions[id];
+        continue;
+      }
+      if (session.expiresAt + SESSION_RETENTION_MS <= current) delete this.state.sessions[id];
+    }
+    for (const [id, record] of Object.entries(this.state.pairingCodes)) {
+      if (!isRecord(record) || typeof record.expiresAt !== "number") {
+        delete this.state.pairingCodes[id];
+        continue;
+      }
+      if (record.expiresAt + PAIRING_RETENTION_MS <= current) delete this.state.pairingCodes[id];
+    }
   }
 
-  issueAccess() {
+  createSession(creator) {
+    const id = `${SESSION_PREFIX}${base64url(randomBytes(16))}`;
+    const current = this.now();
+    this.state.sessions[id] = {
+      id,
+      createdAt: current,
+      lastUsedAt: current,
+      expiresAt: current + this.refreshTtlSeconds * 1000,
+      revokedAt: null,
+      accessExpiresAt: null,
+      creator: normalizeCreator(creator),
+    };
+    return id;
+  }
+
+  sessionMetadata(session) {
+    const current = this.now();
+    const revokedAt = session.revokedAt ?? null;
+    const status =
+      revokedAt !== null
+        ? "revoked"
+        : typeof session.expiresAt === "number" && session.expiresAt <= current
+          ? "expired"
+          : "active";
+    return {
+      id: session.id,
+      createdAt: session.createdAt,
+      lastUsedAt: session.lastUsedAt,
+      expiresAt: session.expiresAt,
+      accessExpiresAt: session.accessExpiresAt ?? null,
+      revokedAt,
+      status,
+      creator: normalizeCreator(session.creator),
+    };
+  }
+
+  getSession(id) {
+    const session = this.state.sessions[id];
+    return isRecord(session) ? this.sessionMetadata(session) : undefined;
+  }
+
+  listSessions() {
+    return Object.values(this.state.sessions)
+      .filter(isRecord)
+      .map((session) => this.sessionMetadata(session))
+      .sort((left, right) => right.createdAt - left.createdAt);
+  }
+
+  issueAccess(sessionId) {
     const issuedAt = Math.floor(this.now() / 1000);
     const expiresAt = issuedAt + this.accessTtlSeconds;
     const payload = {
@@ -170,27 +269,51 @@ export class TokenStore {
       jti: base64url(randomBytes(18)),
       epoch: this.state.epoch,
     };
+    if (typeof sessionId === "string" && sessionId !== "") payload.sid = sessionId;
     const header = base64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
     const body = base64url(JSON.stringify(payload));
     const token = `${header}.${body}.${base64url(signature(this.signingSecret, `${header}.${body}`))}`;
+    if (typeof sessionId === "string" && sessionId !== "") {
+      const session = this.state.sessions[sessionId];
+      if (isRecord(session)) session.accessExpiresAt = expiresAt * 1000;
+    }
     return { token, payload, expiresAt: expiresAt * 1000 };
   }
 
-  issueRefresh() {
+  issueRefresh(sessionId) {
     const token = `${REFRESH_PREFIX}${base64url(randomBytes(32))}`;
     const hash = createHash("sha256").update(token).digest("hex");
-    this.state.refreshTokens[hash] = {
+    const record = {
       createdAt: this.now(),
       expiresAt: this.now() + this.refreshTtlSeconds * 1000,
       revokedAt: null,
     };
+    if (typeof sessionId === "string" && sessionId !== "") record.sessionId = sessionId;
+    this.state.refreshTokens[hash] = record;
+    if (typeof sessionId === "string" && sessionId !== "") {
+      const session = this.state.sessions[sessionId];
+      if (isRecord(session)) session.expiresAt = record.expiresAt;
+    }
     this.save();
     return token;
   }
 
-  issuePair() {
-    const access = this.issueAccess();
-    const refreshToken = this.issueRefresh();
+  issuePair({ creator, sessionId } = {}) {
+    const existing = typeof sessionId === "string" ? this.state.sessions[sessionId] : undefined;
+    let sid;
+    if (
+      isRecord(existing) &&
+      (existing.revokedAt === null || existing.revokedAt === undefined) &&
+      typeof existing.expiresAt === "number" &&
+      existing.expiresAt > this.now()
+    ) {
+      sid = sessionId;
+      existing.lastUsedAt = this.now();
+    } else {
+      sid = this.createSession(creator);
+    }
+    const access = this.issueAccess(sid);
+    const refreshToken = this.issueRefresh(sid);
     return {
       accessToken: access.token,
       refreshToken,
@@ -249,6 +372,17 @@ export class TokenStore {
     if (Object.hasOwn(this.state.revokedAccess, payload.jti)) {
       throw new TokenError("gateway/token-revoked", "access token has been revoked");
     }
+    if (typeof payload.sid === "string") {
+      const session = this.state.sessions[payload.sid];
+      if (!isRecord(session)) {
+        throw new TokenError("gateway/token-revoked", "access token has been revoked");
+      }
+      if (session.revokedAt !== null && session.revokedAt !== undefined) {
+        throw new TokenError("gateway/token-revoked", "access token has been revoked");
+      }
+      // Session activity is in-memory metadata; the next state write persists it.
+      session.lastUsedAt = this.now();
+    }
     return payload;
   }
 
@@ -269,6 +403,13 @@ export class TokenStore {
     }
     if (record.revokedAt !== null && record.revokedAt !== undefined) {
       throw new TokenError("gateway/invalid-refresh-token", "refresh token has been revoked");
+    }
+    if (typeof record.sessionId === "string") {
+      const session = this.state.sessions[record.sessionId];
+      if (!isRecord(session) || (session.revokedAt !== null && session.revokedAt !== undefined)) {
+        throw new TokenError("gateway/invalid-refresh-token", "refresh token has been revoked");
+      }
+      session.lastUsedAt = this.now();
     }
     if (record.expiresAt <= this.now()) {
       delete this.state.refreshTokens[hash];
@@ -303,7 +444,117 @@ export class TokenStore {
         record.revokedAt = current;
       }
     }
+    for (const session of Object.values(this.state.sessions)) {
+      if (isRecord(session) && (session.revokedAt === null || session.revokedAt === undefined)) {
+        session.revokedAt = current;
+      }
+    }
     this.save();
+  }
+
+  revokeSession(id) {
+    const session = this.state.sessions[id];
+    if (!isRecord(session)) return false;
+    const current = this.now();
+    if (session.revokedAt === null || session.revokedAt === undefined) session.revokedAt = current;
+    for (const record of Object.values(this.state.refreshTokens)) {
+      if (
+        isRecord(record) &&
+        record.sessionId === id &&
+        (record.revokedAt === null || record.revokedAt === undefined)
+      ) {
+        record.revokedAt = current;
+      }
+    }
+    this.save();
+    return true;
+  }
+
+  findPairingRecord(code) {
+    const normalized = normalizePairingCode(code);
+    if (normalized === undefined) return undefined;
+    const hash = hashPairingCode(normalized);
+    if (hash === undefined) return undefined;
+    for (const record of Object.values(this.state.pairingCodes)) {
+      if (isRecord(record) && record.codeHash === hash) return record;
+    }
+    return undefined;
+  }
+
+  pairingRecordStatus(record) {
+    if (record.revokedAt !== null && record.revokedAt !== undefined) return "revoked";
+    if (record.usedAt !== null && record.usedAt !== undefined) return "used";
+    if (typeof record.expiresAt !== "number" || record.expiresAt <= this.now()) return "expired";
+    return "active";
+  }
+
+  pairingMetadata(record) {
+    return {
+      id: record.id,
+      createdAt: record.createdAt,
+      expiresAt: record.expiresAt,
+      usedAt: record.usedAt ?? null,
+      revokedAt: record.revokedAt ?? null,
+      status: this.pairingRecordStatus(record),
+      createdBy: normalizeCreator(record.createdBy),
+    };
+  }
+
+  createPairingCode({ creator } = {}) {
+    const generated = generatePairingCode();
+    const id = `${PAIRING_PREFIX}${base64url(randomBytes(12))}`;
+    const current = this.now();
+    const record = {
+      id,
+      codeHash: hashPairingCode(generated.normalized),
+      createdAt: current,
+      expiresAt: current + this.pairingTtlSeconds * 1000,
+      usedAt: null,
+      revokedAt: null,
+      createdBy: normalizeCreator(creator),
+    };
+    this.state.pairingCodes[id] = record;
+    this.save();
+    return { code: generated.code, record: this.pairingMetadata(record) };
+  }
+
+  pairingStatus(code) {
+    const record = this.findPairingRecord(code);
+    if (record === undefined) return { status: "unknown" };
+    return { status: this.pairingRecordStatus(record), record: this.pairingMetadata(record) };
+  }
+
+  consumePairingCode(code) {
+    const record = this.findPairingRecord(code);
+    if (record === undefined) return { ok: false, status: "unknown" };
+    const status = this.pairingRecordStatus(record);
+    if (status !== "active") {
+      return { ok: false, status, record: this.pairingMetadata(record) };
+    }
+    record.usedAt = this.now();
+    this.save();
+    return { ok: true, status: "used", record: this.pairingMetadata(record) };
+  }
+
+  revokePairingCode(id) {
+    const record = this.state.pairingCodes[id];
+    if (!isRecord(record)) return undefined;
+    if (record.usedAt !== null && record.usedAt !== undefined) {
+      return { revoked: false, reason: "used", record: this.pairingMetadata(record) };
+    }
+    if (record.revokedAt !== null && record.revokedAt !== undefined) {
+      return { revoked: true, reason: "already-revoked", record: this.pairingMetadata(record) };
+    }
+    record.revokedAt = this.now();
+    this.save();
+    return { revoked: true, reason: "revoked", record: this.pairingMetadata(record) };
+  }
+
+  listPairingCodes() {
+    return Object.values(this.state.pairingCodes)
+      .filter(isRecord)
+      .map((record) => this.pairingMetadata(record))
+      .sort((left, right) => right.createdAt - left.createdAt);
   }
 }
 

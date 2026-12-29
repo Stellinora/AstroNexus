@@ -4,6 +4,8 @@
  * Routes:
  *   POST /client/auth/login, /refresh, /logout
  *   GET  /client/auth/me
+ *   GET/POST /client/auth/pairing, POST /client/auth/pairing/revoke
+ *   GET /client/auth/sessions, POST /client/auth/sessions/revoke
  *   ANY  /api/<allowlisted method or file route>
  *   ANY  /_astronexus/<allowlisted owner route>
  *   WS   /api/remote.mux (allowlisted `open` frames only)
@@ -34,6 +36,7 @@ import {
   serializeCookie,
 } from "./http.js";
 import { RateLimiter } from "./rate-limit.js";
+import { pairingQrPayload } from "./pairing.js";
 import { checkSource, corsHeaders, preflightHeaders } from "./policy.js";
 import { UpstreamAuthError, UpstreamSession } from "./upstream.js";
 import {
@@ -83,6 +86,17 @@ function pathPartOf(rawUrl) {
   return at === -1 ? rawUrl : rawUrl.slice(0, at);
 }
 
+function decodePathId(pathname, prefix) {
+  if (!pathname.startsWith(prefix)) return undefined;
+  const raw = pathname.slice(prefix.length);
+  if (raw === "" || raw.includes("/")) return undefined;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+}
+
 function unsafeRawPath(rawUrl) {
   const path = pathPartOf(rawUrl);
   if (path.length > 8192) return true;
@@ -130,6 +144,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     accessTtlSeconds: config.token.accessTtlSeconds,
     refreshTtlSeconds: config.token.refreshTtlSeconds,
     statePath: config.state.path,
+    pairingTtlSeconds: config.pairing.ttlSeconds,
     now,
     log,
   });
@@ -186,8 +201,8 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     owner: { id: "owner" },
   });
 
-  const issueSession = () => {
-    const pair = tokenStore.issuePair();
+  const issueSession = ({ creator, sessionId } = {}) => {
+    const pair = tokenStore.issuePair({ creator, sessionId });
     const csrf = newCsrfToken();
     return { ...pair, csrfToken: csrf };
   };
@@ -206,6 +221,20 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     }
   };
 
+  const ownerAccess = (req) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const access = authenticate(req.headers, cookies, tokenStore);
+    if (access === undefined) throw new GatewayError(401, "gateway/unauthorized", "authentication is required");
+    return { access, cookies };
+  };
+
+  const requireOwnerMutation = (req, origin, access, cookies) => {
+    if (access.kind === "cookie" && UNSAFE_METHODS.has(req.method ?? "")) {
+      requireOrigin(origin);
+      requireCsrf(req, cookies);
+    }
+  };
+
   async function login(req, res, origin, auditBase) {
     if (req.method !== "POST") {
       throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
@@ -213,15 +242,24 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     const body = await readAuthBody(req);
     const hasLaunchToken = typeof body.launchToken === "string" && body.launchToken !== "";
     const hasOwnerSecret = typeof body.ownerSecret === "string" && body.ownerSecret !== "";
-    if (hasLaunchToken === hasOwnerSecret) {
-      throw new GatewayError(400, "gateway/bad-request", "provide exactly one of launchToken or ownerSecret");
+    const hasPairingCode = typeof body.pairingCode === "string" && body.pairingCode !== "";
+    const credentials = [hasLaunchToken, hasOwnerSecret, hasPairingCode].filter(Boolean).length;
+    if (credentials !== 1) {
+      throw new GatewayError(
+        400,
+        "gateway/bad-request",
+        "provide exactly one of launchToken, ownerSecret or pairingCode",
+      );
     }
+    let pairingRecord;
+    let creator;
     if (hasLaunchToken) {
       if (!config.ownerAuth.allowLaunchToken) {
         throw new GatewayError(403, "gateway/launch-token-disabled", "launch-token login is disabled");
       }
       await upstream.authenticateLaunchToken(body.launchToken);
-    } else {
+      creator = { kind: "owner", auth: "launch-token" };
+    } else if (hasOwnerSecret) {
       if (config.ownerAuth.secret === undefined || !ownerSecretMatches(config.ownerAuth.secret, body.ownerSecret)) {
         throw new GatewayError(401, "gateway/invalid-owner-credential", "invalid owner credential");
       }
@@ -230,15 +268,59 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       } catch {
         throw new GatewayError(503, "gateway/upstream-unavailable", "DSH owner session is unavailable");
       }
+      creator = { kind: "owner", auth: "owner-secret" };
+    } else {
+      const status = tokenStore.pairingStatus(body.pairingCode);
+      if (status.status !== "active") {
+        audit.record({
+          ...auditBase,
+          event: "pairing.use",
+          outcome: "denied",
+          reason: "gateway/invalid-pairing-code",
+          auth: "pairing-code",
+          ...(status.record === undefined ? {} : { pairingId: status.record.id }),
+        });
+        throw new GatewayError(401, "gateway/invalid-pairing-code", "pairing code is invalid or expired");
+      }
+      try {
+        await upstream.ensure();
+      } catch {
+        throw new GatewayError(503, "gateway/upstream-unavailable", "DSH owner session is unavailable");
+      }
+      const consumed = tokenStore.consumePairingCode(body.pairingCode);
+      if (!consumed.ok) {
+        audit.record({
+          ...auditBase,
+          event: "pairing.use",
+          outcome: "denied",
+          reason: "gateway/invalid-pairing-code",
+          auth: "pairing-code",
+          ...(consumed.record === undefined ? {} : { pairingId: consumed.record.id }),
+        });
+        throw new GatewayError(401, "gateway/invalid-pairing-code", "pairing code is invalid or expired");
+      }
+      pairingRecord = consumed.record;
+      creator = { kind: "pairing", auth: "pairing-code", pairingId: pairingRecord.id };
     }
-    const pair = issueSession();
+    const pair = issueSession({ creator });
     audit.record({
       ...auditBase,
       event: "auth.login",
       outcome: "ok",
       principal: "owner",
-      auth: hasLaunchToken ? "launch-token" : "owner-secret",
+      auth: hasLaunchToken ? "launch-token" : hasOwnerSecret ? "owner-secret" : "pairing-code",
+      ...(pairingRecord === undefined ? {} : { pairingId: pairingRecord.id }),
     });
+    if (pairingRecord !== undefined) {
+      audit.record({
+        ...auditBase,
+        event: "pairing.use",
+        outcome: "ok",
+        principal: "owner",
+        auth: "pairing-code",
+        pairingId: pairingRecord.id,
+      });
+    }
     sendJson(res, 200, tokenPayload(pair), {
       ...(origin === undefined ? {} : corsHeaders(origin)),
       "set-cookie": cookiesFor(pair, pair.csrfToken),
@@ -260,8 +342,11 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       requireOrigin(origin);
       requireCsrf(req, cookies);
     }
-    tokenStore.consumeRefresh(token);
-    const pair = issueSession();
+    const record = tokenStore.consumeRefresh(token);
+    const pair = issueSession({
+      sessionId: record.sessionId,
+      creator: { kind: "owner", auth: "refresh" },
+    });
     audit.record({ ...auditBase, event: "auth.refresh", outcome: "ok", principal: "owner", auth: "refresh" });
     sendJson(res, 200, tokenPayload(pair), {
       ...(origin === undefined ? {} : corsHeaders(origin)),
@@ -294,8 +379,17 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     const all = body.all === true;
     if (all) tokenStore.revokeAll();
     else {
-      if (access !== undefined) tokenStore.revokeAccess(access.payload);
-      if (refreshToken !== undefined) tokenStore.revokeRefresh(refreshToken);
+      const sessionIds = new Set();
+      if (access !== undefined) {
+        tokenStore.revokeAccess(access.payload);
+        if (typeof access.payload.sid === "string") sessionIds.add(access.payload.sid);
+      }
+      if (refreshToken !== undefined) {
+        const found = tokenStore.refreshRecord(refreshToken);
+        if (typeof found?.record?.sessionId === "string") sessionIds.add(found.record.sessionId);
+        tokenStore.revokeRefresh(refreshToken);
+      }
+      for (const sessionId of sessionIds) tokenStore.revokeSession(sessionId);
     }
     audit.record({
       ...auditBase,
@@ -332,6 +426,207 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       expiresAt: access.payload.exp * 1000,
       scopes: ["owner"],
     }, origin === undefined ? {} : corsHeaders(origin));
+  }
+
+  function gatewayOrigin(req) {
+    if (config.pairing.gatewayUrl !== undefined) return config.pairing.gatewayUrl;
+    const host = req.headers.host;
+    if (typeof host !== "string" || host === "") {
+      throw new GatewayError(500, "gateway/internal", "gateway host is unavailable");
+    }
+    try {
+      const parsed = new URL(`${config.cookies.secure ? "https" : "http"}://${host}`);
+      return parsed.origin;
+    } catch {
+      throw new GatewayError(500, "gateway/internal", "gateway origin is invalid");
+    }
+  }
+
+  async function pairingCollection(req, res, origin, auditBase) {
+    if (req.method !== "GET" && req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access, cookies } = ownerAccess(req);
+    if (req.method === "POST") {
+      await readAuthBody(req, { required: false });
+      requireOwnerMutation(req, origin, access, cookies);
+    }
+    if (req.method === "GET") {
+      const pairingCodes = tokenStore.listPairingCodes();
+      audit.record({
+        ...auditBase,
+        event: "pairing.list",
+        outcome: "ok",
+        principal: "owner",
+        auth: access.kind,
+        count: pairingCodes.length,
+      });
+      sendJson(res, 200, { ok: true, pairingCodes }, origin === undefined ? {} : corsHeaders(origin));
+      return;
+    }
+    const gatewayUrl = gatewayOrigin(req);
+    const created = tokenStore.createPairingCode({
+      creator: { kind: "owner", auth: access.kind, principal: "owner" },
+    });
+    const qrPayload = pairingQrPayload(created.code, gatewayUrl);
+    audit.record({
+      ...auditBase,
+      event: "pairing.create",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      pairingId: created.record.id,
+    });
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        pairing: {
+          id: created.record.id,
+          code: created.code,
+          qrPayload,
+          createdAt: created.record.createdAt,
+          expiresAt: created.record.expiresAt,
+          expiresIn: config.pairing.ttlSeconds,
+          createdBy: created.record.createdBy,
+        },
+      },
+      origin === undefined ? {} : corsHeaders(origin),
+    );
+  }
+
+  async function pairingRevoke(req, res, origin, auditBase, idFromPath) {
+    if (idFromPath === undefined) {
+      if (req.method !== "POST") throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    } else if (req.method !== "DELETE" && req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access, cookies } = ownerAccess(req);
+    requireOwnerMutation(req, origin, access, cookies);
+    let id = idFromPath;
+    if (id === undefined) {
+      const body = await readAuthBody(req);
+      id = typeof body.id === "string" ? body.id : undefined;
+    }
+    if (typeof id !== "string" || id === "") {
+      throw new GatewayError(400, "gateway/bad-request", "pairing code id is required");
+    }
+    const result = tokenStore.revokePairingCode(id);
+    if (result === undefined) {
+      audit.record({
+        ...auditBase,
+        event: "pairing.revoke",
+        outcome: "denied",
+        reason: "gateway/pairing-code-not-found",
+        principal: "owner",
+        auth: access.kind,
+        pairingId: id,
+      });
+      throw new GatewayError(404, "gateway/pairing-code-not-found", "pairing code not found");
+    }
+    audit.record({
+      ...auditBase,
+      event: "pairing.revoke",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      pairingId: id,
+      reason: result.reason,
+    });
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        revoked: result.revoked,
+        ...(result.reason === "used" ? { reason: "used" } : {}),
+        pairing: result.record,
+      },
+      origin === undefined ? {} : corsHeaders(origin),
+    );
+  }
+
+  function sessionsCollection(req, res, origin, auditBase) {
+    if (req.method !== "GET") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access } = ownerAccess(req);
+    const sessions = tokenStore.listSessions();
+    audit.record({
+      ...auditBase,
+      event: "session.list",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      count: sessions.length,
+    });
+    sendJson(res, 200, { ok: true, sessions }, origin === undefined ? {} : corsHeaders(origin));
+  }
+
+  async function sessionsRevoke(req, res, origin, auditBase, idFromPath) {
+    if (idFromPath === undefined) {
+      if (req.method !== "POST") throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    } else if (req.method !== "DELETE" && req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access, cookies } = ownerAccess(req);
+    requireOwnerMutation(req, origin, access, cookies);
+    let id = idFromPath;
+    let all = false;
+    if (id === undefined) {
+      const body = await readAuthBody(req, { required: false });
+      id = typeof body.id === "string" && body.id !== "" ? body.id : undefined;
+      all = body.all === true;
+    }
+    if (id !== undefined && all) {
+      throw new GatewayError(400, "gateway/bad-request", "provide either a session id or all:true");
+    }
+    if (id === undefined && !all) {
+      throw new GatewayError(400, "gateway/bad-request", "provide a session id or all:true");
+    }
+    if (all) {
+      tokenStore.revokeAll();
+      audit.record({
+        ...auditBase,
+        event: "session.revoke",
+        outcome: "ok",
+        principal: "owner",
+        auth: access.kind,
+        reason: "all",
+      });
+      sendJson(res, 200, { ok: true, revoked: true, all: true }, origin === undefined ? {} : corsHeaders(origin));
+      return;
+    }
+    const revoked = tokenStore.revokeSession(id);
+    if (!revoked) {
+      audit.record({
+        ...auditBase,
+        event: "session.revoke",
+        outcome: "denied",
+        reason: "gateway/session-not-found",
+        principal: "owner",
+        auth: access.kind,
+        sessionId: id,
+      });
+      throw new GatewayError(404, "gateway/session-not-found", "session not found");
+    }
+    const session = tokenStore.getSession(id);
+    audit.record({
+      ...auditBase,
+      event: "session.revoke",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      reason: "session",
+      sessionId: id,
+    });
+    sendJson(
+      res,
+      200,
+      { ok: true, revoked: true, all: false, session },
+      origin === undefined ? {} : corsHeaders(origin),
+    );
   }
 
   function relayTarget(pathname) {
@@ -997,6 +1292,36 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       if (pathname === `${AUTH_PREFIX}/me`) {
         me(req, res, origin, auditBase);
         return;
+      }
+      if (pathname === `${AUTH_PREFIX}/pairing`) {
+        await pairingCollection(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname === `${AUTH_PREFIX}/pairing/revoke`) {
+        await pairingRevoke(req, res, origin, auditBase, undefined);
+        return;
+      }
+      if (pathname.startsWith(`${AUTH_PREFIX}/pairing/`)) {
+        const id = decodePathId(pathname, `${AUTH_PREFIX}/pairing/`);
+        if (id !== undefined) {
+          await pairingRevoke(req, res, origin, auditBase, id);
+          return;
+        }
+      }
+      if (pathname === `${AUTH_PREFIX}/sessions`) {
+        sessionsCollection(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname === `${AUTH_PREFIX}/sessions/revoke`) {
+        await sessionsRevoke(req, res, origin, auditBase, undefined);
+        return;
+      }
+      if (pathname.startsWith(`${AUTH_PREFIX}/sessions/`)) {
+        const id = decodePathId(pathname, `${AUTH_PREFIX}/sessions/`);
+        if (id !== undefined) {
+          await sessionsRevoke(req, res, origin, auditBase, id);
+          return;
+        }
       }
       if (pathname.startsWith(API_PREFIX) || pathname.startsWith(OWNER_PREFIX)) {
         const cookies = parseCookies(req.headers.cookie);

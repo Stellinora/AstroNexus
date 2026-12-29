@@ -75,6 +75,8 @@
           - commands/*
           - models/*
           - llm/*
+          - subscriptions-auth.*
+          - sessionReferenceResolver/*
           - settings/*
           - desktopFiles/*
           - pluginManager/*

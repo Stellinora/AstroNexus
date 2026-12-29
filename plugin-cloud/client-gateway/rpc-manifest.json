@@ -1,0 +1,907 @@
+{
+  "schemaVersion": 1,
+  "kind": "astronexus.client-gateway.rpc-manifest",
+  "gateway": {
+    "versionLabel": "0.3.0-alpha.4",
+    "package": "@astronexus/dsh-plugin-client-gateway",
+    "profile": "astronexus-web",
+    "rowId": "astronexus-client-gateway",
+    "dshPin": "0.3.0-rc.4",
+    "dshInventory": {
+      "source": "docs/api/dsh-0.3.0-rc.4-rpc-methods.md",
+      "prefixCount": 57,
+      "methodCount": 328
+    }
+  },
+  "provenance": {
+    "generated": [
+      "gateway.dshInventory",
+      "rpc.allowlist.patterns",
+      "rpc.allowlist.methods",
+      "ownerRoutes.patterns"
+    ],
+    "handMaintained": [
+      "gateway.versionLabel",
+      "gateway.package",
+      "gateway.profile",
+      "gateway.rowId",
+      "gateway.dshPin",
+      "transport",
+      "auth",
+      "rpc.envelope",
+      "rpc.allowlist.source",
+      "rpc.allowlist.specialEndpoints",
+      "rpc.allowlist.optionalExtensions",
+      "rpc.outsideAllowlist",
+      "streaming",
+      "events",
+      "ownerRoutes.source",
+      "ownerRoutes.auth",
+      "ownerRoutes.sse",
+      "ownerRoutes.notes",
+      "blocked",
+      "errors",
+      "security"
+    ],
+    "generator": "plugin-cloud/client-gateway/scripts/rpc-manifest.mjs",
+    "validator": "plugin-cloud/client-gateway/tests/rpc-manifest.test.js"
+  },
+  "transport": {
+    "baseUrl": "https://<gateway-host>:<gateway-port>",
+    "contentType": "application/json",
+    "authorization": {
+      "header": "Authorization",
+      "scheme": "Bearer",
+      "tokenField": "accessToken",
+      "cookieAlternative": true,
+      "note": "Android uses the bearer token. Gateway cookies and CSRF are for browser clients."
+    },
+    "tls": "The gateway does not terminate TLS. Deploy it behind a TLS reverse proxy."
+  },
+  "auth": {
+    "login": {
+      "endpoint": "POST /client/auth/login",
+      "request": "Exactly one of {launchToken}, {ownerSecret} or {pairingCode}.",
+      "modes": [
+        {
+          "field": "launchToken",
+          "since": "0.3.0-alpha.3",
+          "description": "DSH launch token from the owner entry URL."
+        },
+        {
+          "field": "ownerSecret",
+          "since": "0.3.0-alpha.3",
+          "description": "Operator bootstrap secret. Never embed it in the Android app."
+        },
+        {
+          "field": "pairingCode",
+          "since": "0.3.0-alpha.4",
+          "description": "Short-lived, single-use owner pairing code. Uppercase Crockford base32, 20 symbols grouped 4x5 with hyphens; the checksum is embedded. Login accepts the display form, lowercase and separator-free input."
+        }
+      ],
+      "success": {
+        "fields": [
+          "ok",
+          "tokenType",
+          "accessToken",
+          "refreshToken",
+          "expiresIn",
+          "refreshExpiresIn",
+          "csrfToken",
+          "owner"
+        ],
+        "tokenType": "Bearer",
+        "ownerShape": {
+          "id": "owner"
+        }
+      },
+      "cookies": {
+        "access": "astronexus_gw_access",
+        "refresh": "astronexus_gw_refresh",
+        "csrf": "astronexus_gw_csrf",
+        "note": "Access and refresh cookies are HttpOnly. Android may ignore all cookies and use the body tokens."
+      }
+    },
+    "endpoints": [
+      {
+        "method": "POST",
+        "path": "/client/auth/login",
+        "auth": "none",
+        "request": "Exactly one of launchToken, ownerSecret or pairingCode.",
+        "response": "Token payload; also sets gateway cookies.",
+        "since": "0.3.0-alpha.3",
+        "notes": "pairingCode mode was added in 0.3.0-alpha.4. An invalid, used or expired pairing code returns 401 gateway/invalid-pairing-code."
+      },
+      {
+        "method": "POST",
+        "path": "/client/auth/refresh",
+        "auth": "refresh token in the body or in the refresh cookie",
+        "request": "{refreshToken} or the refresh cookie.",
+        "response": "Rotated token payload; also sets gateway cookies.",
+        "since": "0.3.0-alpha.3",
+        "notes": "The consumed refresh token is rejected."
+      },
+      {
+        "method": "POST",
+        "path": "/client/auth/logout",
+        "auth": "gateway access or refresh token",
+        "request": "Optional {refreshToken, all}.",
+        "response": "{ok:true, revoked:true}",
+        "since": "0.3.0-alpha.3",
+        "notes": "all:true revokes every gateway session."
+      },
+      {
+        "method": "GET",
+        "path": "/client/auth/me",
+        "auth": "gateway bearer or cookie",
+        "response": "{ok:true, owner:{id}, auth, expiresAt, scopes}",
+        "since": "0.3.0-alpha.3"
+      },
+      {
+        "method": "POST",
+        "path": "/client/auth/pairing",
+        "auth": "gateway bearer or cookie",
+        "request": "No body required.",
+        "response": "{ok:true, pairing:{id, code, qrPayload, createdAt, expiresAt, expiresIn, createdBy:{kind, auth, principal}}}",
+        "since": "0.3.0-alpha.4",
+        "notes": "Plaintext code and qrPayload are returned only by this create call."
+      },
+      {
+        "method": "GET",
+        "path": "/client/auth/pairing",
+        "auth": "gateway bearer or cookie",
+        "response": "{ok:true, pairingCodes:[{id, createdAt, expiresAt, usedAt, revokedAt, status, createdBy:{kind, auth, principal}}]}",
+        "since": "0.3.0-alpha.4",
+        "notes": "Metadata only. No code or hash is returned. status is active, used, revoked or expired."
+      },
+      {
+        "method": "POST",
+        "path": "/client/auth/pairing/revoke",
+        "auth": "gateway bearer or cookie",
+        "request": "{id}",
+        "response": "{ok:true, revoked:boolean, pairing:{...metadata}}",
+        "since": "0.3.0-alpha.4",
+        "notes": "Unknown id returns 404 gateway/pairing-code-not-found. An already-used code returns revoked:false with reason:used."
+      },
+      {
+        "method": "DELETE",
+        "path": "/client/auth/pairing/{id}",
+        "auth": "gateway bearer or cookie",
+        "response": "Same as POST /client/auth/pairing/revoke for one id.",
+        "since": "0.3.0-alpha.4",
+        "notes": "Alias."
+      },
+      {
+        "method": "GET",
+        "path": "/client/auth/sessions",
+        "auth": "gateway bearer or cookie",
+        "response": "{ok:true, sessions:[{id, createdAt, lastUsedAt, expiresAt, accessExpiresAt, revokedAt, status, creator:{kind, auth, pairingId?}}]}",
+        "since": "0.3.0-alpha.4",
+        "notes": "Metadata only. No tokens, token hashes, signing secrets, DSH cookies or device tokens. status is active, revoked or expired."
+      },
+      {
+        "method": "POST",
+        "path": "/client/auth/sessions/revoke",
+        "auth": "gateway bearer or cookie",
+        "request": "{id} or {all:true}.",
+        "response": "{ok:true, revoked:true, all:boolean, session?}",
+        "since": "0.3.0-alpha.4",
+        "notes": "Unknown id returns 404 gateway/session-not-found. A revoked access token returns 401 gateway/token-revoked; its refresh token returns 401 gateway/invalid-refresh-token."
+      },
+      {
+        "method": "DELETE",
+        "path": "/client/auth/sessions/{id}",
+        "auth": "gateway bearer or cookie",
+        "response": "Same as POST /client/auth/sessions/revoke for one id.",
+        "since": "0.3.0-alpha.4",
+        "notes": "Alias."
+      }
+    ],
+    "pairing": {
+      "idPrefix": "agp_",
+      "createEndpoint": "POST /client/auth/pairing",
+      "listEndpoint": "GET /client/auth/pairing",
+      "revokeEndpoint": "POST /client/auth/pairing/revoke",
+      "revokeAlias": "DELETE /client/auth/pairing/{id}",
+      "code": {
+        "alphabet": "Crockford base32",
+        "length": 20,
+        "grouping": "4x5 with hyphens",
+        "checksumBits": 16,
+        "format": "Crockford base32, uppercase, 20 symbols, grouped 4x5 with hyphens, checksum embedded",
+        "oneTime": true,
+        "loginAccepts": [
+          "display form",
+          "lowercase",
+          "separator-free"
+        ],
+        "returnedBy": "POST /client/auth/pairing only"
+      },
+      "qrPayload": {
+        "format": "astronexus://pair?code=<code>&gateway=<urlencoded origin>",
+        "returnedBy": "POST /client/auth/pairing only",
+        "gatewayOrigin": "Configured pairing.gatewayUrl, otherwise the validated Host; scheme is https when cookies.secure is true, otherwise http."
+      },
+      "statuses": [
+        "active",
+        "used",
+        "revoked",
+        "expired"
+      ],
+      "notes": "List and revoke return metadata only. The plaintext code and qrPayload are never returned by list."
+    },
+    "sessions": {
+      "idPrefix": "ags_",
+      "listEndpoint": "GET /client/auth/sessions",
+      "revokeEndpoint": "POST /client/auth/sessions/revoke",
+      "revokeAlias": "DELETE /client/auth/sessions/{id}",
+      "statuses": [
+        "active",
+        "revoked",
+        "expired"
+      ],
+      "notes": "Revocation is persisted. The gateway never returns tokens, token hashes, signing secrets, DSH owner cookies or device tokens."
+    },
+    "tokenModel": {
+      "access": {
+        "format": "compact JWT",
+        "algorithm": "HS256",
+        "iss": "astronexus-client-gateway",
+        "aud": "astronexus-client",
+        "sub": "owner",
+        "typ": "access",
+        "sid": "gateway session id",
+        "revocableBy": [
+          "jti",
+          "session"
+        ],
+        "ttlSeconds": 900,
+        "revocable": true
+      },
+      "refresh": {
+        "format": "opaque",
+        "prefix": "agw_rt_",
+        "ttlSeconds": 2592000,
+        "storedAs": "SHA-256 hash",
+        "rotation": true,
+        "associatedWithSession": true,
+        "rotationKeepsSessionId": true
+      },
+      "csrf": {
+        "cookie": "astronexus_gw_csrf",
+        "header": "x-astronexus-csrf",
+        "browserCookieUnsafeMethodsRequireOrigin": true,
+        "browserCookieUnsafeMethodsRequireHeader": true,
+        "bearerRequestsExempt": true
+      }
+    }
+  },
+  "rpc": {
+    "endpoint": "POST /api/<method>",
+    "envelope": {
+      "request": {
+        "type": "client-request",
+        "required": [
+          "type",
+          "rpcId",
+          "method",
+          "payload"
+        ],
+        "fields": {
+          "type": "must be client-request",
+          "rpcId": "client-minted UUID echoed by the server",
+          "method": "allowlisted DSH method; must equal the path after /api/",
+          "payload": {
+            "args": "object keyed by the host method's parameter names"
+          }
+        },
+        "example": {
+          "type": "client-request",
+          "rpcId": "uuid",
+          "method": "session/prompt",
+          "payload": {
+            "args": {
+              "request": {
+                "requestId": "uuid",
+                "sessionId": "session-...",
+                "mode": "queue",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "hello"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "type": "server-response",
+        "required": [
+          "type",
+          "rpcId",
+          "result"
+        ],
+        "fields": {
+          "type": "must be server-response",
+          "rpcId": "echoed request id",
+          "result": {
+            "ok": "boolean",
+            "value": "present when ok is true",
+            "error": {
+              "code": "string",
+              "message": "string",
+              "details": "optional object"
+            }
+          }
+        },
+        "successExample": {
+          "type": "server-response",
+          "rpcId": "uuid",
+          "result": {
+            "ok": true,
+            "value": {}
+          }
+        },
+        "failureExample": {
+          "type": "server-response",
+          "rpcId": "uuid",
+          "result": {
+            "ok": false,
+            "error": {
+              "code": "session/agent-busy",
+              "message": "..."
+            }
+          }
+        }
+      }
+    },
+    "argsRule": "payload.args keys are the host method's own parameter names. Missing or unexpected keys are rejected by DSH.",
+    "notes": [
+      "session/prompt and subagents/prompt require a fresh client-minted requestId in the request object.",
+      "Byte-returning methods may answer with multipart/form-data; the per-method shape is defined by DSH."
+    ],
+    "allowlist": {
+      "source": "plugin-cloud/web-bundle/cordis.patch.yml#astronexus-client-gateway.config.rpcAllowlist",
+      "patterns": [
+        "session/*",
+        "session.export",
+        "workspace/*",
+        "workspaceFiles/*",
+        "commands/*",
+        "models/*",
+        "llm/*",
+        "subscriptions-auth.*",
+        "sessionReferenceResolver/*",
+        "settings/*",
+        "desktopFiles/*",
+        "pluginManager/*",
+        "pluginMarket/*",
+        "pluginInventory/*",
+        "pluginEvents/*",
+        "agentPresets/*",
+        "permissionPresets/*",
+        "userQuestions/*",
+        "toolResults/*",
+        "job/*",
+        "goals/*",
+        "schedule/*",
+        "terminal/*",
+        "subagents/*",
+        "agentTeams/*",
+        "account/*",
+        "remoteConnection/*",
+        "deviceHub/*",
+        "messageFeedback/*",
+        "sessionFeedback/*",
+        "skills/*",
+        "web/*",
+        "speech/*",
+        "readAloud/*",
+        "officePreview/*",
+        "officeKit/*",
+        "cuaAccess/*",
+        "directoryPicker/*",
+        "fileUploads/*",
+        "fileReferences/*",
+        "actionCards/*",
+        "connectors/*",
+        "connectorAccounts/*",
+        "appCast/*",
+        "credentials/*",
+        "$events",
+        "$events/result",
+        "file"
+      ],
+      "methods": [
+        "$events/result",
+        "account/cancelSignIn",
+        "account/getBalance",
+        "account/getNotificationContent",
+        "account/getNotifications",
+        "account/getProfile",
+        "account/getState",
+        "account/hasRunningAccountTasks",
+        "account/reportNotificationEvent",
+        "account/signOut",
+        "account/startSignIn",
+        "account/watch",
+        "account/watchExpiry",
+        "actionCards/act",
+        "agentPresets/composed",
+        "agentPresets/list",
+        "agentPresets/read",
+        "agentPresets/select",
+        "agentTeams/setEnabled",
+        "appCast/dismiss",
+        "appCast/events",
+        "appCast/retry",
+        "commands/execute",
+        "commands/list",
+        "connectorAccounts/cancel",
+        "connectorAccounts/start",
+        "connectorAccounts/watch",
+        "connectors/importServers",
+        "connectors/removeServer",
+        "connectors/saveServer",
+        "connectors/scanImports",
+        "connectors/setServerEnabled",
+        "connectors/watchServers",
+        "credentials/describe",
+        "credentials/set",
+        "credentials/unset",
+        "cuaAccess/animationsAvailable",
+        "cuaAccess/applicationIcons",
+        "cuaAccess/applications",
+        "cuaAccess/enablePersistentPtc",
+        "cuaAccess/openSettings",
+        "cuaAccess/previewAvailable",
+        "cuaAccess/ptcConfiguration",
+        "cuaAccess/requestPermission",
+        "cuaAccess/retryApproval",
+        "cuaAccess/revoke",
+        "cuaAccess/sessionAppIcon",
+        "cuaAccess/sessionApps",
+        "cuaAccess/setSystemInputBlocked",
+        "cuaAccess/systemInputConfiguration",
+        "cuaAccess/systemStatus",
+        "desktopFiles/applications",
+        "desktopFiles/canOpen",
+        "desktopFiles/open",
+        "deviceHub/list",
+        "deviceHub/presence",
+        "deviceHub/reportBrowserDetails",
+        "deviceHub/reportRecognition",
+        "deviceHub/requestLogout",
+        "directoryPicker/createDirectory",
+        "directoryPicker/list",
+        "directoryPicker/pick",
+        "fileReferences/list",
+        "fileUploads/upload",
+        "goals/clear",
+        "goals/complete",
+        "goals/create",
+        "goals/edit",
+        "goals/get",
+        "goals/pause",
+        "goals/resume",
+        "job/follow",
+        "job/kill",
+        "job/list",
+        "llm/discoverModels",
+        "llm/listConfigurableProviders",
+        "llm/listProviders",
+        "messageFeedback/delete",
+        "messageFeedback/list",
+        "messageFeedback/put",
+        "models/catalog",
+        "models/initializeDefaultModel",
+        "officeKit/generation",
+        "officeKit/render",
+        "officePreview/availability",
+        "officePreview/command",
+        "officePreview/events",
+        "officePreview/info",
+        "officePreview/input",
+        "officePreview/open",
+        "officePreview/pagePreview",
+        "officePreview/paint",
+        "officePreview/part",
+        "officePreview/presentation",
+        "officePreview/reconnect",
+        "officePreview/release",
+        "officePreview/retain",
+        "officePreview/selection",
+        "officePreview/values",
+        "officePreview/viewport",
+        "permissionPresets/catalog",
+        "permissionPresets/set",
+        "pluginEvents/follow",
+        "pluginInventory/list",
+        "pluginManager/cancelInstall",
+        "pluginManager/inspect",
+        "pluginManager/installBundle",
+        "pluginManager/listBundles",
+        "pluginManager/listPlugins",
+        "pluginManager/listVersionExemptions",
+        "pluginManager/listVersions",
+        "pluginManager/readBundleDetail",
+        "pluginManager/registries",
+        "pluginManager/removeBundle",
+        "pluginManager/setBundleEnabled",
+        "pluginManager/setPluginEnabled",
+        "pluginManager/setVersionExemption",
+        "pluginManager/updateBundle",
+        "pluginManager/waitForInstall",
+        "pluginMarket/listIndexes",
+        "pluginMarket/readEntryDetail",
+        "pluginMarket/search",
+        "pluginMarket/setIndexes",
+        "readAloud/configure",
+        "readAloud/follow",
+        "readAloud/plan",
+        "readAloud/sample",
+        "readAloud/synthesize",
+        "remoteConnection/cancel",
+        "remoteConnection/create",
+        "remoteConnection/decidePairing",
+        "remoteConnection/loginUrl",
+        "remoteConnection/pairingRequests",
+        "remoteConnection/status",
+        "schedule/catalog",
+        "schedule/create",
+        "schedule/deleteInactive",
+        "schedule/deliveryLimits",
+        "schedule/edit",
+        "schedule/history",
+        "schedule/list",
+        "schedule/run",
+        "schedule/view",
+        "session/attachment",
+        "session/cancel",
+        "session/control",
+        "session/create",
+        "session/events",
+        "session/follow",
+        "session/fork",
+        "session/list",
+        "session/observeEvent",
+        "session/observeProjections",
+        "session/observeState",
+        "session/page",
+        "session/projections",
+        "session/prompt",
+        "session/rename",
+        "session/search",
+        "session/selectModel",
+        "session/state",
+        "session/updateQueue",
+        "session/wait",
+        "sessionFeedback/record",
+        "sessionReferenceResolver/candidates",
+        "settings/describe",
+        "settings/mutate",
+        "settings/openSettingsDocument",
+        "settings/replace",
+        "settings/update",
+        "skills/list",
+        "speech/cancelPreparation",
+        "speech/catalog",
+        "speech/configure",
+        "speech/follow",
+        "speech/prepare",
+        "speech/transcribe",
+        "subagents/interruptByUser",
+        "subagents/prompt",
+        "subagents/selectModelByUser",
+        "terminal/attach",
+        "terminal/close",
+        "terminal/create",
+        "terminal/environment",
+        "terminal/handBack",
+        "terminal/list",
+        "terminal/rename",
+        "terminal/retain",
+        "terminal/shells",
+        "terminal/watch",
+        "toolResults/watch",
+        "userQuestions/answer",
+        "userQuestions/attachWait",
+        "userQuestions/holdTimeout",
+        "userQuestions/watchTimeout",
+        "web/listProviders",
+        "workspace/archiveAllSessions",
+        "workspace/archiveSession",
+        "workspace/create",
+        "workspace/delete",
+        "workspace/follow",
+        "workspace/initializeDefault",
+        "workspace/insertBefore",
+        "workspace/insertSessionBefore",
+        "workspace/pinSession",
+        "workspace/rename",
+        "workspace/unarchiveSession",
+        "workspace/unpinSession",
+        "workspaceFiles/changes",
+        "workspaceFiles/list",
+        "workspaceFiles/read",
+        "workspaceFiles/readBytes",
+        "workspaceFiles/search",
+        "workspaceFiles/stat"
+      ],
+      "specialEndpoints": [
+        {
+          "endpoint": "$events",
+          "category": "mux-stream",
+          "matchedBy": "$events",
+          "rpcMethod": false,
+          "note": "Event stream endpoint opened over /api/remote.mux. It is not a unary DSH RPC method."
+        },
+        {
+          "endpoint": "$events/result",
+          "category": "event-result",
+          "matchedBy": "$events/result",
+          "rpcMethod": true,
+          "note": "Unary endpoint used to settle waterfall events from $events. It is refused as a mux stream open endpoint."
+        },
+        {
+          "endpoint": "session.export",
+          "category": "http-download",
+          "matchedBy": "session.export",
+          "rpcMethod": false,
+          "note": "GET /api/session.export streams a session-log ZIP. It is not a DSH RPC method."
+        },
+        {
+          "endpoint": "session/uploadFileBinary",
+          "category": "http-upload",
+          "matchedBy": "session/*",
+          "rpcMethod": false,
+          "note": "Direct file upload route allowed by the session/* pattern. It is not listed in the DSH RPC inventory."
+        },
+        {
+          "endpoint": "file",
+          "category": "http-file",
+          "matchedBy": "file",
+          "rpcMethod": false,
+          "note": "GET /api/file serves a file. It is not a DSH RPC method."
+        }
+      ],
+      "optionalExtensions": [
+        {
+          "pattern": "subscriptions-auth.*",
+          "category": "optional-extension",
+          "reviewedFor": "0.3.0-rc.4",
+          "note": "No subscriptions-auth method exists in the pinned DSH inventory. The pattern is kept as an optional extension and must be reviewed on a DSH upgrade."
+        }
+      ]
+    },
+    "outsideAllowlist": "Every DSH method not listed in rpc.allowlist.methods is outside the gateway allowlist; /api/<method> returns 404."
+  },
+  "streaming": {
+    "websocket": {
+      "path": "/api/remote.mux",
+      "method": "GET",
+      "upgrade": "websocket",
+      "auth": "gateway bearer or cookie",
+      "clientFrames": [
+        "open",
+        "item",
+        "end",
+        "cancel"
+      ],
+      "openFramePolicy": "open.endpoint must match rpc.allowlist. $events/result is not a valid stream endpoint.",
+      "forbiddenOpenEndpoints": [
+        "$events/result"
+      ],
+      "notes": [
+        "Only version 13 with a valid 16-byte key is accepted.",
+        "The gateway offers no extensions or subprotocols.",
+        "Binary frames are refused. Oversized frames or messages close with 1009; policy failures close with 1008.",
+        "Client text frames are parsed and forwarded unchanged after policy checks. Upstream frames pass through unchanged."
+      ]
+    },
+    "sse": [
+      {
+        "path": "/_astronexus/devices/stream",
+        "method": "GET",
+        "auth": "gateway bearer or cookie"
+      },
+      {
+        "path": "/_astronexus/tasks/stream",
+        "method": "GET",
+        "auth": "gateway bearer or cookie"
+      },
+      {
+        "path": "/_astronexus/permissions/stream",
+        "method": "GET",
+        "auth": "gateway bearer or cookie"
+      }
+    ],
+    "sessionEvents": {
+      "methods": [
+        "session/events",
+        "session/state",
+        "session/projections",
+        "session/wait",
+        "session/observeState",
+        "session/observeEvent",
+        "session/observeProjections"
+      ],
+      "note": "DSH 0.3.0-rc.4 event semantics. Clients preserve seq/beforeSeq for reconnect."
+    }
+  },
+  "events": {
+    "muxStreams": [
+      {
+        "endpoint": "$events",
+        "requiredForChat": true,
+        "purpose": "Connection liveness, host notifications, approval and question waterfalls."
+      },
+      {
+        "endpoint": "session/follow",
+        "requiredForChat": true,
+        "purpose": "One session's transcript and live assistant stream."
+      },
+      {
+        "endpoint": "session/control",
+        "requiredForChat": false,
+        "purpose": "Projections for live sessions, queue and jobs."
+      },
+      {
+        "endpoint": "workspace/follow",
+        "requiredForChat": false,
+        "purpose": "Workspace registry, archive set and pin set."
+      },
+      {
+        "endpoint": "job/list",
+        "requiredForChat": false,
+        "purpose": "Background jobs for the open session."
+      },
+      {
+        "endpoint": "job/follow",
+        "requiredForChat": false,
+        "purpose": "Retained job output and settled state."
+      }
+    ],
+    "responses": [
+      {
+        "method": "$events/result",
+        "transport": "POST /api/$events/result",
+        "requiredForChat": true,
+        "purpose": "Settle an approval or question waterfall delivered on $events."
+      }
+    ],
+    "sessionEventMethods": [
+      "session/events",
+      "session/state",
+      "session/projections",
+      "session/wait",
+      "session/observeState",
+      "session/observeEvent",
+      "session/observeProjections"
+    ],
+    "approvalMethods": [
+      "userQuestions/attachWait",
+      "userQuestions/watchTimeout",
+      "toolResults/watch"
+    ],
+    "reconnect": "Clients resume from their own cursor or seq. $events emits are not replayed after a disconnect; re-read state with unary queries or stream baselines."
+  },
+  "ownerRoutes": {
+    "source": "plugin-cloud/web-bundle/cordis.patch.yml#astronexus-client-gateway.config.ownerRouteAllowlist",
+    "prefix": "/_astronexus/",
+    "auth": "gateway bearer or cookie; owner scope only",
+    "patterns": [
+      "devices/*",
+      "tasks/*",
+      "domains/*",
+      "memory/*",
+      "permissions/*",
+      "sessions/*",
+      "brand",
+      "brand/asset/*"
+    ],
+    "sse": [
+      "/_astronexus/devices/stream",
+      "/_astronexus/tasks/stream",
+      "/_astronexus/permissions/stream"
+    ],
+    "notes": "Owner routes keep the existing owner API shapes. Patterns are relative to /_astronexus/. See docs/55-client-gateway.md section 4 for documented endpoints."
+  },
+  "blocked": {
+    "relativeRpcEndpoints": [
+      "executor",
+      "executor/*",
+      "device",
+      "device/*",
+      "device-token*",
+      "device-protocol*"
+    ],
+    "relativeOwnerRoutes": [
+      "executor",
+      "executor/*",
+      "device",
+      "device/*",
+      "device-token*",
+      "device-protocol*"
+    ],
+    "absolutePaths": [
+      "/_astronexus/executor",
+      "/_astronexus/executor/*",
+      "/api/executor",
+      "/api/executor/*",
+      "/_astronexus/device",
+      "/_astronexus/device/*",
+      "/api/device",
+      "/api/device/*"
+    ],
+    "deniedPathSegments": [
+      "device-token",
+      "device-protocol"
+    ],
+    "deviceTokenAccepted": false,
+    "deviceProtocolAccepted": false,
+    "notes": [
+      "The gateway rejects executor and device traffic even if an allowlist pattern would match it.",
+      "Device tokens and the device protocol are for direct DSH /_astronexus/executor/* traffic. Never send them to the gateway.",
+      "Unknown /api/<method> and /_astronexus/<route> requests return 404."
+    ]
+  },
+  "errors": {
+    "http": {
+      "shape": {
+        "ok": false,
+        "error": {
+          "code": "gateway/...",
+          "message": "..."
+        }
+      },
+      "note": "Used by gateway auth and owner routes. DSH RPC failures use the DSH envelope."
+    },
+    "rpc": {
+      "shape": {
+        "type": "server-response",
+        "rpcId": "...",
+        "result": {
+          "ok": false,
+          "error": {
+            "code": "...",
+            "message": "...",
+            "details": {}
+          }
+        }
+      }
+    },
+    "authCodes": [
+      {
+        "status": 401,
+        "code": "gateway/invalid-pairing-code"
+      },
+      {
+        "status": 404,
+        "code": "gateway/pairing-code-not-found"
+      },
+      {
+        "status": 404,
+        "code": "gateway/session-not-found"
+      },
+      {
+        "status": 401,
+        "code": "gateway/token-revoked"
+      },
+      {
+        "status": 401,
+        "code": "gateway/invalid-refresh-token"
+      }
+    ]
+  },
+  "security": {
+    "dshOwnerCookie": "Never returned to clients. The gateway holds it privately.",
+    "deviceTokens": "Never accepted by the gateway. Use them only for direct DSH device traffic.",
+    "secrets": "This manifest contains field names and formats only. It contains no token, cookie, owner secret, launch token or signing key values.",
+    "tls": "The gateway does not terminate TLS. Use a TLS reverse proxy.",
+    "origin": "If an Origin header is present it must exactly match allowedOrigins. Bearer requests may omit Origin.",
+    "csrf": "Cookie-authenticated unsafe methods require an allowed Origin and x-astronexus-csrf. Bearer requests are exempt."
+  }
+}

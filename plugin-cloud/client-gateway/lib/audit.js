@@ -25,6 +25,9 @@ const FIELDS = [
   "remoteAddress",
   "requestId",
   "durationMs",
+  "pairingId",
+  "sessionId",
+  "count",
 ];
 
 function scalar(value) {

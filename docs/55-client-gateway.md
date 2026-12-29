@@ -1,6 +1,6 @@
-# Client Gateway（Cloud 0.3.0-alpha.3 草案）
+# Client Gateway（Cloud 0.3.0-alpha.4 草案）
 
-> 状态：网关核心已实现并在 lenovocentre 的 `0.3.0-alpha.3` 上完成真实 owner 登录、DSH RPC 与 owner-route 转发验证；Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.0-alpha.3**；DSH 基座固定 `0.3.0-rc.4`。  
+> 状态：网关核心已实现并在 lenovocentre 的 `0.3.0-alpha.3` 上完成真实 owner 登录、DSH RPC 与 owner-route 转发验证；alpha.4 增加 owner 配对码与客户端会话管理 API。Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.0-alpha.4**；DSH 基座固定 `0.3.0-rc.4`。  
 > 目标：独立 client-ui 与 Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
 
 ## 1. 流量边界
@@ -27,14 +27,21 @@ https://<gateway-host>:<gateway-port>
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/client/auth/login` | 用 `{launchToken}` 或 `{ownerSecret}` 换取 Gateway 会话；返回 access/refresh token，并设置 HttpOnly cookie |
+| POST | `/client/auth/login` | 用 `{launchToken}`、`{ownerSecret}` 或 `{pairingCode}` 换取 Gateway 会话；返回 access/refresh token，并设置 HttpOnly cookie |
 | POST | `/client/auth/refresh` | 用 refresh token 或 cookie 刷新 access token；refresh token 轮换 |
 | POST | `/client/auth/logout` | 撤销当前 Gateway 会话；`{all:true}` 撤销全部 |
 | GET | `/client/auth/me` | 返回 owner 摘要与当前 scopes |
+| POST | `/client/auth/pairing` | owner 创建短时、一次性配对码；返回 code 与 QR payload（仅此一次） |
+| GET | `/client/auth/pairing` | owner 列出配对码元数据（不返回 code/QR/hash） |
+| POST | `/client/auth/pairing/revoke` | owner 撤销配对码；也支持 `DELETE /client/auth/pairing/<id>` |
+| GET | `/client/auth/sessions` | owner 列出 Gateway 客户端会话元数据 |
+| POST | `/client/auth/sessions/revoke` | owner 撤销单个/全部会话；也支持 `DELETE /client/auth/sessions/<id>` |
 
-> 登录请求字段已确定为 `launchToken` 或 `ownerSecret`；owner 配对页/QR 在 alpha.2。
+> 登录请求字段为 `launchToken`、`ownerSecret` 或 `pairingCode` 三选一；alpha.4 已提供配对码 API，DSH Web 配对页/QR UI 仍后置。
 >
 > 登录成功返回 `accessToken`、`refreshToken`、`expiresIn`、`refreshExpiresIn`、`csrfToken`、`owner`；cookie 名为 `astronexus_gw_access` / `astronexus_gw_refresh` / `astronexus_gw_csrf`。默认 access 15 分钟、refresh 30 天。
+>
+> 配对码默认 300 秒有效、单次使用；`qrPayload` 形如 `astronexus://pair?code=...&gateway=...`。会话撤销会持久化并立即拒绝 access/refresh/relay；不返回任何 token 或 hash。
 
 - Android：`Authorization: Bearer <accessToken>`。
 - Gateway 内部通过 DSH Web `webserver/entry-url` 捕获 launch token，并用它换取 DSH owner cookie；也可配置 `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN` / `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN_FILE` 或 `CLIENT_GATEWAY_DSH_OWNER_COOKIE` 作为 bootstrap。云镜像默认读取 `/tmp/astronexus-owner-bootstrap-url` 作为 event 竞态回退。

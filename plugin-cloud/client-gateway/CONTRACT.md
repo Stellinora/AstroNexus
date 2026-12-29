@@ -1,4 +1,4 @@
-# Client Gateway contract (Cloud 0.3.0-alpha.1)
+# Client Gateway contract (Cloud 0.3.0-alpha.4)
 
 This package is the separate-listener front door for independent `client-ui` and Android.
 It is not mounted by the current Docker image or profile; the wiring steps are at the end.
@@ -7,10 +7,15 @@ It is not mounted by the current Docker image or profile; the wiring steps are a
 
 | Surface | Behavior |
 | --- | --- |
-| `POST /client/auth/login` | Exchange a DSH launch token or the configured owner bootstrap secret for gateway tokens. |
+| `POST /client/auth/login` | Exchange a DSH launch token, the configured owner bootstrap secret, or an owner-created pairing code for gateway tokens. |
 | `POST /client/auth/refresh` | Rotate the gateway refresh token and issue a new access token. |
 | `POST /client/auth/logout` | Revoke one session, or every session with `{ "all": true }`. |
 | `GET /client/auth/me` | Return the authenticated owner and token expiry. |
+| `POST /client/auth/pairing` | Owner-authenticated: create a short-lived, single-use pairing code. |
+| `GET /client/auth/pairing` | Owner-authenticated: list pairing-code metadata without the code. |
+| `POST /client/auth/pairing/revoke` | Owner-authenticated: revoke one pairing code by `id` (also `DELETE /client/auth/pairing/<id>`). |
+| `GET /client/auth/sessions` | Owner-authenticated: list gateway sessions and metadata without tokens. |
+| `POST /client/auth/sessions/revoke` | Owner-authenticated: revoke one session by `id`, or every session with `{ "all": true }` (also `DELETE /client/auth/sessions/<id>`). |
 | `/api/<endpoint>` | Relay an allowlisted DSH Web RPC method or exact file route. |
 | `/_astronexus/<route>` | Relay an allowlisted owner route (including SSE and exports). |
 | `WS /api/remote.mux` | Relay the DSH Remote mux, enforcing the RPC allowlist on every `open` frame. |
@@ -48,6 +53,11 @@ means "native bearer clients only".
       signingSecretEnv: CLIENT_GATEWAY_TOKEN_SECRET
       accessTtlSeconds: 900
       refreshTtlSeconds: 2592000
+    pairing:
+      ttlSeconds: 300
+      # Optional exact http(s) origin placed in the QR payload. When omitted,
+      # the validated request Host is used with https when cookies.secure is true.
+      # gatewayUrl: https://gateway.example.com
     cookies:
       secure: true
       sameSite: Strict        # Strict | Lax | None; None requires secure: true
@@ -98,6 +108,7 @@ The row can omit these values in favor of process environment:
 | `rpcAllowlist` / `ownerRouteAllowlist` | `CLIENT_GATEWAY_RPC_ALLOWLIST` / `_OWNER_ROUTE_ALLOWLIST` (comma-separated) |
 | `ownerAuth.secret` | `CLIENT_GATEWAY_OWNER_SECRET` |
 | `token.signingSecret` | `CLIENT_GATEWAY_TOKEN_SECRET` |
+| `pairing.ttlSeconds` / `pairing.gatewayUrl` | `CLIENT_GATEWAY_PAIRING_TTL_SECONDS` / `_GATEWAY_URL` |
 | `upstream.launchToken` | `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN` |
 | `upstream.launchTokenFile` | `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN_FILE` |
 | `upstream.ownerCookie` | `CLIENT_GATEWAY_DSH_OWNER_COOKIE` |
@@ -123,7 +134,7 @@ the token signing secret and at least 16 bytes for the owner bootstrap secret.
 
 ### `POST /client/auth/login`
 
-Request (`Content-Type: application/json`), exactly one field:
+Request (`Content-Type: application/json`), exactly one of the three fields:
 
 ```json
 { "launchToken": "<DSH launch token>" }
@@ -134,6 +145,17 @@ or
 ```json
 { "ownerSecret": "<configured bootstrap secret>" }
 ```
+
+or
+
+```json
+{ "pairingCode": "<owner-created pairing code>" }
+```
+
+`launchToken` and `ownerSecret` keep their existing validation. A pairing code
+must match an owner-created, unexpired, unused, unrevoked code; it is consumed
+atomically before tokens are issued. An invalid, expired, used or revoked code
+answers `401 gateway/invalid-pairing-code` and never issues a token.
 
 Success `200`:
 
@@ -192,16 +214,146 @@ Bearer or cookie access. Response:
 }
 ```
 
+### Pairing codes
+
+All pairing endpoints require a gateway owner credential (bearer or cookie).
+Cookie `POST`/`DELETE` requests also need an allowed `Origin` and matching
+`x-astronexus-csrf`; bearer requests need neither.
+
+#### `POST /client/auth/pairing`
+
+Creates one short-lived, single-use code. No request body is required. Success
+`200`:
+
+```json
+{
+  "ok": true,
+  "pairing": {
+    "id": "agp_<opaque>",
+    "code": "XXXX-XXXX-XXXX-XXXX-XXXX",
+    "qrPayload": "astronexus://pair?code=XXXX-XXXX-XXXX-XXXX-XXXX&gateway=https%3A%2F%2Fgateway.example.com",
+    "createdAt": 1798512088000,
+    "expiresAt": 1798512388000,
+    "expiresIn": 300,
+    "createdBy": { "kind": "owner", "auth": "bearer", "principal": "owner" }
+  }
+}
+```
+
+- The code is 80 random bits plus a 16-bit truncated SHA-256 checksum, encoded
+  as 20 Crockford base32 symbols and displayed as five groups of four. Login
+  accepts the display form, lowercase and separator-free input.
+- The plaintext `code` and `qrPayload` are returned only in this response. The
+  state file keeps only a SHA-256 hash of the canonical code plus timestamps
+  and creator metadata.
+- `qrPayload` is always `astronexus://pair?code=...&gateway=...`. `gateway` is
+  the exact configured `pairing.gatewayUrl`, or the validated request `Host`
+  with `https` when `cookies.secure` is true and `http` otherwise. It is
+  URL-encoded and cannot be supplied by the caller.
+- Lifetime is `pairing.ttlSeconds` (default 300 seconds).
+
+#### `GET /client/auth/pairing`
+
+Success `200`:
+
+```json
+{
+  "ok": true,
+  "pairingCodes": [
+    {
+      "id": "agp_<opaque>",
+      "createdAt": 1798512088000,
+      "expiresAt": 1798512388000,
+      "usedAt": null,
+      "revokedAt": null,
+      "status": "active",
+      "createdBy": { "kind": "owner", "auth": "bearer", "principal": "owner" }
+    }
+  ]
+}
+```
+
+`status` is `active`, `used`, `revoked` or `expired`. The code, QR payload and
+hash are never returned.
+
+#### `POST /client/auth/pairing/revoke`
+
+Request `{ "id": "agp_<opaque>" }`; `DELETE /client/auth/pairing/<id>` is an
+alias. Success `200`:
+
+```json
+{
+  "ok": true,
+  "revoked": true,
+  "pairing": { "id": "agp_<opaque>", "status": "revoked" }
+}
+```
+
+Unknown ids answer `404 gateway/pairing-code-not-found`. Revoking an already
+used code answers `200` with `revoked: false`, `reason: "used"` and the code metadata.
+
+### Client sessions
+
+All session endpoints require a gateway owner credential. Cookie `POST`/`DELETE`
+requests also need an allowed `Origin` and matching `x-astronexus-csrf`; bearer
+requests need neither.
+
+#### `GET /client/auth/sessions`
+
+Success `200`:
+
+```json
+{
+  "ok": true,
+  "sessions": [
+    {
+      "id": "ags_<opaque>",
+      "createdAt": 1798512088000,
+      "lastUsedAt": 1798512200000,
+      "expiresAt": 1801104088000,
+      "accessExpiresAt": 1798512988000,
+      "revokedAt": null,
+      "status": "active",
+      "creator": { "kind": "owner", "auth": "owner-secret" }
+    }
+  ]
+}
+```
+
+`status` is `active`, `revoked` or `expired`. `lastUsedAt` is updated by login,
+refresh and authenticated access. A pairing-created session has
+`creator: { "kind": "pairing", "auth": "pairing-code", "pairingId": "agp_..." }`.
+Access tokens, refresh tokens, their hashes, signing secrets, the DSH owner
+cookie and device tokens are never included.
+
+#### `POST /client/auth/sessions/revoke`
+
+Request `{ "id": "ags_<opaque>" }` or `{ "all": true }`; `DELETE /client/auth/sessions/<id>`
+is an alias for the single-session form.
+
+- Single session: `200 { "ok": true, "revoked": true, "all": false, "session": { ...metadata... } }`.
+  The session's access tokens answer `401 gateway/token-revoked`, its refresh
+  token answers `401 gateway/invalid-refresh-token`, and relay rejects it.
+  Unknown ids answer `404 gateway/session-not-found`.
+- All sessions: `200 { "ok": true, "revoked": true, "all": true }`. This is the
+  same global epoch reset as `POST /client/auth/logout` with `{ "all": true }`.
+- Revocation is persisted in `state.path` and survives a gateway restart.
+
 ### Token model
 
 - Access: compact `HS256` token (`iss=astronexus-client-gateway`, `aud=astronexus-client`,
-  `sub=owner`, `typ=access`), 15-minute default, revocable by `jti`.
-- Refresh: opaque `agw_rt_` token, 30-day default, stored only as a SHA-256 hash. Rotation
-  revokes the old hash.
+  `sub=owner`, `typ=access`, `sid=<gateway session>`), 15-minute default, revocable by `jti`
+  or by revoking its session.
+- Refresh: opaque `agw_rt_` token, 30-day default, stored only as a SHA-256 hash and
+  associated with one session. Rotation revokes the old hash and keeps the session id.
+- Sessions (`ags_...`) record created/last-used/expiry/revocation metadata and creator
+  metadata in `state.path`; raw access and refresh tokens are never stored.
+- Pairing codes (`agp_...`) are stored as a SHA-256 hash plus expiry, use/revocation
+  timestamps and creator metadata in the same state file.
 - Revocations and the global epoch are persisted in `state.path` (mode `0600`), so they survive
   a gateway restart.
 - Rotating `token.signingSecret` invalidates existing access signatures and, through the state
-  fingerprint, discards every refresh token.
+  fingerprint, discards every refresh token and clears stored sessions and pairing codes.
 - The gateway token is unrelated to the DSH owner cookie. The gateway never signs it, returns
   it to a client, logs it, or forwards it to any client.
 
@@ -279,17 +431,19 @@ Fail-closed bootstrap: if the event cannot be observed, configure
 - General budget per socket address per `windowMs`; a stricter budget for login/refresh per
   `authWindowMs`; concurrent mux sockets per address capped by `wsMaxConnections`.
   Exceeding any returns `429` with `Retry-After` where applicable.
-- Audit is JSONL at `audit.path`: `auth.*`, `relay.forward`, `relay.denied`, `relay.error`,
-  `request.denied`, `request.error`, `rate.limit`, `ws.open`, `ws.close`, `ws.denied`.
-  Entries contain decision metadata only; tokens, cookies, owner secrets and launch tokens are
-  never written.
+- Audit is JSONL at `audit.path`: `auth.*`, `pairing.create`, `pairing.list`,
+  `pairing.revoke`, `pairing.use`, `session.list`, `session.revoke`, `relay.forward`,
+  `relay.denied`, `relay.error`, `request.denied`, `request.error`, `rate.limit`, `ws.open`,
+  `ws.close`, `ws.denied`. Entries contain decision metadata only; pairing codes, their
+  hashes, tokens, cookies, owner secrets and launch tokens are never written.
 - Errors use `{ "ok": false, "error": { "code": "gateway/...", "message": "..." } }` with a
   safe message. No stack, upstream Cookie or secret is included.
 
 ## Known gaps and deferred work
 
-- No owner pairing page/QR, client list, per-client identity, per-client scopes or elevation;
-  those are alpha.2/alpha.3.
+- No DSH Web pairing page/QR UI or Android UI; this release exposes only the pairing and
+  client-session APIs. Per-client identity, per-client scopes and elevation are still
+  deferred; every gateway owner token carries the `owner` scope.
 - All independent clients share the gateway's single DSH owner session/Peer. DSH Device Hub
   sees the gateway as one browser login. `$events` streams from different clients are separate
   DSH event clients, but any connected owner client can answer a forwarded waterfall.
