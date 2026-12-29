@@ -39,7 +39,7 @@
 - **裁掉 v1**：内置 proot harness、relay、workspace / terminal / plugin market / agent teams 等非 v1 入口；iOS 不进官方发布。
 - **保留源码、不打包**：内置 harness 源码可作为后续手机 agent 的候选 runtime，但需要适配 client-agent / executor 协议和沙箱；v1 不打包。
 - **加**：Gateway auth / token 存储 / refresh、Gateway owner routes、AN 自定义权限面板与 SSE、AN 品牌 / 包名 / 会话与工作区映射。
-- **发布**：Android APK 走 GitHub Releases；release keystore、密码、alias 放 GitHub Secrets，不进仓库；标签待定（建议 `android-v*`）。
+- **发布**：Android APK 走 GitHub Releases；release keystore、密码、alias 放 GitHub Secrets，不进仓库；标签 `android-v*`（首个 `android-v0.1.0`）。
 - **来源**：MIT；保留上游 LICENSE / NOTICE，换掉 DSH Mobile 品牌与图标；跟踪上游 DSH 协议变化。
 
 ## 5. 手机 agent（后置，同一个 app）
@@ -111,12 +111,13 @@
   - `./gradlew :app:lintAstronexusDebug` 通过。
   - `./gradlew :app:assembleAstronexusRelease` 通过（本地因 WSL 资源限制用 `--no-daemon` 并跳过 lintVital）；用临时测试 keystore 签名后 `apksigner verify` 通过，包名 `com.astronexus.mobile`、label AstroNexus。正式签名仍需项目自己的 release keystore。
   - `mobile/.github/workflows/ci.yml` 改为 AN 的 Android tests/lint/debug APK；`release.yml` 改为 `android-v*` 标签触发、secrets 签名、`apksigner` 校验和 draft GitHub Release。`release/README.md` 已记录 Android secrets 与构建命令。
+  - 首个 Android 正式发布：`android-v0.1.0`（`AstroNexus-0.1.0.apk`、`AstroNexus-Android-0.1.0-source.tar.gz`、`SHA256SUMS.txt`）；APK 版本 `0.1.0`、包名 `com.astronexus.mobile`、正式 release keystore 签名。
   - Gateway：`node --test plugin-cloud/client-gateway/tests/push.test.js plugin-cloud/client-gateway/tests/push-outbox.test.js plugin-cloud/client-gateway/tests/push-unifiedpush.test.js plugin-cloud/client-gateway/tests/config.test.js` 通过（39/39）；全量 client-gateway 测试 142/142。
 - 未完成：
   - permissions 已有轮询面板；devices / tasks / sessions / domains 的完整 owner routes UI 尚未接入（push stream 已覆盖这些源的 attention 通知）。
   - iOS targets、旧 harness / relay / Termux 源码仍在仓库（AN flavor 不打包它们）。
-  - `mobile/.github/workflows/ci.yml` / `release.yml` 已准备好（Android tests/lint/debug APK、`android-v*` 签名 release）；但还没有项目正式 keystore，release workflow 尚未真实跑过，GitHub Release 尚未发布。
-  - app version 仍是上游 fallback `0.27.1`；AN 正式版本号待定。
+  - 正式 release keystore 已生成并由 release owner 本机保管，不入库；首个 `android-v0.1.0` 已发布，但 `mobile/.github/workflows/release.yml` 尚未在 GitHub Actions 实际跑过（本次由本机构建/上传）。
+  - 首个 AN Android 版本号为 `0.1.0`；本地构建 fallback 仍是上游 `0.27.1`，release 通过 `DSH_VERSION_NAME` 设置版本。
   - 真实 Gateway + DSH 联调（当前只到编译、单测和 JVM 单测）。
   - UnifiedPush 真机 / distributor / ntfy 联调尚未做；VAPID_REQUIRED 的分发器暂不支持（ntfy 不需要 VAPID）；Gateway 部署必须设置 `CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS`，否则发送 fail closed。
   - AN owner SSE 事件（permissions/tasks/devices）已改走 App 长连接（`/client/push/stream`，进程存活时）；UnifiedPush 仍作为进程被杀后的兜底，真实 Gateway / 设备联调尚未完成。
