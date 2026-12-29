@@ -24,4 +24,5 @@ AstroNexus 的当前架构、使用与运维文档。云端 DSH 是唯一交互�
 - [24 · 插件拆分](24-插件拆分.md)、[25 · 工作区](25-工作区落地.md)
 - [38 · 仓库结构](38-仓库结构.md)、[39 · Client Agent 插件](39-Client-Agent插件.md)
 - [16 · Web 界面](16-Web界面.md)、[17 · 品牌与标识符](17-品牌与标识符.md)
+- [55 · Client Gateway API（0.3.0-alpha.1 草案）](55-client-gateway.md)、[DSH 0.3.0-rc.4 RPC 方法清单](api/dsh-0.3.0-rc.4-rpc-methods.md)
 - [术语表](术语表.md)、[ADR](adr/README.md)

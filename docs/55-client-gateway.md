@@ -1,0 +1,171 @@
+# Client Gateway（Cloud 0.3.0-alpha.1 草案）
+
+> 状态：设计草案，网关核心实现中。版本：**0.3.0-alpha.1**；DSH 基座固定 `0.3.0-rc.4`。  
+> 目标：独立 client-ui 与 Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
+
+## 1. 流量边界
+
+| 调用方 | 入口 | 凭据 |
+|---|---|---|
+| 独立 client-ui | Client Gateway host，`/api/*`、`/_astronexus/*` | Gateway cookie 或 bearer token |
+| Android | Client Gateway host，同路径 | Gateway bearer token |
+| DSH Web UI | DSH Web host，直连 `/api/*` 与 owner routes | DSH owner cookie |
+| client-agent（设备） | DSH Web host，直连 `/_astronexus/executor/*` | Device token |
+| Gateway → DSH | 内部 HTTP/WS | Gateway 持有的 DSH owner cookie |
+
+Gateway 必须拒绝 `/_astronexus/executor/*` 和设备 token；client-agent 设备协议不经过 Gateway。Gateway 不是开放代理。
+
+## 2. 基础地址与鉴权
+
+Gateway 独立监听地址/端口（部署配置决定）。客户端只配置一个 base URL：
+
+```text
+https://<gateway-host>:<gateway-port>
+```
+
+### 2.1 Gateway 自有鉴权端点（草案）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/client/auth/login` | 用 DSH owner pairing code / launch token 换取 Gateway 会话；返回 access/refresh token，Web 可同时设置 HttpOnly cookie |
+| POST | `/client/auth/refresh` | 用 refresh token 或 cookie 刷新 access token |
+| POST | `/client/auth/logout` | 撤销当前 Gateway 会话 |
+| GET | `/client/auth/me` | 返回 owner 摘要与当前 scopes |
+
+> login 的精确请求字段（`pairingCode` / `launchToken`）与二维码流程由网关核心和 alpha.2 的配对页最终确定；路径和 token 语义按上表。
+
+- Android：`Authorization: Bearer <accessToken>`。
+- Web：Gateway 自有 cookie，或 bearer；cookie 写操作带 `X-CSRF-Token`。
+- Gateway 内部持有 DSH owner cookie；客户端永远拿不到它。
+- Gateway token 只代表 owner 会话；设备 token 不可用于 Gateway。
+
+## 3. DSH Web RPC 转发
+
+Gateway 镜像 DSH 路径，客户端不直接访问 DSH：
+
+```text
+POST /api/<method>
+Content-Type: application/json
+```
+
+DSH RPC envelope：
+
+```json
+{
+  "type": "client-request",
+  "rpcId": "uuid",
+  "method": "session/create",
+  "payload": { "args": { "request": { "cwd": "/workspace" } } }
+}
+```
+
+响应：
+
+```json
+{
+  "rpcId": "uuid",
+  "result": { "ok": true, "value": { } }
+}
+```
+
+失败时 `result.ok=false`，带 `error.code` / `error.message`。
+
+### 3.1 聊天/会话核心（代表方法）
+
+| 功能 | DSH RPC 方法 |
+|---|---|
+| 会话列表/搜索/分页 | `session/list`、`session/page`、`session/search` |
+| 新建会话 | `session/create` |
+| 发送消息 | `session/prompt` |
+| 停止生成 | `session/cancel` |
+| 会话状态/事件/历史 | `session/state`、`session/events`、`session/page`、`session/projections`、`session/follow`、`session/observeState`、`session/observeEvent`、`session/observeProjections`、`session/wait` |
+| 会话操作 | `session/rename`、`session/fork`、`session/control`、`session/updateQueue`、`session/selectModel`、`session/attachment` |
+| 命令/模式 | `commands/list`、`commands/execute` |
+| 模型 | `models/catalog`、`llm/listProviders`、`llm/listConfigurableProviders`、`llm/discoverModels` |
+| 审批/提问 | `userQuestions/answer`、`userQuestions/attachWait`、`userQuestions/holdTimeout`、`userQuestions/watchTimeout`、`toolResults/watch` |
+| 权限预设 | `permissionPresets/catalog`、`permissionPresets/set` |
+| agent preset | `agentPresets/list`、`agentPresets/read`、`agentPresets/select`、`agentPresets/composed` |
+| 子代理/团队 | `subagents/prompt`、`subagents/interruptByUser`、`subagents/selectModelByUser`、`agentTeams/setEnabled` |
+| 反馈 | `messageFeedback/*`、`sessionFeedback/record` |
+
+示例：
+
+```json
+// session/prompt
+{ "type":"client-request", "rpcId":"...", "method":"session/prompt",
+  "payload": { "args": { "request": {
+    "requestId":"uuid", "sessionId":"session-...", "mode":"queue",
+    "content":[{"type":"text","text":"hello"}]
+  } } } }
+```
+
+```json
+// session/events
+{ "type":"client-request", "rpcId":"...", "method":"session/events",
+  "payload": { "args": { "request": {
+    "address":{"kind":"session","sessionId":"session-..."},
+    "maxMessages":100
+  } } } }
+```
+
+### 3.2 管理/工作区/设置
+
+| 功能 | DSH RPC 方法 |
+|---|---|
+| 工作区 | `workspace/follow`、`workspace/create`、`workspace/rename`、`workspace/delete`、`workspace/initializeDefault`、`workspace/archiveSession`、`workspace/unarchiveSession`、`workspace/pinSession`、`workspace/unpinSession` |
+| 工作区文件 | `workspaceFiles/list`、`workspaceFiles/read`、`workspaceFiles/readBytes`、`workspaceFiles/search`、`workspaceFiles/stat`、`workspaceFiles/changes` |
+| 文件上传/引用 | `fileUploads/upload`、`fileReferences/list`、`GET /api/file` |
+| Jobs | `job/list`、`job/follow`、`job/kill` |
+| Goals | `goals/get`、`goals/create`、`goals/edit`、`goals/complete`、`goals/pause`、`goals/resume`、`goals/clear` |
+| Schedule | `schedule/list`、`schedule/view`、`schedule/create`、`schedule/edit`、`schedule/deleteInactive`、`schedule/run`、`schedule/history`、`schedule/catalog`、`schedule/deliveryLimits` |
+| 设置 | `settings/describe`、`settings/update`、`settings/mutate`、`settings/replace`、`settings/openSettingsDocument` |
+| 插件/市场 | `pluginManager/*`、`pluginMarket/*`、`pluginInventory/list`、`pluginEvents/follow` |
+| 终端 | `terminal/list`、`terminal/create`、`terminal/attach`、`terminal/close`、`terminal/rename`、`terminal/watch`、`terminal/handBack`、`terminal/environment`、`terminal/retain`、`terminal/shells` |
+| 账号/远程连接 | `account/*`、`remoteConnection/*`、`deviceHub/*` |
+| 其他 UI | `skills/list`、`web/listProviders`、`speech/*`、`readAloud/*`、`officePreview/*`、`officeKit/*`、`cuaAccess/*`、`directoryPicker/*`、`actionCards/act` |
+
+完整方法清单见 [dsh-0.3.0-rc.4-rpc-methods.md](api/dsh-0.3.0-rc.4-rpc-methods.md)。Gateway 只开放 allowlist 内的子集。
+
+### 3.3 流式
+
+- DSH WebSocket：`/api/remote.mux`（DSH 多路复用协议；Gateway 按 allowlist 转发帧）。
+- Owner 路由 SSE：`/_astronexus/devices/stream`、`/_astronexus/tasks/stream`、`/_astronexus/permissions/stream`。
+- 会话事件：`session/events`、`session/follow`、`session/observe*`，具体帧/事件格式以 DSH 0.3.0-rc.4 客户端协议为准。
+- 断线重连：客户端保存 `seq`/`beforeSeq`，按 DSH 事件语义恢复。
+
+## 4. 现有 `/_astronexus/*` owner 路由
+
+Gateway 将 owner token 映射到 owner 身份；以下路由 owner-only：
+
+| 前缀 | 端点 |
+|---|---|
+| `/_astronexus/devices` | `GET /list`、`GET /stream`（SSE）、`GET /routes`、`POST /route`、`POST /pair`、`POST /rename`、`POST /revoke`、`POST /rotate`、`GET /client-releases`、`POST /client-releases-refresh`、`POST /update`、`POST /update-cancel`、`GET /update-status`、`GET /update-audit` |
+| `/_astronexus/tasks` | `GET /list`、`GET /stream`（SSE）、`POST /cancel` |
+| `/_astronexus/domains` | `GET /`（或 `/list`）、`POST /sessions`、`POST /resolve` |
+| `/_astronexus/memory` | `GET /export`、`GET /experience/export`、`GET /episode/export`、`GET /episode/list`；`POST /forget`、`POST /experience/forget`、`POST /episode/forget`、`POST /backfill` |
+| `/_astronexus/permissions` | `GET /pending`、`GET /requests`、`GET /grants`、`GET /usage`、`GET /stream`（SSE）；`POST /answer`、`POST /revoke` |
+| `/_astronexus/sessions` | `GET /list`、`GET /audit`、`GET /export`；`POST /archive`、`POST /unarchive`、`POST /delete` |
+
+所有 owner 路由由 Gateway 转发；响应/请求格式保持现有 owner API 形状。`/_astronexus/executor/*` 明确禁止。
+
+## 5. 错误与安全
+
+- HTTP 状态 + `{ "ok": false, "error": { "code": "...", "message": "..." } }`（owner routes）；DSH RPC 使用 DSH envelope 错误。
+- Gateway 仅允许配置的 Origin/Host；独立 Web 使用 CORS allowlist；Android 使用 bearer，不依赖 cookie。
+- Cookie 写操作要求 CSRF token；Gateway 自身 token 可撤销。
+- 不返回 DSH owner cookie、设备 token、provider key、report token。
+- 审计：登录/刷新/撤销、owner 路由写操作、update/domain/forget/answer/revoke 等。
+- 限流：按 owner/token/IP；具体阈值部署配置。
+
+## 6. 客户端实现注意
+
+- **client-ui**：可以复用 DSH client RPC 协议/事件语义，但不能复用 DSH Web UI 组件；tool/approval/job/terminal/plugin 等需要自己渲染。
+- **Android**：alpha.1 为 relay-only，需要实现 DSH RPC + `/api/remote.mux` 客户端；如果成本过高，alpha.2 可加高价值接口翻译，但不能假设 Gateway 已翻译。
+- DSH Web UI 不经过 Gateway；其 owner 登录仍走 DSH Web。
+- 全量功能对齐按阶段推进：alpha.1 网关核心，alpha.2 配对/客户端管理/Android manifest，alpha.3+ 管理 scopes/可选翻译/全量 parity。
+
+## 7. 待确认
+
+- Gateway login 精确请求字段（pairing code vs launch token）和二维码/配对页流程。
+- Gateway allowlist 的最终 DSH RPC 子集（先覆盖聊天核心 + owner routes，再扩展管理/终端/插件）。
+- Android 是否接受 DSH RPC/mux 实现成本，或需要 alpha.2 翻译层。
