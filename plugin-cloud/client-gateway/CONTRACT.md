@@ -36,6 +36,8 @@ means "native bearer clients only".
       port: 3080
       # Optional fail-closed bootstrap. Prefer the env field.
       launchTokenEnv: CLIENT_GATEWAY_DSH_LAUNCH_TOKEN
+      # The cloud image writes the signed entry URL here after the Web listener starts.
+      launchTokenFile: /tmp/astronexus-owner-bootstrap-url
       # ownerCookieEnv: CLIENT_GATEWAY_DSH_OWNER_COOKIE
       # rejectUnauthorized: true
       # caFile: /etc/ssl/private/dsh-ca.pem
@@ -97,6 +99,7 @@ The row can omit these values in favor of process environment:
 | `ownerAuth.secret` | `CLIENT_GATEWAY_OWNER_SECRET` |
 | `token.signingSecret` | `CLIENT_GATEWAY_TOKEN_SECRET` |
 | `upstream.launchToken` | `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN` |
+| `upstream.launchTokenFile` | `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN_FILE` |
 | `upstream.ownerCookie` | `CLIENT_GATEWAY_DSH_OWNER_COOKIE` |
 | `audit.path` / `state.path` | `CLIENT_GATEWAY_AUDIT_PATH` / `_STATE_PATH` |
 

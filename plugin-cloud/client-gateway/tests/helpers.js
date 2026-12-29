@@ -252,7 +252,7 @@ function merge(base, overrides) {
  * @param overrides - deep config overrides.
  * @returns harness.
  */
-export async function startGatewayHarness(overrides = {}) {
+export async function startGatewayHarness(overrides = {}, options = {}) {
   const fake = await startFakeDsh();
   const dir = mkdtempSync(join(tmpdir(), "astronexus-client-gateway-"));
   const config = merge(
@@ -305,7 +305,15 @@ export async function startGatewayHarness(overrides = {}) {
       return () => {};
     },
   };
-  await applyGateway(ctx, config);
+  const applyPromise = applyGateway(ctx, config);
+  if (options.emitEntryUrlBeforeReady === true) {
+    const handler = handlers.get("webserver/entry-url");
+    assert.ok(handler, "gateway did not register an entry-url listener before startup");
+    handler("http://127.0.0.1:3080/", [
+      { label: "dsh web", url: `http://127.0.0.1:${fake.port}/?token=${VALID_LAUNCH_TOKEN}` },
+    ]);
+  }
+  await applyPromise;
   const gateway = provided.astronexusClientGateway;
   assert.ok(gateway, "gateway service was not provided");
   return {

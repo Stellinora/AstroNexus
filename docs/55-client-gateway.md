@@ -37,7 +37,7 @@ https://<gateway-host>:<gateway-port>
 > 登录成功返回 `accessToken`、`refreshToken`、`expiresIn`、`refreshExpiresIn`、`csrfToken`、`owner`；cookie 名为 `astronexus_gw_access` / `astronexus_gw_refresh` / `astronexus_gw_csrf`。默认 access 15 分钟、refresh 30 天。
 
 - Android：`Authorization: Bearer <accessToken>`。
-- Gateway 内部通过 DSH Web `webserver/entry-url` 捕获 launch token，并用它换取 DSH owner cookie；也可配置 `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN` 或 `CLIENT_GATEWAY_DSH_OWNER_COOKIE` 作为 bootstrap。
+- Gateway 内部通过 DSH Web `webserver/entry-url` 捕获 launch token，并用它换取 DSH owner cookie；也可配置 `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN` / `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN_FILE` 或 `CLIENT_GATEWAY_DSH_OWNER_COOKIE` 作为 bootstrap。云镜像默认读取 `/tmp/astronexus-owner-bootstrap-url` 作为 event 竞态回退。
 - Web：Gateway 自有 cookie，或 bearer；cookie 写操作带 `X-CSRF-Token`。
 - Gateway 内部持有 DSH owner cookie；客户端永远拿不到它。
 - 独立 Web 的 cookie 写操作需要 allowed Origin + `x-astronexus-csrf`；Android bearer 不依赖 cookie/CSRF。

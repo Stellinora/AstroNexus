@@ -169,6 +169,9 @@ export class UpstreamSession {
       // An explicitly configured Cookie has no trustworthy expiry; use it until
       // upstream rejects it. A Cookie whose expiry we observed must be refreshed.
       if (this.hasCookie && this.cookieExpiresAt === undefined) return this.cookie;
+      this.readLaunchTokenFromFile();
+    }
+    if (typeof this.launchToken !== "string" || this.launchToken === "") {
       throw new UpstreamAuthError(
         "gateway/upstream-unauthorized",
         "no DSH owner session is available; configure a launch token or owner cookie",

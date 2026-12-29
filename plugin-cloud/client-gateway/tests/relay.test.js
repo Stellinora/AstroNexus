@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -208,6 +211,41 @@ test("the launch token captured from the DSH entry-url event bootstraps the owne
     assert.equal(rpc.status, 200);
   } finally {
     await h.close();
+  }
+});
+
+test("entry-url announced while the listener is starting still bootstraps the owner session", async () => {
+  const h = await startGatewayHarness(
+    { upstream: { launchToken: undefined } },
+    { emitEntryUrlBeforeReady: true },
+  );
+  try {
+    const session = await login(h.gateway.port);
+    assert.equal(session.response.status, 200);
+    const exchange = h.fake.requests.find((entry) => entry.path === "/" && entry.search.includes("token="));
+    assert.ok(exchange, "the early entry-url token must be exchanged");
+    assert.equal(exchange.search, `?token=${VALID_LAUNCH_TOKEN}`);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a deployment bootstrap file can supply the launch token", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-gateway-token-"));
+  const file = join(dir, "owner-bootstrap-url");
+  writeFileSync(file, `http://127.0.0.1:3080/?token=${VALID_LAUNCH_TOKEN}\n`, { mode: 0o600 });
+  const h = await startGatewayHarness(
+    { upstream: { launchToken: undefined, launchTokenFile: file } },
+  );
+  try {
+    const session = await login(h.gateway.port);
+    assert.equal(session.response.status, 200);
+    const exchange = h.fake.requests.find((entry) => entry.path === "/" && entry.search.includes("token="));
+    assert.ok(exchange, "the bootstrap file token must be exchanged");
+    assert.equal(exchange.search, `?token=${VALID_LAUNCH_TOKEN}`);
+  } finally {
+    await h.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

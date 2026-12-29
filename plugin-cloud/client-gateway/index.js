@@ -34,12 +34,25 @@ export async function apply(ctx, config = {}) {
   const log = (...args) => {
     if (debug) console.error("[astronexus-client-gateway]", ...args);
   };
-  const gateway = await startGateway(config, { log });
-
+  // Register the entry-url listener before awaiting the listener startup: DSH Web
+  // may announce its launch URL while this plugin is still binding, and a missed
+  // event would leave the gateway without an upstream owner session.
+  let gateway;
+  let pendingEntry;
   if (typeof ctx.on === "function") {
     ctx.on("webserver/entry-url", (baseUrl, entries) => {
+      if (gateway === undefined) {
+        pendingEntry = { baseUrl, entries };
+        return;
+      }
       gateway.captureLaunchToken(baseUrl, entries);
     });
+  }
+
+  gateway = await startGateway(config, { log });
+  if (pendingEntry !== undefined) {
+    gateway.captureLaunchToken(pendingEntry.baseUrl, pendingEntry.entries);
+    pendingEntry = undefined;
   }
 
   if (typeof ctx.provide === "function") {

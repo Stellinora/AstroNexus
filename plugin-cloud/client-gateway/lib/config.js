@@ -287,6 +287,10 @@ export function loadConfig(raw = {}, env = process.env) {
     "CLIENT_GATEWAY_DSH_LAUNCH_TOKEN",
     { minLength: 1, required: false },
   );
+  const upstreamLaunchTokenFile = optionalString(
+    raw.upstream?.launchTokenFile ?? env.CLIENT_GATEWAY_DSH_LAUNCH_TOKEN_FILE,
+    "upstream.launchTokenFile",
+  );
   const upstreamOwnerCookie = resolveSecret(
     raw.upstream ?? {},
     env,
@@ -311,6 +315,7 @@ export function loadConfig(raw = {}, env = process.env) {
       authority: upstreamAuthority,
       origin: `${upstreamProtocol}//${upstreamAuthority}`,
       launchToken: upstreamLaunchToken,
+      launchTokenFile: upstreamLaunchTokenFile,
       ownerCookie: upstreamOwnerCookie,
       rejectUnauthorized: upstreamRejectUnauthorized,
       caFile: upstreamCaFile,
