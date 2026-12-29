@@ -1,6 +1,6 @@
-# 58 · Client Gateway scopes 与提权设计（Cloud 0.3.0-alpha.5 草案）
+# 58 · Client Gateway scopes 与提权设计（Cloud 0.3.0-alpha.6）
 
-> 状态：设计（2026-12-29）；alpha.5 已实现 scope model、HTTP/mux enforcement、配对默认 chat、admin 限制与 push 自助端点；elevation 端点仍待实现。依据：[55 · Client Gateway](55-client-gateway.md)、[57 · 推送与后台行为](57-client-gateway-push.md)、[Gateway CONTRACT](../plugin-cloud/client-gateway/CONTRACT.md)、[0.3.0-alpha.5 计划](internal/58-0.3.0-alpha.5-计划.md)。DSH 基座固定 `0.3.0-rc.4`。
+> 状态：设计（2026-12-29）；alpha.5 已实现 scope model、HTTP/mux enforcement、配对默认 chat、admin 限制与 push 自助端点；alpha.6 已实现 elevation 端点（默认 disabled）。依据：[55 · Client Gateway](55-client-gateway.md)、[57 · 推送与后台行为](57-client-gateway-push.md)、[Gateway CONTRACT](../plugin-cloud/client-gateway/CONTRACT.md)、[0.3.0-alpha.5 计划](internal/58-0.3.0-alpha.5-计划.md)。DSH 基座固定 `0.3.0-rc.4`。
 >
 > 目标：在不破坏现有 owner token 的前提下，为 Android 与独立 client-ui 引入 per-client scopes、配对/登录/刷新绑定和 owner 批准的最小提权。DSH Web UI 仍直连 DSH，不经过 Gateway。
 

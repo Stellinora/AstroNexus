@@ -39,7 +39,8 @@ import { RateLimiter } from "./rate-limit.js";
 import { pairingQrPayload } from "./pairing.js";
 import { checkSource, corsHeaders, preflightHeaders } from "./policy.js";
 import { PushOutbox } from "./push-outbox.js";
-import { FcmPushProvider, PushProviderRegistry } from "./push-providers.js";
+import { PushObserver } from "./push-observer.js";
+import { FcmPushProvider, PushProviderRegistry, UnifiedPushProvider } from "./push-providers.js";
 import { PushRegistry } from "./push-registry.js";
 import {
   ScopeError,
@@ -64,6 +65,9 @@ const API_PREFIX = "/api/";
 const OWNER_PREFIX = "/_astronexus/";
 const MUX_PATH = "/api/remote.mux";
 const MAX_AUTH_BODY_BYTES = 64 * 1024;
+const MAX_PENDING_ELEVATION_REQUESTS = 5;
+const MAX_ELEVATION_REASON_LENGTH = 512;
+const ELEVATION_STATUSES = new Set(["pending", "approved", "denied", "expired", "revoked", "active"]);
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -166,6 +170,11 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     statePath: config.state.path,
     pairingTtlSeconds: config.pairing.ttlSeconds,
     defaultPairingScopes: config.pairing.defaultScopes,
+    elevationEnabled: config.elevation.enabled,
+    elevationRequestTtlSeconds: config.elevation.requestTtlSeconds,
+    elevationGrantTtlSeconds: config.elevation.grantTtlSeconds,
+    elevationMaxGrantTtlSeconds: config.elevation.maxGrantTtlSeconds,
+    onElevationAudit: (entry) => audit.record({ principal: "owner", ...entry }),
     now,
     log,
   });
@@ -174,6 +183,10 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       new FcmPushProvider({
         credentialsFile: config.push.fcm.credentialsFile,
         projectId: config.push.fcm.projectId,
+        log,
+      }),
+      new UnifiedPushProvider({
+        allowedHosts: config.push.unifiedpush.allowedHosts,
         log,
       }),
     ],
@@ -193,6 +206,13 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     log,
   });
   const upstream = UpstreamSession.create(config.upstream, { now, log });
+  const pushObserver = new PushObserver({
+    upstream,
+    outbox: pushOutbox,
+    now,
+    log,
+    config: config.push.observer,
+  });
   const rpcAllowed = compileRpcAllowlist(config.rpcAllowlist);
   const ownerAllowed = compileOwnerRouteAllowlist(config.ownerRouteAllowlist);
   const limiter = new RateLimiter({
@@ -299,6 +319,34 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       requireOrigin(origin);
       requireCsrf(req, cookies);
     }
+  };
+
+  const requireElevationEnabled = () => {
+    if (!config.elevation.enabled) {
+      throw new GatewayError(403, "gateway/elevation-disabled", "elevation is disabled");
+    }
+  };
+
+  const normalizeElevationReason = (value) => {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== "string") {
+      throw new GatewayError(400, "gateway/bad-request", "reason must be a string");
+    }
+    const trimmed = value.trim();
+    if (trimmed === "") return undefined;
+    return [...trimmed].slice(0, MAX_ELEVATION_REASON_LENGTH).join("");
+  };
+
+  const auditElevationDenied = (auditBase, access, event, reason, fields = {}) => {
+    audit.record({
+      ...auditBase,
+      event,
+      outcome: "denied",
+      reason,
+      principal: "owner",
+      auth: access.kind,
+      ...fields,
+    });
   };
 
   const pushSessionId = (access) => {
@@ -558,6 +606,10 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     if (access === undefined) throw new GatewayError(401, "gateway/unauthorized", "authentication is required");
     const scopes = scopesOf(access);
     const sessionId = sessionIdOf(access);
+    const elevations =
+      sessionId === undefined || scopes.includes("owner")
+        ? []
+        : tokenStore.elevationsForSession(sessionId);
     audit.record({
       ...auditBase,
       event: "auth.me",
@@ -574,7 +626,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       expiresAt: access.payload.exp * 1000,
       scopes,
       sessionId: sessionId ?? null,
-      elevations: [],
+      elevations,
     }, origin === undefined ? {} : corsHeaders(origin));
   }
 
@@ -881,6 +933,345 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     sendJson(res, 200, { ok: true, session }, origin === undefined ? {} : corsHeaders(origin));
   }
 
+  async function elevationRequest(req, res, origin, auditBase) {
+    requireElevationEnabled();
+    if (req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access, cookies } = ownerAccess(req);
+    requireOwnerMutation(req, origin, access, cookies);
+    const sessionId = sessionIdOf(access);
+    if (sessionId === undefined) {
+      throw new GatewayError(400, "gateway/bad-request", "an authenticated session is required");
+    }
+    const body = await readAuthBody(req);
+    const scopes = parseScopes(body.scopes);
+    if (scopes.includes("owner")) {
+      throw new GatewayError(400, "gateway/scope-not-requestable", "the owner scope cannot be requested");
+    }
+    const held = scopesOf(access);
+    if (held.includes("owner")) {
+      throw new GatewayError(400, "gateway/scope-not-requestable", "owner sessions cannot request elevation");
+    }
+    if (scopes.some((scope) => held.includes(scope))) {
+      throw new GatewayError(400, "gateway/scope-not-requestable", "requested scopes are already held");
+    }
+    const pending = tokenStore.listElevationRequests({ sessionId, status: "pending" });
+    if (pending.length >= MAX_PENDING_ELEVATION_REQUESTS) {
+      throw new GatewayError(429, "gateway/rate-limited", "too many pending elevation requests");
+    }
+    const reason = normalizeElevationReason(body.reason);
+    const request = tokenStore.createElevationRequest({ sessionId, scopes, reason });
+    audit.record({
+      ...auditBase,
+      event: "elevation.request",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      sessionId,
+      elevationRequestId: request.id,
+      scopes: request.scopes,
+      expiresAt: request.expiresAt,
+    });
+    sendJson(res, 200, { ok: true, request }, origin === undefined ? {} : corsHeaders(origin));
+  }
+
+  function elevationList(req, res, origin, auditBase) {
+    requireElevationEnabled();
+    if (req.method !== "GET") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access } = ownerAccess(req);
+    const scopes = scopesOf(access);
+    const sessionId = sessionIdOf(access);
+    const isOwner = scopes.includes("owner");
+    const parsed = new URL(req.url ?? "/", "http://gateway.invalid");
+    const status = parsed.searchParams.get("status");
+    if (status !== null && !ELEVATION_STATUSES.has(status)) {
+      throw new GatewayError(400, "gateway/bad-request", "status is not a known elevation status");
+    }
+    if (!isOwner && sessionId === undefined) {
+      sendJson(res, 200, { ok: true, requests: [], grants: [] }, origin === undefined ? {} : corsHeaders(origin));
+      return;
+    }
+    const filterSessionId = isOwner ? undefined : sessionId;
+    let requests = tokenStore.listElevationRequests({
+      ...(filterSessionId === undefined ? {} : { sessionId: filterSessionId }),
+      ...(status === null ? {} : { status }),
+    });
+    let grants = tokenStore.listElevationGrants(
+      filterSessionId === undefined ? {} : { sessionId: filterSessionId },
+    );
+    if (status !== null) {
+      if (status === "active") {
+        requests = [];
+      } else if (status !== "approved") {
+        grants = [];
+      }
+    }
+    audit.record({
+      ...auditBase,
+      event: "elevation.list",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      ...(sessionId === undefined ? {} : { sessionId }),
+      count: requests.length + grants.length,
+    });
+    sendJson(res, 200, { ok: true, requests, grants }, origin === undefined ? {} : corsHeaders(origin));
+  }
+
+  async function elevationApprove(req, res, origin, auditBase) {
+    requireElevationEnabled();
+    if (req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access, cookies } = ownerAccess(req);
+    requireOwner(access);
+    requireOwnerMutation(req, origin, access, cookies);
+    const approverSessionId = sessionIdOf(access);
+    if (approverSessionId === undefined) {
+      throw new GatewayError(400, "gateway/bad-request", "an owner session is required to approve elevation");
+    }
+    const body = await readAuthBody(req);
+    const id = typeof body.id === "string" && body.id !== "" ? body.id : undefined;
+    if (id === undefined) {
+      throw new GatewayError(400, "gateway/bad-request", "elevation request id is required");
+    }
+    const request = tokenStore.findElevationRequest(id);
+    if (request === undefined) {
+      auditElevationDenied(auditBase, access, "elevation.approve", "gateway/elevation-not-found", {
+        approverSessionId,
+        elevationRequestId: id,
+      });
+      throw new GatewayError(404, "gateway/elevation-not-found", "elevation request not found");
+    }
+    if (request.status !== "pending") {
+      auditElevationDenied(auditBase, access, "elevation.approve", "gateway/elevation-not-pending", {
+        approverSessionId,
+        elevationRequestId: id,
+        sessionId: request.sessionId,
+      });
+      throw new GatewayError(409, "gateway/elevation-not-pending", "elevation request is no longer pending");
+    }
+    if (request.sessionId === approverSessionId) {
+      auditElevationDenied(auditBase, access, "elevation.approve", "gateway/elevation-self-approval", {
+        approverSessionId,
+        elevationRequestId: id,
+        sessionId: request.sessionId,
+      });
+      throw new GatewayError(
+        403,
+        "gateway/elevation-self-approval",
+        "a session cannot approve its own elevation request",
+      );
+    }
+    let approvedScopes = request.scopes;
+    if (Object.hasOwn(body, "scopes")) {
+      approvedScopes = parseScopes(body.scopes);
+      if (approvedScopes.includes("owner")) {
+        throw new GatewayError(400, "gateway/scope-not-requestable", "the owner scope cannot be granted");
+      }
+      if (!approvedScopes.every((scope) => request.scopes.includes(scope))) {
+        throw new GatewayError(
+          400,
+          "gateway/scope-not-requestable",
+          "approved scopes must be a subset of the requested scopes",
+        );
+      }
+    }
+    let durationSeconds = config.elevation.grantTtlSeconds;
+    if (body.durationSeconds !== undefined) {
+      if (!Number.isSafeInteger(body.durationSeconds) || body.durationSeconds <= 0) {
+        throw new GatewayError(400, "gateway/bad-request", "durationSeconds must be a positive integer");
+      }
+      durationSeconds = Math.min(body.durationSeconds, config.elevation.maxGrantTtlSeconds);
+    }
+    durationSeconds = Math.min(durationSeconds, config.elevation.maxGrantTtlSeconds);
+    const result = tokenStore.approveElevationRequest({
+      requestId: id,
+      approverSessionId,
+      scopes: approvedScopes,
+      durationMs: durationSeconds * 1000,
+    });
+    if (result === undefined) {
+      throw new GatewayError(409, "gateway/elevation-not-pending", "elevation request is no longer pending");
+    }
+    audit.record({
+      ...auditBase,
+      event: "elevation.approve",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      sessionId: request.sessionId,
+      approverSessionId,
+      elevationRequestId: id,
+      elevationGrantId: result.grant.id,
+      scopes: result.grant.scopes,
+      expiresAt: result.grant.expiresAt,
+    });
+    sendJson(res, 200, { ok: true, request: result.request, grant: result.grant }, origin === undefined ? {} : corsHeaders(origin));
+  }
+
+  async function elevationDeny(req, res, origin, auditBase) {
+    requireElevationEnabled();
+    if (req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access, cookies } = ownerAccess(req);
+    requireOwner(access);
+    requireOwnerMutation(req, origin, access, cookies);
+    const approverSessionId = sessionIdOf(access);
+    const body = await readAuthBody(req);
+    const id = typeof body.id === "string" && body.id !== "" ? body.id : undefined;
+    if (id === undefined) {
+      throw new GatewayError(400, "gateway/bad-request", "elevation request id is required");
+    }
+    const request = tokenStore.findElevationRequest(id);
+    if (request === undefined) {
+      auditElevationDenied(auditBase, access, "elevation.deny", "gateway/elevation-not-found", {
+        elevationRequestId: id,
+      });
+      throw new GatewayError(404, "gateway/elevation-not-found", "elevation request not found");
+    }
+    if (request.status !== "pending") {
+      auditElevationDenied(auditBase, access, "elevation.deny", "gateway/elevation-not-pending", {
+        elevationRequestId: id,
+        sessionId: request.sessionId,
+      });
+      throw new GatewayError(409, "gateway/elevation-not-pending", "elevation request is no longer pending");
+    }
+    const result = tokenStore.denyElevationRequest({
+      requestId: id,
+      approverSessionId,
+    });
+    audit.record({
+      ...auditBase,
+      event: "elevation.deny",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      sessionId: request.sessionId,
+      ...(approverSessionId === undefined ? {} : { approverSessionId }),
+      elevationRequestId: id,
+      scopes: request.scopes,
+    });
+    sendJson(res, 200, { ok: true, request: result }, origin === undefined ? {} : corsHeaders(origin));
+  }
+
+  async function elevationRevoke(req, res, origin, auditBase) {
+    requireElevationEnabled();
+    if (req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access, cookies } = ownerAccess(req);
+    requireOwnerMutation(req, origin, access, cookies);
+    const callerScopes = scopesOf(access);
+    const callerIsOwner = callerScopes.includes("owner");
+    const callerSessionId = sessionIdOf(access);
+    const body = await readAuthBody(req);
+    const id = typeof body.id === "string" && body.id !== "" ? body.id : undefined;
+    if (id === undefined) {
+      throw new GatewayError(400, "gateway/bad-request", "elevation id is required");
+    }
+    const grant = tokenStore.findElevationGrant(id);
+    if (grant !== undefined) {
+      if (!callerIsOwner && callerSessionId !== grant.sessionId) {
+        auditElevationDenied(auditBase, access, "elevation.revoke", "gateway/owner-scope-required", {
+          elevationGrantId: id,
+          elevationRequestId: grant.requestId,
+          sessionId: grant.sessionId,
+        });
+        throw new GatewayError(
+          403,
+          "gateway/owner-scope-required",
+          "only the owner or the requesting session may revoke this elevation",
+          { requiredScopes: ["owner"] },
+        );
+      }
+      tokenStore.revokeElevationGrant({ grantId: id, actorSessionId: callerSessionId });
+      audit.record({
+        ...auditBase,
+        event: "elevation.revoke",
+        outcome: "ok",
+        reason: "revoked",
+        principal: "owner",
+        auth: access.kind,
+        sessionId: grant.sessionId,
+        ...(callerSessionId === undefined ? {} : { actorSessionId: callerSessionId }),
+        approverSessionId: grant.approvedBySessionId,
+        elevationGrantId: id,
+        elevationRequestId: grant.requestId,
+        scopes: grant.scopes,
+      });
+      sendJson(res, 200, { ok: true, revoked: true }, origin === undefined ? {} : corsHeaders(origin));
+      return;
+    }
+    const request = tokenStore.findElevationRequest(id);
+    if (request === undefined) {
+      auditElevationDenied(auditBase, access, "elevation.revoke", "gateway/elevation-not-found", {
+        elevationRequestId: id,
+      });
+      throw new GatewayError(404, "gateway/elevation-not-found", "elevation request or grant not found");
+    }
+    if (!callerIsOwner && callerSessionId !== request.sessionId) {
+      auditElevationDenied(auditBase, access, "elevation.revoke", "gateway/owner-scope-required", {
+        elevationRequestId: id,
+        sessionId: request.sessionId,
+      });
+      throw new GatewayError(
+        403,
+        "gateway/owner-scope-required",
+        "only the owner or the requesting session may revoke this elevation",
+        { requiredScopes: ["owner"] },
+      );
+    }
+    if (request.status === "pending") {
+      tokenStore.revokeElevationRequest({ requestId: id, actorSessionId: callerSessionId });
+      audit.record({
+        ...auditBase,
+        event: "elevation.revoke",
+        outcome: "ok",
+        reason: "revoked",
+        principal: "owner",
+        auth: access.kind,
+        sessionId: request.sessionId,
+        ...(callerSessionId === undefined ? {} : { actorSessionId: callerSessionId }),
+        elevationRequestId: id,
+        scopes: request.scopes,
+      });
+      sendJson(res, 200, { ok: true, revoked: true }, origin === undefined ? {} : corsHeaders(origin));
+      return;
+    }
+    if (request.status === "approved") {
+      const active = tokenStore.findElevationGrantByRequest(id);
+      if (active !== undefined) {
+        tokenStore.revokeElevationGrant({ grantId: active.id, actorSessionId: callerSessionId });
+        audit.record({
+          ...auditBase,
+          event: "elevation.revoke",
+          outcome: "ok",
+          reason: "revoked",
+          principal: "owner",
+          auth: access.kind,
+          sessionId: request.sessionId,
+          ...(callerSessionId === undefined ? {} : { actorSessionId: callerSessionId }),
+          approverSessionId: active.approvedBySessionId,
+          elevationGrantId: active.id,
+          elevationRequestId: id,
+          scopes: active.scopes,
+        });
+        sendJson(res, 200, { ok: true, revoked: true }, origin === undefined ? {} : corsHeaders(origin));
+        return;
+      }
+    }
+    auditElevationDenied(auditBase, access, "elevation.revoke", "gateway/elevation-not-pending", {
+      elevationRequestId: id,
+      sessionId: request.sessionId,
+    });
+    throw new GatewayError(409, "gateway/elevation-not-pending", "elevation request has no active grant");
+  }
+
   async function pushRegister(req, res, origin, auditBase) {
     if (req.method !== "POST") {
       throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
@@ -895,6 +1286,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       provider: body.provider,
       platform: body.platform,
       token: body.token,
+      keys: body.keys,
       appVersion: body.appVersion,
       metadata: body.metadata,
     });
@@ -1699,6 +2091,26 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
         me(req, res, origin, auditBase);
         return;
       }
+      if (pathname === `${AUTH_PREFIX}/elevation`) {
+        elevationList(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname === `${AUTH_PREFIX}/elevation/request`) {
+        await elevationRequest(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname === `${AUTH_PREFIX}/elevation/approve`) {
+        await elevationApprove(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname === `${AUTH_PREFIX}/elevation/deny`) {
+        await elevationDeny(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname === `${AUTH_PREFIX}/elevation/revoke`) {
+        await elevationRevoke(req, res, origin, auditBase);
+        return;
+      }
       if (pathname === `${AUTH_PREFIX}/pairing`) {
         await pairingCollection(req, res, origin, auditBase);
         return;
@@ -1813,6 +2225,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
   const port = typeof address === "object" && address !== null ? address.port : config.bind.port;
 
   const close = async () => {
+    pushObserver.stop();
     for (const socket of upgradedSockets) socket.destroy();
     upgradedSockets.clear();
     await new Promise((resolve) => {
@@ -1820,6 +2233,16 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       if (typeof server.closeAllConnections === "function") server.closeAllConnections();
     });
   };
+
+  // The observer is opt-in. A disabled observer never opens an upstream
+  // connection; a failing observer must not take down the relay.
+  if (config.push.observer.enabled) {
+    try {
+      pushObserver.start();
+    } catch (error) {
+      log("push observer start failed:", error instanceof Error ? error.message : String(error));
+    }
+  }
 
   return {
     config,
@@ -1831,6 +2254,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     pushRegistry,
     pushProviders,
     pushOutbox,
+    pushObserver,
     audit,
     close,
     captureLaunchToken(baseUrl, entries) {

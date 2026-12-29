@@ -37,6 +37,7 @@ export class PushOutbox {
     baseBackoffMs = 1000,
     maxBackoffMs = 60_000,
     dedupeWindowMs = 24 * 60 * 60 * 1000,
+    maxEntries = 1000,
     log = () => {},
   } = {}) {
     if (registry === undefined) throw new TypeError("client-gateway: push outbox requires a registry");
@@ -50,6 +51,10 @@ export class PushOutbox {
     this.baseBackoffMs = baseBackoffMs;
     this.maxBackoffMs = maxBackoffMs;
     this.dedupeWindowMs = dedupeWindowMs;
+    this.maxEntries =
+      typeof maxEntries === "number" && Number.isFinite(maxEntries) && maxEntries > 0
+        ? Math.floor(maxEntries)
+        : 1000;
     this.log = log;
     this.entries = new Map();
     this.seen = new Map();
@@ -86,8 +91,17 @@ export class PushOutbox {
     }
     const current = this.now();
     this.pruneSeen(current);
+    this.pruneEntries(current);
     if (classified.dedupeKey !== undefined && this.seen.has(classified.dedupeKey)) {
       return { ok: false, duplicate: true, code: "gateway/push-duplicate", kind: classified.kind };
+    }
+    if (this.entries.size >= this.maxEntries) {
+      this.audit.record({
+        event: "push.denied",
+        outcome: "denied",
+        reason: "gateway/push-outbox-full",
+      });
+      return { ok: false, code: "gateway/push-outbox-full" };
     }
     const id = randomUUID();
     const entry = {
@@ -208,6 +222,7 @@ export class PushOutbox {
           try {
             result = await provider.send({
               token: target.token,
+              keys: target.keys,
               payload,
               subscription: { id: target.id, provider: target.provider, platform: target.platform },
               priority,

@@ -1,6 +1,6 @@
-# Client Gateway（Cloud 0.3.0-alpha.5 草案）
+# Client Gateway（Cloud 0.3.0-alpha.6 草案）
 
-> 状态：网关核心已实现并在 lenovocentre 的 `0.3.0-alpha.5` 上完成真实 owner 登录、DSH RPC、owner-route 转发、配对码登录、会话撤销、per-client scopes 与 push 订阅验证；Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.0-alpha.5**；DSH 基座固定 `0.3.0-rc.4`。  
+> 状态：网关核心已实现并在 lenovocentre 的 `0.3.0-alpha.5` 上完成真实 owner 登录、DSH RPC、owner-route 转发、配对码登录、会话撤销、per-client scopes 与 push 订阅验证；alpha.6 增加 elevation 端点与 DSH owner 事件 observer。Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.0-alpha.6**；DSH 基座固定 `0.3.0-rc.4`。  
 > 目标：独立 client-ui 与 Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
 
 ## 1. 流量边界
@@ -36,6 +36,11 @@ https://<gateway-host>:<gateway-port>
 | POST | `/client/auth/pairing/revoke` | owner 撤销配对码；也支持 `DELETE /client/auth/pairing/<id>` |
 | GET | `/client/auth/sessions` | owner 列出 Gateway 客户端会话元数据 |
 | POST | `/client/auth/sessions/scopes` | owner 更新会话基础 scopes（`admin` 不能授予 owner） |
+| POST | `/client/auth/elevation/request` | 当前 session 请求额外非 owner scopes |
+| GET | `/client/auth/elevation` | 查看请求/授权；owner 可看全部 |
+| POST | `/client/auth/elevation/approve` | owner 批准（批准者须为不同 owner session） |
+| POST | `/client/auth/elevation/deny` | owner 拒绝 |
+| POST | `/client/auth/elevation/revoke` | owner 或请求 session 撤销 |
 | POST | `/client/auth/sessions/revoke` | owner 撤销单个/全部会话；也支持 `DELETE /client/auth/sessions/<id>` |
 
 > 登录请求字段为 `launchToken`、`ownerSecret` 或 `pairingCode` 三选一；alpha.4 已提供配对码 API，DSH Web 配对页/QR UI 仍后置。
@@ -172,7 +177,7 @@ Gateway 将 owner token 映射到 owner 身份；以下路由 owner-only：
 
 - 订阅绑定 access token 中的 `sid`；不接受 body 里的 `clientId`/`sessionId`/`ownerId`。
 - 推送 payload v1 内容无关：`{v,id,kind,ts,target}`；不包含 token、cookie、消息文本或审批操作。
-- 当前 alpha.5 已实现注册表/provider/outbox；DSH owner 事件 observer 尚未接入，因此不会自动产生推送。FCM 凭据只从 env/file 读取，未配置时发送 fail closed。
+- alpha.5 已实现注册表/provider/outbox；alpha.6 接入 DSH owner 事件 observer，自动覆盖设备权限请求、任务终态和 client 更新结果；DSH 工具审批/提问/session turn 仍为 mux-only，尚未自动推送。FCM/UnifiedPush 凭据只从 env/file 读取，未配置时发送 fail closed。
 - 事件/深链/后台行为见 [57 · 推送与后台](57-client-gateway-push.md)。
 
 ## 6. 错误与安全

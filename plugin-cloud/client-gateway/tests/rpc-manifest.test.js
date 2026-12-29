@@ -42,12 +42,12 @@ function inventoryMatches(pattern, sources) {
   return sources.inventory.methods.filter((method) => !deniedDeviceEndpoint(method) && matcher.test(method));
 }
 
-test("manifest declares the alpha.5 / DSH rc.4 surface and its derived sections match the sources", () => {
+test("manifest declares the alpha.6 / DSH rc.4 surface and its derived sections match the sources", () => {
   const sources = loadSources();
   const manifest = sources.manifest;
   assert.equal(manifest.schemaVersion, 1);
   assert.equal(manifest.kind, "astronexus.client-gateway.rpc-manifest");
-  assert.equal(manifest.gateway.versionLabel, "0.3.0-alpha.5");
+  assert.equal(manifest.gateway.versionLabel, "0.3.0-alpha.6");
   assert.equal(manifest.gateway.dshPin, "0.3.0-rc.4");
   assert.equal(manifest.gateway.dshPin, sources.packageJson.engines.dsh);
   assert.equal(manifest.gateway.dshInventory.source, `docs/api/dsh-${manifest.gateway.dshPin}-rpc-methods.md`);
@@ -247,7 +247,7 @@ test("blocked executor/device paths are denied by the same matchers the gateway 
   assert.equal(manifest.rpc.allowlist.methods.some((method) => deniedDeviceEndpoint(method)), false);
 });
 
-test("auth endpoints and login modes cover the alpha.5 pairing/client-management contract", () => {
+test("auth endpoints and login modes cover the alpha.6 pairing/client-management/elevation contract", () => {
   const manifest = readManifest();
   const endpoints = manifest.auth.endpoints;
   const keys = endpoints.map((entry) => `${entry.method} ${entry.path}`);
@@ -266,6 +266,11 @@ test("auth endpoints and login modes cover the alpha.5 pairing/client-management
     "POST /client/auth/sessions/revoke",
     "DELETE /client/auth/sessions/{id}",
     "POST /client/auth/sessions/scopes",
+    "POST /client/auth/elevation/request",
+    "GET /client/auth/elevation",
+    "POST /client/auth/elevation/approve",
+    "POST /client/auth/elevation/deny",
+    "POST /client/auth/elevation/revoke",
   ]) {
     assert.ok(keys.includes(required), `missing auth endpoint ${required}`);
   }

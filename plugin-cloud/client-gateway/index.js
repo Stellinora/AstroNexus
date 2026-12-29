@@ -66,6 +66,7 @@ export async function apply(ctx, config = {}) {
       push: {
         enqueue: (event) => gateway.pushOutbox.enqueue(event),
         flush: (options) => gateway.pushOutbox.flush(options),
+        observerStatus: () => gateway.pushObserver.status(),
       },
     });
   }

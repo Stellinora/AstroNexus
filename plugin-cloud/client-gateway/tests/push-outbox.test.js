@@ -368,3 +368,37 @@ test("FCM adapter reads credentials from a file and sends a data-only message", 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("outbox caps pending entries and audits instead of buffering without bound", () => {
+  const env = environment();
+  try {
+    const outbox = new PushOutbox({
+      registry: env.registry,
+      providers: env.providers,
+      audit: { record(entry) { env.audit.push(entry); } },
+      now: () => env.current.value,
+      ttlMs: 60_000,
+      maxEntries: 2,
+    });
+    assert.equal(
+      outbox.enqueue({ type: "job.finished", status: "completed", jobId: "job-1" }).ok,
+      true,
+    );
+    assert.equal(
+      outbox.enqueue({ type: "job.finished", status: "completed", jobId: "job-2" }).ok,
+      true,
+    );
+    const full = outbox.enqueue({ type: "job.finished", status: "completed", jobId: "job-3" });
+    assert.equal(full.ok, false);
+    assert.equal(full.code, "gateway/push-outbox-full");
+    assert.equal(outbox.entries.size, 2);
+    assert.equal(
+      env.audit.some(
+        (entry) => entry.event === "push.denied" && entry.reason === "gateway/push-outbox-full",
+      ),
+      true,
+    );
+  } finally {
+    env.cleanup();
+  }
+});

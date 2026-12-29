@@ -323,6 +323,50 @@ export function loadConfig(raw = {}, env = process.env) {
     fcmConfig.projectId ?? env.CLIENT_GATEWAY_FCM_PROJECT_ID,
     "push.fcm.projectId",
   );
+  const unifiedPushConfig = pushConfig.unifiedpush ?? {};
+  if (typeof unifiedPushConfig !== "object" || Array.isArray(unifiedPushConfig)) {
+    fail("push.unifiedpush must be an object");
+  }
+  const unifiedPushAllowedHostsRaw =
+    stringList(unifiedPushConfig.allowedHosts, "push.unifiedpush.allowedHosts") ??
+    envList(env, "CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS") ??
+    [];
+  const unifiedPushAllowedHosts = unifiedPushAllowedHostsRaw.map((entry) =>
+    authority(entry, "push.unifiedpush.allowedHosts"),
+  );
+  const observerConfig = pushConfig.observer ?? {};
+  if (typeof observerConfig !== "object" || Array.isArray(observerConfig)) {
+    fail("push.observer must be an object");
+  }
+  const pushObserverEnabled = boolean(observerConfig.enabled, "push.observer.enabled", false);
+  const pushObserverUpdatePollMs = integer(
+    observerConfig.updatePollMs,
+    "push.observer.updatePollMs",
+    { min: 100, max: 86_400_000, fallback: 30_000 },
+  );
+  const pushObserverSessionRefreshMs = integer(
+    observerConfig.sessionRefreshMs,
+    "push.observer.sessionRefreshMs",
+    { min: 100, max: 86_400_000, fallback: 15_000 },
+  );
+  const pushObserverReconnectBaseMs = integer(
+    observerConfig.reconnectBaseMs,
+    "push.observer.reconnectBaseMs",
+    { min: 10, max: 600_000, fallback: 1_000 },
+  );
+  const pushObserverReconnectMaxMs = integer(
+    observerConfig.reconnectMaxMs,
+    "push.observer.reconnectMaxMs",
+    { min: 10, max: 3_600_000, fallback: 60_000 },
+  );
+  if (pushObserverReconnectMaxMs < pushObserverReconnectBaseMs) {
+    fail("push.observer.reconnectMaxMs must not be less than push.observer.reconnectBaseMs");
+  }
+  const pushObserverMaxPermissionStreams = integer(
+    observerConfig.maxPermissionStreams,
+    "push.observer.maxPermissionStreams",
+    { min: 1, max: 1_000, fallback: 64 },
+  );
 
   const upstreamLaunchToken = resolveSecret(
     raw.upstream ?? {},
@@ -371,12 +415,6 @@ export function loadConfig(raw = {}, env = process.env) {
   if (elevationGrantTtlSeconds > elevationMaxGrantTtlSeconds) {
     fail("elevation.grantTtlSeconds must not exceed elevation.maxGrantTtlSeconds");
   }
-  if (elevationEnabled) {
-    // alpha.5 ships the scope model but not the elevation request/approval API.
-    // Refuse activation instead of silently ignoring an owner's configuration.
-    fail("elevation is not implemented in this alpha.5 build; keep elevation.enabled false");
-  }
-
   return {
     bind: { host: bindHost, port: bindPort },
     upstream: {
@@ -424,6 +462,17 @@ export function loadConfig(raw = {}, env = process.env) {
       fcm: {
         credentialsFile: fcmCredentialsFile,
         projectId: fcmProjectId,
+      },
+      unifiedpush: {
+        allowedHosts: unifiedPushAllowedHosts,
+      },
+      observer: {
+        enabled: pushObserverEnabled,
+        updatePollMs: pushObserverUpdatePollMs,
+        sessionRefreshMs: pushObserverSessionRefreshMs,
+        reconnectBaseMs: pushObserverReconnectBaseMs,
+        reconnectMaxMs: pushObserverReconnectMaxMs,
+        maxPermissionStreams: pushObserverMaxPermissionStreams,
       },
     },
     audit: { path: auditPath },

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createECDH, randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { test } from "node:test";
 
@@ -7,6 +8,7 @@ import { OWNER_COOKIE, auditEntries, cookieHeader, login, request, startGatewayH
 const TOKEN_A = "fcm-token-a-0123456789abcdef";
 const TOKEN_B = "fcm-token-b-0123456789abcdef";
 const TOKEN_C = "fcm-token-c-0123456789abcdef";
+const UNIFIEDPUSH_ENDPOINT = "https://push.example/up/abc";
 
 function bearer(body) {
   return { authorization: `Bearer ${body.accessToken}` };
@@ -26,6 +28,15 @@ function registerBody(token, overrides = {}) {
     metadata: { deviceModel: "Pixel", locale: "en-US" },
     ...overrides,
   });
+}
+
+function unifiedPushKeys() {
+  const ecdh = createECDH("prime256v1");
+  ecdh.generateKeys();
+  return {
+    p256dh: ecdh.getPublicKey().toString("base64url"),
+    auth: randomBytes(16).toString("base64url"),
+  };
 }
 
 async function register(h, access, token, overrides = {}) {
@@ -145,11 +156,102 @@ test("owner registers, lists and unregisters subscriptions bound to the token se
   }
 });
 
+test("owner registers UnifiedPush with WebPush keys; endpoint and keys stay protected", async () => {
+  const h = await startGatewayHarness();
+  try {
+    const owner = await login(h.gateway.port);
+    const keys = unifiedPushKeys();
+    const created = await register(h, owner.body, UNIFIEDPUSH_ENDPOINT, { provider: "unifiedpush", keys });
+    assert.equal(created.status, 200);
+    assert.equal(typeof created.json().subscriptionId, "string");
+    assert.equal(typeof created.json().expiresAt, "number");
+
+    const listed = await list(h, bearer(owner.body));
+    assert.equal(listed.status, 200);
+    assert.equal(listed.json().subscriptions.length, 1);
+    const subscription = listed.json().subscriptions[0];
+    assert.equal(subscription.provider, "unifiedpush");
+    assert.equal(subscription.platform, "android");
+    assert.equal(subscription.status, "active");
+    assert.equal("keys" in subscription, false);
+    assert.equal("token" in subscription, false);
+    for (const secret of [UNIFIEDPUSH_ENDPOINT, keys.p256dh, keys.auth]) {
+      assert.equal(listed.text.includes(secret), false, `list leaked ${secret}`);
+      assert.equal(created.text.includes(secret), false, `register leaked ${secret}`);
+    }
+
+    const state = readFileSync(h.config.state.path, "utf8");
+    assert.equal(state.includes(UNIFIEDPUSH_ENDPOINT), true);
+    assert.equal(state.includes(keys.p256dh), true);
+    assert.equal(state.includes(keys.auth), true);
+    assert.equal(statSync(h.config.state.path).mode & 0o777, 0o600);
+    const auditText = JSON.stringify(await auditEntries(h));
+    for (const secret of [UNIFIEDPUSH_ENDPOINT, keys.p256dh, keys.auth]) {
+      assert.equal(auditText.includes(secret), false, `audit leaked ${secret}`);
+    }
+
+    const missingKeys = await register(h, owner.body, UNIFIEDPUSH_ENDPOINT, { provider: "unifiedpush" });
+    assert.equal(missingKeys.status, 400);
+    assert.equal(missingKeys.json().error.code, "gateway/push-keys-required");
+    const badKeys = await register(h, owner.body, UNIFIEDPUSH_ENDPOINT, {
+      provider: "unifiedpush",
+      keys: { p256dh: "AA", auth: "AA" },
+    });
+    assert.equal(badKeys.status, 400);
+    assert.equal(badKeys.json().error.code, "gateway/push-keys-invalid");
+    const insecure = await register(h, owner.body, "http://push.example/up", {
+      provider: "unifiedpush",
+      keys,
+    });
+    assert.equal(insecure.status, 400);
+    assert.equal(insecure.json().error.code, "gateway/push-token-invalid");
+    const privateTarget = await register(h, owner.body, "https://127.0.0.1/up", {
+      provider: "unifiedpush",
+      keys,
+    });
+    assert.equal(privateTarget.status, 400);
+    assert.equal(privateTarget.json().error.code, "gateway/push-endpoint-not-allowed");
+  } finally {
+    await h.close();
+  }
+});
+
+test("server wiring includes UnifiedPush and fails closed until hosts are allowlisted", async () => {
+  const h = await startGatewayHarness();
+  try {
+    const owner = await login(h.gateway.port);
+    const keys = unifiedPushKeys();
+    assert.equal(
+      (await register(h, owner.body, UNIFIEDPUSH_ENDPOINT, { provider: "unifiedpush", keys })).status,
+      200,
+    );
+    const queued = h.gateway.push.enqueue({
+      type: "job.finished",
+      status: "completed",
+      jobId: "job-unifiedpush-1",
+      sessionId: payloadOf(owner.body.accessToken).sid,
+    });
+    assert.equal(queued.ok, true);
+    const summary = await h.gateway.push.flush();
+    assert.equal(summary.ok, false);
+    assert.equal(summary.failed, 1);
+    const auditText = JSON.stringify(await auditEntries(h));
+    assert.match(
+      auditText,
+      /"event":"push\.fail","outcome":"error","reason":"gateway\/push-endpoint-not-allowed"/u,
+    );
+    assert.equal(auditText.includes(UNIFIEDPUSH_ENDPOINT), false);
+    assert.equal(auditText.includes(keys.p256dh), false);
+  } finally {
+    await h.close();
+  }
+});
+
 test("push API rejects unsupported providers/platforms and invalid tokens", async () => {
   const h = await startGatewayHarness();
   try {
     const owner = await login(h.gateway.port);
-    const unsupported = await register(h, owner.body, TOKEN_A, { provider: "webpush", platform: "web" });
+    const unsupported = await register(h, owner.body, TOKEN_A, { provider: "apns", platform: "ios" });
     assert.equal(unsupported.status, 400);
     assert.equal(unsupported.json().error.code, "gateway/push-provider-unsupported");
     const badPlatform = await register(h, owner.body, TOKEN_A, { platform: "ios" });

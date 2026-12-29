@@ -3,9 +3,10 @@
  *
  * Subscriptions are bound to the gateway client session id carried by the access
  * token, never to a caller-supplied clientId. The state file is the existing
- * private gateway state file (mode 0600). A raw FCM token must be available to
- * send, so it is kept there as a capability; metadata responses, audit entries
- * and logs only ever expose the token hash and subscription metadata.
+ * private gateway state file (mode 0600). A raw FCM token or UnifiedPush
+ * endpoint and its WebPush p256dh/auth keys must be available to send, so they
+ * are kept there as capabilities; metadata responses, audit entries and logs
+ * only ever expose the token hash and subscription metadata.
  *
  * Session revocation deletes the session's subscriptions. The outbox removes a
  * subscription when a provider reports UNREGISTERED. TTL and per-session limits
@@ -18,6 +19,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { GatewayError } from "./http.js";
 import { PushProviderRegistry } from "./push-providers.js";
+import { normalizeWebPushKeys } from "./webpush.js";
 
 /** Subscription id prefix fixed by this implementation. */
 export const PUSH_SUBSCRIPTION_PREFIX = "agpush_";
@@ -144,7 +146,7 @@ export class PushRegistry {
    * Register (or refresh) one device token for the current session.
    * Idempotent by session + provider + token hash.
    */
-  register({ sessionId, ownerId = "owner", provider, platform, token, appVersion, metadata } = {}) {
+  register({ sessionId, ownerId = "owner", provider, platform, token, keys, appVersion, metadata } = {}) {
     if (typeof sessionId !== "string" || sessionId === "") {
       throw new PushRegistryError(400, "gateway/push-session-required", "an access token with a session is required");
     }
@@ -163,6 +165,32 @@ export class PushRegistry {
     }
     if (!validToken(token)) {
       throw new PushRegistryError(400, "gateway/push-token-invalid", "push token is invalid");
+    }
+    const providerInstance = this.providers.get(provider);
+    let normalizedKeys;
+    if (keys !== undefined) {
+      try {
+        normalizedKeys = normalizeWebPushKeys(keys);
+      } catch (error) {
+        throw new PushRegistryError(
+          400,
+          "gateway/push-keys-invalid",
+          error instanceof Error ? error.message : "push keys are invalid",
+        );
+      }
+    }
+    if (providerInstance?.requiresKeys === true && normalizedKeys === undefined) {
+      throw new PushRegistryError(400, "gateway/push-keys-required", "push keys are required for this provider");
+    }
+    if (typeof providerInstance?.validateRegistration === "function") {
+      const validation = providerInstance.validateRegistration({ token, keys: normalizedKeys });
+      if (validation !== undefined && validation.ok === false) {
+        throw new PushRegistryError(
+          400,
+          validation.code ?? "gateway/push-token-invalid",
+          validation.message ?? "push endpoint is invalid",
+        );
+      }
     }
     const normalized = normalizePushMetadata({ appVersion, metadata });
     this.prune();
@@ -192,6 +220,7 @@ export class PushRegistry {
       existing.expiresAt = current + this.ttlMs;
       existing.appVersion = normalized.appVersion;
       existing.metadata = normalized.metadata;
+      existing.keys = normalizedKeys;
       this.tokenStore.save();
       return { subscription: this.metadata(existing), created: false };
     }
@@ -215,6 +244,7 @@ export class PushRegistry {
       platform,
       token,
       tokenHash,
+      keys: normalizedKeys,
       appVersion: normalized.appVersion,
       metadata: normalized.metadata,
       createdAt: current,
@@ -334,6 +364,9 @@ export class PushRegistry {
         provider: record.provider,
         platform: record.platform,
         token: record.token,
+        ...(isRecord(record.keys)
+          ? { keys: { p256dh: record.keys.p256dh, auth: record.keys.auth } }
+          : {}),
         sessionId: record.sessionId,
       }));
   }

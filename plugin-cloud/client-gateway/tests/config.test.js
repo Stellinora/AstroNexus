@@ -99,6 +99,87 @@ test("loadConfig resolves push TTL, limit and FCM file configuration from env", 
   );
 });
 
+test("loadConfig resolves the UnifiedPush host allowlist from config or env and defaults closed", () => {
+  const configured = loadConfig(
+    base({
+      push: {
+        unifiedpush: { allowedHosts: ["ntfy.example", "push.example:8443"] },
+      },
+    }),
+    {},
+  );
+  assert.deepEqual(configured.push.unifiedpush.allowedHosts, ["ntfy.example", "push.example:8443"]);
+
+  const fromEnv = loadConfig(base(), {
+    CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS: "ntfy.example, push.example:8443",
+  });
+  assert.deepEqual(fromEnv.push.unifiedpush.allowedHosts, ["ntfy.example", "push.example:8443"]);
+
+  const defaults = loadConfig(base(), {});
+  assert.deepEqual(defaults.push.unifiedpush.allowedHosts, []);
+  assert.throws(
+    () => loadConfig(base({ push: { unifiedpush: { allowedHosts: ["https://ntfy.example"] } } }), {}),
+    ClientGatewayConfigError,
+  );
+  assert.throws(
+    () => loadConfig(base({ push: { unifiedpush: { allowedHosts: ["ntfy.example/path"] } } }), {}),
+    ClientGatewayConfigError,
+  );
+});
+
+test("loadConfig keeps the push observer off by default and validates its timings", () => {
+  const defaults = loadConfig(base(), {});
+  assert.deepEqual(defaults.push.observer, {
+    enabled: false,
+    updatePollMs: 30_000,
+    sessionRefreshMs: 15_000,
+    reconnectBaseMs: 1_000,
+    reconnectMaxMs: 60_000,
+    maxPermissionStreams: 64,
+  });
+  const configured = loadConfig(
+    base({
+      push: {
+        observer: {
+          enabled: true,
+          updatePollMs: 500,
+          sessionRefreshMs: 1_000,
+          reconnectBaseMs: 50,
+          reconnectMaxMs: 100,
+          maxPermissionStreams: 4,
+        },
+      },
+    }),
+    {},
+  );
+  assert.equal(configured.push.observer.enabled, true);
+  assert.equal(configured.push.observer.updatePollMs, 500);
+  assert.equal(configured.push.observer.sessionRefreshMs, 1_000);
+  assert.equal(configured.push.observer.reconnectBaseMs, 50);
+  assert.equal(configured.push.observer.reconnectMaxMs, 100);
+  assert.equal(configured.push.observer.maxPermissionStreams, 4);
+  assert.throws(
+    () => loadConfig(base({ push: { observer: { enabled: "yes" } } }), {}),
+    ClientGatewayConfigError,
+  );
+  assert.throws(
+    () =>
+      loadConfig(
+        base({ push: { observer: { reconnectBaseMs: 100, reconnectMaxMs: 50 } } }),
+        {},
+      ),
+    /must not be less/,
+  );
+  assert.throws(
+    () => loadConfig(base({ push: { observer: { maxPermissionStreams: 0 } } }), {}),
+    ClientGatewayConfigError,
+  );
+  assert.throws(
+    () => loadConfig(base({ push: { observer: { updatePollMs: 1 } } }), {}),
+    ClientGatewayConfigError,
+  );
+});
+
 test("loadConfig allows a native-only deployment with no browser origins", () => {
   const config = loadConfig(base({ allowedOrigins: [] }), {});
   assert.deepEqual(config.allowedOrigins, []);
@@ -140,13 +221,28 @@ test("loadConfig validates pairing lifetime and the optional QR gateway origin",
   );
 });
 
-test("loadConfig validates safe pairing defaults and keeps elevation disabled", () => {
+test("loadConfig validates safe pairing defaults and the opt-in elevation policy", () => {
   const defaults = loadConfig(base(), {});
   assert.deepEqual(defaults.pairing.defaultScopes, ["chat"]);
   assert.equal(defaults.elevation.enabled, false);
   assert.equal(defaults.elevation.requestTtlSeconds, 600);
   assert.equal(defaults.elevation.grantTtlSeconds, 900);
   assert.equal(defaults.elevation.maxGrantTtlSeconds, 3600);
+  const enabled = loadConfig(
+    base({
+      elevation: {
+        enabled: true,
+        requestTtlSeconds: 120,
+        grantTtlSeconds: 300,
+        maxGrantTtlSeconds: 600,
+      },
+    }),
+    {},
+  );
+  assert.equal(enabled.elevation.enabled, true);
+  assert.equal(enabled.elevation.requestTtlSeconds, 120);
+  assert.equal(enabled.elevation.grantTtlSeconds, 300);
+  assert.equal(enabled.elevation.maxGrantTtlSeconds, 600);
   const configured = loadConfig(
     base({ pairing: { defaultScopes: ["chat", "workspace:read"] } }),
     {},
@@ -156,10 +252,6 @@ test("loadConfig validates safe pairing defaults and keeps elevation disabled", 
   assert.throws(() => loadConfig(base({ pairing: { defaultScopes: ["owner"] } }), {}), /high-risk|owner/);
   assert.throws(() => loadConfig(base({ pairing: { defaultScopes: ["terminal"] } }), {}), /high-risk|owner/);
   assert.throws(() => loadConfig(base({ pairing: { defaultScopes: ["unknown"] } }), {}), /unknown/);
-  assert.throws(
-    () => loadConfig(base({ elevation: { enabled: true } }), {}),
-    /elevation is not implemented/,
-  );
   assert.throws(
     () => loadConfig(base({ elevation: { grantTtlSeconds: 7200 } }), {}),
     /must not exceed/,

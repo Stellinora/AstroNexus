@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "kind": "astronexus.client-gateway.rpc-manifest",
   "gateway": {
-    "versionLabel": "0.3.0-alpha.5",
+    "versionLabel": "0.3.0-alpha.6",
     "package": "@astronexus/dsh-plugin-client-gateway",
     "profile": "astronexus-web",
     "rowId": "astronexus-client-gateway",
@@ -51,7 +51,8 @@
       "ownerRoutes.notes",
       "blocked",
       "errors",
-      "security"
+      "security",
+      "push"
     ],
     "generator": "plugin-cloud/client-gateway/scripts/rpc-manifest.mjs",
     "validator": "plugin-cloud/client-gateway/tests/rpc-manifest.test.js"
@@ -217,6 +218,50 @@
         "response": "{ok:true, session:{...metadata...}}",
         "since": "0.3.0-alpha.5",
         "notes": "Sets the session's base scopes. An admin cannot call this route and cannot grant owner. The change takes effect immediately for already-issued access tokens and mux opens."
+      },
+      {
+        "method": "POST",
+        "path": "/client/auth/elevation/request",
+        "auth": "gateway bearer or cookie; authenticated session with sid",
+        "request": "{scopes, reason?}",
+        "response": "{ok:true, request:{...}}",
+        "since": "0.3.0-alpha.6",
+        "notes": "Non-owner scopes only; owner is not requestable. Pending request cap 5; reason is plain text and not audited."
+      },
+      {
+        "method": "GET",
+        "path": "/client/auth/elevation",
+        "auth": "gateway bearer or cookie",
+        "response": "{ok:true, requests, grants}",
+        "since": "0.3.0-alpha.6",
+        "notes": "Non-owner sees its own requests/grants; owner sees all. Metadata only."
+      },
+      {
+        "method": "POST",
+        "path": "/client/auth/elevation/approve",
+        "auth": "gateway bearer or cookie with owner scope and a distinct approver session",
+        "request": "{id, scopes?, durationSeconds?}",
+        "response": "{ok:true, grant:{...}}",
+        "since": "0.3.0-alpha.6",
+        "notes": "Owner-only; self-approval is rejected; approved scopes must be a subset of the request and never owner; duration is capped."
+      },
+      {
+        "method": "POST",
+        "path": "/client/auth/elevation/deny",
+        "auth": "gateway bearer or cookie with owner scope",
+        "request": "{id, reason?}",
+        "response": "{ok:true, request:{...}}",
+        "since": "0.3.0-alpha.6",
+        "notes": "Owner-only; pending request becomes denied."
+      },
+      {
+        "method": "POST",
+        "path": "/client/auth/elevation/revoke",
+        "auth": "gateway bearer or cookie with owner scope or the requesting session",
+        "request": "{id}",
+        "response": "{ok:true, revoked:true}",
+        "since": "0.3.0-alpha.6",
+        "notes": "Owner or requester may revoke a grant/pending request. Elevation is disabled by default via elevation.enabled=false."
       }
     ],
     "pairing": {
@@ -1842,5 +1887,78 @@
       "ownerSecret and launchToken logins produce owner sessions. Owner-created pairing codes default to the configured safe default scopes.",
       "Login and refresh never accept client-supplied scopes; refresh keeps the session's base scopes."
     ]
+  },
+  "push": {
+    "endpoints": [
+      {
+        "method": "POST",
+        "path": "/client/push/register",
+        "auth": "gateway bearer or cookie; current session sid",
+        "request": "{provider:'fcm'|'unifiedpush', platform:'android', token, appVersion?, metadata?}",
+        "response": "{ok:true, subscriptionId, expiresAt}",
+        "since": "0.3.0-alpha.5",
+        "notes": "Self-service for the current session; no extra scope; raw token is never returned."
+      },
+      {
+        "method": "POST",
+        "path": "/client/push/unregister",
+        "auth": "gateway bearer or cookie; current session sid",
+        "request": "{subscriptionId} or {token, provider?} or {all:true}",
+        "response": "{ok:true, removed, count, all?}",
+        "since": "0.3.0-alpha.5",
+        "notes": "Only current-session subscriptions; idempotent removal."
+      },
+      {
+        "method": "GET",
+        "path": "/client/push/subscriptions",
+        "auth": "gateway bearer or cookie; current session sid",
+        "response": "{ok:true, subscriptions:[...metadata]}",
+        "since": "0.3.0-alpha.5",
+        "notes": "Metadata only; no raw token, hash or secret."
+      }
+    ],
+    "payload": {
+      "version": 1,
+      "shape": "{v,id,kind,ts,target}",
+      "contentFree": true,
+      "kinds": [
+        "approval.requested",
+        "question.requested",
+        "job.completed",
+        "job.failed",
+        "session.completed",
+        "session.failed",
+        "client.update.completed",
+        "client.update.failed",
+        "security.alert"
+      ]
+    },
+    "providers": [
+      "fcm",
+      "unifiedpush"
+    ],
+    "observer": {
+      "config": "push.observer.enabled (default false)",
+      "sources": [
+        "/_astronexus/permissions/stream",
+        "/_astronexus/tasks/stream",
+        "/_astronexus/devices/stream",
+        "/_astronexus/devices/update-status"
+      ],
+      "emits": [
+        "approval.requested",
+        "job.completed",
+        "job.failed",
+        "client.update.completed",
+        "client.update.failed"
+      ],
+      "notes": "DSH tool approvals, userQuestions, session turn events and DSH jobs remain mux-only and are not emitted automatically yet."
+    },
+    "security": {
+      "contentFree": true,
+      "noDeviceTokens": true,
+      "noApprovalActions": true,
+      "note": "Push is an attention hint; opening it requires authenticated Gateway access."
+    }
   }
 }

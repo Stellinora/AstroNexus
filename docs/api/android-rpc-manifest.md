@@ -1,7 +1,7 @@
-# Android RPC manifest（Client Gateway 0.3.0-alpha.4）
+# Android RPC manifest（Client Gateway 0.3.0-alpha.6）
 
 机器可读清单：[rpc-manifest.json](../../plugin-cloud/client-gateway/rpc-manifest.json)。  
-固定基座：`0.3.0-alpha.4` / DSH `0.3.0-rc.4`。Android 只通过 Client Gateway 访问 DSH，不直连 DSH Web，也不拿 DSH owner cookie。网关语义见 [55-client-gateway.md](../55-client-gateway.md)。
+固定基座：`0.3.0-alpha.6` / DSH `0.3.0-rc.4`。Android 只通过 Client Gateway 访问 DSH，不直连 DSH Web，也不拿 DSH owner cookie。网关语义见 [55-client-gateway.md](../55-client-gateway.md)。
 
 ## 1. Android 怎么消费
 
@@ -66,7 +66,7 @@ node --test plugin-cloud/client-gateway/tests/rpc-manifest.test.js
 ## 5. 已知缺口
 
 - 清单不描述每个方法的完整 payload/response schema；这些仍以 DSH `0.3.0-rc.4` 包契约为准，Android 必须实现 DSH RPC/mux。
-- 只有 owner scope，没有 per-client scopes/elevation；所有 Gateway token 都代表 owner 会话。
+- 已有 per-client scopes、owner 批准的最小 elevation、push 注册表和 owner 事件 observer（覆盖设备权限/任务终态/client 更新；DSH 工具审批/提问/session turn 仍未自动产生）。
 - `subscriptions-auth.*` 在当前 DSH inventory 中没有任何方法，是保留的 optional extension，升级 DSH 时必须复核。
 - `ownerRoutes` 只列 allowlist pattern，不逐一枚举端点；端点形状见 [55-client-gateway.md](../55-client-gateway.md) §4。
-- 本清单不包含 push/后台重连设计，也不替代 Gateway 的运行时代码。
+- push 端点/事件/observer 契约见清单 `push` 字段和 [57-client-gateway-push.md](../57-client-gateway-push.md)；本清单不替代 Gateway 运行时代码。
