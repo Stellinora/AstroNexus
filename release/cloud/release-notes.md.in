@@ -51,12 +51,13 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 
 ## 本版要点（@PRODUCT_VERSION@）
 
-- **Client Gateway 核心（0.3.0-alpha.1）**：新增独立监听地址/端口的 owner 网关，作为独立 client-ui / Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
+- **Client Gateway 核心（0.3.0-alpha.2）**：新增独立监听地址/端口的 owner 网关，作为独立 client-ui / Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
 - **鉴权**：`/client/auth/login`（`launchToken` 或 `ownerSecret`）签发 Gateway access/refresh token；Web cookie、Android bearer；refresh 轮换；Gateway 内部持有 DSH owner cookie，不暴露给客户端。
 - **转发**：按 allowlist 转发 DSH Web RPC、`/_astronexus/*` owner routes、SSE、WebSocket `/api/remote.mux`、文件上传/导出；拒绝 `/_astronexus/executor/*` 和设备 token。
 - **安全**：CORS/Origin/Host/CSRF、审计、限流、token 撤销；不做开放代理；不做 DSH core patch。
 - **0.2.5 基础**：tool-first client update / identity domain / D3/D5 控制继续保留；client-agent 仍 `0.2.0`。
-- **验证**：全量 `939 tests / 936 pass / 0 fail / 3 skipped`；workspace `52 passed`；Gateway 核心 43 tests（fake DSH upstream）。
+- **alpha.2 修复**：新镜像会同步安装 `client-gateway` 到已有 Web profile；修复 `permission_usage_list` 的 DSH schema（`oneOf`）；Gateway 启动前先注册 entry-url 监听并支持 owner bootstrap 文件回退，避免启动竞态导致无法取得 DSH owner session。
+- **验证**：全量 `939 tests / 936 pass / 0 fail / 3 skipped`；workspace `52 passed`；Gateway 核心 45 tests（fake DSH upstream）。
 - **发行范围**：cloud 发行线；**预发布**；**多租户明确不做**。
 
 ## 本版范围与已知限制（@CHANNEL@）
