@@ -9,7 +9,7 @@
 - **Push 只表示“需要 owner 注意”，不携带内容。** 内容和状态始终通过已鉴权的 Gateway/DSH RPC 拉取。
 - 推送注册、owner 归属、订阅生命周期都收口在 Gateway；Android 与 client-ui 不直连 DSH，不接触 DSH owner cookie。
 - Android v1 使用 **UnifiedPush**（自托管 ntfy/distributor，WebPush `aes128gcm`，无 VAPID），不要求 Google/FCM 注册；FCM data-only 仅作兼容/后置。client-ui Web 用 **SSE（前台）+ WebPush（后台，后续）**。provider 密钥不进仓库、不进客户端。
-- 后台不靠常驻长连接：断线或进程被杀后由 push 唤醒，短同步后恢复；会话事件用 `seq`/`beforeSeq` 续传，owner SSE 用列表快照重同步。
+- 后台不默认靠常驻长连接：断线或进程被杀后由 push 唤醒，短同步后恢复；但用户显式开启 App 的 Keep connected 后台服务时，DSH 原生审批/提问/会话完成优先走该长连接，UnifiedPush 作为进程被终止时的兜底。会话事件用 `seq`/`beforeSeq` 续传，owner SSE 用列表快照重同步。
 - alpha.4 交付本文与契约；alpha.5 已实现 Gateway push registry/provider/outbox；alpha.6 已实现 DSH owner 事件 observer；Android UnifiedPush 集成已落地。
 
 ## 2. 事件分类：push vs pull
@@ -182,7 +182,7 @@ v1 使用 app 自有 scheme，`astronexus://`：
 1. 已决定：Android v1 使用 UnifiedPush，不做 Google/FCM 注册；FCM 仅作兼容/后置。国内厂商通道是否另行立项待定。
 2. Gateway 作为 owner 客户端订阅 `$events`/owner streams 是否稳定、能否在没有任何客户端连接时持续工作？审批、job 终态、升级结果的可靠事件 id 是什么？是否需要 DSH 插件发出事件？
 3. Payload 是否接受 `sessionId`/`jobId`（非秘密标识）暴露给推送服务？是否改用不透明 target ref 并多一次解析调用？
-4. 是否做 presence 抑制（有活跃 mux/SSE 时不推）？如何可靠判断、如何避免漏推？
+4. Presence 抑制（2026-12-29 决定）：App 长连接存活时，DSH 原生审批/提问/会话完成优先走长连接；UnifiedPush 作为 App 被终止时的兜底。AN owner SSE 事件（permissions/tasks/devices）目前仍走 UnifiedPush，因为 App 还没有订阅这些 owner streams；等 App 订阅后再对这些源做 presence 抑制。
 5. 订阅绑定 refresh session 还是独立 client id？refresh 轮换、重装、多设备时如何稳定？access token 是否加 `sid`？
 6. Gateway 是否多实例/HA？push registry、outbox、去重窗口放哪里（当前 state 文件与内存限流是单实例假设）？
 7. 通知偏好粒度：按 kind、会话静音、免打扰时段、按设备；默认值是什么？
@@ -195,6 +195,6 @@ v1 使用 app 自有 scheme，`astronexus://`：
 - alpha.4 不实现服务端 push、UnifiedPush/FCM/WebPush/APNs 发送或 push 管理 UI（alpha.5 已实现 Gateway 侧 UnifiedPush/FCM）。
 - 不在仓库、客户端或 cordis patch 中保存 provider 密钥；不在 payload/deep link 中放任何凭据或消息内容。
 - 不为设备 agent/executor 推送，不接受设备 token；不把 Gateway 变成设备协议入口。
-- 不做常驻后台 socket、常驻 FGS、精确闹钟或轮询推送；推送不替代 DSH 状态。
+- push 设计不要求常驻后台 socket、常驻 FGS、精确闹钟或轮询推送；App 现有的 opt-in Keep connected 长连接不属于 push 默认路径，但会优先于重复的 DSH 原生 push。推送不替代 DSH 状态。
 - 不做通知内直接审批/回答、推送分析/已读回执、通用事件总线或第三方 webhook。
 - 不发官方 iOS 推送包，不在 v1 自建推送服务，不改 DSH Web UI 的通知行为。

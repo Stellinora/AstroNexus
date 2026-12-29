@@ -81,7 +81,7 @@
 
 ## 9. 实现进展（2026-12-29）
 
-- 源码：`sorsama/deepseek-harness-mobile` 已拉到 `mobile/`（upstream `289b9e4`），当前开发分支 `astronexus/android-gateway`，最新提交 `aaa8c73`（首轮 `ebfb879`）。
+- 源码：`sorsama/deepseek-harness-mobile` 已拉到 `mobile/`（upstream `289b9e4`），当前开发分支 `astronexus/android-gateway`，最新提交 `7279b3a`（首轮 `ebfb879`）。
 - 已完成并通过测试：
   - `core/.../wire/GatewayAuth.kt`：`/client/auth/login|refresh|logout|me`、token 解析与 Gateway 错误信封。
   - `GatewaySession` 保存 Gateway 返回的 `sessionId` / `scopes`，为后续 push 订阅与 scope 门控留字段。
@@ -96,6 +96,7 @@
   - Android push（UnifiedPush，不依赖 GMS/FCM）：`org.unifiedpush.android:connector:3.3.6`、`AstroPushService`、`PushRepository`；Settings 增加推送开关/分发器状态；通过 Gateway `/client/push/register|unregister` 绑定当前 Gateway session；endpoint + `p256dh`/`auth` 只存私有 SharedPreferences，不写日志；本地通知复用 `DshNotifications`；忘记 host / 清空 host 时先注销订阅。
   - Gateway push（UnifiedPush）：新增 `webpush.js`（RFC 8291 `aes128gcm`，Node 内建 crypto）、`UnifiedPushProvider`、`keys` 存储/脱敏、`CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS` allowlist；FCM 仅保留兼容；docs/57 与 CONTRACT 已改为 Android v1 UnifiedPush。
   - 通知深链：新增 `astronexus://session/<sessionId>`，同时兼容旧 `dshmobile://host/current/session/<sessionId>`；`MainActivity` 等 Gateway 连接后调用 `SessionStore.openSession`。
+  - 长连接优先：`NotificationObserver` 与 `PushRepository` 共享 `LongConnectionNotifications`；App 连接存活时，DSH 原生审批/提问/会话完成由长连接通知显示，UnifiedPush 同 session/channel 在 30 秒内不重复；通知 ID 对齐，后到的通知覆盖先到的。
   - Android：新增 `astronexus` flavor：`applicationId = com.astronexus.mobile`、应用名 AstroNexus、AN 轨道图标；不包含内置 harness / updater / Play Billing / tips。
   - 删除上游 `github` / `play` flavor，只保留 `astronexus`；`src/github` / `src/play` 源码目录保留但不再参与编译。
   - `plugin-cloud/web-bundle/cordis.patch.yml` 的 Gateway `rpcAllowlist` 补了 `$events/result`、`session.export`、`desktopFiles/*`、`subscriptions-auth.*`、`sessionReferenceResolver/*`。
@@ -115,5 +116,6 @@
   - app version 仍是上游 fallback `0.27.1`；AN 正式版本号待定。
   - 真实 Gateway + DSH 联调（当前只到编译、单测和 JVM 单测）。
   - UnifiedPush 真机 / distributor / ntfy 联调尚未做；VAPID_REQUIRED 的分发器暂不支持（ntfy 不需要 VAPID）；Gateway 部署必须设置 `CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS`，否则发送 fail closed。
+  - AN owner SSE 事件（permissions/tasks/devices）还没有走 App 长连接；当前这些事件仍由 UnifiedPush 送达，所以不能对它们做全量 presence 抑制。
   - docs/57 的 `astronexus://permissions`、`astronexus://job/...`、`astronexus://devices/updates` 导航尚未实现；当前只处理 session 链接。
   - 手机设备 agent：按用户决定后置，本轮未实现；`mobile/` 仍是嵌套 clone，vendoring / 裁剪后再并入 AN git。
