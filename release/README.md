@@ -1,6 +1,14 @@
 # 发行线与发布
 
-cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。手机端 Android 客户端将另开一条发布线（尚未实现）；iOS 不发布官方包，只保留源码与构建说明。当前已发布 cloud 0.2.5，client-agent 为 0.2.0；仓库目标 cloud 0.3.0-alpha.4（未发布）；多租户明确不做。
+cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。手机端 Android 客户端将另开一条发布线（尚未实现）；iOS 不发布官方包，只保留源码与构建说明。当前稳定 cloud 0.2.5，client-agent 为 0.2.0；当前预发布 cloud 0.3.0-alpha.4；多租户明确不做。
+
+## 当前预发布
+
+| 发行线 | 产品版本 | Release | 镜像 | DSH |
+|---|---|---|---|---|
+| cloud | 0.3.0-alpha.4 | [`cloud-v0.3.0-alpha.4`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.3.0-alpha.4) | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.3.0-alpha.4@sha256:9e482acb61b409e041974397e27e891c7e98723942388827f4fa1ff0d22f4dd3` | 基座 `0.3.0-rc.4` |
+
+预发布不是生产 cutover 声明；当前生产仍以稳定版为准。
 
 ## 当前已发布
 
