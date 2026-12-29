@@ -1,6 +1,6 @@
 # 发行线与发布
 
-cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。手机端 Android 客户端将另开一条发布线（尚未实现）；iOS 不发布官方包，只保留源码与构建说明。当前稳定 cloud 0.3.0，client-agent 为 0.2.0；多租户明确不做。
+cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。Android 客户端另开一条发布线（`android-v*`）；iOS 不发布官方包，只保留源码与构建说明。当前稳定 cloud 0.3.0，client-agent 为 0.2.0；多租户明确不做。
 
 ## 当前已发布
 
@@ -8,6 +8,7 @@ cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `clou
 |---|---|---|---|---|---|
 | cloud | 0.3.0 | [`cloud-v0.3.0`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.3.0) | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.3.0@sha256:86d9506d27f209a9280bfd0d05d90c636e1b1b34962f9928fe0d05a04ce31a2d` | 基座 `0.3.0-rc.4` | `24.22.3` |
 | client-agent | 0.2.0 | [`client-v0.2.0`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.2.0) | `@astronexus/dsh-client-agent`（GitHub Release tarball） | 兼容 `^0.3.0-rc.2`，已验证 `0.3.0-rc.4` | `>=24` |
+| android | 0.1.0 | [`android-v0.1.0`](https://github.com/Stellinora/AstroNexus/releases/tag/android-v0.1.0) | `AstroNexus-0.1.0.apk`（GitHub Release 资产） | — | — |
 
 cloud 不生成 `latest` 镜像标签，发布包固定到 `tag@digest`。
 
@@ -15,12 +16,13 @@ Release 资产：
 
 - cloud：`astronexus-cloud-<版本>.tar.gz`、`astronexus-cloud-<版本>.manifest.json`、`cloud-deploy-<版本>.sh`。
 - client-agent：`astronexus-client-<版本>.tgz`、`astronexus-client-<版本>.manifest.json`、`astronexus-client-<版本>.manifest.json.sig`（不发布 npm）。
+- android：`AstroNexus-<版本>.apk`、`SHA256SUMS.txt`、`AstroNexus-Android-<版本>-source.tar.gz`。
 
 安装与部署见 [Client Agent 说明](../plugin-client/client-agent/README.md)、[云端部署说明](../infra/docker/README.md)。
 
 ## 手机端发布（Android）
 
-Android 客户端当前在 `mobile/`（AstroNexus fork of `sorsama/deepseek-harness-mobile`，尚未并入 AN git）；只保留 `astronexus` flavor，包名 `com.astronexus.mobile`，应用名 `AstroNexus`。当前 release APK 只用临时测试 keystore 验证过签名链路；正式发布仍待项目自己的 keystore 与 CI 接入。
+Android 客户端当前在 `mobile/`（AstroNexus fork of `sorsama/deepseek-harness-mobile`，尚未并入 AN git）；只保留 `astronexus` flavor，包名 `com.astronexus.mobile`，应用名 `AstroNexus`。首个 release 为 `android-v0.1.0`；release keystore 由 release owner 本机保管，不入库，后续 Android 版本必须沿用同一 keystore。
 
 - **Android**：官方发布签名 APK，走 GitHub Releases，标签 `android-v*`。release keystore、密码、alias 只放 GitHub Secrets，不进仓库；`mobile/.github/workflows/release.yml` 构建、签名、校验并上传 `AstroNexus-<版本>.apk` 与 `SHA256SUMS.txt`。不强制上 Google Play；上架 Google Play 另行决策。
 - 需要的 secrets：`ANDROID_RELEASE_KEYSTORE_BASE64`、`ANDROID_RELEASE_KEYSTORE_PASSWORD`、`ANDROID_RELEASE_KEY_ALIAS`、`ANDROID_RELEASE_KEY_PASSWORD`。
