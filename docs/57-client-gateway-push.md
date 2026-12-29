@@ -123,14 +123,13 @@ v1 使用 app 自有 scheme，`astronexus://`：
 | `astronexus://session/<sessionId>?focus=approval` | 会话内的待审批/待回答位置 |
 | `astronexus://session/<sessionId>?focus=latest` | 会话最新位置 |
 | `astronexus://job/<jobId>` | job 详情 |
-| `astronexus://permissions` | 待处理权限列表 |
 | `astronexus://devices/updates` | 客户端升级结果 |
 
 - 链接里不放 token/secret；链接只是导航提示，不是授权。app 校验 scheme/路径和 ID，先确认登录态，再路由。
 - 目标不存在、已处理或过期时回退到 pending 列表/首页；通知 ID 用 push `id`，打开后清除对应通知。
 - 通知点击只打开 app，不提供“直接批准/回答”按钮；如以后增加 action，也必须解锁并经鉴权 API 完成。
 - 后续有稳定 HTTPS 域名时再考虑 Android App Links（需 `.well-known/assetlinks.json`）；自定义 scheme 在 v1 可接受，因为不承担鉴权。
-- Android 当前实现接受 `astronexus://session/<sessionId>` 与旧通知里的 `dshmobile://host/current/session/<sessionId>`；`permissions`、`job`、`devices/updates` 等目标暂未实现导航。
+- Android 当前实现接受 `astronexus://session/<sessionId>` 与旧通知里的 `dshmobile://host/current/session/<sessionId>`；`job`、`devices/updates` 等目标暂未实现导航。权限管理归 Web UI，Android 不再提供权限面板。
 
 ## 6. 后台与重连
 

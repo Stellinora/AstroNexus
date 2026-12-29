@@ -43,7 +43,7 @@ https://<gateway-host>:<gateway-port>
 | POST | `/client/auth/elevation/revoke` | owner 或请求 session 撤销 |
 | POST | `/client/auth/sessions/revoke` | owner 撤销单个/全部会话；也支持 `DELETE /client/auth/sessions/<id>` |
 
-> 登录请求字段为 `launchToken`、`ownerSecret` 或 `pairingCode` 三选一；alpha.4 已提供配对码 API，DSH Web 配对页/QR UI 仍后置。
+> 登录请求字段为 `launchToken`、`ownerSecret` 或 `pairingCode` 三选一；alpha.4 已提供配对码 API。配对/客户端管理 UI 计划见 [59 · 配对与客户端管理 UI](59-client-gateway-pairing-ui.md)：Web UI 永久页，client-ui 后续，Android 只输入配对码；不要求部署方 owner secret/launch token。
 >
 > 登录成功返回 `accessToken`、`refreshToken`、`expiresIn`、`refreshExpiresIn`、`csrfToken`、`owner`；cookie 名为 `astronexus_gw_access` / `astronexus_gw_refresh` / `astronexus_gw_csrf`。默认 access 15 分钟、refresh 30 天。
 >
