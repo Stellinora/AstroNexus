@@ -51,20 +51,23 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 
 ## 本版要点（@PRODUCT_VERSION@）
 
-- **身份域与隔离**：owner 配置 `defaultDomainId` / `domains`；域绑定保存在插件自有 `memory.db` 表（不新增 DSH session event）；memory / experience / episode / task / permission usage 按域强制隔离；session、fork、schedule、subagent、device task 继承域。
-- **域策略**：域 `allowedModes` / `defaultMode`、工具 allow/deny、`workspaceRoots` 强制检查；子代理继承父模式并受祖先模式上限约束；owner 路由与 Workspace 域管理/过滤 UI；DSH 0008 fork / 0009 schedule patch。
-- **client-agent 升级下发**：签名 manifest v2（Ed25519 分离签名）、云端 update job/catalog/owner API/设备 `update-wait`/`update-report`/`update-status`、drain、审计；client-agent 0.2.0 配套 Linux headless updater helper；Desktop/Windows 手动更新。
-- **0.2.3 基础**：Web UI / 身份 / 主题 i18n 继续保留；client-agent 当前 `0.2.0`。
-- **验证**：全量 `879 tests / 876 pass / 0 fail / 3 skipped`；workspace `52 passed`；0008/0009 patch dry-run 通过；client release 签名/验证测试通过。
+- **tool-first 控制面**：新增模型工具（不新增 owner UI/CLI）：
+  - client update：`client_release_list`、`client_update_status`、`client_update_audit`、`client_update`、`client_update_cancel`
+  - identity domain：`domain_list`、`domain_session_create`、`domain_resolve`
+  - D3/D5：`episode_forget`、`permission_usage_list`
+- **owner approval 与安全边界**：写工具走 `tools/pre-execute` owner approval；无 answerer 时 fail closed；`client_update` 仅 root session、已验证官方 catalog、auto 设备、drain；域/usage 工具按当前会话域作用域；写工具加入 mode guard `DENY_TOOLS`。
+- **0.2.4 基础**：身份域、memory/experience/episode 隔离、client-agent 升级下发、签名 manifest、Workspace Domains UI 继续保留；client-agent 当前 `0.2.0`。
+- **验证**：全量 `896 tests / 893 pass / 0 fail / 3 skipped`；workspace `52 passed`。
 - **发行范围**：cloud 发行线；client-agent `0.2.0`；**多租户明确不做**。
 
 ## 本版范围与已知限制（@CHANNEL@）
 
 - **发行边界**：本版本为@RELEASE_CHANNEL_LABEL@；发行本身@RELEASE_CUTOVER_NOTE@。当前镜像内 DSH 基座为 `@DSH_VERSION@`；本 Release 只发布该基座对应的云端镜像。
 - **平台/租户**：仅 `@IMAGE_PLATFORM@` 镜像；**单租户**。**多租户明确不做**；人的登录/认证与反向代理/TLS 仍按仓库决策暂缓。模板默认只绑回环或受控内网地址。
-- **身份域边界**：域绑定不写 DSH event；`visibility=global` 仅在域内生效；旧数据归入 `default` 域；0.2.4 之后含多域数据的原地回滚需恢复升级前备份。普通 DSH 新建会话不应用 default domain 的 agentPreset/permissionPreset/approvalPolicy；DSH 原生 session 列表不按域过滤；域 UI 只读策略，不提供权限/预设编辑器。
-- **client-agent 升级边界**：`0.1.6` 及更早没有 updater，必须手动安装 `0.2.0` 一次；DSH Desktop / Windows 当前 manual-only；Linux headless 需要独立 helper service；云端 owner API 已提供，但本版未提供 owner 升级 UI/CLI；真实 GitHub Actions 签名、Linux systemd 与 `0.2.0 → 0.2.1` 验收尚未完成。发布公钥已固定，私钥只在 release environment secret。
+- **tool-first 边界**：本版不提供 owner 升级/域管理 UI 或 CLI；这些操作只能通过模型工具或现有 owner HTTP API。写工具依赖 DSH owner approval；无 answerer 的 headless 环境会拒绝执行。`client_update` 是远程代码执行级操作，只允许 root session 和官方已验证版本。
+- **身份域边界**：域绑定不写 DSH event；`visibility=global` 仅在域内生效；旧数据归入 `default` 域；0.2.4 之后含多域数据的原地回滚需恢复升级前备份；普通 DSH 新会话不应用 default domain 的 agentPreset/permissionPreset/approvalPolicy；DSH 原生 session 列表不按域过滤。
+- **client-agent 升级边界**：`0.1.6` 及更早没有 updater，必须手动安装 `0.2.0` 一次；DSH Desktop / Windows 当前 manual-only；Linux headless 需要独立 helper service；真实 GitHub Actions 签名、Linux systemd 与 `0.2.0 → 0.2.1` 验收尚未完成。
 - **B6 日志脱敏范围**：容器级 supervisor 覆盖继承 stdout/stderr 的 Node 与非 Node 子进程；仍不覆盖子进程绕过 stdout/stderr 直写文件/syslog/`/proc/1/fd/1`、历史日志以及非 UTF-8/加密编码。这些路径靠容器权限、卷访问控制与日志存储隔离；日志仍按敏感数据对待，禁止外发、集中采集或粘贴到工单/聊天/issue。
-- **升级/回滚**：0.2.0 已完成真实升级；0.2.1/0.2.2/0.2.3/0.2.4 升级/回滚与跨 DSH 大版本回滚未演练；请先在隔离/预部署环境验证备份与恢复后再用于重要数据。B7 备份仍不包含 profile 用户层的 provider/默认模型配置，恢复后需重新配置或从独立配置备份放回。
-- **后续范围**：身份/模式 v1 剩余 UI/自动记忆策略、Windows/portable 真实安装验证按用户决定延后；手机端尚未实现。
+- **升级/回滚**：0.2.0/0.2.4 已完成真实升级；0.2.1/0.2.2/0.2.3/0.2.5 升级/回滚与跨 DSH 大版本回滚未演练；请先在隔离/预部署环境验证备份与恢复后再用于重要数据。B7 备份仍不包含 profile 用户层的 provider/默认模型配置，恢复后需重新配置或从独立配置备份放回。
+- **后续范围**：独立 client-ui/Android 的 client-api 薄插件适配仍在设计；Windows/portable 真实安装验证、身份/模式 v1 剩余 UI/自动记忆策略按用户决定延后；手机端尚未实现。
 - **凭据边界**：发布包不含任何密钥或机器私有配置。owner/启动日志、`dsh.env`、设备凭据与配对码均按敏感数据处理；不要粘贴到聊天、工单或公开 issue。
