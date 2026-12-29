@@ -26,7 +26,7 @@ Android 客户端当前在 `mobile/`（AstroNexus fork of `sorsama/deepseek-harn
 - 需要的 secrets：`ANDROID_RELEASE_KEYSTORE_BASE64`、`ANDROID_RELEASE_KEYSTORE_PASSWORD`、`ANDROID_RELEASE_KEY_ALIAS`、`ANDROID_RELEASE_KEY_PASSWORD`。
 - 构建命令：`./gradlew :app:assembleAstronexusRelease`（签名环境变量 `DSH_KEYSTORE` / `DSH_KEYSTORE_PASSWORD` / `DSH_KEY_ALIAS` / `DSH_KEY_PASSWORD`）；版本来自 `android-v<版本>` 标签。
 - Android push 使用 UnifiedPush（不依赖 GMS/FCM）；用户需安装 ntfy 等 distributor，Gateway 部署需配置 `CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS`（如 `ntfy.sh` 或自托管 host[:port]），否则发送 fail closed。
-- App 后台长连接存活时，DSH 原生审批/提问/会话完成优先由长连接通知显示；UnifiedPush 作为 App 被终止时的兜底，以及 AN 设备权限/任务/升级事件的通知通道。
+- App 进程/后台长连接存活时，通过 Gateway 的 `/client/push/stream` SSE 长连接接收 attention 事件（含 AN 设备权限/任务/升级）；UnifiedPush 作为 App 被终止或流不可用时的兜底。DSH 原生审批/提问/会话完成另由 App 的 DSH WebSocket 长连接优先显示。
 - **iOS**：不发布官方 ipa、TestFlight 或 App Store 包；只保留 iOS 源码和 Xcode 构建说明，由部署者自行签名 / 构建。AN 不承担 Apple Developer Program、证书、描述文件、App Store Connect 与审核。
 - 官方只承诺 Android APK；自部署者可以自行构建 Android / iOS。以后若要官方 iOS 包，单独立项。
 

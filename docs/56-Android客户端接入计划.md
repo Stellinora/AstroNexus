@@ -81,7 +81,7 @@
 
 ## 9. 实现进展（2026-12-29）
 
-- 源码：`sorsama/deepseek-harness-mobile` 已拉到 `mobile/`（upstream `289b9e4`），当前开发分支 `astronexus/android-gateway`，最新提交 `9dc40ce`（首轮 `ebfb879`）。
+- 源码：`sorsama/deepseek-harness-mobile` 已拉到 `mobile/`（upstream `289b9e4`），当前开发分支 `astronexus/android-gateway`，最新提交 `56eb1f1`（首轮 `ebfb879`）。
 - 已完成并通过测试：
   - `core/.../wire/GatewayAuth.kt`：`/client/auth/login|refresh|logout|me`、token 解析与 Gateway 错误信封。
   - `GatewaySession` 保存 Gateway 返回的 `sessionId` / `scopes`，为后续 push 订阅与 scope 门控留字段。
@@ -97,6 +97,7 @@
   - Gateway push（UnifiedPush）：新增 `webpush.js`（RFC 8291 `aes128gcm`，Node 内建 crypto）、`UnifiedPushProvider`、`keys` 存储/脱敏、`CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS` allowlist；FCM 仅保留兼容；docs/57 与 CONTRACT 已改为 Android v1 UnifiedPush。
   - 通知深链：新增 `astronexus://session/<sessionId>`，同时兼容旧 `dshmobile://host/current/session/<sessionId>`；`MainActivity` 等 Gateway 连接后调用 `SessionStore.openSession`。
   - 长连接优先：`NotificationObserver` 与 `PushRepository` 共享 `LongConnectionNotifications`；App 连接存活时，DSH 原生审批/提问/会话完成由长连接通知显示，UnifiedPush 同 session/channel 在 30 秒内不重复；通知 ID 对齐，后到的通知覆盖先到的。
+  - 推送长连接（App 自有 SSE）：新增 Android `PushStreamClient` / `PushStreamRunner`（`GET /client/push/stream`，Gateway bearer + 401 refresh、断线退避重连、多行 `data:` / `: keepalive` 解析，流式调用无读超时）；`PushRepository` 在 Gateway 已连接且推送启用时启动，禁用 / 分发器注销 / 移除 host / 断连时停止，回调复用 `onMessage`；同一 host 不重复建流、切换 host 会重连。App 进程存活时 AN owner events（permissions/tasks/devices）走该长连接，UnifiedPush 保留为进程被杀后的兜底。
   - 通知设置：Settings 增加“通知设置”入口（`NotificationSettingsScreen` / `NotificationSettingsViewModel`）：系统通知总开关状态与跳转、按分类跳转系统通知设置、应用内提醒开关、后台长连接开关、UnifiedPush 推送入口和状态；从系统设置返回时自动刷新状态。
   - Android：新增 `astronexus` flavor：`applicationId = com.astronexus.mobile`、应用名 AstroNexus、AN 轨道图标；不包含内置 harness / updater / Play Billing / tips。
   - 删除上游 `github` / `play` flavor，只保留 `astronexus`；`src/github` / `src/play` 源码目录保留但不再参与编译。
@@ -106,17 +107,18 @@
   - `./gradlew :app:assembleAstronexusDebug` 通过，产出 `mobile/app/build/outputs/apk/astronexus/debug/app-astronexus-debug.apk`（`com.astronexus.mobile.debug`；AN flavor）。
   - `./gradlew :app:compileAstronexusDebugKotlin` 通过（含 UnifiedPush 客户端与推送设置 UI）。
   - `./gradlew :app:testAstronexusDebugUnitTest` 通过（含通知设置与长连接优先相关代码）。
+  - Android 推送长连接：`PushStreamProtocolTest`（9）与 `PushStreamClientTest`（8）通过（SSE 多行 data / 心跳注释 / 断线、401 refresh、重连与 stop）；`./gradlew :app:compileAstronexusDebugKotlin`、`:app:testAstronexusDebugUnitTest`、`:app:lintAstronexusDebug` 均通过。
   - `./gradlew :app:lintAstronexusDebug` 通过。
   - `./gradlew :app:assembleAstronexusRelease` 通过（本地因 WSL 资源限制用 `--no-daemon` 并跳过 lintVital）；用临时测试 keystore 签名后 `apksigner verify` 通过，包名 `com.astronexus.mobile`、label AstroNexus。正式签名仍需项目自己的 release keystore。
   - `mobile/.github/workflows/ci.yml` 改为 AN 的 Android tests/lint/debug APK；`release.yml` 改为 `android-v*` 标签触发、secrets 签名、`apksigner` 校验和 draft GitHub Release。`release/README.md` 已记录 Android secrets 与构建命令。
-  - Gateway：`node --test plugin-cloud/client-gateway/tests/push.test.js plugin-cloud/client-gateway/tests/push-outbox.test.js plugin-cloud/client-gateway/tests/push-unifiedpush.test.js plugin-cloud/client-gateway/tests/config.test.js` 通过（39/39）；全量 client-gateway 测试 131/131。
+  - Gateway：`node --test plugin-cloud/client-gateway/tests/push.test.js plugin-cloud/client-gateway/tests/push-outbox.test.js plugin-cloud/client-gateway/tests/push-unifiedpush.test.js plugin-cloud/client-gateway/tests/config.test.js` 通过（39/39）；全量 client-gateway 测试 142/142。
 - 未完成：
-  - permissions 已有轮询面板；devices / tasks / sessions / domains owner routes、SSE（`permissions/stream` 等）尚未接入。
+  - permissions 已有轮询面板；devices / tasks / sessions / domains 的完整 owner routes UI 尚未接入（push stream 已覆盖这些源的 attention 通知）。
   - iOS targets、旧 harness / relay / Termux 源码仍在仓库（AN flavor 不打包它们）。
   - `mobile/.github/workflows/ci.yml` / `release.yml` 已准备好（Android tests/lint/debug APK、`android-v*` 签名 release）；但还没有项目正式 keystore，release workflow 尚未真实跑过，GitHub Release 尚未发布。
   - app version 仍是上游 fallback `0.27.1`；AN 正式版本号待定。
   - 真实 Gateway + DSH 联调（当前只到编译、单测和 JVM 单测）。
   - UnifiedPush 真机 / distributor / ntfy 联调尚未做；VAPID_REQUIRED 的分发器暂不支持（ntfy 不需要 VAPID）；Gateway 部署必须设置 `CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS`，否则发送 fail closed。
-  - AN owner SSE 事件（permissions/tasks/devices）还没有走 App 长连接；当前这些事件仍由 UnifiedPush 送达，所以不能对它们做全量 presence 抑制。
+  - AN owner SSE 事件（permissions/tasks/devices）已改走 App 长连接（`/client/push/stream`，进程存活时）；UnifiedPush 仍作为进程被杀后的兜底，真实 Gateway / 设备联调尚未完成。
   - docs/57 的 `astronexus://permissions`、`astronexus://job/...`、`astronexus://devices/updates` 导航尚未实现；当前只处理 session 链接。
   - 手机设备 agent：按用户决定后置，本轮未实现；`mobile/` 仍是嵌套 clone，vendoring / 裁剪后再并入 AN git。
