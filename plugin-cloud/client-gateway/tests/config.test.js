@@ -76,6 +76,29 @@ test("loadConfig resolves owner and upstream secrets from named environment vari
   assert.equal(config.ownerAuth.allowLaunchToken, false);
 });
 
+test("loadConfig resolves push TTL, limit and FCM file configuration from env", () => {
+  const config = loadConfig(base(), {
+    CLIENT_GATEWAY_PUSH_TTL_SECONDS: "120",
+    CLIENT_GATEWAY_PUSH_MAX_SUBSCRIPTIONS_PER_SESSION: "3",
+    CLIENT_GATEWAY_FCM_CREDENTIALS_FILE: "/run/secrets/fcm-service-account.json",
+    CLIENT_GATEWAY_FCM_PROJECT_ID: "astronexus-firebase",
+  });
+  assert.equal(config.push.ttlSeconds, 120);
+  assert.equal(config.push.maxSubscriptionsPerSession, 3);
+  assert.equal(config.push.fcm.credentialsFile, "/run/secrets/fcm-service-account.json");
+  assert.equal(config.push.fcm.projectId, "astronexus-firebase");
+  const defaults = loadConfig(base(), {});
+  assert.equal(defaults.push.ttlSeconds, 30 * 24 * 60 * 60);
+  assert.equal(defaults.push.maxSubscriptionsPerSession, 8);
+  assert.equal(defaults.push.fcm.credentialsFile, undefined);
+  assert.equal(defaults.push.fcm.projectId, undefined);
+  assert.throws(() => loadConfig(base({ push: { ttlSeconds: 0 } }), {}), ClientGatewayConfigError);
+  assert.throws(
+    () => loadConfig(base({ push: { maxSubscriptionsPerSession: 0 } }), {}),
+    ClientGatewayConfigError,
+  );
+});
+
 test("loadConfig allows a native-only deployment with no browser origins", () => {
   const config = loadConfig(base({ allowedOrigins: [] }), {});
   assert.deepEqual(config.allowedOrigins, []);

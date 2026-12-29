@@ -27,6 +27,13 @@ const FIELDS = [
   "durationMs",
   "pairingId",
   "sessionId",
+  "subscriptionId",
+  "provider",
+  "platform",
+  "kind",
+  "operation",
+  "attempt",
+  "removed",
   "count",
 ];
 

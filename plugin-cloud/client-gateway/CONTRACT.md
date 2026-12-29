@@ -16,6 +16,9 @@ It is not mounted by the current Docker image or profile; the wiring steps are a
 | `POST /client/auth/pairing/revoke` | Owner-authenticated: revoke one pairing code by `id` (also `DELETE /client/auth/pairing/<id>`). |
 | `GET /client/auth/sessions` | Owner-authenticated: list gateway sessions and metadata without tokens. |
 | `POST /client/auth/sessions/revoke` | Owner-authenticated: revoke one session by `id`, or every session with `{ "all": true }` (also `DELETE /client/auth/sessions/<id>`). |
+| `POST /client/push/register` | Owner-authenticated: register or refresh an FCM device token for the current gateway session. |
+| `POST /client/push/unregister` | Owner-authenticated: remove one subscription by id/token, or all subscriptions for the current session. |
+| `GET /client/push/subscriptions` | Owner-authenticated: list subscription metadata for the current gateway session without tokens or hashes. |
 | `/api/<endpoint>` | Relay an allowlisted DSH Web RPC method or exact file route. |
 | `/_astronexus/<route>` | Relay an allowlisted owner route (including SSE and exports). |
 | `WS /api/remote.mux` | Relay the DSH Remote mux, enforcing the RPC allowlist on every `open` frame. |
@@ -90,6 +93,14 @@ means "native bearer clients only".
     ws:
       maxFrameBytes: 8388608
       maxMessageBytes: 8388608
+    push:
+      ttlSeconds: 2592000             # subscription TTL; refreshed by register
+      maxSubscriptionsPerSession: 8   # active FCM tokens per gateway session
+      fcm:
+        # Server-side only. The file is a service-account JSON document; its
+        # contents are never read from the plugin row, a client or the repo.
+        credentialsFile: /run/secrets/fcm-service-account.json
+        # projectId: astronexus-firebase   # optional when the file has project_id
     audit:
       path: /var/lib/astronexus/client-gateway/audit.jsonl
     state:
@@ -112,6 +123,8 @@ The row can omit these values in favor of process environment:
 | `upstream.launchToken` | `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN` |
 | `upstream.launchTokenFile` | `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN_FILE` |
 | `upstream.ownerCookie` | `CLIENT_GATEWAY_DSH_OWNER_COOKIE` |
+| `push.ttlSeconds` / `push.maxSubscriptionsPerSession` | `CLIENT_GATEWAY_PUSH_TTL_SECONDS` / `CLIENT_GATEWAY_PUSH_MAX_SUBSCRIPTIONS_PER_SESSION` |
+| `push.fcm.credentialsFile` / `push.fcm.projectId` | `CLIENT_GATEWAY_FCM_CREDENTIALS_FILE` / `CLIENT_GATEWAY_FCM_PROJECT_ID` |
 | `audit.path` / `state.path` | `CLIENT_GATEWAY_AUDIT_PATH` / `_STATE_PATH` |
 
 Explicit `*Env` fields name the variable to read. Secret values must be at least 32 bytes for
@@ -357,6 +370,138 @@ is an alias for the single-session form.
 - The gateway token is unrelated to the DSH owner cookie. The gateway never signs it, returns
   it to a client, logs it, or forwards it to any client.
 
+## Push subscriptions
+
+Push is an attention hint, not a content channel. All push endpoints require a gateway owner
+credential. Cookie `POST` requests require an allowed `Origin` and matching
+`x-astronexus-csrf`; bearer requests need neither. A subscription is always bound to the `sid`
+in the access token. Body fields such as `clientId`, `sessionId` or `ownerId` are ignored and
+can never move a subscription to another session. Refresh rotation keeps the same `sid`, so
+subscriptions survive token rotation.
+
+### `POST /client/push/register`
+
+Request:
+
+```json
+{
+  "provider": "fcm",
+  "platform": "android",
+  "token": "<FCM registration token>",
+  "appVersion": "1.2.3",
+  "metadata": { "deviceModel": "Pixel 9", "locale": "en-US" }
+}
+```
+
+- `provider` is `fcm` in alpha.5; other providers answer
+  `400 gateway/push-provider-unsupported`.
+- `platform` must be `android` for FCM; other values answer
+  `400 gateway/push-platform-unsupported`.
+- `token` is 1–4096 printable non-whitespace characters.
+- `appVersion` is optional. `metadata` is an optional flat object; only
+  `deviceModel`, `deviceName`, `osVersion`, `locale`, `label` and `appVersion` are
+  accepted, each at most 128 characters. Unknown keys answer
+  `400 gateway/push-metadata-invalid`.
+- Registration is idempotent by `(session, provider, token SHA-256)`. Re-registering an
+  existing token refreshes `lastSeen` and `expiresAt` instead of consuming another slot.
+
+Success `200`:
+
+```json
+{ "ok": true, "subscriptionId": "agpush_<opaque>", "expiresAt": 1801104088000 }
+```
+
+Active subscriptions per session are capped by `push.maxSubscriptionsPerSession` (default 8);
+exceeding it answers `409 gateway/push-limit-exceeded`. A token that is not associated with an
+active gateway session answers `401 gateway/push-session-invalid`.
+
+### `POST /client/push/unregister`
+
+Request exactly one of:
+
+```json
+{ "subscriptionId": "agpush_<opaque>" }
+```
+
+```json
+{ "token": "<FCM registration token>", "provider": "fcm" }
+```
+
+```json
+{ "all": true }
+```
+
+Only subscriptions owned by the current session can be removed. An unknown or foreign
+`subscriptionId` is an idempotent no-op. Success `200`:
+
+```json
+{ "ok": true, "removed": true, "count": 1, "all": false }
+```
+
+### `GET /client/push/subscriptions`
+
+Success `200`:
+
+```json
+{
+  "ok": true,
+  "subscriptions": [
+    {
+      "id": "agpush_<opaque>",
+      "provider": "fcm",
+      "platform": "android",
+      "createdAt": 1798512088000,
+      "lastSeen": 1798512088000,
+      "expiresAt": 1801104088000,
+      "status": "active",
+      "appVersion": "1.2.3",
+      "metadata": { "deviceModel": "Pixel 9" }
+    }
+  ]
+}
+```
+
+`status` is `active` or `disabled`. Raw tokens, token hashes, access/refresh tokens, cookies,
+owner secrets and provider credentials are never returned.
+
+### Storage and lifecycle
+
+- The raw FCM token must be available to send, so it is stored in the existing private
+  `state.path` JSON file (mode `0600`) as a capability. A SHA-256 token hash is stored for
+  idempotent lookup. The file is the same state file that holds token/session metadata and is
+  never served by an API.
+- Raw push tokens, hashes and payloads never appear in audit entries, logs, relay requests or
+  HTTP responses.
+- Subscriptions expire after `push.ttlSeconds` (default 30 days) without a register refresh.
+- Session revocation, logout, logout-all, session revoke-all and signing-secret rotation delete
+  the affected subscriptions. A provider `UNREGISTERED` result removes the subscription;
+  repeated provider failures disable it.
+- Audit events: `push.register`, `push.unregister`, `push.list`, `push.revoke`, `push.error`.
+  Entries contain only ids, provider/platform, kind, result and counts.
+
+## Push provider and outbox
+
+- `lib/push.js` implements the content-free payload v1 `{ v, id, kind, ts, target }` and the
+  event classifier for `approval.requested`, `question.requested`, `job.completed/failed`,
+  `session.completed/failed`, `client.update.completed/failed` and `security.alert`. `target`
+  may contain only locating ids (`sessionId`, `jobId`, `requestId`, `questionId`, `deviceId`,
+  `updateId`); titles, bodies, tool output, tokens, cookies and credentials are dropped.
+- `lib/push-providers.js` defines the provider contract, the FCM HTTP v1 data-only adapter and a
+  deterministic fake provider. FCM credentials are read only from
+  `push.fcm.credentialsFile` / `CLIENT_GATEWAY_FCM_CREDENTIALS_FILE`; the adapter never reads
+  credentials from the plugin row, a client or the repository. With no credentials the adapter
+  is unconfigured, registration is still accepted, and every send fails closed with an audited
+  `gateway/push-provider-not-configured`.
+- `lib/push-registry.js` owns subscription state. `lib/push-outbox.js` dedupes by upstream
+  identity, retries with bounded backoff/TTL and reports provider failures instead of silently
+  dropping events. The outbox is in-memory in alpha.5.
+- The provided `astronexusClientGateway` service exposes a minimal
+  `push.enqueue(event)` / `push.flush(options)` facade for a future observer. It never exposes
+  subscription tokens.
+- **No DSH owner event observer is wired in this change.** The classifier/outbox can be fed by a
+  future owner-visible event source, but approval/question/job/session/update events are not
+  subscribed or dispatched automatically yet.
+
 ## DSH owner session
 
 The gateway needs a DSH owner session for upstream calls. It obtains it as follows:
@@ -434,13 +579,24 @@ Fail-closed bootstrap: if the event cannot be observed, configure
 - Audit is JSONL at `audit.path`: `auth.*`, `pairing.create`, `pairing.list`,
   `pairing.revoke`, `pairing.use`, `session.list`, `session.revoke`, `relay.forward`,
   `relay.denied`, `relay.error`, `request.denied`, `request.error`, `rate.limit`, `ws.open`,
-  `ws.close`, `ws.denied`. Entries contain decision metadata only; pairing codes, their
-  hashes, tokens, cookies, owner secrets and launch tokens are never written.
+  `ws.close`, `ws.denied`, `push.register`, `push.unregister`, `push.list`, `push.revoke`,
+  `push.error`, `push.denied`, `push.dispatch`, `push.fail`. Entries contain decision metadata
+  only; pairing codes, their hashes, push tokens, token hashes, cookies, owner secrets and
+  launch tokens are never written.
 - Errors use `{ "ok": false, "error": { "code": "gateway/...", "message": "..." } }` with a
   safe message. No stack, upstream Cookie or secret is included.
 
 ## Known gaps and deferred work
 
+- No DSH owner event observer/source is wired yet. Push registration, provider dispatch and the
+  outbox are implemented and tested, but no automatic push is emitted for approvals, questions,
+  jobs, sessions or client updates until an owner-visible event source is added.
+- The push outbox is in-memory per gateway process; a restart drops pending entries. The
+  registry, dedupe window and provider failure counters are single-instance assumptions (no
+  push HA). FCM is the only provider; WebPush/VAPID and vendor channels are deferred.
+- The FCM adapter's HTTP v1 path is covered with an injected transport and a temporary
+  service-account file, not against a live Firebase project. FCM credentials and the Android
+  registration UI are not part of this change.
 - No DSH Web pairing page/QR UI or Android UI; this release exposes only the pairing and
   client-session APIs. Per-client identity, per-client scopes and elevation are still
   deferred; every gateway owner token carries the `owner` scope.

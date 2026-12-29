@@ -10,7 +10,7 @@
  */
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { generatePairingCode, hashPairingCode, normalizePairingCode } from "./pairing.js";
@@ -87,6 +87,7 @@ function defaultState() {
     revokedAccess: {},
     sessions: {},
     pairingCodes: {},
+    pushSubscriptions: {},
   };
 }
 
@@ -141,6 +142,7 @@ export class TokenStore {
       this.state.refreshTokens = {};
       this.state.sessions = {};
       this.state.pairingCodes = {};
+      this.state.pushSubscriptions = {};
       this.state.signingKeyFingerprint = this.signingKeyFingerprint;
       this.save();
     }
@@ -163,6 +165,7 @@ export class TokenStore {
       !isRecord(parsed.revokedAccess) ||
       (parsed.sessions !== undefined && !isRecord(parsed.sessions)) ||
       (parsed.pairingCodes !== undefined && !isRecord(parsed.pairingCodes)) ||
+      (parsed.pushSubscriptions !== undefined && !isRecord(parsed.pushSubscriptions)) ||
       (parsed.signingKeyFingerprint !== undefined && typeof parsed.signingKeyFingerprint !== "string")
     ) {
       throw new Error("client-gateway: token state file has an unsupported format");
@@ -171,6 +174,7 @@ export class TokenStore {
       ...parsed,
       sessions: isRecord(parsed.sessions) ? parsed.sessions : {},
       pairingCodes: isRecord(parsed.pairingCodes) ? parsed.pairingCodes : {},
+      pushSubscriptions: isRecord(parsed.pushSubscriptions) ? parsed.pushSubscriptions : {},
     };
   }
 
@@ -180,6 +184,7 @@ export class TokenStore {
     const temporary = `${this.statePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
     writeFileSync(temporary, `${JSON.stringify(this.state)}\n`, { encoding: "utf8", mode: 0o600 });
     renameSync(temporary, this.statePath);
+    chmodSync(this.statePath, 0o600);
   }
 
   prune() {
@@ -205,6 +210,20 @@ export class TokenStore {
         continue;
       }
       if (record.expiresAt + PAIRING_RETENTION_MS <= current) delete this.state.pairingCodes[id];
+    }
+    for (const [id, subscription] of Object.entries(this.state.pushSubscriptions)) {
+      if (!isRecord(subscription) || typeof subscription.expiresAt !== "number" || subscription.expiresAt <= current) {
+        delete this.state.pushSubscriptions[id];
+        continue;
+      }
+      const session = this.state.sessions[subscription.sessionId];
+      if (
+        !isRecord(session) ||
+        (session.revokedAt !== null && session.revokedAt !== undefined) ||
+        (typeof session.expiresAt === "number" && session.expiresAt <= current)
+      ) {
+        delete this.state.pushSubscriptions[id];
+      }
     }
   }
 
@@ -449,6 +468,7 @@ export class TokenStore {
         session.revokedAt = current;
       }
     }
+    this.state.pushSubscriptions = {};
     this.save();
   }
 
@@ -464,6 +484,11 @@ export class TokenStore {
         (record.revokedAt === null || record.revokedAt === undefined)
       ) {
         record.revokedAt = current;
+      }
+    }
+    for (const [subscriptionId, subscription] of Object.entries(this.state.pushSubscriptions)) {
+      if (isRecord(subscription) && subscription.sessionId === id) {
+        delete this.state.pushSubscriptions[subscriptionId];
       }
     }
     this.save();

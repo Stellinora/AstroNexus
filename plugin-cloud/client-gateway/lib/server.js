@@ -38,6 +38,9 @@ import {
 import { RateLimiter } from "./rate-limit.js";
 import { pairingQrPayload } from "./pairing.js";
 import { checkSource, corsHeaders, preflightHeaders } from "./policy.js";
+import { PushOutbox } from "./push-outbox.js";
+import { FcmPushProvider, PushProviderRegistry } from "./push-providers.js";
+import { PushRegistry } from "./push-registry.js";
 import { UpstreamAuthError, UpstreamSession } from "./upstream.js";
 import {
   WebSocketFrameParser,
@@ -48,6 +51,7 @@ import {
 } from "./ws.js";
 
 const AUTH_PREFIX = "/client/auth";
+const PUSH_PREFIX = "/client/push";
 const API_PREFIX = "/api/";
 const OWNER_PREFIX = "/_astronexus/";
 const MUX_PATH = "/api/remote.mux";
@@ -136,7 +140,7 @@ function errorResponse(error) {
 }
 
 /** Start one gateway listener. */
-export async function startGateway(rawConfig = {}, { env = process.env, now = Date.now, log = () => {} } = {}) {
+export async function startGateway(rawConfig = {}, { env = process.env, now = Date.now, log = () => {}, providers } = {}) {
   const config = loadConfig(rawConfig, env);
   const audit = new AuditLog(config.audit.path, { now, log });
   const tokenStore = new TokenStore({
@@ -145,6 +149,29 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     refreshTtlSeconds: config.token.refreshTtlSeconds,
     statePath: config.state.path,
     pairingTtlSeconds: config.pairing.ttlSeconds,
+    now,
+    log,
+  });
+  const pushProviders = new PushProviderRegistry(
+    providers ?? [
+      new FcmPushProvider({
+        credentialsFile: config.push.fcm.credentialsFile,
+        projectId: config.push.fcm.projectId,
+        log,
+      }),
+    ],
+  );
+  const pushRegistry = new PushRegistry({
+    tokenStore,
+    providers: pushProviders,
+    now,
+    ttlMs: config.push.ttlSeconds * 1000,
+    maxSubscriptionsPerSession: config.push.maxSubscriptionsPerSession,
+  });
+  const pushOutbox = new PushOutbox({
+    registry: pushRegistry,
+    providers: pushProviders,
+    audit,
     now,
     log,
   });
@@ -233,6 +260,14 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       requireOrigin(origin);
       requireCsrf(req, cookies);
     }
+  };
+
+  const pushSessionId = (access) => {
+    const sid = access.payload.sid;
+    if (typeof sid !== "string" || sid === "") {
+      throw new GatewayError(400, "gateway/push-session-required", "an access token with a session is required");
+    }
+    return sid;
   };
 
   async function login(req, res, origin, auditBase) {
@@ -377,8 +412,19 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       requireCsrf(req, cookies);
     }
     const all = body.all === true;
-    if (all) tokenStore.revokeAll();
-    else {
+    if (all) {
+      const pushRemoved = pushRegistry.countAll();
+      tokenStore.revokeAll();
+      audit.record({
+        ...auditBase,
+        event: "push.revoke",
+        outcome: "ok",
+        principal: "owner",
+        auth: access?.kind ?? "refresh",
+        reason: "logout-all",
+        count: pushRemoved,
+      });
+    } else {
       const sessionIds = new Set();
       if (access !== undefined) {
         tokenStore.revokeAccess(access.payload);
@@ -389,7 +435,18 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
         if (typeof found?.record?.sessionId === "string") sessionIds.add(found.record.sessionId);
         tokenStore.revokeRefresh(refreshToken);
       }
+      const pushRemoved = pushRegistry.countForSessions([...sessionIds]);
       for (const sessionId of sessionIds) tokenStore.revokeSession(sessionId);
+      audit.record({
+        ...auditBase,
+        event: "push.revoke",
+        outcome: "ok",
+        principal: "owner",
+        auth: access?.kind ?? "refresh",
+        reason: "logout",
+        count: pushRemoved,
+        ...(sessionIds.size === 1 ? { sessionId: [...sessionIds][0] } : {}),
+      });
     }
     audit.record({
       ...auditBase,
@@ -586,7 +643,17 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       throw new GatewayError(400, "gateway/bad-request", "provide a session id or all:true");
     }
     if (all) {
+      const pushRemoved = pushRegistry.countAll();
       tokenStore.revokeAll();
+      audit.record({
+        ...auditBase,
+        event: "push.revoke",
+        outcome: "ok",
+        principal: "owner",
+        auth: access.kind,
+        reason: "session-revoke-all",
+        count: pushRemoved,
+      });
       audit.record({
         ...auditBase,
         event: "session.revoke",
@@ -598,6 +665,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       sendJson(res, 200, { ok: true, revoked: true, all: true }, origin === undefined ? {} : corsHeaders(origin));
       return;
     }
+    const pushRemoved = pushRegistry.countForSession(id);
     const revoked = tokenStore.revokeSession(id);
     if (!revoked) {
       audit.record({
@@ -614,6 +682,16 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     const session = tokenStore.getSession(id);
     audit.record({
       ...auditBase,
+      event: "push.revoke",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      reason: "session-revoke",
+      count: pushRemoved,
+      sessionId: id,
+    });
+    audit.record({
+      ...auditBase,
       event: "session.revoke",
       outcome: "ok",
       principal: "owner",
@@ -627,6 +705,100 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       { ok: true, revoked: true, all: false, session },
       origin === undefined ? {} : corsHeaders(origin),
     );
+  }
+
+  async function pushRegister(req, res, origin, auditBase) {
+    if (req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access, cookies } = ownerAccess(req);
+    const body = await readAuthBody(req);
+    requireOwnerMutation(req, origin, access, cookies);
+    const sessionId = pushSessionId(access);
+    const result = pushRegistry.register({
+      ownerId: "owner",
+      sessionId,
+      provider: body.provider,
+      platform: body.platform,
+      token: body.token,
+      appVersion: body.appVersion,
+      metadata: body.metadata,
+    });
+    audit.record({
+      ...auditBase,
+      event: "push.register",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      sessionId,
+      subscriptionId: result.subscription.id,
+      provider: result.subscription.provider,
+      platform: result.subscription.platform,
+    });
+    sendJson(
+      res,
+      200,
+      { ok: true, subscriptionId: result.subscription.id, expiresAt: result.subscription.expiresAt },
+      origin === undefined ? {} : corsHeaders(origin),
+    );
+  }
+
+  async function pushUnregister(req, res, origin, auditBase) {
+    if (req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access, cookies } = ownerAccess(req);
+    const body = await readAuthBody(req);
+    requireOwnerMutation(req, origin, access, cookies);
+    const sessionId = pushSessionId(access);
+    const result = pushRegistry.unregister({
+      sessionId,
+      subscriptionId: body.subscriptionId,
+      token: body.token,
+      provider: body.provider,
+      all: body.all,
+    });
+    audit.record({
+      ...auditBase,
+      event: "push.unregister",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      sessionId,
+      count: result.count,
+      removed: result.removed,
+      ...(result.all ? { reason: "all" } : result.removed ? {} : { reason: "not-found" }),
+    });
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        removed: result.removed,
+        count: result.count,
+        ...(result.all ? { all: true } : {}),
+      },
+      origin === undefined ? {} : corsHeaders(origin),
+    );
+  }
+
+  function pushList(req, res, origin, auditBase) {
+    if (req.method !== "GET") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access } = ownerAccess(req);
+    const sessionId = pushSessionId(access);
+    const subscriptions = pushRegistry.list(sessionId);
+    audit.record({
+      ...auditBase,
+      event: "push.list",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      sessionId,
+      count: subscriptions.length,
+    });
+    sendJson(res, 200, { ok: true, subscriptions }, origin === undefined ? {} : corsHeaders(origin));
   }
 
   function relayTarget(pathname) {
@@ -1323,6 +1495,18 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
           return;
         }
       }
+      if (pathname === `${PUSH_PREFIX}/register`) {
+        await pushRegister(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname === `${PUSH_PREFIX}/unregister`) {
+        await pushUnregister(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname === `${PUSH_PREFIX}/subscriptions`) {
+        pushList(req, res, origin, auditBase);
+        return;
+      }
       if (pathname.startsWith(API_PREFIX) || pathname.startsWith(OWNER_PREFIX)) {
         const cookies = parseCookies(req.headers.cookie);
         const access = authenticate(req.headers, cookies, tokenStore);
@@ -1335,6 +1519,16 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       throw new GatewayError(404, "gateway/not-found", "not found");
     } catch (error) {
       const mapped = errorResponse(error);
+      if (pathname === PUSH_PREFIX || pathname.startsWith(`${PUSH_PREFIX}/`)) {
+        audit.record({
+          ...auditBase,
+          event: "push.error",
+          outcome: "error",
+          reason: mapped.code,
+          status: mapped.status,
+          operation: pathname.slice(PUSH_PREFIX.length).replace(/^\//u, "") || "push",
+        });
+      }
       audit.record({
         ...auditBase,
         event: "request.error",
@@ -1382,6 +1576,9 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     port,
     upstream,
     tokenStore,
+    pushRegistry,
+    pushProviders,
+    pushOutbox,
     audit,
     close,
     captureLaunchToken(baseUrl, entries) {

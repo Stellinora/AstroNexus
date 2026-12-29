@@ -57,11 +57,16 @@ export async function apply(ctx, config = {}) {
 
   if (typeof ctx.provide === "function") {
     // Never expose the resolved config: it contains the token signing secret,
-    // owner secret and the private upstream session.
+    // owner secret and the private upstream session. The push facade accepts
+    // owner-visible event candidates and never exposes registry tokens.
     ctx.provide("astronexusClientGateway", {
       host: gateway.host,
       port: gateway.port,
       close: gateway.close,
+      push: {
+        enqueue: (event) => gateway.pushOutbox.enqueue(event),
+        flush: (options) => gateway.pushOutbox.flush(options),
+      },
     });
   }
 

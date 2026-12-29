@@ -292,6 +292,27 @@ export function loadConfig(raw = {}, env = process.env) {
   const maxFrameBytes = integer(ws.maxFrameBytes, "ws.maxFrameBytes", { min: 1024, fallback: 8 * 1024 * 1024 });
   const maxMessageBytes = integer(ws.maxMessageBytes, "ws.maxMessageBytes", { min: 1024, fallback: 8 * 1024 * 1024 });
 
+  const pushConfig = raw.push ?? {};
+  const pushTtlSeconds = integer(
+    pushConfig.ttlSeconds ?? env.CLIENT_GATEWAY_PUSH_TTL_SECONDS,
+    "push.ttlSeconds",
+    { min: 1, max: 2_147_483_647, fallback: 30 * 24 * 60 * 60 },
+  );
+  const pushMaxSubscriptionsPerSession = integer(
+    pushConfig.maxSubscriptionsPerSession ?? env.CLIENT_GATEWAY_PUSH_MAX_SUBSCRIPTIONS_PER_SESSION,
+    "push.maxSubscriptionsPerSession",
+    { min: 1, max: 100, fallback: 8 },
+  );
+  const fcmConfig = pushConfig.fcm ?? {};
+  const fcmCredentialsFile = optionalString(
+    fcmConfig.credentialsFile ?? env.CLIENT_GATEWAY_FCM_CREDENTIALS_FILE,
+    "push.fcm.credentialsFile",
+  );
+  const fcmProjectId = optionalString(
+    fcmConfig.projectId ?? env.CLIENT_GATEWAY_FCM_PROJECT_ID,
+    "push.fcm.projectId",
+  );
+
   const upstreamLaunchToken = resolveSecret(
     raw.upstream ?? {},
     env,
@@ -358,6 +379,14 @@ export function loadConfig(raw = {}, env = process.env) {
     ws: {
       maxFrameBytes,
       maxMessageBytes,
+    },
+    push: {
+      ttlSeconds: pushTtlSeconds,
+      maxSubscriptionsPerSession: pushMaxSubscriptionsPerSession,
+      fcm: {
+        credentialsFile: fcmCredentialsFile,
+        projectId: fcmProjectId,
+      },
     },
     audit: { path: auditPath },
     state: { path: statePath },
