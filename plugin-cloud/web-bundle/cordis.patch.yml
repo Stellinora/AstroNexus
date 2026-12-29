@@ -47,7 +47,7 @@
       name: '@astronexus/dsh-plugin-ui'
     - id: astronexus-client-gateway
       name: '@astronexus/dsh-plugin-client-gateway'
-      disabled: !!js !process.env.CLIENT_GATEWAY_OWNER_SECRET || !process.env.CLIENT_GATEWAY_TOKEN_SECRET
+      disabled: !!js (process.env.CLIENT_GATEWAY_OWNER_SECRET === undefined || process.env.CLIENT_GATEWAY_TOKEN_SECRET === undefined)
       config:
         bind:
           host: 0.0.0.0
@@ -68,12 +68,14 @@
         allowedOrigins: !!js (process.env.CLIENT_GATEWAY_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean)
         rpcAllowlist:
           - session/*
+          - session.export
           - workspace/*
           - workspaceFiles/*
           - commands/*
           - models/*
           - llm/*
           - settings/*
+          - desktopFiles/*
           - pluginManager/*
           - pluginMarket/*
           - pluginInventory/*
@@ -109,6 +111,7 @@
           - appCast/*
           - credentials/*
           - $events
+          - $events/result
           - file
         ownerRouteAllowlist:
           - devices/*
