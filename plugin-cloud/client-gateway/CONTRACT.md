@@ -25,6 +25,7 @@ It is not mounted by the current Docker image or profile; the wiring steps are a
 | `POST /client/push/register` | Any authenticated gateway session: register or refresh an Android push subscription (UnifiedPush endpoint by default, FCM token for compatibility) for the current session. No extra scope. |
 | `POST /client/push/unregister` | Any authenticated gateway session: remove one subscription by id/token, or all subscriptions for the current session. |
 | `GET /client/push/subscriptions` | Any authenticated gateway session: list subscription metadata for the current session without tokens or hashes. |
+| `GET /client/push/stream` | Any authenticated gateway session: open a client-owned SSE stream bound to the access token's `sid`. Content-free push payloads are written as `event: push`; provider delivery is suppressed for that session while a stream accepts the write. No replay. |
 | `/api/<endpoint>` | Relay an allowlisted DSH Web RPC method or exact file route. |
 | `/_astronexus/<route>` | Relay an allowlisted owner route (including SSE and exports). |
 | `WS /api/remote.mux` | Relay the DSH Remote mux, enforcing the RPC allowlist on every `open` frame. |
@@ -628,6 +629,38 @@ Success `200`:
 WebPush `keys`, token hashes, access/refresh tokens, cookies, owner secrets and provider
 credentials are never returned.
 
+### `GET /client/push/stream`
+
+Opens a client-owned SSE stream for the current gateway session while the app process is
+alive. It is the preferred transport for push attention events; UnifiedPush/FCM remain the
+fallback when the app is killed or no stream is active.
+
+- Authentication is the same owner authentication as the other push endpoints: bearer for
+  Android, cookie where supported. The stream is bound to the `sid` in the access token.
+  A query string (`?sessionId=...`) or body `clientId`/`sessionId` is ignored and can never
+  move the stream to another session.
+- Success `200` writes `content-type: text/event-stream; charset=utf-8`,
+  `cache-control: no-cache, no-transform`, `x-accel-buffering: no` and, for an allowed
+  `Origin`, the gateway CORS headers. The first chunk is the comment `: connected`. The
+  registry writes a `: keepalive` comment every 15 seconds.
+- Each push event is `event: push` with a `data:` line containing the same content-free
+  payload v1 JSON as provider delivery (`{ v, id, kind, ts, target }`). No token, endpoint,
+  key, message text or other content is written to the stream. Streams never replay events:
+  a reconnecting client resynchronises from DSH state.
+- Streams per session are capped at 4. Exceeding the cap answers `409
+  gateway/push-stream-limit-exceeded` as a JSON error before SSE headers are written.
+- Presence semantics: during a flush the outbox first attempts to write the payload to every
+  active stream of each subscription target's session. If at least one stream accepts it,
+  that target is treated as delivered, the dispatch is audited with `provider: "stream"`,
+  and the provider is not called for that session. Other sessions still use their provider.
+  A failed stream write falls back to the provider. Multiple subscriptions for the same
+  session do not produce duplicate stream writes. An outbox entry is `sent` when at least
+  one target or stream delivered; existing retry semantics are unchanged.
+- Session revocation, logout, logout-all and session revoke-all end the affected streams.
+  Gateway shutdown ends all streams.
+- Audit: opening a stream records `push.stream`; stream delivery records `push.dispatch`
+  with `provider: "stream"`.
+
 ### Storage and lifecycle
 
 - A raw FCM token or UnifiedPush endpoint must be available to send, so it is stored in the
@@ -641,8 +674,9 @@ credentials are never returned.
 - Session revocation, logout, logout-all, session revoke-all and signing-secret rotation delete
   the affected subscriptions. A provider `UNREGISTERED` result removes the subscription;
   repeated provider failures disable it.
-- Audit events: `push.register`, `push.unregister`, `push.list`, `push.revoke`, `push.error`.
-  Entries contain only ids, provider/platform, kind, result and counts.
+- Audit events: `push.register`, `push.unregister`, `push.list`, `push.stream`, `push.revoke`,
+  `push.error`, `push.dispatch`, `push.fail`, `push.denied`. Entries contain only ids,
+  provider/platform, kind, result and counts; stream payloads are never written to audit.
 
 ## Push provider and outbox
 
@@ -667,12 +701,18 @@ credentials are never returned.
   credentials from the plugin row, a client or the repository. With no credentials the adapter
   is unconfigured, registration is still accepted, and every send fails closed with an audited
   `gateway/push-provider-not-configured`.
-- `lib/push-registry.js` owns subscription state. `lib/push-outbox.js` dedupes by upstream
-  identity, retries with bounded backoff/TTL, caps pending entries and reports provider
-  failures instead of silently dropping events. The outbox is in-memory.
+- `lib/push-registry.js` owns subscription state. `lib/push-stream.js` owns active client SSE
+  streams keyed by gateway session id, with a per-session limit, keepalive comments, safe
+  writes and removal on close/end/error. `lib/push-outbox.js` dedupes by upstream identity,
+  retries with bounded backoff/TTL, caps pending entries, suppresses provider delivery for a
+  session whose stream accepted the payload, falls back to the provider when no stream
+  accepted it, and reports provider failures instead of silently dropping events. The
+  outbox and streams are in-memory.
 - The provided `astronexusClientGateway` service exposes a minimal
   `push.enqueue(event)` / `push.flush(options)` facade and a content-free
-  `push.observerStatus()` for tests. It never exposes subscription tokens.
+  `push.observerStatus()` for tests, plus content-free `push.streamStatus()` and
+  `push.sessionStreamCount(sessionId)` presence helpers. It never exposes subscription tokens
+  or stream response objects.
 - `lib/push-observer.js` is the opt-in owner-only DSH event observer
   (`push.observer.enabled`, default `false`). It uses the gateway's private DSH owner session
   and owner Cookie, never a client connection, to subscribe to the owner HTTP streams that
@@ -781,7 +821,7 @@ Fail-closed bootstrap: if the event cannot be observed, configure
   `elevation.request`, `elevation.list`, `elevation.approve`, `elevation.deny`,
   `elevation.revoke`, `elevation.expire`, `relay.forward`,
   `relay.denied`, `relay.error`, `request.denied`, `request.error`, `rate.limit`, `ws.open`,
-  `ws.close`, `ws.denied`, `push.register`, `push.unregister`, `push.list`, `push.revoke`,
+  `ws.close`, `ws.denied`, `push.register`, `push.unregister`, `push.list`, `push.stream`, `push.revoke`,
   `push.error`, `push.denied`, `push.dispatch`, `push.fail`. Entries contain decision metadata
   only; pairing codes, their hashes, push tokens, token hashes, cookies, owner secrets and
   launch tokens are never written. Scope decisions may include `sessionId`, `scopes` and
@@ -807,6 +847,10 @@ Fail-closed bootstrap: if the event cannot be observed, configure
   push HA). FCM and UnifiedPush are implemented; browser WebPush/VAPID and vendor channels
   are deferred. Android v1 uses UnifiedPush and does not require Google/FCM registration;
   FCM is optional for compatibility.
+- Client push streams are in-memory, per-process presence only. They never replay missed
+  events and are not load-balanced across gateway instances; a reconnecting client must
+  resynchronise from DSH state. The per-session cap is 4 and keepalive is a comment every
+  15 seconds.
 - The FCM adapter's HTTP v1 path is covered with an injected transport and a temporary
   service-account file, not against a live Firebase project. FCM credentials and the Android
   registration UI are not part of this change.

@@ -9,8 +9,8 @@
 - **Push 只表示“需要 owner 注意”，不携带内容。** 内容和状态始终通过已鉴权的 Gateway/DSH RPC 拉取。
 - 推送注册、owner 归属、订阅生命周期都收口在 Gateway；Android 与 client-ui 不直连 DSH，不接触 DSH owner cookie。
 - Android v1 使用 **UnifiedPush**（自托管 ntfy/distributor，WebPush `aes128gcm`，无 VAPID），不要求 Google/FCM 注册；FCM data-only 仅作兼容/后置。client-ui Web 用 **SSE（前台）+ WebPush（后台，后续）**。provider 密钥不进仓库、不进客户端。
-- 后台不默认靠常驻长连接：断线或进程被杀后由 push 唤醒，短同步后恢复；但用户显式开启 App 的 Keep connected 后台服务时，DSH 原生审批/提问/会话完成优先走该长连接，UnifiedPush 作为进程被终止时的兜底。会话事件用 `seq`/`beforeSeq` 续传，owner SSE 用列表快照重同步。
-- alpha.4 交付本文与契约；alpha.5 已实现 Gateway push registry/provider/outbox；alpha.6 已实现 DSH owner 事件 observer；Android UnifiedPush 集成已落地。
+- 后台不默认靠常驻长连接：断线或进程被杀后由 push 唤醒，短同步后恢复；但用户显式开启 App 的 Keep connected 后台服务或 App 进程仍存活时，App 可打开 Gateway 的 client-owned push SSE 长连接（`GET /client/push/stream`）。此时 DSH 原生审批/提问/会话完成优先走该长连接，UnifiedPush 作为 App 被终止或没有活动流时的兜底。会话事件用 `seq`/`beforeSeq` 续传，owner SSE 用列表快照重同步；push 流本身不重放。
+- alpha.4 交付本文与契约；alpha.5 已实现 Gateway push registry/provider/outbox；alpha.6 已实现 DSH owner 事件 observer；client-owned push stream 的 presence 抑制已实现；Android UnifiedPush 集成已落地。
 
 ## 2. 事件分类：push vs pull
 
@@ -41,14 +41,15 @@
 ## 3. 架构
 
 ```
-DSH owner 可见事件 ──> Gateway Push Observer ──> Classifier/Dedupe ──> Registry ──> Provider Adapter
-   ($events / owner streams)                        (kind、owner、去重)     (订阅)      UnifiedPush / FCM / WebPush(后续)
-                                                             └──> Audit / Outbox
+DSH owner 可见事件 ──> Gateway Push Observer ──> Classifier/Dedupe ──> Registry ──> Outbox ──┬──> 活动 SSE stream（同 sid）
+   ($events / owner streams)                        (kind、owner、去重)     (订阅)            └──> Provider Adapter（无流时兜底）
+                                                             └──> Audit                         UnifiedPush / FCM / WebPush(后续)
 ```
 
 - **Observer**：用 Gateway 私有的 DSH owner 会话订阅上游事件（`$events` 及 `permissions/stream`、`tasks/stream`、`devices/stream`），不依赖任何客户端连接。客户端断开后仍能发现“等待审批/任务完成”；Gateway 不为每个客户端缓存历史，DSH 是唯一权威。
 - **Classifier**：按第 2 节 allowlist、owner 可见性、去重键（上游 event id / requestId / job id / session+seq）过滤；上游鉴权丢失或事件源异常时 fail closed，不发送过期通知。
 - **Outbox**：at-least-once，带 TTL、指数退避和最大重试；连续失败标记订阅失效。可选持久化；不阻塞 relay 请求路径。
+- **Push stream（presence）**：App 存活时打开 `GET /client/push/stream`；outbox 在调用 provider 前先把同一份 content-free payload 写给该订阅 `sessionId` 的活动流。流写入成功则该订阅不再触发 UnifiedPush/FCM；没有活动流或写入失败时回退 provider。流不缓存、不重放。
 - **Adapter**：UnifiedPush（Android v1，RFC 8291 `aes128gcm`，无 VAPID）、FCM HTTP v1（兼容）、WebPush（浏览器，VAPID，后续）；后续厂商通道。UnifiedPush endpoint 与 `p256dh`/`auth` 是客户端注册的订阅能力，不是 provider 密钥；Gateway 从 `push.unifiedpush.allowedHosts` / `CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS` 读取精确 host[:port] 白名单（空则发送 fail closed），并在注册/发送时校验 HTTPS、拒绝 localhost/私网/链路本地目标。FCM 凭据来自 `CLIENT_GATEWAY_FCM_CREDENTIALS_FILE`，不进仓库、不进 cordis patch、不进客户端；VAPID 公钥可在 client-ui 构建配置中，私钥只在服务端。
 - **默认关闭**：push 配置缺失时 Gateway 照常 relay，只是不注册/不发送。
 
@@ -89,6 +90,7 @@ DSH owner 可见事件 ──> Gateway Push Observer ──> Classifier/Dedupe �
 | POST | `/client/push/register` | UnifiedPush：`{provider:"unifiedpush", platform:"android", token:"<endpoint URL>", keys:{p256dh, auth}, appVersion}`；FCM 兼容：`{provider:"fcm", platform:"android", token, appVersion}`；Web（后续）：`{provider:"webpush", platform:"web", subscription:{endpoint, expirationTime, keys}}` | `{ok, subscriptionId, expiresAt}`；按 (owner, client, provider, token hash) 幂等 |
 | POST | `/client/push/unregister` | `{subscriptionId}` 或 `{all:true}` | 只能操作自己的订阅；同时清掉本地状态 |
 | GET | `/client/push/subscriptions` | — | 仅元数据：id/provider/platform/createdAt/lastSeen/status；**不返回 endpoint/token/keys** |
+| GET | `/client/push/stream` | 无请求体；session 取自 access token 的 `sid` | `text/event-stream`；初始 `: connected`，之后 `event: push` + payload v1；每 15s keepalive comment；每个 session 有并发流上限（超限返回 409 JSON）；不重放 |
 | POST | `/client/push/test` | `{subscriptionId}` | 可选自测，限流；后置 |
 
 存储字段：`ownerId`、`clientId`、`provider`、`platform`、token hash、token/endpoint（受保护存储）、`keys`（UnifiedPush `p256dh`/`auth`，受保护存储）、`appVersion`、`createdAt`、`lastSeen`、`expiresAt`、`status`。FCM token 或 UnifiedPush endpoint 需要用于发送，不能只存 hash：按 hash 查、以 0600 状态文件或加密形式保存，日志与审计永不出现。UnifiedPush endpoint 与 WebPush keys 同样视为能力，受保护存储；列表/注册响应只返回元数据。
@@ -101,6 +103,15 @@ DSH owner 可见事件 ──> Gateway Push Observer ──> Classifier/Dedupe �
 - **TTL/上限**：无心跳的订阅过期（建议 30 天）；每 client 订阅数有上限（建议 8）；provider 连续失败则停用。注册、列表、撤销都写审计。
 
 Owner scoping：查询全部按 `ownerId` 过滤；client 只能看到/撤销自己的订阅。设备 token（client-agent）不能用于 Gateway，也不接收 Gateway push；executor 事件不进入 push。alpha.5 scopes 之后，`/client/push/*` 保持按当前 `sid` 的自助端点，不额外要求 owner scope；client 只能管理自己的订阅，owner 通过撤销 session 或关闭 push 配置来控制。
+
+### 4.1 Client-owned push stream 与 presence
+
+- **用途**：Android app 进程存活、用户开启 Keep connected 时，打开 `GET /client/push/stream`，通过 Gateway 直接接收 attention 事件；进程被杀或没有活动流时仍由 UnifiedPush（兼容 FCM）唤醒。UnifiedPush 行为不变，不引入 VAPID。
+- **鉴权与绑定**：沿用 `/client/auth/*` 的 owner 鉴权（Android bearer；支持的场景用 cookie）。流绑定到 access token 的 `sid`；不接受 query 里的 `sessionId`，也不接受 `clientId`。session 撤销、logout、logout-all、session revoke-all 会结束对应流。
+- **事件格式**：`event: push`，`data` 是第 3.2 节同一个 content-free payload v1 JSON（`{v,id,kind,ts,target}`）；不包含 token、endpoint、keys、消息或正文。流上只发送 attention 事件和 SSE 注释（`: connected`、`: keepalive`），不发送其他状态或历史。
+- **Presence 语义**：outbox 在 flush 时，对每个订阅目标的 `sessionId` 先尝试写活动流；成功则把该目标视为已送达并审计 `push.dispatch`（`provider:"stream"`），不再调用 UnifiedPush/FCM；该 session 的其他订阅也不重复写流。没有活动流或写入失败则回退 provider。entry 只要至少一个目标/流送达就标记 `sent`，其余重试语义不变。
+- **不重放**：流只在 app 连接期间存活；断线期间的事件不会补发。重连后客户端按第 6 节从 DSH 状态/快照重同步，不能假设流上有 cursor。
+- **审计**：流打开记录 `push.stream`；流送达记录 `push.dispatch`（`provider:"stream"`）。审计不记录 payload 内容、token 或响应数据。
 
 ## 5. Deep link
 
@@ -122,7 +133,7 @@ v1 使用 app 自有 scheme，`astronexus://`：
 
 ## 6. 后台与重连
 
-**前台**：mux/SSE 保持实时；access 15 分钟，到期前刷新。refresh 是轮换的，必须单飞（single-flight）串行刷新，避免并发用掉同一个 refresh；收到 401 只刷新一次再重连，不用已消费的 token 重试。`logout all` 后清空本地会话、订阅和 cursor。
+**前台**：mux/SSE 保持实时；Android 进程存活时可同时打开 `/client/push/stream` 接收 attention 事件（UnifiedPush/FCM 仅在无流时兜底）；access 15 分钟，到期前刷新。refresh 是轮换的，必须单飞（single-flight）串行刷新，避免并发用掉同一个 refresh；收到 401 只刷新一次再重连，不用已消费的 token 重试。`logout all` 后清空本地会话、订阅和 cursor。
 
 **后台**：不维持长连接。UnifiedPush/FCM/WebPush 唤醒后做短同步：刷新鉴权、拉 pending/列表和会话增量，再决定是否显示本地通知；不在推送回调里做长任务或流式渲染。短同步用 WorkManager（有最小间隔限制，不能当通知定时器），避免 ANR/后台限制。
 
@@ -154,7 +165,7 @@ v1 使用 app 自有 scheme，`astronexus://`：
 - **仅 owner**：所有 push 接口要求 owner 鉴权；不向设备 token、executor 或非 owner 事件发送；client 只能管理自己的订阅。
 - **限流**：注册/刷新按 owner/client/IP；发送按 owner、kind、session 合并；provider 重试有上限；超限返回 429/`Retry-After`，连续失败停用订阅。阈值部署配置。
 - **重放/幂等**：推送是 at-least-once；事件 `id` 不透明且唯一；审批按 requestId、job 按 jobId、会话轮次按 session+seq 只推一次。审批/回答只能走已鉴权 API，push 不改变安全决策；失败或重复通知不影响状态。
-- **审计**：`push.register`、`push.unregister`、`push.revoke`、`push.dispatch`、`push.denied`、`push.fail`；记录 owner/client/subscription id、kind、provider、结果码和限流，不记录 token、payload 或正文。
+- **审计**：`push.register`、`push.unregister`、`push.list`、`push.stream`、`push.revoke`、`push.dispatch`、`push.denied`、`push.fail`、`push.error`；记录 owner/client/subscription id、kind、provider、结果码和限流，不记录 token、payload 或正文。流送达的 `push.dispatch` 使用 `provider:"stream"`。
 - **凭据与传输**：provider 密钥只在服务端，文件权限 0600；Gateway 必须经 TLS 反代；上游鉴权失效或 push 配置缺失时 fail closed；UnifiedPush/FCM/WebPush 出站访问需部署放行；UnifiedPush 还必须配置 host allowlist，空 allowlist 时发送 fail closed。
 - **通知内容不可信**：app 校验 payload schema；deep link 不授权；不把通知里的 ID 当作已验证状态。
 
@@ -182,7 +193,7 @@ v1 使用 app 自有 scheme，`astronexus://`：
 1. 已决定：Android v1 使用 UnifiedPush，不做 Google/FCM 注册；FCM 仅作兼容/后置。国内厂商通道是否另行立项待定。
 2. Gateway 作为 owner 客户端订阅 `$events`/owner streams 是否稳定、能否在没有任何客户端连接时持续工作？审批、job 终态、升级结果的可靠事件 id 是什么？是否需要 DSH 插件发出事件？
 3. Payload 是否接受 `sessionId`/`jobId`（非秘密标识）暴露给推送服务？是否改用不透明 target ref 并多一次解析调用？
-4. Presence 抑制（2026-12-29 决定）：App 长连接存活时，DSH 原生审批/提问/会话完成优先走长连接；UnifiedPush 作为 App 被终止时的兜底。AN owner SSE 事件（permissions/tasks/devices）目前仍走 UnifiedPush，因为 App 还没有订阅这些 owner streams；等 App 订阅后再对这些源做 presence 抑制。
+4. Presence 抑制（2026-12-29 决定，Gateway 侧已实现）：App 打开 `/client/push/stream` 且进程存活时，push attention 事件优先走该流；UnifiedPush 作为 App 被终止或流不可用时的兜底。抑制按 session 生效，覆盖 observer 产生的全部 attention 事件（包括 permissions/tasks/devices 源），不依赖 App 是否另行订阅 owner SSE streams。
 5. 订阅绑定 refresh session 还是独立 client id？refresh 轮换、重装、多设备时如何稳定？access token 是否加 `sid`？
 6. Gateway 是否多实例/HA？push registry、outbox、去重窗口放哪里（当前 state 文件与内存限流是单实例假设）？
 7. 通知偏好粒度：按 kind、会话静音、免打扰时段、按设备；默认值是什么？

@@ -67,6 +67,12 @@ export async function apply(ctx, config = {}) {
         enqueue: (event) => gateway.pushOutbox.enqueue(event),
         flush: (options) => gateway.pushOutbox.flush(options),
         observerStatus: () => gateway.pushObserver.status(),
+        streamStatus: () => ({
+          sessions: gateway.pushStreams.activeSessions(),
+          count: gateway.pushStreams.countAll(),
+          maxStreamsPerSession: gateway.pushStreams.maxStreamsPerSession,
+        }),
+        sessionStreamCount: (sessionId) => gateway.pushStreams.count(sessionId),
       },
     });
   }

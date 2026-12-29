@@ -14,7 +14,7 @@ import { PushRegistry } from "../lib/push-registry.js";
 const SIGNING_SECRET = "token-signing-secret-0123456789abcdef";
 const DEVICE_TOKEN = "fcm-token-outbox-0123456789";
 
-function environment({ current = { value: 1_000_000 }, ttlMs = 60_000, outboxTtlMs = ttlMs, maxSubscriptionsPerSession = 8, provider, token = DEVICE_TOKEN } = {}) {
+function environment({ current = { value: 1_000_000 }, ttlMs = 60_000, outboxTtlMs = ttlMs, maxSubscriptionsPerSession = 8, provider, token = DEVICE_TOKEN, streams } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-push-outbox-"));
   const store = new TokenStore({
     signingSecret: SIGNING_SECRET,
@@ -37,6 +37,7 @@ function environment({ current = { value: 1_000_000 }, ttlMs = 60_000, outboxTtl
   const outbox = new PushOutbox({
     registry,
     providers,
+    streams,
     audit: { record(entry) { audit.push(entry); } },
     now: () => current.value,
     ttlMs: outboxTtlMs,
@@ -239,6 +240,143 @@ test("fake provider delivery is content-free and deduped by event identity", asy
     assert.equal(env.fake.sent[1].priority, "normal");
     assert.equal(env.audit.some((entry) => entry.event === "push.dispatch" && entry.outcome === "ok"), true);
     assert.equal(JSON.stringify(env.audit).includes("secret"), false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("an active SSE stream suppresses the provider and marks the entry sent", async () => {
+  const deliveries = [];
+  const streams = {
+    deliver(sessionId, payload) {
+      deliveries.push({ sessionId, payload });
+      return 1;
+    },
+  };
+  const env = environment({ streams });
+  try {
+    const queued = env.outbox.enqueue({
+      type: "job.finished",
+      status: "completed",
+      jobId: "job-stream-1",
+      sessionId: env.sid,
+      title: "secret title",
+    });
+    assert.equal(queued.ok, true);
+    const summary = await env.outbox.flush();
+    assert.equal(summary.ok, true);
+    assert.equal(summary.delivered, 1);
+    assert.equal(env.fake.sent.length, 0);
+    assert.equal(deliveries.length, 1);
+    assert.equal(deliveries[0].sessionId, env.sid);
+    assert.equal(deliveries[0].payload.kind, "job.completed");
+    assert.deepEqual(deliveries[0].payload.target, { sessionId: env.sid, jobId: "job-stream-1" });
+    assert.equal(JSON.stringify(deliveries[0].payload).includes("secret"), false);
+    assert.equal(env.outbox.entries.get(queued.entry.id).status, "sent");
+    assert.equal(
+      env.audit.some(
+        (entry) =>
+          entry.event === "push.dispatch" &&
+          entry.outcome === "ok" &&
+          entry.provider === "stream" &&
+          entry.subscriptionId === env.registration.subscription.id,
+      ),
+      true,
+    );
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("a failed stream write falls back to the provider", async () => {
+  let calls = 0;
+  const streams = {
+    deliver() {
+      calls += 1;
+      throw new Error("stream is gone");
+    },
+  };
+  const env = environment({ streams });
+  try {
+    assert.equal(
+      env.outbox.enqueue({ type: "job.finished", status: "failed", jobId: "job-stream-2", sessionId: env.sid }).ok,
+      true,
+    );
+    const summary = await env.outbox.flush();
+    assert.equal(summary.ok, true);
+    assert.equal(calls, 1);
+    assert.equal(env.fake.sent.length, 1);
+    assert.equal(env.fake.sent[0].payload.kind, "job.failed");
+    assert.equal(env.audit.some((entry) => entry.event === "push.dispatch" && entry.provider === "stream"), false);
+    assert.equal(env.audit.some((entry) => entry.event === "push.dispatch" && entry.provider === "fcm"), true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("sessions without a stream still use the provider while other sessions are suppressed", async () => {
+  let streamedSid;
+  const streams = {
+    deliver(sessionId) {
+      return sessionId === streamedSid ? 1 : 0;
+    },
+  };
+  const env = environment({ streams });
+  try {
+    streamedSid = env.sid;
+    const secondPair = env.store.issuePair();
+    const secondSid = secondPair.payload.sid;
+    const secondToken = "fcm-token-second-session-0123456789";
+    env.registry.register({
+      sessionId: secondSid,
+      provider: "fcm",
+      platform: "android",
+      token: secondToken,
+    });
+    assert.equal(
+      env.outbox.enqueue({ type: "job.finished", status: "completed", jobId: "job-mixed", sessionId: env.sid }).ok,
+      true,
+    );
+    const summary = await env.outbox.flush();
+    assert.equal(summary.ok, true);
+    assert.equal(env.fake.sent.length, 1);
+    assert.equal(env.fake.sent[0].token, secondToken);
+    assert.equal(env.audit.some((entry) => entry.event === "push.dispatch" && entry.provider === "stream"), true);
+    assert.equal(env.audit.some((entry) => entry.event === "push.dispatch" && entry.provider === "fcm"), true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("multiple targets for one streamed session write the stream once and skip every provider", async () => {
+  let calls = 0;
+  const streams = {
+    deliver() {
+      calls += 1;
+      return 1;
+    },
+  };
+  const env = environment({ streams });
+  try {
+    env.registry.register({
+      sessionId: env.sid,
+      provider: "fcm",
+      platform: "android",
+      token: "fcm-token-second-device-0123456789",
+    });
+    assert.equal(env.registry.list(env.sid).length, 2);
+    assert.equal(
+      env.outbox.enqueue({ type: "job.finished", status: "completed", jobId: "job-dup-stream", sessionId: env.sid }).ok,
+      true,
+    );
+    const summary = await env.outbox.flush();
+    assert.equal(summary.ok, true);
+    assert.equal(calls, 1);
+    assert.equal(env.fake.sent.length, 0);
+    assert.equal(
+      env.audit.filter((entry) => entry.event === "push.dispatch" && entry.provider === "stream").length,
+      2,
+    );
   } finally {
     env.cleanup();
   }

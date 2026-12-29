@@ -491,17 +491,44 @@ export function connectWebSocket({ port, headers = {}, path = "/api/remote.mux" 
 /** Open an SSE response and resolve after the first chunk. */
 export function openSse({ port, path, headers = {} }) {
   return new Promise((resolve, reject) => {
+    const chunks = [];
+    const waiters = [];
+    const text = () => Buffer.concat(chunks).toString("utf8");
+    const notify = () => {
+      for (const waiter of [...waiters]) {
+        if (!waiter.matches(text())) continue;
+        waiters.splice(waiters.indexOf(waiter), 1);
+        clearTimeout(waiter.timer);
+        waiter.resolve(text());
+      }
+    };
     const req = http.get({ host: "127.0.0.1", port, path, headers }, (res) => {
-      const chunks = [];
       let resolved = false;
       res.on("data", (chunk) => {
         chunks.push(chunk);
+        notify();
         if (!resolved) {
           resolved = true;
           resolve({
             status: res.statusCode,
             headers: res.headers,
-            text: () => Buffer.concat(chunks).toString("utf8"),
+            text,
+            waitForText(predicate, timeoutMs = 1000) {
+              const matches = typeof predicate === "function" ? predicate : (value) => value.includes(predicate);
+              if (matches(text())) return Promise.resolve(text());
+              return new Promise((resolveWait, rejectWait) => {
+                const waiter = {
+                  matches,
+                  resolve: resolveWait,
+                  timer: setTimeout(() => {
+                    const index = waiters.indexOf(waiter);
+                    if (index !== -1) waiters.splice(index, 1);
+                    rejectWait(new Error(`SSE text timed out; saw: ${text()}`));
+                  }, timeoutMs),
+                };
+                waiters.push(waiter);
+              });
+            },
             close() {
               req.destroy();
               res.destroy();

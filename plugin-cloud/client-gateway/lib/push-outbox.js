@@ -25,11 +25,13 @@ function isRecord(value) {
 /** In-memory push outbox for one gateway process. */
 export class PushOutbox {
   /**
-   * @param options - registry, provider registry, audit sink and retry policy.
+   * @param options - registry, provider registry, optional SSE stream registry,
+   *   audit sink and retry policy.
    */
   constructor({
     registry,
     providers,
+    streams,
     audit = { record() {} },
     now = Date.now,
     ttlMs = 10 * 60 * 1000,
@@ -44,6 +46,7 @@ export class PushOutbox {
     if (providers === undefined) throw new TypeError("client-gateway: push outbox requires providers");
     this.registry = registry;
     this.providers = providers;
+    this.streams = streams;
     this.audit = audit;
     this.now = now;
     this.ttlMs = ttlMs;
@@ -210,8 +213,44 @@ export class PushOutbox {
       let delivered = 0;
       let retryable = false;
       let lastCode = "gateway/push-provider-error";
+      const streamAttempted = new Set();
+      const streamDelivered = new Set();
 
       for (const target of targets) {
+        // A live SSE stream for the target's session is the preferred transport:
+        // the app already has the event, so the provider must not notify it again.
+        // Deliver at most once per session even when that session has several
+        // provider subscriptions; later targets reuse the same presence decision.
+        if (this.streams !== undefined && typeof target.sessionId === "string" && target.sessionId !== "") {
+          let streamed = streamDelivered.has(target.sessionId);
+          if (!streamed && !streamAttempted.has(target.sessionId)) {
+            streamAttempted.add(target.sessionId);
+            let written = 0;
+            try {
+              written = this.streams.deliver(target.sessionId, payload);
+            } catch (error) {
+              this.log("push stream deliver failed:", error instanceof Error ? error.message : String(error));
+              written = 0;
+            }
+            if (typeof written === "number" && written > 0) {
+              streamDelivered.add(target.sessionId);
+              streamed = true;
+            }
+          }
+          if (streamed) {
+            delivered += 1;
+            this.audit.record({
+              event: "push.dispatch",
+              outcome: "ok",
+              kind: entry.kind,
+              provider: "stream",
+              platform: target.platform,
+              subscriptionId: target.id,
+              attempt: entry.attempts + 1,
+            });
+            continue;
+          }
+        }
         const provider = this.providers.get(target.provider);
         let result;
         if (provider === undefined) {

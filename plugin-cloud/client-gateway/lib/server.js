@@ -42,6 +42,7 @@ import { PushOutbox } from "./push-outbox.js";
 import { PushObserver } from "./push-observer.js";
 import { FcmPushProvider, PushProviderRegistry, UnifiedPushProvider } from "./push-providers.js";
 import { PushRegistry } from "./push-registry.js";
+import { PushStreamRegistry } from "./push-stream.js";
 import {
   ScopeError,
   allowsScopes,
@@ -198,9 +199,11 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     ttlMs: config.push.ttlSeconds * 1000,
     maxSubscriptionsPerSession: config.push.maxSubscriptionsPerSession,
   });
+  const pushStreams = new PushStreamRegistry();
   const pushOutbox = new PushOutbox({
     registry: pushRegistry,
     providers: pushProviders,
+    streams: pushStreams,
     audit,
     now,
     log,
@@ -550,6 +553,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     if (all) {
       const pushRemoved = pushRegistry.countAll();
       tokenStore.revokeAll();
+      pushStreams.closeAll();
       audit.record({
         ...auditBase,
         event: "push.revoke",
@@ -572,6 +576,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       }
       const pushRemoved = pushRegistry.countForSessions([...sessionIds]);
       for (const sessionId of sessionIds) tokenStore.revokeSession(sessionId);
+      for (const sessionId of sessionIds) pushStreams.closeSession(sessionId);
       audit.record({
         ...auditBase,
         event: "push.revoke",
@@ -833,6 +838,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     if (all) {
       const pushRemoved = pushRegistry.countAll();
       tokenStore.revokeAll();
+      pushStreams.closeAll();
       audit.record({
         ...auditBase,
         event: "push.revoke",
@@ -867,6 +873,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       });
       throw new GatewayError(404, "gateway/session-not-found", "session not found");
     }
+    pushStreams.closeSession(id);
     const session = tokenStore.getSession(id);
     audit.record({
       ...auditBase,
@@ -1365,6 +1372,38 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       count: subscriptions.length,
     });
     sendJson(res, 200, { ok: true, subscriptions }, origin === undefined ? {} : corsHeaders(origin));
+  }
+
+  function pushStream(req, res, origin, auditBase) {
+    if (req.method !== "GET") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access } = ownerAccess(req);
+    const sessionId = pushSessionId(access);
+    // Register before writing headers so a per-session limit answers a safe JSON
+    // error instead of an already-open event stream.
+    const record = pushStreams.register({ sessionId, ownerId: "owner", res });
+    try {
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive",
+        "x-accel-buffering": "no",
+        ...(origin === undefined ? {} : corsHeaders(origin)),
+      });
+      res.write(PushStreamRegistry.connectedComment);
+    } catch (error) {
+      pushStreams.unregister(record);
+      throw error;
+    }
+    audit.record({
+      ...auditBase,
+      event: "push.stream",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      sessionId,
+    });
   }
 
   function relayTarget(pathname) {
@@ -2157,6 +2196,10 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
         pushList(req, res, origin, auditBase);
         return;
       }
+      if (pathname === `${PUSH_PREFIX}/stream`) {
+        pushStream(req, res, origin, auditBase);
+        return;
+      }
       if (pathname.startsWith(API_PREFIX) || pathname.startsWith(OWNER_PREFIX)) {
         const cookies = parseCookies(req.headers.cookie);
         const access = authenticate(req.headers, cookies, tokenStore);
@@ -2226,6 +2269,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
 
   const close = async () => {
     pushObserver.stop();
+    pushStreams.closeAll();
     for (const socket of upgradedSockets) socket.destroy();
     upgradedSockets.clear();
     await new Promise((resolve) => {
@@ -2253,6 +2297,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     tokenStore,
     pushRegistry,
     pushProviders,
+    pushStreams,
     pushOutbox,
     pushObserver,
     audit,
