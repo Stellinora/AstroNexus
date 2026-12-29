@@ -41,6 +41,14 @@ import { checkSource, corsHeaders, preflightHeaders } from "./policy.js";
 import { PushOutbox } from "./push-outbox.js";
 import { FcmPushProvider, PushProviderRegistry } from "./push-providers.js";
 import { PushRegistry } from "./push-registry.js";
+import {
+  ScopeError,
+  allowsScopes,
+  normalizeLabel,
+  parseScopes,
+  requiredScopesForOwnerRoute,
+  requiredScopesForRpc,
+} from "./scopes.js";
 import { UpstreamAuthError, UpstreamSession } from "./upstream.js";
 import {
   WebSocketFrameParser,
@@ -130,8 +138,16 @@ function errorResponse(error) {
   if (error instanceof TokenError) {
     return { status: 401, code: error.code, message: error.message };
   }
+  if (error instanceof ScopeError) {
+    return { status: 400, code: error.code, message: error.message };
+  }
   if (error instanceof GatewayError) {
-    return { status: error.status, code: error.code, message: error.message };
+    return {
+      status: error.status,
+      code: error.code,
+      message: error.message,
+      ...(error.requiredScopes === undefined ? {} : { requiredScopes: error.requiredScopes }),
+    };
   }
   if (error instanceof UpstreamAuthError) {
     return { status: authErrorStatus(error), code: error.code, message: error.message };
@@ -149,6 +165,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     refreshTtlSeconds: config.token.refreshTtlSeconds,
     statePath: config.state.path,
     pairingTtlSeconds: config.pairing.ttlSeconds,
+    defaultPairingScopes: config.pairing.defaultScopes,
     now,
     log,
   });
@@ -226,10 +243,12 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     refreshExpiresIn: pair.refreshExpiresIn,
     csrfToken: pair.csrfToken,
     owner: { id: "owner" },
+    sessionId: pair.sessionId,
+    scopes: pair.scopes,
   });
 
-  const issueSession = ({ creator, sessionId } = {}) => {
-    const pair = tokenStore.issuePair({ creator, sessionId });
+  const issueSession = ({ creator, sessionId, scopes, label } = {}) => {
+    const pair = tokenStore.issuePair({ creator, sessionId, scopes, label });
     const csrf = newCsrfToken();
     return { ...pair, csrfToken: csrf };
   };
@@ -255,6 +274,26 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     return { access, cookies };
   };
 
+  const scopesOf = (access) => tokenStore.accessScopes(access.payload);
+
+  const requireScopes = (access, required, { ownerOnly = false } = {}) => {
+    const scopes = scopesOf(access);
+    if (!allowsScopes(scopes, required)) {
+      const code = ownerOnly ? "gateway/owner-scope-required" : "gateway/insufficient-scope";
+      throw new GatewayError(403, code, "the credential does not have the required scope", {
+        requiredScopes: required,
+      });
+    }
+    return scopes;
+  };
+
+  const requireOwner = (access) => requireScopes(access, ["owner"], { ownerOnly: true });
+
+  const sessionIdOf = (access) => {
+    const sid = access.payload.sid;
+    return typeof sid === "string" && sid !== "" ? sid : undefined;
+  };
+
   const requireOwnerMutation = (req, origin, access, cookies) => {
     if (access.kind === "cookie" && UNSAFE_METHODS.has(req.method ?? "")) {
       requireOrigin(origin);
@@ -275,6 +314,9 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
     }
     const body = await readAuthBody(req);
+    if (Object.hasOwn(body, "scopes")) {
+      throw new GatewayError(400, "gateway/scope-not-requestable", "login does not accept client-supplied scopes");
+    }
     const hasLaunchToken = typeof body.launchToken === "string" && body.launchToken !== "";
     const hasOwnerSecret = typeof body.ownerSecret === "string" && body.ownerSecret !== "";
     const hasPairingCode = typeof body.pairingCode === "string" && body.pairingCode !== "";
@@ -288,12 +330,15 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     }
     let pairingRecord;
     let creator;
+    let sessionScopes;
+    let sessionLabel;
     if (hasLaunchToken) {
       if (!config.ownerAuth.allowLaunchToken) {
         throw new GatewayError(403, "gateway/launch-token-disabled", "launch-token login is disabled");
       }
       await upstream.authenticateLaunchToken(body.launchToken);
       creator = { kind: "owner", auth: "launch-token" };
+      sessionScopes = ["owner"];
     } else if (hasOwnerSecret) {
       if (config.ownerAuth.secret === undefined || !ownerSecretMatches(config.ownerAuth.secret, body.ownerSecret)) {
         throw new GatewayError(401, "gateway/invalid-owner-credential", "invalid owner credential");
@@ -304,6 +349,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
         throw new GatewayError(503, "gateway/upstream-unavailable", "DSH owner session is unavailable");
       }
       creator = { kind: "owner", auth: "owner-secret" };
+      sessionScopes = ["owner"];
     } else {
       const status = tokenStore.pairingStatus(body.pairingCode);
       if (status.status !== "active") {
@@ -335,15 +381,19 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
         throw new GatewayError(401, "gateway/invalid-pairing-code", "pairing code is invalid or expired");
       }
       pairingRecord = consumed.record;
+      sessionScopes = pairingRecord.scopes;
+      sessionLabel = pairingRecord.label ?? undefined;
       creator = { kind: "pairing", auth: "pairing-code", pairingId: pairingRecord.id };
     }
-    const pair = issueSession({ creator });
+    const pair = issueSession({ creator, scopes: sessionScopes, label: sessionLabel });
     audit.record({
       ...auditBase,
       event: "auth.login",
       outcome: "ok",
       principal: "owner",
       auth: hasLaunchToken ? "launch-token" : hasOwnerSecret ? "owner-secret" : "pairing-code",
+      sessionId: pair.sessionId,
+      scopes: pair.scopes,
       ...(pairingRecord === undefined ? {} : { pairingId: pairingRecord.id }),
     });
     if (pairingRecord !== undefined) {
@@ -354,6 +404,8 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
         principal: "owner",
         auth: "pairing-code",
         pairingId: pairingRecord.id,
+        sessionId: pair.sessionId,
+        scopes: pair.scopes,
       });
     }
     sendJson(res, 200, tokenPayload(pair), {
@@ -367,6 +419,9 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
     }
     const body = await readAuthBody(req);
+    if (Object.hasOwn(body, "scopes")) {
+      throw new GatewayError(400, "gateway/scope-not-requestable", "refresh does not accept client-supplied scopes");
+    }
     const cookies = parseCookies(req.headers.cookie);
     const bodyToken = typeof body.refreshToken === "string" && body.refreshToken !== "" ? body.refreshToken : undefined;
     const token = bodyToken ?? cookies.get(COOKIE.refresh);
@@ -382,7 +437,15 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       sessionId: record.sessionId,
       creator: { kind: "owner", auth: "refresh" },
     });
-    audit.record({ ...auditBase, event: "auth.refresh", outcome: "ok", principal: "owner", auth: "refresh" });
+    audit.record({
+      ...auditBase,
+      event: "auth.refresh",
+      outcome: "ok",
+      principal: "owner",
+      auth: "refresh",
+      sessionId: pair.sessionId,
+      scopes: pair.scopes,
+    });
     sendJson(res, 200, tokenPayload(pair), {
       ...(origin === undefined ? {} : corsHeaders(origin)),
       "set-cookie": cookiesFor(pair, pair.csrfToken),
@@ -406,12 +469,36 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     if (access === undefined && refreshToken === undefined) {
       throw new GatewayError(401, "gateway/unauthorized", "an access or refresh token is required");
     }
+    let refreshRecord;
+    if (refreshToken !== undefined) {
+      try {
+        refreshRecord = tokenStore.validateRefresh(refreshToken);
+      } catch (error) {
+        if (access === undefined) throw error;
+      }
+    }
     const cookieAuth = access?.kind === "cookie" || (access === undefined && bodyToken === undefined);
     if (cookieAuth) {
       requireOrigin(origin);
       requireCsrf(req, cookies);
     }
     const all = body.all === true;
+    if (all) {
+      let logoutScopes;
+      if (access !== undefined) {
+        logoutScopes = scopesOf(access);
+      } else if (typeof refreshRecord?.sessionId === "string") {
+        logoutScopes = tokenStore.sessionScopesById(refreshRecord.sessionId) ?? ["owner"];
+      } else {
+        // Legacy refresh tokens without a session id predate scopes.
+        logoutScopes = ["owner"];
+      }
+      if (!allowsScopes(logoutScopes, ["owner"])) {
+        throw new GatewayError(403, "gateway/owner-scope-required", "logout all requires the owner scope", {
+          requiredScopes: ["owner"],
+        });
+      }
+    }
     if (all) {
       const pushRemoved = pushRegistry.countAll();
       tokenStore.revokeAll();
@@ -469,19 +556,25 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     const cookies = parseCookies(req.headers.cookie);
     const access = authenticate(req.headers, cookies, tokenStore);
     if (access === undefined) throw new GatewayError(401, "gateway/unauthorized", "authentication is required");
+    const scopes = scopesOf(access);
+    const sessionId = sessionIdOf(access);
     audit.record({
       ...auditBase,
       event: "auth.me",
       outcome: "ok",
       principal: "owner",
       auth: access.kind,
+      ...(sessionId === undefined ? {} : { sessionId }),
+      scopes,
     });
     sendJson(res, 200, {
       ok: true,
       owner: { id: "owner" },
       auth: access.kind,
       expiresAt: access.payload.exp * 1000,
-      scopes: ["owner"],
+      scopes,
+      sessionId: sessionId ?? null,
+      elevations: [],
     }, origin === undefined ? {} : corsHeaders(origin));
   }
 
@@ -504,9 +597,19 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
     }
     const { access, cookies } = ownerAccess(req);
+    const callerScopes = requireOwner(access);
+    let pairingScopes = config.pairing.defaultScopes;
+    let pairingLabel;
     if (req.method === "POST") {
-      await readAuthBody(req, { required: false });
+      const body = await readAuthBody(req, { required: false });
       requireOwnerMutation(req, origin, access, cookies);
+      pairingLabel = normalizeLabel(body.label);
+      if (Object.hasOwn(body, "scopes")) {
+        pairingScopes = parseScopes(body.scopes);
+        if (pairingScopes.includes("owner") && !(pairingScopes.length === 1 && pairingScopes[0] === "owner")) {
+          throw new ScopeError("gateway/invalid-scope", "owner pairing scopes must be exactly [\"owner\"]");
+        }
+      }
     }
     if (req.method === "GET") {
       const pairingCodes = tokenStore.listPairingCodes();
@@ -517,6 +620,8 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
         principal: "owner",
         auth: access.kind,
         count: pairingCodes.length,
+        scopes: callerScopes,
+        ...(sessionIdOf(access) === undefined ? {} : { sessionId: sessionIdOf(access) }),
       });
       sendJson(res, 200, { ok: true, pairingCodes }, origin === undefined ? {} : corsHeaders(origin));
       return;
@@ -524,6 +629,8 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     const gatewayUrl = gatewayOrigin(req);
     const created = tokenStore.createPairingCode({
       creator: { kind: "owner", auth: access.kind, principal: "owner" },
+      scopes: pairingScopes,
+      label: pairingLabel,
     });
     const qrPayload = pairingQrPayload(created.code, gatewayUrl);
     audit.record({
@@ -533,6 +640,8 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       principal: "owner",
       auth: access.kind,
       pairingId: created.record.id,
+      scopes: created.record.scopes,
+      ...(sessionIdOf(access) === undefined ? {} : { sessionId: sessionIdOf(access) }),
     });
     sendJson(
       res,
@@ -546,6 +655,8 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
           createdAt: created.record.createdAt,
           expiresAt: created.record.expiresAt,
           expiresIn: config.pairing.ttlSeconds,
+          scopes: created.record.scopes,
+          label: created.record.label,
           createdBy: created.record.createdBy,
         },
       },
@@ -560,6 +671,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
     }
     const { access, cookies } = ownerAccess(req);
+    requireOwner(access);
     requireOwnerMutation(req, origin, access, cookies);
     let id = idFromPath;
     if (id === undefined) {
@@ -609,6 +721,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
     }
     const { access } = ownerAccess(req);
+    const scopes = requireScopes(access, ["admin"]);
     const sessions = tokenStore.listSessions();
     audit.record({
       ...auditBase,
@@ -617,6 +730,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       principal: "owner",
       auth: access.kind,
       count: sessions.length,
+      scopes,
     });
     sendJson(res, 200, { ok: true, sessions }, origin === undefined ? {} : corsHeaders(origin));
   }
@@ -628,6 +742,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
     }
     const { access, cookies } = ownerAccess(req);
+    const callerScopes = requireScopes(access, ["admin"]);
     requireOwnerMutation(req, origin, access, cookies);
     let id = idFromPath;
     let all = false;
@@ -641,6 +756,27 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     }
     if (id === undefined && !all) {
       throw new GatewayError(400, "gateway/bad-request", "provide a session id or all:true");
+    }
+    if (all) {
+      if (!allowsScopes(callerScopes, ["owner"])) {
+        throw new GatewayError(403, "gateway/owner-scope-required", "revoking all sessions requires the owner scope", {
+          requiredScopes: ["owner"],
+        });
+      }
+    } else {
+      const target = tokenStore.getSession(id);
+      if (
+        target !== undefined &&
+        target.scopes.includes("owner") &&
+        !allowsScopes(callerScopes, ["owner"])
+      ) {
+        throw new GatewayError(
+          403,
+          "gateway/owner-scope-required",
+          "an admin cannot revoke an owner-scoped session",
+          { requiredScopes: ["owner"] },
+        );
+      }
     }
     if (all) {
       const pushRemoved = pushRegistry.countAll();
@@ -705,6 +841,44 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       { ok: true, revoked: true, all: false, session },
       origin === undefined ? {} : corsHeaders(origin),
     );
+  }
+
+  async function sessionsScopes(req, res, origin, auditBase) {
+    if (req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const { access, cookies } = ownerAccess(req);
+    requireOwner(access);
+    requireOwnerMutation(req, origin, access, cookies);
+    const body = await readAuthBody(req);
+    const id = typeof body.id === "string" && body.id !== "" ? body.id : undefined;
+    if (id === undefined) {
+      throw new GatewayError(400, "gateway/bad-request", "session id is required");
+    }
+    const scopes = parseScopes(body.scopes);
+    const session = tokenStore.setSessionScopes(id, scopes);
+    if (session === undefined) {
+      audit.record({
+        ...auditBase,
+        event: "session.scope.update",
+        outcome: "denied",
+        reason: "gateway/session-not-found",
+        principal: "owner",
+        auth: access.kind,
+        sessionId: id,
+      });
+      throw new GatewayError(404, "gateway/session-not-found", "session not found");
+    }
+    audit.record({
+      ...auditBase,
+      event: "session.scope.update",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+      sessionId: id,
+      scopes: session.scopes,
+    });
+    sendJson(res, 200, { ok: true, session }, origin === undefined ? {} : corsHeaders(origin));
   }
 
   async function pushRegister(req, res, origin, auditBase) {
@@ -833,8 +1007,32 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
         reason: code,
         principal: "owner",
         auth: access.kind,
+        ...(sessionIdOf(access) === undefined ? {} : { sessionId: sessionIdOf(access) }),
       });
       throw new GatewayError(403, code, "this path is not allowed");
+    }
+    const scopes = scopesOf(access);
+    const required =
+      target.kind === "rpc" ? requiredScopesForRpc(target.value) : requiredScopesForOwnerRoute(target.value);
+    const ownerOnly = required === undefined;
+    const neededScopes = required ?? ["owner"];
+    const sessionId = sessionIdOf(access);
+    if (!allowsScopes(scopes, neededScopes)) {
+      const code = ownerOnly ? "gateway/owner-scope-required" : "gateway/insufficient-scope";
+      audit.record({
+        ...auditBase,
+        event: "relay.denied",
+        outcome: "denied",
+        reason: code,
+        principal: "owner",
+        auth: access.kind,
+        ...(sessionId === undefined ? {} : { sessionId }),
+        scopes,
+        requiredScopes: neededScopes,
+      });
+      throw new GatewayError(403, code, "the credential does not have the required scope", {
+        requiredScopes: neededScopes,
+      });
     }
     if (access.kind === "cookie" && UNSAFE_METHODS.has(req.method ?? "")) {
       requireOrigin(origin);
@@ -846,10 +1044,14 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       throw new GatewayError(503, "gateway/upstream-unavailable", "DSH owner session is unavailable");
     }
     const parsed = new URL(rawUrl, "http://gateway.invalid");
-    await relayHttp(req, res, origin, auditBase, `${parsed.pathname}${parsed.search}`, access);
+    await relayHttp(req, res, origin, auditBase, `${parsed.pathname}${parsed.search}`, access, {
+      ...(sessionId === undefined ? {} : { sessionId }),
+      scopes,
+      requiredScopes: neededScopes,
+    });
   }
 
-  function relayHttp(req, res, origin, auditBase, upstreamPath, access) {
+  function relayHttp(req, res, origin, auditBase, upstreamPath, access, scopeInfo = {}) {
     return new Promise((resolve) => {
       let settled = false;
       let retried = false;
@@ -874,6 +1076,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
           reason: code,
           principal: "owner",
           auth: access.kind,
+          ...scopeInfo,
         });
         if (!res.headersSent) {
           sendError(res, status, code, message, origin === undefined ? {} : corsHeaders(origin));
@@ -920,6 +1123,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
             outcome: "ok",
             principal: "owner",
             auth: access.kind,
+            ...scopeInfo,
             status,
             upstreamStatus: status,
             durationMs: now() - auditBase.startedAt,
@@ -1170,6 +1374,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
           outcome: "ok",
           principal: "owner",
           auth: access.kind,
+          ...(sessionIdOf(access) === undefined ? {} : { sessionId: sessionIdOf(access) }),
           durationMs: now() - startedAt,
         });
         let closed = false;
@@ -1215,21 +1420,50 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
             });
           }
         };
+        const muxAllowed = (endpoint) => {
+          if (!rpcAllowed(endpoint)) return false;
+          const required = requiredScopesForRpc(endpoint) ?? ["owner"];
+          let scopes;
+          try {
+            scopes = scopesOf(access);
+          } catch (error) {
+            if (error instanceof TokenError) {
+              const denied = new WebSocketProtocolError(
+                1008,
+                error.code === "gateway/token-revoked" ? "token-revoked" : "invalid access token",
+              );
+              denied.code = error.code;
+              throw denied;
+            }
+            throw error;
+          }
+          if (!allowsScopes(scopes, required)) {
+            const denied = new WebSocketProtocolError(1008, "insufficient-scope");
+            denied.code = "gateway/insufficient-scope";
+            denied.requiredScopes = required;
+            throw denied;
+          }
+          return true;
+        };
         const completeText = (frames, payload) => {
           let text;
           try {
             text = utf8.decode(payload);
-            validateClientMuxMessage(text, state, rpcAllowed);
+            validateClientMuxMessage(text, state, muxAllowed);
           } catch (error) {
             const reason = error instanceof WebSocketProtocolError ? error.message : "invalid mux message";
             const code = error instanceof WebSocketProtocolError ? error.closeCode : 1008;
+            const deniedReason =
+              typeof error?.code === "string" && error.code !== "" ? error.code : "gateway/ws-frame-denied";
             audit.record({
               ...auditBase,
               event: "ws.denied",
               outcome: "denied",
-              reason: "gateway/ws-frame-denied",
+              reason: deniedReason,
               principal: "owner",
               auth: access.kind,
+              ...(sessionIdOf(access) === undefined ? {} : { sessionId: sessionIdOf(access) }),
+              ...(Array.isArray(error?.requiredScopes) ? { requiredScopes: error.requiredScopes } : {}),
             });
             closeBoth(code, reason);
             return false;
@@ -1488,6 +1722,10 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
         await sessionsRevoke(req, res, origin, auditBase, undefined);
         return;
       }
+      if (pathname === `${AUTH_PREFIX}/sessions/scopes`) {
+        await sessionsScopes(req, res, origin, auditBase);
+        return;
+      }
       if (pathname.startsWith(`${AUTH_PREFIX}/sessions/`)) {
         const id = decodePathId(pathname, `${AUTH_PREFIX}/sessions/`);
         if (id !== undefined) {
@@ -1536,9 +1774,23 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
         reason: mapped.code,
         status: mapped.status,
       });
-      if (!res.headersSent) sendError(res, mapped.status, mapped.code, mapped.message, cors);
+      if (!res.headersSent) {
+        sendError(
+          res,
+          mapped.status,
+          mapped.code,
+          mapped.message,
+          cors,
+          mapped.requiredScopes === undefined ? undefined : { requiredScopes: mapped.requiredScopes },
+        );
+      }
       else if (!res.writableEnded) res.destroy();
-      if (!(error instanceof TokenError) && !(error instanceof GatewayError) && !(error instanceof UpstreamAuthError)) {
+      if (
+        !(error instanceof TokenError) &&
+        !(error instanceof GatewayError) &&
+        !(error instanceof UpstreamAuthError) &&
+        !(error instanceof ScopeError)
+      ) {
         log("request failure:", error instanceof Error ? error.message : String(error));
       }
     }

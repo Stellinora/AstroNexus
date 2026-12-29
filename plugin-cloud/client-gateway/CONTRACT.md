@@ -1,4 +1,4 @@
-# Client Gateway contract (Cloud 0.3.0-alpha.4)
+# Client Gateway contract (Cloud 0.3.0-alpha.5)
 
 This package is the separate-listener front door for independent `client-ui` and Android.
 It is not mounted by the current Docker image or profile; the wiring steps are at the end.
@@ -7,18 +7,19 @@ It is not mounted by the current Docker image or profile; the wiring steps are a
 
 | Surface | Behavior |
 | --- | --- |
-| `POST /client/auth/login` | Exchange a DSH launch token, the configured owner bootstrap secret, or an owner-created pairing code for gateway tokens. |
-| `POST /client/auth/refresh` | Rotate the gateway refresh token and issue a new access token. |
-| `POST /client/auth/logout` | Revoke one session, or every session with `{ "all": true }`. |
-| `GET /client/auth/me` | Return the authenticated owner and token expiry. |
-| `POST /client/auth/pairing` | Owner-authenticated: create a short-lived, single-use pairing code. |
-| `GET /client/auth/pairing` | Owner-authenticated: list pairing-code metadata without the code. |
-| `POST /client/auth/pairing/revoke` | Owner-authenticated: revoke one pairing code by `id` (also `DELETE /client/auth/pairing/<id>`). |
-| `GET /client/auth/sessions` | Owner-authenticated: list gateway sessions and metadata without tokens. |
-| `POST /client/auth/sessions/revoke` | Owner-authenticated: revoke one session by `id`, or every session with `{ "all": true }` (also `DELETE /client/auth/sessions/<id>`). |
-| `POST /client/push/register` | Owner-authenticated: register or refresh an FCM device token for the current gateway session. |
-| `POST /client/push/unregister` | Owner-authenticated: remove one subscription by id/token, or all subscriptions for the current session. |
-| `GET /client/push/subscriptions` | Owner-authenticated: list subscription metadata for the current gateway session without tokens or hashes. |
+| `POST /client/auth/login` | Exchange a DSH launch token, the configured owner bootstrap secret, or an owner-created pairing code for gateway tokens. Returns `sessionId` and `scopes`; ownerSecret/launchToken logins are `["owner"]`, pairing logins inherit the code scopes. |
+| `POST /client/auth/refresh` | Rotate the gateway refresh token and issue a new access token. Keeps the same session and base scopes; does not accept client-supplied scopes. |
+| `POST /client/auth/logout` | Revoke one session (any authenticated session), or every session with `{ "all": true }` (owner only). |
+| `GET /client/auth/me` | Return the authenticated owner, token expiry, `sessionId`, effective `scopes` and `elevations`. |
+| `POST /client/auth/pairing` | Owner-scope only: create a short-lived, single-use pairing code with optional `scopes`/`label`. Defaults to the configured safe default (`["chat"]`). |
+| `GET /client/auth/pairing` | Owner-scope only: list pairing-code metadata (including scopes/label) without the code. |
+| `POST /client/auth/pairing/revoke` | Owner-scope only: revoke one pairing code by `id` (also `DELETE /client/auth/pairing/<id>`). |
+| `GET /client/auth/sessions` | Admin- or owner-scope: list gateway sessions and metadata (including scopes/label) without tokens. |
+| `POST /client/auth/sessions/revoke` | Admin- or owner-scope: revoke one non-owner session by `id`; admin cannot revoke an owner-scoped session. `{ "all": true }` is owner only (also `DELETE /client/auth/sessions/<id>`). |
+| `POST /client/auth/sessions/scopes` | Owner-scope only: set a session's base scopes. The change applies immediately to existing access tokens and mux opens. |
+| `POST /client/push/register` | Any authenticated gateway session: register or refresh an FCM device token for the current session. No extra scope. |
+| `POST /client/push/unregister` | Any authenticated gateway session: remove one subscription by id/token, or all subscriptions for the current session. |
+| `GET /client/push/subscriptions` | Any authenticated gateway session: list subscription metadata for the current session without tokens or hashes. |
 | `/api/<endpoint>` | Relay an allowlisted DSH Web RPC method or exact file route. |
 | `/_astronexus/<route>` | Relay an allowlisted owner route (including SSE and exports). |
 | `WS /api/remote.mux` | Relay the DSH Remote mux, enforcing the RPC allowlist on every `open` frame. |
@@ -58,6 +59,7 @@ means "native bearer clients only".
       refreshTtlSeconds: 2592000
     pairing:
       ttlSeconds: 300
+      defaultScopes: [chat]        # non-empty safe scopes; owner and high-risk scopes are rejected
       # Optional exact http(s) origin placed in the QR payload. When omitted,
       # the validated request Host is used with https when cookies.secure is true.
       # gatewayUrl: https://gateway.example.com
@@ -105,6 +107,11 @@ means "native bearer clients only".
       path: /var/lib/astronexus/client-gateway/audit.jsonl
     state:
       path: /var/lib/astronexus/client-gateway/state.json
+    elevation:
+      enabled: false               # alpha.5 has no elevation API; true fails activation
+      requestTtlSeconds: 600
+      grantTtlSeconds: 900
+      maxGrantTtlSeconds: 3600
 ```
 
 ### Environment fallbacks
@@ -119,7 +126,7 @@ The row can omit these values in favor of process environment:
 | `rpcAllowlist` / `ownerRouteAllowlist` | `CLIENT_GATEWAY_RPC_ALLOWLIST` / `_OWNER_ROUTE_ALLOWLIST` (comma-separated) |
 | `ownerAuth.secret` | `CLIENT_GATEWAY_OWNER_SECRET` |
 | `token.signingSecret` | `CLIENT_GATEWAY_TOKEN_SECRET` |
-| `pairing.ttlSeconds` / `pairing.gatewayUrl` | `CLIENT_GATEWAY_PAIRING_TTL_SECONDS` / `_GATEWAY_URL` |
+| `pairing.ttlSeconds` / `pairing.gatewayUrl` / `pairing.defaultScopes` | `CLIENT_GATEWAY_PAIRING_TTL_SECONDS` / `CLIENT_GATEWAY_PAIRING_GATEWAY_URL` / `CLIENT_GATEWAY_PAIRING_DEFAULT_SCOPES` |
 | `upstream.launchToken` | `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN` |
 | `upstream.launchTokenFile` | `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN_FILE` |
 | `upstream.ownerCookie` | `CLIENT_GATEWAY_DSH_OWNER_COOKIE` |
@@ -142,6 +149,31 @@ the token signing secret and at least 16 bytes for the owner bootstrap secret.
   RPC allowlist; `$events/result` is not a valid stream endpoint.
 - `allowedHosts` entries are bare `host[:port]`; a port-less entry matches that hostname on
   any port. `allowedOrigins` entries are exact `http(s)` origins.
+
+## Scopes and enforcement
+
+Scopes are capability labels, not per-session or per-workspace resource ACLs. The catalog and
+static mapping live in `lib/scopes.js` and are mirrored into `rpc-manifest.json`
+(`scopes`, `rpc.scopes`, `rpc.ownerOnly`, `ownerRoutes.scopes`). A request is admitted only when
+the deployment allowlist matches **and** the code scope map grants one of the required scopes.
+`owner` is the legacy wildcard. Unmapped endpoints are owner-only; `executor/*` and device traffic
+remain permanently denied.
+
+- Session and pairing scopes are persisted. Legacy tokens, sessions and pairing codes without
+  scopes behave as `["owner"]`.
+- Authorization uses the live session scopes. Access-token scopes are a display/audit snapshot.
+  Session scope changes and revocation take effect immediately for HTTP relay and every mux `open`.
+- `ownerSecret` and `launchToken` logins are owner. A new pairing code defaults to the configured
+  safe default (`["chat"]`); only owner can create pairing codes, and an owner-scoped code must be
+  exactly `["owner"]`.
+- Login and refresh reject a client-supplied `scopes` field with `400 gateway/scope-not-requestable`.
+  Refresh keeps the session and its base scopes and does not extend any elevation grant.
+- Error envelopes may include `error.requiredScopes` containing only scope names:
+  `400 gateway/invalid-scope`, `400 gateway/scope-not-requestable`,
+  `403 gateway/insufficient-scope`, `403 gateway/owner-scope-required`.
+- Push endpoints are per-session self-service and require no extra scope.
+- Elevation request/approval endpoints are not implemented in alpha.5. `elevation.enabled` defaults
+  to `false`; setting it to `true` fails activation rather than silently doing nothing.
 
 ## Auth contract
 
@@ -181,9 +213,14 @@ Success `200`:
   "expiresIn": 900,
   "refreshExpiresIn": 2592000,
   "csrfToken": "<double-submit token>",
-  "owner": { "id": "owner" }
+  "owner": { "id": "owner" },
+  "sessionId": "ags_<opaque>",
+  "scopes": ["chat"]
 }
 ```
+
+`ownerSecret` and `launchToken` logins return `scopes: ["owner"]`. A pairing login returns the
+pairing code's scopes. A body containing `scopes` is rejected before any credential is consumed.
 
 The response also sets:
 
@@ -199,7 +236,8 @@ ignore the cookies and use the body tokens as bearer credentials.
 Request body `{ "refreshToken": "..." }`, or omit it and use the refresh cookie. The body form
 needs no CSRF; the cookie form requires an allowed `Origin` and
 `x-astronexus-csrf` matching the CSRF cookie. The refresh token is rotated; the consumed token
-is rejected.
+is rejected. The response includes `sessionId` and the session's current `scopes`; refresh never
+creates a new session, never changes base scopes and rejects a body containing `scopes`.
 
 ### `POST /client/auth/logout`
 
@@ -209,8 +247,9 @@ Requires a valid access token or refresh token. Optional body:
 { "refreshToken": "...", "all": false }
 ```
 
-The cookie form requires an allowed `Origin` and matching CSRF. `all: true` increments the
-gateway epoch and revokes every refresh token and access token. The response clears the three
+The cookie form requires an allowed `Origin` and matching CSRF. `all: true` requires the owner
+scope, increments the gateway epoch and revokes every refresh token and access token. A
+single-session logout is available to any authenticated session. The response clears the three
 cookies and returns `{ "ok": true, "revoked": true }`.
 
 ### `GET /client/auth/me`
@@ -223,20 +262,28 @@ Bearer or cookie access. Response:
   "owner": { "id": "owner" },
   "auth": "bearer",
   "expiresAt": 1798512088000,
-  "scopes": ["owner"]
+  "sessionId": "ags_<opaque>",
+  "scopes": ["chat"],
+  "elevations": []
 }
 ```
 
+`scopes` is the live effective set (base scopes plus any active elevation grants; alpha.5 has no
+elevation API, so `elevations` is empty).
+
 ### Pairing codes
 
-All pairing endpoints require a gateway owner credential (bearer or cookie).
+All pairing endpoints require a gateway owner-scoped credential (bearer or cookie). Admin scope
+does not grant pairing access.
 Cookie `POST`/`DELETE` requests also need an allowed `Origin` and matching
 `x-astronexus-csrf`; bearer requests need neither.
 
 #### `POST /client/auth/pairing`
 
-Creates one short-lived, single-use code. No request body is required. Success
-`200`:
+Creates one short-lived, single-use code. Optional request body `{ "scopes": [...], "label": "..." }`.
+When `scopes` is omitted the configured `pairing.defaultScopes` is used (default `["chat"]`).
+High-risk scopes may be selected explicitly by owner, but they are never a default. An
+owner-scoped code must be exactly `["owner"]`. Success `200`:
 
 ```json
 {
@@ -248,6 +295,8 @@ Creates one short-lived, single-use code. No request body is required. Success
     "createdAt": 1798512088000,
     "expiresAt": 1798512388000,
     "expiresIn": 300,
+    "scopes": ["chat"],
+    "label": null,
     "createdBy": { "kind": "owner", "auth": "bearer", "principal": "owner" }
   }
 }
@@ -280,6 +329,8 @@ Success `200`:
       "usedAt": null,
       "revokedAt": null,
       "status": "active",
+      "scopes": ["chat"],
+      "label": null,
       "createdBy": { "kind": "owner", "auth": "bearer", "principal": "owner" }
     }
   ]
@@ -307,9 +358,10 @@ used code answers `200` with `revoked: false`, `reason: "used"` and the code met
 
 ### Client sessions
 
-All session endpoints require a gateway owner credential. Cookie `POST`/`DELETE`
-requests also need an allowed `Origin` and matching `x-astronexus-csrf`; bearer
-requests need neither.
+Listing and revoking sessions require an `admin` or `owner` scope. Creating a pairing code,
+changing session scopes and `{ "all": true }` require `owner`. An admin cannot revoke an
+owner-scoped session. Cookie `POST`/`DELETE` requests also need an allowed `Origin` and matching
+`x-astronexus-csrf`; bearer requests need neither.
 
 #### `GET /client/auth/sessions`
 
@@ -327,6 +379,8 @@ Success `200`:
       "accessExpiresAt": 1798512988000,
       "revokedAt": null,
       "status": "active",
+      "scopes": ["chat"],
+      "label": null,
       "creator": { "kind": "owner", "auth": "owner-secret" }
     }
   ]
@@ -352,11 +406,20 @@ is an alias for the single-session form.
   same global epoch reset as `POST /client/auth/logout` with `{ "all": true }`.
 - Revocation is persisted in `state.path` and survives a gateway restart.
 
+#### `POST /client/auth/sessions/scopes`
+
+Owner-scope only. Request `{ "id": "ags_<opaque>", "scopes": ["chat"] }`. Sets the session's
+base scopes and returns `200 { "ok": true, "session": { ...metadata... } }`. Unknown ids answer
+`404 gateway/session-not-found`; invalid scope lists answer `400 gateway/invalid-scope`.
+The change is effective immediately for already-issued access tokens and mux `open` frames.
+Admin cannot call this route and cannot grant `owner`.
+
 ### Token model
 
 - Access: compact `HS256` token (`iss=astronexus-client-gateway`, `aud=astronexus-client`,
   `sub=owner`, `typ=access`, `sid=<gateway session>`), 15-minute default, revocable by `jti`
-  or by revoking its session.
+  or by revoking its session. It also carries a `scopes` display/audit snapshot; authorization
+  uses the live session scopes instead.
 - Refresh: opaque `agw_rt_` token, 30-day default, stored only as a SHA-256 hash and
   associated with one session. Rotation revokes the old hash and keeps the session id.
 - Sessions (`ags_...`) record created/last-used/expiry/revocation metadata and creator
@@ -372,8 +435,9 @@ is an alias for the single-session form.
 
 ## Push subscriptions
 
-Push is an attention hint, not a content channel. All push endpoints require a gateway owner
-credential. Cookie `POST` requests require an allowed `Origin` and matching
+Push is an attention hint, not a content channel. All push endpoints require any authenticated
+gateway session and manage only that session's subscriptions; no extra scope is required.
+Cookie `POST` requests require an allowed `Origin` and matching
 `x-astronexus-csrf`; bearer requests need neither. A subscription is always bound to the `sid`
 in the access token. Body fields such as `clientId`, `sessionId` or `ownerId` are ignored and
 can never move a subscription to another session. Refresh rotation keeps the same `sid`, so
@@ -548,7 +612,9 @@ Fail-closed bootstrap: if the event cannot be observed, configure
 - The gateway opens the upstream mux with the private Cookie, offers no extensions or
   subprotocol, and verifies `Sec-WebSocket-Accept`.
 - Client text frames are parsed and forwarded unchanged after policy checks:
-  - `open`: endpoint must match `rpcAllowlist`; `$events/result` is refused.
+  - `open`: endpoint must match `rpcAllowlist` and the code scope map for the session's live
+    scopes; `$events/result` is refused. A scope failure closes with `1008` and reason
+    `insufficient-scope`.
   - `item` / `end` / `cancel`: must reference a stream opened on this socket.
   - Fragmented messages are reassembled before validation. Binary frames are refused.
   - Oversized frames/messages close with `1009`; policy failures close with `1008`.
@@ -577,14 +643,16 @@ Fail-closed bootstrap: if the event cannot be observed, configure
   `authWindowMs`; concurrent mux sockets per address capped by `wsMaxConnections`.
   Exceeding any returns `429` with `Retry-After` where applicable.
 - Audit is JSONL at `audit.path`: `auth.*`, `pairing.create`, `pairing.list`,
-  `pairing.revoke`, `pairing.use`, `session.list`, `session.revoke`, `relay.forward`,
+  `pairing.revoke`, `pairing.use`, `session.list`, `session.revoke`, `session.scope.update`, `relay.forward`,
   `relay.denied`, `relay.error`, `request.denied`, `request.error`, `rate.limit`, `ws.open`,
   `ws.close`, `ws.denied`, `push.register`, `push.unregister`, `push.list`, `push.revoke`,
   `push.error`, `push.denied`, `push.dispatch`, `push.fail`. Entries contain decision metadata
   only; pairing codes, their hashes, push tokens, token hashes, cookies, owner secrets and
-  launch tokens are never written.
+  launch tokens are never written. Scope decisions may include `sessionId`, `scopes` and
+  `requiredScopes` (scope names only).
 - Errors use `{ "ok": false, "error": { "code": "gateway/...", "message": "..." } }` with a
-  safe message. No stack, upstream Cookie or secret is included.
+  safe message. Scope failures may add `error.requiredScopes` with scope names only. No stack,
+  upstream Cookie or secret is included.
 
 ## Known gaps and deferred work
 
@@ -598,8 +666,9 @@ Fail-closed bootstrap: if the event cannot be observed, configure
   service-account file, not against a live Firebase project. FCM credentials and the Android
   registration UI are not part of this change.
 - No DSH Web pairing page/QR UI or Android UI; this release exposes only the pairing and
-  client-session APIs. Per-client identity, per-client scopes and elevation are still
-  deferred; every gateway owner token carries the `owner` scope.
+  client-session APIs. Per-client scopes are implemented, but elevation request/approval
+  endpoints are not: `elevation.enabled` must stay `false` in alpha.5. Session scope updates
+  are available through `POST /client/auth/sessions/scopes`.
 - All independent clients share the gateway's single DSH owner session/Peer. DSH Device Hub
   sees the gateway as one browser login. `$events` streams from different clients are separate
   DSH event clients, but any connected owner client can answer a forwarded waterfall.

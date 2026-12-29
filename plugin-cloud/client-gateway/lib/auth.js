@@ -14,6 +14,14 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { dirname } from "node:path";
 
 import { generatePairingCode, hashPairingCode, normalizePairingCode } from "./pairing.js";
+import {
+  DEFAULT_PAIRING_SCOPES,
+  MAX_LABEL_LENGTH,
+  legacyScopes,
+  normalizeLabel,
+  parseScopes,
+  validatePairingDefaultScopes,
+} from "./scopes.js";
 
 const ISSUER = "astronexus-client-gateway";
 const AUDIENCE = "astronexus-client";
@@ -119,6 +127,7 @@ export class TokenStore {
     refreshTtlSeconds,
     statePath,
     pairingTtlSeconds = 300,
+    defaultPairingScopes = DEFAULT_PAIRING_SCOPES,
     now = Date.now,
     log = () => {},
   }) {
@@ -128,6 +137,7 @@ export class TokenStore {
     this.statePath = statePath;
     this.pairingTtlSeconds =
       Number.isSafeInteger(pairingTtlSeconds) && pairingTtlSeconds > 0 ? pairingTtlSeconds : 300;
+    this.defaultPairingScopes = validatePairingDefaultScopes(defaultPairingScopes);
     this.now = now;
     this.log = log;
     this.signingKeyFingerprint = createHash("sha256").update(signingSecret).digest("hex");
@@ -169,6 +179,38 @@ export class TokenStore {
       (parsed.signingKeyFingerprint !== undefined && typeof parsed.signingKeyFingerprint !== "string")
     ) {
       throw new Error("client-gateway: token state file has an unsupported format");
+    }
+    for (const [id, session] of Object.entries(isRecord(parsed.sessions) ? parsed.sessions : {})) {
+      if (!isRecord(session)) continue;
+      if (session.scopes !== undefined) {
+        try {
+          parseScopes(session.scopes);
+        } catch {
+          throw new Error(`client-gateway: token state session ${id} has invalid scopes`);
+        }
+      }
+      if (
+        session.label !== undefined &&
+        (typeof session.label !== "string" || [...session.label].length > MAX_LABEL_LENGTH)
+      ) {
+        throw new Error(`client-gateway: token state session ${id} has an invalid label`);
+      }
+    }
+    for (const [id, record] of Object.entries(isRecord(parsed.pairingCodes) ? parsed.pairingCodes : {})) {
+      if (!isRecord(record)) continue;
+      if (record.scopes !== undefined) {
+        try {
+          parseScopes(record.scopes);
+        } catch {
+          throw new Error(`client-gateway: token state pairing code ${id} has invalid scopes`);
+        }
+      }
+      if (
+        record.label !== undefined &&
+        (typeof record.label !== "string" || [...record.label].length > MAX_LABEL_LENGTH)
+      ) {
+        throw new Error(`client-gateway: token state pairing code ${id} has an invalid label`);
+      }
     }
     return {
       ...parsed,
@@ -227,18 +269,22 @@ export class TokenStore {
     }
   }
 
-  createSession(creator) {
+  createSession(creator, { scopes, label } = {}) {
     const id = `${SESSION_PREFIX}${base64url(randomBytes(16))}`;
     const current = this.now();
-    this.state.sessions[id] = {
+    const record = {
       id,
       createdAt: current,
       lastUsedAt: current,
       expiresAt: current + this.refreshTtlSeconds * 1000,
       revokedAt: null,
       accessExpiresAt: null,
+      scopes: scopes === undefined ? ["owner"] : parseScopes(scopes),
       creator: normalizeCreator(creator),
     };
+    const normalizedLabel = normalizeLabel(label);
+    if (normalizedLabel !== undefined) record.label = normalizedLabel;
+    this.state.sessions[id] = record;
     return id;
   }
 
@@ -259,6 +305,8 @@ export class TokenStore {
       accessExpiresAt: session.accessExpiresAt ?? null,
       revokedAt,
       status,
+      scopes: legacyScopes(session.scopes),
+      label: session.label ?? null,
       creator: normalizeCreator(session.creator),
     };
   }
@@ -275,9 +323,51 @@ export class TokenStore {
       .sort((left, right) => right.createdAt - left.createdAt);
   }
 
+  sessionScopesById(id) {
+    const session = this.state.sessions[id];
+    return isRecord(session) ? legacyScopes(session.scopes) : undefined;
+  }
+
+  /**
+   * Authorization scopes for an access-token payload. A live session wins over
+   * the token's display snapshot. Legacy tokens without a session or scopes are
+   * owner; malformed explicit scopes fail closed.
+   */
+  accessScopes(payload) {
+    if (!isRecord(payload)) throw new TokenError("gateway/unauthorized", "invalid access token");
+    if (typeof payload.sid === "string" && payload.sid !== "") {
+      const session = this.state.sessions[payload.sid];
+      if (!isRecord(session) || (session.revokedAt !== null && session.revokedAt !== undefined)) {
+        throw new TokenError("gateway/token-revoked", "access token has been revoked");
+      }
+      if (typeof session.expiresAt === "number" && session.expiresAt <= this.now()) {
+        throw new TokenError("gateway/token-revoked", "access token has been revoked");
+      }
+      return legacyScopes(session.scopes);
+    }
+    if (payload.scopes !== undefined) {
+      try {
+        return parseScopes(payload.scopes);
+      } catch {
+        throw new TokenError("gateway/unauthorized", "invalid access token");
+      }
+    }
+    return ["owner"];
+  }
+
+  /** Change a session's base scopes. Authorization observes the change immediately. */
+  setSessionScopes(id, scopes) {
+    const session = this.state.sessions[id];
+    if (!isRecord(session)) return undefined;
+    session.scopes = parseScopes(scopes);
+    this.save();
+    return this.sessionMetadata(session);
+  }
+
   issueAccess(sessionId) {
     const issuedAt = Math.floor(this.now() / 1000);
     const expiresAt = issuedAt + this.accessTtlSeconds;
+    const session = typeof sessionId === "string" && sessionId !== "" ? this.state.sessions[sessionId] : undefined;
     const payload = {
       iss: ISSUER,
       aud: AUDIENCE,
@@ -289,13 +379,11 @@ export class TokenStore {
       epoch: this.state.epoch,
     };
     if (typeof sessionId === "string" && sessionId !== "") payload.sid = sessionId;
+    payload.scopes = isRecord(session) ? legacyScopes(session.scopes) : ["owner"];
     const header = base64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
     const body = base64url(JSON.stringify(payload));
     const token = `${header}.${body}.${base64url(signature(this.signingSecret, `${header}.${body}`))}`;
-    if (typeof sessionId === "string" && sessionId !== "") {
-      const session = this.state.sessions[sessionId];
-      if (isRecord(session)) session.accessExpiresAt = expiresAt * 1000;
-    }
+    if (isRecord(session)) session.accessExpiresAt = expiresAt * 1000;
     return { token, payload, expiresAt: expiresAt * 1000 };
   }
 
@@ -317,20 +405,28 @@ export class TokenStore {
     return token;
   }
 
-  issuePair({ creator, sessionId } = {}) {
-    const existing = typeof sessionId === "string" ? this.state.sessions[sessionId] : undefined;
+  issuePair({ creator, sessionId, scopes, label } = {}) {
+    const existing = typeof sessionId === "string" && sessionId !== "" ? this.state.sessions[sessionId] : undefined;
     let sid;
-    if (
-      isRecord(existing) &&
-      (existing.revokedAt === null || existing.revokedAt === undefined) &&
-      typeof existing.expiresAt === "number" &&
-      existing.expiresAt > this.now()
-    ) {
+    if (sessionId !== undefined) {
+      // Refresh/rotation must reuse an active session. It never creates a new
+      // session and never changes scopes.
+      if (
+        typeof sessionId !== "string" ||
+        sessionId === "" ||
+        !isRecord(existing) ||
+        (existing.revokedAt !== null && existing.revokedAt !== undefined) ||
+        typeof existing.expiresAt !== "number" ||
+        existing.expiresAt <= this.now()
+      ) {
+        throw new TokenError("gateway/invalid-refresh-token", "refresh token is not bound to an active session");
+      }
       sid = sessionId;
       existing.lastUsedAt = this.now();
     } else {
-      sid = this.createSession(creator);
+      sid = this.createSession(creator, { scopes, label });
     }
+    const session = this.state.sessions[sid];
     const access = this.issueAccess(sid);
     const refreshToken = this.issueRefresh(sid);
     return {
@@ -340,6 +436,9 @@ export class TokenStore {
       refreshExpiresIn: this.refreshTtlSeconds,
       expiresAt: access.expiresAt,
       payload: access.payload,
+      sessionId: sid,
+      scopes: legacyScopes(session.scopes),
+      label: session.label ?? null,
     };
   }
 
@@ -382,6 +481,13 @@ export class TokenStore {
     ) {
       throw new TokenError("gateway/unauthorized", "invalid access token");
     }
+    if (payload.scopes !== undefined) {
+      try {
+        parseScopes(payload.scopes);
+      } catch {
+        throw new TokenError("gateway/unauthorized", "invalid access token");
+      }
+    }
     if (payload.exp * 1000 <= this.now()) {
       throw new TokenError("gateway/token-expired", "access token has expired");
     }
@@ -397,6 +503,9 @@ export class TokenStore {
         throw new TokenError("gateway/token-revoked", "access token has been revoked");
       }
       if (session.revokedAt !== null && session.revokedAt !== undefined) {
+        throw new TokenError("gateway/token-revoked", "access token has been revoked");
+      }
+      if (typeof session.expiresAt === "number" && session.expiresAt <= this.now()) {
         throw new TokenError("gateway/token-revoked", "access token has been revoked");
       }
       // Session activity is in-memory metadata; the next state write persists it.
@@ -425,7 +534,11 @@ export class TokenStore {
     }
     if (typeof record.sessionId === "string") {
       const session = this.state.sessions[record.sessionId];
-      if (!isRecord(session) || (session.revokedAt !== null && session.revokedAt !== undefined)) {
+      if (
+        !isRecord(session) ||
+        (session.revokedAt !== null && session.revokedAt !== undefined) ||
+        (typeof session.expiresAt === "number" && session.expiresAt <= this.now())
+      ) {
         throw new TokenError("gateway/invalid-refresh-token", "refresh token has been revoked");
       }
       session.lastUsedAt = this.now();
@@ -437,6 +550,35 @@ export class TokenStore {
     }
     record.revokedAt = this.now();
     this.save();
+    return record;
+  }
+
+  /** Validate a refresh token without consuming or rotating it. */
+  validateRefresh(token) {
+    const found = this.refreshRecord(token);
+    if (found === undefined || found.record === undefined) {
+      throw new TokenError("gateway/invalid-refresh-token", "invalid refresh token");
+    }
+    const { record } = found;
+    if (!isRecord(record) || typeof record.expiresAt !== "number") {
+      throw new TokenError("gateway/invalid-refresh-token", "invalid refresh token");
+    }
+    if (record.revokedAt !== null && record.revokedAt !== undefined) {
+      throw new TokenError("gateway/invalid-refresh-token", "refresh token has been revoked");
+    }
+    if (record.expiresAt <= this.now()) {
+      throw new TokenError("gateway/invalid-refresh-token", "refresh token has expired");
+    }
+    if (typeof record.sessionId === "string") {
+      const session = this.state.sessions[record.sessionId];
+      if (
+        !isRecord(session) ||
+        (session.revokedAt !== null && session.revokedAt !== undefined) ||
+        (typeof session.expiresAt === "number" && session.expiresAt <= this.now())
+      ) {
+        throw new TokenError("gateway/invalid-refresh-token", "refresh token has been revoked");
+      }
+    }
     return record;
   }
 
@@ -521,11 +663,13 @@ export class TokenStore {
       usedAt: record.usedAt ?? null,
       revokedAt: record.revokedAt ?? null,
       status: this.pairingRecordStatus(record),
+      scopes: legacyScopes(record.scopes),
+      label: record.label ?? null,
       createdBy: normalizeCreator(record.createdBy),
     };
   }
 
-  createPairingCode({ creator } = {}) {
+  createPairingCode({ creator, scopes, label } = {}) {
     const generated = generatePairingCode();
     const id = `${PAIRING_PREFIX}${base64url(randomBytes(12))}`;
     const current = this.now();
@@ -536,8 +680,11 @@ export class TokenStore {
       expiresAt: current + this.pairingTtlSeconds * 1000,
       usedAt: null,
       revokedAt: null,
+      scopes: scopes === undefined ? [...this.defaultPairingScopes] : parseScopes(scopes),
       createdBy: normalizeCreator(creator),
     };
+    const normalizedLabel = normalizeLabel(label);
+    if (normalizedLabel !== undefined) record.label = normalizedLabel;
     this.state.pairingCodes[id] = record;
     this.save();
     return { code: generated.code, record: this.pairingMetadata(record) };

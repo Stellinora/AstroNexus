@@ -10,11 +10,12 @@ export class GatewayError extends Error {
    * @param code - stable machine code.
    * @param message - safe human message.
    */
-  constructor(status, code, message) {
+  constructor(status, code, message, { requiredScopes } = {}) {
     super(message);
     this.name = "GatewayError";
     this.status = status;
     this.code = code;
+    if (requiredScopes !== undefined) this.requiredScopes = [...requiredScopes];
   }
 }
 
@@ -89,9 +90,12 @@ export function sendJson(res, status, payload, headers = {}) {
   res.end(body);
 }
 
-/** Write the gateway's safe error envelope. */
-export function sendError(res, status, code, message, headers = {}) {
-  sendJson(res, status, { ok: false, error: { code, message } }, headers);
+/**
+ * Write the gateway's safe error envelope.
+ * @param details - optional safe error fields such as `requiredScopes`.
+ */
+export function sendError(res, status, code, message, headers = {}, details) {
+  sendJson(res, status, { ok: false, error: { code, message, ...(details ?? {}) } }, headers);
 }
 
 /** Headers that must not cross a relay hop. */

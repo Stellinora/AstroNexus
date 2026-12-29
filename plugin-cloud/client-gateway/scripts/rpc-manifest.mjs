@@ -19,6 +19,16 @@ import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
 
 import { compilePattern, deniedDeviceEndpoint } from "../lib/allowlist.js";
+import {
+  DEFAULT_PAIRING_SCOPES,
+  HIGH_RISK_SCOPES,
+  MAX_SCOPES,
+  ownerRouteOwnerOnlyPatterns,
+  ownerRouteScopeMap,
+  rpcOwnerOnlyPatterns,
+  rpcScopeMap,
+  scopeCatalogEntries,
+} from "../lib/scopes.js";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const packageRoot = resolve(scriptDir, "..");
@@ -126,6 +136,15 @@ export function derive(manifest, sources) {
     .filter((entry) => entry.rpcMethod === true)
     .map((entry) => entry.endpoint);
   const methods = [...new Set([...allowedInventoryMethods, ...specialMethods])].sort();
+  const scopeEndpoints = [
+    ...new Set([
+      ...methods,
+      ...manifest.rpc.allowlist.specialEndpoints.map((entry) => entry.endpoint),
+    ]),
+  ].sort();
+  const rpcScopes = rpcScopeMap(scopeEndpoints);
+  const rpcOwnerOnly = scopeEndpoints.filter((endpoint) => !Object.hasOwn(rpcScopes, endpoint));
+  const ownerRouteScopes = ownerRouteScopeMap();
   const dshPin = manifest.gateway.dshPin;
   return {
     gateway: {
@@ -140,9 +159,34 @@ export function derive(manifest, sources) {
         patterns: [...rpcPatterns],
         methods,
       },
+      scopes: rpcScopes,
+      ownerOnly: rpcOwnerOnly,
+      ownerOnlyPatterns: rpcOwnerOnlyPatterns(),
+      scopeRule:
+        "Effective permission is the deployment rpcAllowlist intersected with this code scope map. owner is a wildcard; an endpoint with no mapping is owner-only.",
+      unmapped: "owner-only",
     },
     ownerRoutes: {
       patterns: [...sources.gatewayConfig.ownerRouteAllowlist],
+      scopes: ownerRouteScopes,
+      ownerOnlyPatterns: ownerRouteOwnerOnlyPatterns(),
+      scopeRule:
+        "Effective permission is the deployment ownerRouteAllowlist intersected with this code scope map. owner is a wildcard; an unmapped route is owner-only.",
+      unmapped: "owner-only",
+    },
+    scopes: {
+      catalog: scopeCatalogEntries(),
+      highRisk: [...HIGH_RISK_SCOPES],
+      defaultPairing: [...DEFAULT_PAIRING_SCOPES],
+      ownerScope: "owner",
+      maxPerToken: MAX_SCOPES,
+      enforcement:
+        "Every HTTP relay and WebSocket mux open must match the deployment allowlist and the code scope map. Authorization uses the live session scopes; access-token scopes are a display/audit snapshot. Unmapped endpoints are owner-only. executor/device traffic remains permanently denied.",
+      notes: [
+        "Scopes are capability labels, not per-session or per-workspace resource ACLs.",
+        "ownerSecret and launchToken logins produce owner sessions. Owner-created pairing codes default to the configured safe default scopes.",
+        "Login and refresh never accept client-supplied scopes; refresh keeps the session's base scopes.",
+      ],
     },
   };
 }
@@ -152,7 +196,17 @@ export function updateManifest(manifest, derived) {
   manifest.gateway.dshInventory = derived.gateway.dshInventory;
   manifest.rpc.allowlist.patterns = derived.rpc.allowlist.patterns;
   manifest.rpc.allowlist.methods = derived.rpc.allowlist.methods;
+  manifest.rpc.scopes = derived.rpc.scopes;
+  manifest.rpc.ownerOnly = derived.rpc.ownerOnly;
+  manifest.rpc.ownerOnlyPatterns = derived.rpc.ownerOnlyPatterns;
+  manifest.rpc.scopeRule = derived.rpc.scopeRule;
+  manifest.rpc.unmapped = derived.rpc.unmapped;
   manifest.ownerRoutes.patterns = derived.ownerRoutes.patterns;
+  manifest.ownerRoutes.scopes = derived.ownerRoutes.scopes;
+  manifest.ownerRoutes.ownerOnlyPatterns = derived.ownerRoutes.ownerOnlyPatterns;
+  manifest.ownerRoutes.scopeRule = derived.ownerRoutes.scopeRule;
+  manifest.ownerRoutes.unmapped = derived.ownerRoutes.unmapped;
+  manifest.scopes = derived.scopes;
   return manifest;
 }
 

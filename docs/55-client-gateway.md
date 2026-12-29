@@ -1,6 +1,6 @@
-# Client Gateway（Cloud 0.3.0-alpha.4 草案）
+# Client Gateway（Cloud 0.3.0-alpha.5 草案）
 
-> 状态：网关核心已实现并在 lenovocentre 的 `0.3.0-alpha.4` 上完成真实 owner 登录、DSH RPC、owner-route 转发、配对码登录与会话撤销验证。Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.0-alpha.4**；DSH 基座固定 `0.3.0-rc.4`。  
+> 状态：网关核心已实现并在 lenovocentre 的 `0.3.0-alpha.4` 上完成真实 owner 登录、DSH RPC、owner-route 转发、配对码登录与会话撤销验证；alpha.5 增加 per-client scopes、push 订阅注册表。Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.0-alpha.5**；DSH 基座固定 `0.3.0-rc.4`。  
 > 目标：独立 client-ui 与 Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
 
 ## 1. 流量边界
@@ -35,11 +35,14 @@ https://<gateway-host>:<gateway-port>
 | GET | `/client/auth/pairing` | owner 列出配对码元数据（不返回 code/QR/hash） |
 | POST | `/client/auth/pairing/revoke` | owner 撤销配对码；也支持 `DELETE /client/auth/pairing/<id>` |
 | GET | `/client/auth/sessions` | owner 列出 Gateway 客户端会话元数据 |
+| POST | `/client/auth/sessions/scopes` | owner 更新会话基础 scopes（`admin` 不能授予 owner） |
 | POST | `/client/auth/sessions/revoke` | owner 撤销单个/全部会话；也支持 `DELETE /client/auth/sessions/<id>` |
 
 > 登录请求字段为 `launchToken`、`ownerSecret` 或 `pairingCode` 三选一；alpha.4 已提供配对码 API，DSH Web 配对页/QR UI 仍后置。
 >
 > 登录成功返回 `accessToken`、`refreshToken`、`expiresIn`、`refreshExpiresIn`、`csrfToken`、`owner`；cookie 名为 `astronexus_gw_access` / `astronexus_gw_refresh` / `astronexus_gw_csrf`。默认 access 15 分钟、refresh 30 天。
+>
+> alpha.5 scopes：新配对码默认 `["chat"]`；`ownerSecret`/`launchToken` 登录和旧 token/session 缺失 scopes 时按 `owner` 兼容；`owner` 只能显式配对或 ownerSecret 登录获得，不能通过刷新/提权获得。`admin` 可列出/撤销非 owner 会话，但不能创建配对码、改 scopes 或撤销 owner。scope 映射以 `docs/58-client-gateway-scopes.md` 与 `rpc-manifest.json` 为准；elevation 端点尚未实现。
 >
 > 配对码默认 300 秒有效、单次使用；`qrPayload` 形如 `astronexus://pair?code=...&gateway=...`。会话撤销会持久化并立即拒绝 access/refresh/relay；不返回任何 token 或 hash。
 
@@ -159,7 +162,20 @@ Gateway 将 owner token 映射到 owner 身份；以下路由 owner-only：
 
 所有 owner 路由由 Gateway 转发；响应/请求格式保持现有 owner API 形状。`/_astronexus/executor/*` 明确禁止。
 
-## 5. 错误与安全
+## 5. 推送订阅（alpha.5）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/client/push/register` | 为当前 Gateway client session 注册 FCM 推送 token；不返回 token/hash |
+| POST | `/client/push/unregister` | 注销当前 session 的订阅（单个/token/all） |
+| GET | `/client/push/subscriptions` | 列出当前 session 的订阅元数据 |
+
+- 订阅绑定 access token 中的 `sid`；不接受 body 里的 `clientId`/`sessionId`/`ownerId`。
+- 推送 payload v1 内容无关：`{v,id,kind,ts,target}`；不包含 token、cookie、消息文本或审批操作。
+- 当前 alpha.5 已实现注册表/provider/outbox；DSH owner 事件 observer 尚未接入，因此不会自动产生推送。FCM 凭据只从 env/file 读取，未配置时发送 fail closed。
+- 事件/深链/后台行为见 [57 · 推送与后台](57-client-gateway-push.md)。
+
+## 6. 错误与安全
 
 - HTTP 状态 + `{ "ok": false, "error": { "code": "...", "message": "..." } }`（owner routes）；DSH RPC 使用 DSH envelope 错误。
 - Gateway 仅允许配置的 Origin/Host；独立 Web 使用 CORS allowlist；Android 使用 bearer，不依赖 cookie。
@@ -168,14 +184,14 @@ Gateway 将 owner token 映射到 owner 身份；以下路由 owner-only：
 - 审计：登录/刷新/撤销、owner 路由写操作、update/domain/forget/answer/revoke 等。
 - 限流：按 owner/token/IP；具体阈值部署配置。
 
-## 6. 客户端实现注意
+## 7. 客户端实现注意
 
 - **client-ui**：可以复用 DSH client RPC 协议/事件语义，但不能复用 DSH Web UI 组件；tool/approval/job/terminal/plugin 等需要自己渲染。
 - **Android**：alpha.1 为 relay-only，需要实现 DSH RPC + `/api/remote.mux` 客户端；如果成本过高，alpha.2 可加高价值接口翻译，但不能假设 Gateway 已翻译。
 - DSH Web UI 不经过 Gateway；其 owner 登录仍走 DSH Web。
 - 全量功能对齐按阶段推进：alpha.1 网关核心，alpha.2 配对/客户端管理/Android manifest，alpha.3+ 管理 scopes/可选翻译/全量 parity。
 
-## 7. 部署/启用
+## 8. 部署/启用
 
 - Web bundle 已装配 `astronexus-client-gateway` 行；默认 `disabled`，仅当 `CLIENT_GATEWAY_OWNER_SECRET` 和 `CLIENT_GATEWAY_TOKEN_SECRET` 同时存在时启用。
 - 启用前设置：`CLIENT_GATEWAY_ALLOWED_HOSTS`、`CLIENT_GATEWAY_ALLOWED_ORIGINS`（空 = 仅 Android/原生 bearer）、两个 secret；Gateway 监听 3090，DSH 上游仍 3080。
@@ -183,7 +199,7 @@ Gateway 将 owner token 映射到 owner 身份；以下路由 owner-only：
 - Gateway 不终止 TLS；生产必须放在 TLS 反代之后。
 - `allowedOrigins` 为空时独立 Web 会被 CORS 拒绝；client-ui 上线前配置其 origin。
 
-## 8. 待确认
+## 9. 待确认
 
 - Android 是否接受 DSH RPC/mux 实现成本，或需要 alpha.2 翻译层。
 - 管理 scopes/elevation 的拆分（alpha.3）。

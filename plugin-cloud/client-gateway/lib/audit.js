@@ -27,6 +27,9 @@ const FIELDS = [
   "durationMs",
   "pairingId",
   "sessionId",
+  "scopes",
+  "requiredScopes",
+  "scope",
   "subscriptionId",
   "provider",
   "platform",
@@ -44,6 +47,10 @@ function scalar(value) {
     typeof value === "boolean" ||
     value === null
   );
+}
+
+function stringList(value) {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string") ? [...value] : undefined;
 }
 
 /** One append-only audit sink. */
@@ -69,7 +76,12 @@ export class AuditLog {
     const output = { timestamp: new Date(this.now()).toISOString() };
     for (const field of FIELDS) {
       const value = entry[field];
-      if (value !== undefined && scalar(value)) output[field] = value;
+      if (field === "scopes" || field === "requiredScopes") {
+        const list = stringList(value);
+        if (list !== undefined) output[field] = list;
+      } else if (value !== undefined && scalar(value)) {
+        output[field] = value;
+      }
     }
     try {
       appendFileSync(this.path, `${JSON.stringify(output)}\n`, { encoding: "utf8", mode: 0o600 });

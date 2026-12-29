@@ -12,6 +12,7 @@
 import { dirname, resolve } from "node:path";
 
 import { validateAllowlist } from "./allowlist.js";
+import { DEFAULT_PAIRING_SCOPES, validatePairingDefaultScopes } from "./scopes.js";
 
 /** Configuration or secret resolution failure. */
 export class ClientGatewayConfigError extends Error {
@@ -251,6 +252,16 @@ export function loadConfig(raw = {}, env = process.env) {
     "pairing.ttlSeconds",
     { min: 1, max: 86_400, fallback: 300 },
   );
+  const pairingDefaultScopesRaw =
+    pairingConfig.defaultScopes ?? envList(env, "CLIENT_GATEWAY_PAIRING_DEFAULT_SCOPES");
+  let pairingDefaultScopes;
+  try {
+    pairingDefaultScopes = validatePairingDefaultScopes(
+      pairingDefaultScopesRaw === undefined ? [...DEFAULT_PAIRING_SCOPES] : pairingDefaultScopesRaw,
+    );
+  } catch (error) {
+    fail(error instanceof Error ? error.message.replace(/^client-gateway: /u, "") : String(error));
+  }
   const pairingGatewayUrlRaw = optionalString(
     pairingConfig.gatewayUrl ?? env.CLIENT_GATEWAY_PAIRING_GATEWAY_URL,
     "pairing.gatewayUrl",
@@ -340,6 +351,32 @@ export function loadConfig(raw = {}, env = process.env) {
   );
   const upstreamCaFile = optionalString(raw.upstream?.caFile, "upstream.caFile");
 
+  const elevationConfig = raw.elevation ?? {};
+  const elevationEnabled = boolean(elevationConfig.enabled, "elevation.enabled", false);
+  const elevationRequestTtlSeconds = integer(
+    elevationConfig.requestTtlSeconds,
+    "elevation.requestTtlSeconds",
+    { min: 1, max: 86_400, fallback: 600 },
+  );
+  const elevationGrantTtlSeconds = integer(
+    elevationConfig.grantTtlSeconds,
+    "elevation.grantTtlSeconds",
+    { min: 1, max: 86_400, fallback: 900 },
+  );
+  const elevationMaxGrantTtlSeconds = integer(
+    elevationConfig.maxGrantTtlSeconds,
+    "elevation.maxGrantTtlSeconds",
+    { min: 1, max: 86_400, fallback: 3600 },
+  );
+  if (elevationGrantTtlSeconds > elevationMaxGrantTtlSeconds) {
+    fail("elevation.grantTtlSeconds must not exceed elevation.maxGrantTtlSeconds");
+  }
+  if (elevationEnabled) {
+    // alpha.5 ships the scope model but not the elevation request/approval API.
+    // Refuse activation instead of silently ignoring an owner's configuration.
+    fail("elevation is not implemented in this alpha.5 build; keep elevation.enabled false");
+  }
+
   return {
     bind: { host: bindHost, port: bindPort },
     upstream: {
@@ -370,6 +407,7 @@ export function loadConfig(raw = {}, env = process.env) {
     pairing: {
       ttlSeconds: pairingTtlSeconds,
       gatewayUrl: pairingGatewayUrl,
+      defaultScopes: pairingDefaultScopes,
     },
     cookies: {
       secure: cookieSecure,
@@ -390,6 +428,12 @@ export function loadConfig(raw = {}, env = process.env) {
     },
     audit: { path: auditPath },
     state: { path: statePath },
+    elevation: {
+      enabled: elevationEnabled,
+      requestTtlSeconds: elevationRequestTtlSeconds,
+      grantTtlSeconds: elevationGrantTtlSeconds,
+      maxGrantTtlSeconds: elevationMaxGrantTtlSeconds,
+    },
     debug: raw.debug === true,
   };
 }

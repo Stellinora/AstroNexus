@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "kind": "astronexus.client-gateway.rpc-manifest",
   "gateway": {
-    "versionLabel": "0.3.0-alpha.4",
+    "versionLabel": "0.3.0-alpha.5",
     "package": "@astronexus/dsh-plugin-client-gateway",
     "profile": "astronexus-web",
     "rowId": "astronexus-client-gateway",
@@ -18,7 +18,17 @@
       "gateway.dshInventory",
       "rpc.allowlist.patterns",
       "rpc.allowlist.methods",
-      "ownerRoutes.patterns"
+      "rpc.scopes",
+      "rpc.ownerOnly",
+      "rpc.ownerOnlyPatterns",
+      "rpc.scopeRule",
+      "rpc.unmapped",
+      "ownerRoutes.patterns",
+      "ownerRoutes.scopes",
+      "ownerRoutes.ownerOnlyPatterns",
+      "ownerRoutes.scopeRule",
+      "ownerRoutes.unmapped",
+      "scopes"
     ],
     "handMaintained": [
       "gateway.versionLabel",
@@ -88,9 +98,12 @@
           "expiresIn",
           "refreshExpiresIn",
           "csrfToken",
-          "owner"
+          "owner",
+          "sessionId",
+          "scopes"
         ],
         "tokenType": "Bearer",
+        "scopesNote": "Pairing-code logins inherit the code scopes; ownerSecret and launchToken logins are owner. Login never accepts client-supplied scopes.",
         "ownerShape": {
           "id": "owner"
         }
@@ -108,18 +121,18 @@
         "path": "/client/auth/login",
         "auth": "none",
         "request": "Exactly one of launchToken, ownerSecret or pairingCode.",
-        "response": "Token payload; also sets gateway cookies.",
+        "response": "Token payload including sessionId and scopes; also sets gateway cookies.",
         "since": "0.3.0-alpha.3",
-        "notes": "pairingCode mode was added in 0.3.0-alpha.4. An invalid, used or expired pairing code returns 401 gateway/invalid-pairing-code."
+        "notes": "pairingCode mode was added in 0.3.0-alpha.4. An invalid, used or expired pairing code returns 401 gateway/invalid-pairing-code. A request body containing scopes returns 400 gateway/scope-not-requestable. ownerSecret/launchToken logins receive [owner]; pairing logins inherit the code scopes."
       },
       {
         "method": "POST",
         "path": "/client/auth/refresh",
         "auth": "refresh token in the body or in the refresh cookie",
         "request": "{refreshToken} or the refresh cookie.",
-        "response": "Rotated token payload; also sets gateway cookies.",
+        "response": "Rotated token payload including sessionId and the session's current scopes; also sets gateway cookies.",
         "since": "0.3.0-alpha.3",
-        "notes": "The consumed refresh token is rejected."
+        "notes": "The consumed refresh token is rejected. Refresh keeps the same session and base scopes and does not extend elevation grants. A request body containing scopes returns 400 gateway/scope-not-requestable."
       },
       {
         "method": "POST",
@@ -128,36 +141,36 @@
         "request": "Optional {refreshToken, all}.",
         "response": "{ok:true, revoked:true}",
         "since": "0.3.0-alpha.3",
-        "notes": "all:true revokes every gateway session."
+        "notes": "all:true revokes every gateway session and requires the owner scope. A single-session logout is available to any authenticated session."
       },
       {
         "method": "GET",
         "path": "/client/auth/me",
         "auth": "gateway bearer or cookie",
-        "response": "{ok:true, owner:{id}, auth, expiresAt, scopes}",
+        "response": "{ok:true, owner:{id}, auth, expiresAt, sessionId, scopes, elevations}",
         "since": "0.3.0-alpha.3"
       },
       {
         "method": "POST",
         "path": "/client/auth/pairing",
-        "auth": "gateway bearer or cookie",
-        "request": "No body required.",
-        "response": "{ok:true, pairing:{id, code, qrPayload, createdAt, expiresAt, expiresIn, createdBy:{kind, auth, principal}}}",
+        "auth": "gateway bearer or cookie with owner scope",
+        "request": "Optional {scopes, label}. scopes defaults to the configured safe default ([chat]); an owner-scoped code must be exactly [owner].",
+        "response": "{ok:true, pairing:{id, code, qrPayload, createdAt, expiresAt, expiresIn, scopes, label, createdBy:{kind, auth, principal}}}",
         "since": "0.3.0-alpha.4",
-        "notes": "Plaintext code and qrPayload are returned only by this create call."
+        "notes": "Plaintext code and qrPayload are returned only by this create call. Only owner may create pairing codes. High-risk scopes may be selected explicitly by owner, but they are never the default."
       },
       {
         "method": "GET",
         "path": "/client/auth/pairing",
-        "auth": "gateway bearer or cookie",
-        "response": "{ok:true, pairingCodes:[{id, createdAt, expiresAt, usedAt, revokedAt, status, createdBy:{kind, auth, principal}}]}",
+        "auth": "gateway bearer or cookie with owner scope",
+        "response": "{ok:true, pairingCodes:[{id, createdAt, expiresAt, usedAt, revokedAt, status, scopes, label, createdBy:{kind, auth, principal}}]}",
         "since": "0.3.0-alpha.4",
         "notes": "Metadata only. No code or hash is returned. status is active, used, revoked or expired."
       },
       {
         "method": "POST",
         "path": "/client/auth/pairing/revoke",
-        "auth": "gateway bearer or cookie",
+        "auth": "gateway bearer or cookie with owner scope",
         "request": "{id}",
         "response": "{ok:true, revoked:boolean, pairing:{...metadata}}",
         "since": "0.3.0-alpha.4",
@@ -166,7 +179,7 @@
       {
         "method": "DELETE",
         "path": "/client/auth/pairing/{id}",
-        "auth": "gateway bearer or cookie",
+        "auth": "gateway bearer or cookie with owner scope",
         "response": "Same as POST /client/auth/pairing/revoke for one id.",
         "since": "0.3.0-alpha.4",
         "notes": "Alias."
@@ -174,27 +187,36 @@
       {
         "method": "GET",
         "path": "/client/auth/sessions",
-        "auth": "gateway bearer or cookie",
-        "response": "{ok:true, sessions:[{id, createdAt, lastUsedAt, expiresAt, accessExpiresAt, revokedAt, status, creator:{kind, auth, pairingId?}}]}",
+        "auth": "gateway bearer or cookie with admin or owner scope",
+        "response": "{ok:true, sessions:[{id, createdAt, lastUsedAt, expiresAt, accessExpiresAt, revokedAt, status, scopes, label, creator:{kind, auth, pairingId?}}]}",
         "since": "0.3.0-alpha.4",
         "notes": "Metadata only. No tokens, token hashes, signing secrets, DSH cookies or device tokens. status is active, revoked or expired."
       },
       {
         "method": "POST",
         "path": "/client/auth/sessions/revoke",
-        "auth": "gateway bearer or cookie",
+        "auth": "gateway bearer or cookie with admin or owner scope; all:true requires owner",
         "request": "{id} or {all:true}.",
         "response": "{ok:true, revoked:true, all:boolean, session?}",
         "since": "0.3.0-alpha.4",
-        "notes": "Unknown id returns 404 gateway/session-not-found. A revoked access token returns 401 gateway/token-revoked; its refresh token returns 401 gateway/invalid-refresh-token."
+        "notes": "Unknown id returns 404 gateway/session-not-found. An admin cannot revoke an owner-scoped session and cannot use all:true. A revoked access token returns 401 gateway/token-revoked; its refresh token returns 401 gateway/invalid-refresh-token."
       },
       {
         "method": "DELETE",
         "path": "/client/auth/sessions/{id}",
-        "auth": "gateway bearer or cookie",
+        "auth": "gateway bearer or cookie with admin or owner scope",
         "response": "Same as POST /client/auth/sessions/revoke for one id.",
         "since": "0.3.0-alpha.4",
         "notes": "Alias."
+      },
+      {
+        "method": "POST",
+        "path": "/client/auth/sessions/scopes",
+        "auth": "gateway bearer or cookie with owner scope",
+        "request": "{id, scopes}.",
+        "response": "{ok:true, session:{...metadata...}}",
+        "since": "0.3.0-alpha.5",
+        "notes": "Sets the session's base scopes. An admin cannot call this route and cannot grant owner. The change takes effect immediately for already-issued access tokens and mux opens."
       }
     ],
     "pairing": {
@@ -228,7 +250,7 @@
         "revoked",
         "expired"
       ],
-      "notes": "List and revoke return metadata only. The plaintext code and qrPayload are never returned by list."
+      "notes": "List and revoke return metadata only. The plaintext code and qrPayload are never returned by list. scopes and label are metadata. A new code defaults to the configured safe default ([chat]); only owner can create codes and an owner-scoped code must be exactly [owner]."
     },
     "sessions": {
       "idPrefix": "ags_",
@@ -240,7 +262,7 @@
         "revoked",
         "expired"
       ],
-      "notes": "Revocation is persisted. The gateway never returns tokens, token hashes, signing secrets, DSH owner cookies or device tokens."
+      "notes": "Revocation is persisted. Session metadata includes scopes and label. Listing requires admin or owner; an admin cannot revoke an owner-scoped session; all:true requires owner. The gateway never returns tokens, token hashes, signing secrets, DSH owner cookies or device tokens."
     },
     "tokenModel": {
       "access": {
@@ -251,6 +273,7 @@
         "sub": "owner",
         "typ": "access",
         "sid": "gateway session id",
+        "scopes": "display/audit snapshot of the session base scopes at issue time; authorization uses the live session scopes",
         "revocableBy": [
           "jti",
           "session"
@@ -676,7 +699,641 @@
         }
       ]
     },
-    "outsideAllowlist": "Every DSH method not listed in rpc.allowlist.methods is outside the gateway allowlist; /api/<method> returns 404."
+    "outsideAllowlist": "Every DSH method not listed in rpc.allowlist.methods is outside the gateway allowlist; /api/<method> returns 404.",
+    "scopes": {
+      "$events": [
+        "chat"
+      ],
+      "$events/result": [
+        "chat"
+      ],
+      "account/cancelSignIn": [
+        "admin"
+      ],
+      "account/getBalance": [
+        "admin"
+      ],
+      "account/getNotificationContent": [
+        "admin"
+      ],
+      "account/getNotifications": [
+        "admin"
+      ],
+      "account/getProfile": [
+        "admin"
+      ],
+      "account/getState": [
+        "admin"
+      ],
+      "account/hasRunningAccountTasks": [
+        "admin"
+      ],
+      "account/reportNotificationEvent": [
+        "admin"
+      ],
+      "account/signOut": [
+        "admin"
+      ],
+      "account/startSignIn": [
+        "admin"
+      ],
+      "account/watch": [
+        "admin"
+      ],
+      "account/watchExpiry": [
+        "admin"
+      ],
+      "actionCards/act": [
+        "chat"
+      ],
+      "agentPresets/composed": [
+        "chat"
+      ],
+      "agentPresets/list": [
+        "chat"
+      ],
+      "agentPresets/read": [
+        "chat"
+      ],
+      "agentPresets/select": [
+        "chat"
+      ],
+      "agentTeams/setEnabled": [
+        "chat"
+      ],
+      "appCast/dismiss": [
+        "admin"
+      ],
+      "appCast/events": [
+        "admin"
+      ],
+      "appCast/retry": [
+        "admin"
+      ],
+      "commands/execute": [
+        "chat"
+      ],
+      "commands/list": [
+        "chat"
+      ],
+      "connectorAccounts/cancel": [
+        "settings:write"
+      ],
+      "connectorAccounts/start": [
+        "settings:write"
+      ],
+      "connectorAccounts/watch": [
+        "settings:write"
+      ],
+      "connectors/importServers": [
+        "settings:write"
+      ],
+      "connectors/removeServer": [
+        "settings:write"
+      ],
+      "connectors/saveServer": [
+        "settings:write"
+      ],
+      "connectors/scanImports": [
+        "settings:read"
+      ],
+      "connectors/setServerEnabled": [
+        "settings:write"
+      ],
+      "connectors/watchServers": [
+        "settings:read"
+      ],
+      "credentials/describe": [
+        "credentials:read"
+      ],
+      "credentials/set": [
+        "credentials:write"
+      ],
+      "credentials/unset": [
+        "credentials:write"
+      ],
+      "deviceHub/list": [
+        "devices:read"
+      ],
+      "deviceHub/presence": [
+        "devices:read"
+      ],
+      "deviceHub/reportBrowserDetails": [
+        "devices:read"
+      ],
+      "deviceHub/reportRecognition": [
+        "devices:read"
+      ],
+      "deviceHub/requestLogout": [
+        "admin"
+      ],
+      "directoryPicker/createDirectory": [
+        "workspace:write"
+      ],
+      "directoryPicker/list": [
+        "workspace:read"
+      ],
+      "directoryPicker/pick": [
+        "workspace:read"
+      ],
+      "file": [
+        "chat",
+        "workspace:read"
+      ],
+      "fileReferences/list": [
+        "chat",
+        "workspace:read"
+      ],
+      "fileUploads/upload": [
+        "chat"
+      ],
+      "goals/clear": [
+        "chat"
+      ],
+      "goals/complete": [
+        "chat"
+      ],
+      "goals/create": [
+        "chat"
+      ],
+      "goals/edit": [
+        "chat"
+      ],
+      "goals/get": [
+        "chat"
+      ],
+      "goals/pause": [
+        "chat"
+      ],
+      "goals/resume": [
+        "chat"
+      ],
+      "job/follow": [
+        "chat"
+      ],
+      "job/kill": [
+        "chat"
+      ],
+      "job/list": [
+        "chat"
+      ],
+      "llm/discoverModels": [
+        "chat"
+      ],
+      "llm/listConfigurableProviders": [
+        "chat"
+      ],
+      "llm/listProviders": [
+        "chat"
+      ],
+      "messageFeedback/delete": [
+        "chat"
+      ],
+      "messageFeedback/list": [
+        "chat"
+      ],
+      "messageFeedback/put": [
+        "chat"
+      ],
+      "models/catalog": [
+        "chat"
+      ],
+      "models/initializeDefaultModel": [
+        "chat"
+      ],
+      "officeKit/generation": [
+        "workspace:write"
+      ],
+      "officeKit/render": [
+        "workspace:write"
+      ],
+      "officePreview/availability": [
+        "workspace:read"
+      ],
+      "officePreview/command": [
+        "workspace:read"
+      ],
+      "officePreview/events": [
+        "workspace:read"
+      ],
+      "officePreview/info": [
+        "workspace:read"
+      ],
+      "officePreview/input": [
+        "workspace:read"
+      ],
+      "officePreview/open": [
+        "workspace:read"
+      ],
+      "officePreview/pagePreview": [
+        "workspace:read"
+      ],
+      "officePreview/paint": [
+        "workspace:read"
+      ],
+      "officePreview/part": [
+        "workspace:read"
+      ],
+      "officePreview/presentation": [
+        "workspace:read"
+      ],
+      "officePreview/reconnect": [
+        "workspace:read"
+      ],
+      "officePreview/release": [
+        "workspace:read"
+      ],
+      "officePreview/retain": [
+        "workspace:read"
+      ],
+      "officePreview/selection": [
+        "workspace:read"
+      ],
+      "officePreview/values": [
+        "workspace:read"
+      ],
+      "officePreview/viewport": [
+        "workspace:read"
+      ],
+      "permissionPresets/catalog": [
+        "chat"
+      ],
+      "permissionPresets/set": [
+        "permissions:write"
+      ],
+      "pluginEvents/follow": [
+        "settings:read"
+      ],
+      "pluginInventory/list": [
+        "settings:read"
+      ],
+      "pluginManager/cancelInstall": [
+        "settings:write"
+      ],
+      "pluginManager/inspect": [
+        "settings:read"
+      ],
+      "pluginManager/installBundle": [
+        "settings:write"
+      ],
+      "pluginManager/listBundles": [
+        "settings:read"
+      ],
+      "pluginManager/listPlugins": [
+        "settings:read"
+      ],
+      "pluginManager/listVersionExemptions": [
+        "settings:read"
+      ],
+      "pluginManager/listVersions": [
+        "settings:read"
+      ],
+      "pluginManager/readBundleDetail": [
+        "settings:read"
+      ],
+      "pluginManager/registries": [
+        "settings:read"
+      ],
+      "pluginManager/removeBundle": [
+        "settings:write"
+      ],
+      "pluginManager/setBundleEnabled": [
+        "settings:write"
+      ],
+      "pluginManager/setPluginEnabled": [
+        "settings:write"
+      ],
+      "pluginManager/setVersionExemption": [
+        "settings:write"
+      ],
+      "pluginManager/updateBundle": [
+        "settings:write"
+      ],
+      "pluginManager/waitForInstall": [
+        "settings:write"
+      ],
+      "pluginMarket/listIndexes": [
+        "settings:read"
+      ],
+      "pluginMarket/readEntryDetail": [
+        "settings:read"
+      ],
+      "pluginMarket/search": [
+        "settings:read"
+      ],
+      "pluginMarket/setIndexes": [
+        "settings:write"
+      ],
+      "readAloud/configure": [
+        "chat"
+      ],
+      "readAloud/follow": [
+        "chat"
+      ],
+      "readAloud/plan": [
+        "chat"
+      ],
+      "readAloud/sample": [
+        "chat"
+      ],
+      "readAloud/synthesize": [
+        "chat"
+      ],
+      "remoteConnection/cancel": [
+        "admin"
+      ],
+      "remoteConnection/create": [
+        "admin"
+      ],
+      "remoteConnection/decidePairing": [
+        "admin"
+      ],
+      "remoteConnection/loginUrl": [
+        "admin"
+      ],
+      "remoteConnection/pairingRequests": [
+        "admin"
+      ],
+      "remoteConnection/status": [
+        "admin"
+      ],
+      "schedule/catalog": [
+        "chat"
+      ],
+      "schedule/create": [
+        "chat"
+      ],
+      "schedule/deleteInactive": [
+        "chat"
+      ],
+      "schedule/deliveryLimits": [
+        "chat"
+      ],
+      "schedule/edit": [
+        "chat"
+      ],
+      "schedule/history": [
+        "chat"
+      ],
+      "schedule/list": [
+        "chat"
+      ],
+      "schedule/run": [
+        "chat"
+      ],
+      "schedule/view": [
+        "chat"
+      ],
+      "session.export": [
+        "sessions:read"
+      ],
+      "session/attachment": [
+        "chat"
+      ],
+      "session/cancel": [
+        "chat"
+      ],
+      "session/control": [
+        "chat"
+      ],
+      "session/create": [
+        "chat"
+      ],
+      "session/events": [
+        "chat"
+      ],
+      "session/follow": [
+        "chat"
+      ],
+      "session/fork": [
+        "chat"
+      ],
+      "session/list": [
+        "chat"
+      ],
+      "session/observeEvent": [
+        "chat"
+      ],
+      "session/observeProjections": [
+        "chat"
+      ],
+      "session/observeState": [
+        "chat"
+      ],
+      "session/page": [
+        "chat"
+      ],
+      "session/projections": [
+        "chat"
+      ],
+      "session/prompt": [
+        "chat"
+      ],
+      "session/rename": [
+        "chat"
+      ],
+      "session/search": [
+        "chat"
+      ],
+      "session/selectModel": [
+        "chat"
+      ],
+      "session/state": [
+        "chat"
+      ],
+      "session/updateQueue": [
+        "chat"
+      ],
+      "session/uploadFileBinary": [
+        "chat"
+      ],
+      "session/wait": [
+        "chat"
+      ],
+      "sessionFeedback/record": [
+        "chat"
+      ],
+      "sessionReferenceResolver/candidates": [
+        "chat"
+      ],
+      "settings/describe": [
+        "settings:read"
+      ],
+      "settings/mutate": [
+        "settings:write"
+      ],
+      "settings/openSettingsDocument": [
+        "settings:write"
+      ],
+      "settings/replace": [
+        "settings:write"
+      ],
+      "settings/update": [
+        "settings:write"
+      ],
+      "skills/list": [
+        "chat",
+        "settings:read",
+        "workspace:read"
+      ],
+      "speech/cancelPreparation": [
+        "chat"
+      ],
+      "speech/catalog": [
+        "chat"
+      ],
+      "speech/configure": [
+        "chat"
+      ],
+      "speech/follow": [
+        "chat"
+      ],
+      "speech/prepare": [
+        "chat"
+      ],
+      "speech/transcribe": [
+        "chat"
+      ],
+      "subagents/interruptByUser": [
+        "chat"
+      ],
+      "subagents/prompt": [
+        "chat"
+      ],
+      "subagents/selectModelByUser": [
+        "chat"
+      ],
+      "terminal/attach": [
+        "terminal"
+      ],
+      "terminal/close": [
+        "terminal"
+      ],
+      "terminal/create": [
+        "terminal"
+      ],
+      "terminal/environment": [
+        "terminal"
+      ],
+      "terminal/handBack": [
+        "terminal"
+      ],
+      "terminal/list": [
+        "terminal"
+      ],
+      "terminal/rename": [
+        "terminal"
+      ],
+      "terminal/retain": [
+        "terminal"
+      ],
+      "terminal/shells": [
+        "terminal"
+      ],
+      "terminal/watch": [
+        "terminal"
+      ],
+      "toolResults/watch": [
+        "chat"
+      ],
+      "userQuestions/answer": [
+        "chat"
+      ],
+      "userQuestions/attachWait": [
+        "chat"
+      ],
+      "userQuestions/holdTimeout": [
+        "chat"
+      ],
+      "userQuestions/watchTimeout": [
+        "chat"
+      ],
+      "web/listProviders": [
+        "chat"
+      ],
+      "workspace/archiveAllSessions": [
+        "workspace:write"
+      ],
+      "workspace/archiveSession": [
+        "workspace:write"
+      ],
+      "workspace/create": [
+        "workspace:write"
+      ],
+      "workspace/delete": [
+        "workspace:write"
+      ],
+      "workspace/follow": [
+        "workspace:read"
+      ],
+      "workspace/initializeDefault": [
+        "workspace:write"
+      ],
+      "workspace/insertBefore": [
+        "workspace:write"
+      ],
+      "workspace/insertSessionBefore": [
+        "workspace:write"
+      ],
+      "workspace/pinSession": [
+        "workspace:write"
+      ],
+      "workspace/rename": [
+        "workspace:write"
+      ],
+      "workspace/unarchiveSession": [
+        "workspace:write"
+      ],
+      "workspace/unpinSession": [
+        "workspace:write"
+      ],
+      "workspaceFiles/changes": [
+        "workspace:read"
+      ],
+      "workspaceFiles/list": [
+        "workspace:read"
+      ],
+      "workspaceFiles/read": [
+        "workspace:read"
+      ],
+      "workspaceFiles/readBytes": [
+        "workspace:read"
+      ],
+      "workspaceFiles/search": [
+        "workspace:read"
+      ],
+      "workspaceFiles/stat": [
+        "workspace:read"
+      ]
+    },
+    "ownerOnly": [
+      "cuaAccess/animationsAvailable",
+      "cuaAccess/applicationIcons",
+      "cuaAccess/applications",
+      "cuaAccess/enablePersistentPtc",
+      "cuaAccess/openSettings",
+      "cuaAccess/previewAvailable",
+      "cuaAccess/ptcConfiguration",
+      "cuaAccess/requestPermission",
+      "cuaAccess/retryApproval",
+      "cuaAccess/revoke",
+      "cuaAccess/sessionAppIcon",
+      "cuaAccess/sessionApps",
+      "cuaAccess/setSystemInputBlocked",
+      "cuaAccess/systemInputConfiguration",
+      "cuaAccess/systemStatus",
+      "desktopFiles/applications",
+      "desktopFiles/canOpen",
+      "desktopFiles/open"
+    ],
+    "ownerOnlyPatterns": [
+      "cuaAccess/*",
+      "desktopFiles/*",
+      "dynamicCordisRunner/*",
+      "liveshareShares/*"
+    ],
+    "scopeRule": "Effective permission is the deployment rpcAllowlist intersected with this code scope map. owner is a wildcard; an endpoint with no mapping is owner-only.",
+    "unmapped": "owner-only"
   },
   "streaming": {
     "websocket": {
@@ -791,7 +1448,7 @@
   "ownerRoutes": {
     "source": "plugin-cloud/web-bundle/cordis.patch.yml#astronexus-client-gateway.config.ownerRouteAllowlist",
     "prefix": "/_astronexus/",
-    "auth": "gateway bearer or cookie; owner scope only",
+    "auth": "gateway bearer or cookie; the code scope map is enforced and unmapped routes are owner-only",
     "patterns": [
       "devices/*",
       "tasks/*",
@@ -807,7 +1464,144 @@
       "/_astronexus/tasks/stream",
       "/_astronexus/permissions/stream"
     ],
-    "notes": "Owner routes keep the existing owner API shapes. Patterns are relative to /_astronexus/. See docs/55-client-gateway.md section 4 for documented endpoints."
+    "notes": "Owner routes keep the existing owner API shapes. Patterns are relative to /_astronexus/. See docs/55-client-gateway.md section 4 for documented endpoints.",
+    "scopes": {
+      "brand": [
+        "chat"
+      ],
+      "brand/asset/*": [
+        "chat"
+      ],
+      "sessions/list": [
+        "sessions:read"
+      ],
+      "sessions/audit": [
+        "sessions:read"
+      ],
+      "sessions/export": [
+        "sessions:read"
+      ],
+      "sessions/archive": [
+        "sessions:write"
+      ],
+      "sessions/unarchive": [
+        "sessions:write"
+      ],
+      "sessions/delete": [
+        "sessions:write"
+      ],
+      "devices/list": [
+        "devices:read"
+      ],
+      "devices/stream": [
+        "devices:read"
+      ],
+      "devices/routes": [
+        "devices:read"
+      ],
+      "tasks/list": [
+        "devices:read"
+      ],
+      "tasks/stream": [
+        "devices:read"
+      ],
+      "devices/route": [
+        "devices:write"
+      ],
+      "devices/pair": [
+        "devices:write"
+      ],
+      "devices/rename": [
+        "devices:write"
+      ],
+      "devices/revoke": [
+        "devices:write"
+      ],
+      "devices/rotate": [
+        "devices:write"
+      ],
+      "tasks/cancel": [
+        "devices:write"
+      ],
+      "devices/client-releases": [
+        "updates:read"
+      ],
+      "devices/update-status": [
+        "updates:read"
+      ],
+      "devices/update-audit": [
+        "updates:read"
+      ],
+      "devices/client-releases-refresh": [
+        "updates:write"
+      ],
+      "devices/update": [
+        "updates:write"
+      ],
+      "devices/update-cancel": [
+        "updates:write"
+      ],
+      "memory/export": [
+        "memory:read"
+      ],
+      "memory/experience/export": [
+        "memory:read"
+      ],
+      "memory/episode/export": [
+        "memory:read"
+      ],
+      "memory/episode/list": [
+        "memory:read"
+      ],
+      "memory/forget": [
+        "memory:write"
+      ],
+      "memory/experience/forget": [
+        "memory:write"
+      ],
+      "memory/episode/forget": [
+        "memory:write"
+      ],
+      "memory/backfill": [
+        "memory:write"
+      ],
+      "permissions/pending": [
+        "permissions:read"
+      ],
+      "permissions/requests": [
+        "permissions:read"
+      ],
+      "permissions/grants": [
+        "permissions:read"
+      ],
+      "permissions/usage": [
+        "permissions:read"
+      ],
+      "permissions/stream": [
+        "permissions:read"
+      ],
+      "permissions/answer": [
+        "permissions:write"
+      ],
+      "permissions/revoke": [
+        "permissions:write"
+      ],
+      "domains": [
+        "admin"
+      ],
+      "domains/list": [
+        "admin"
+      ],
+      "domains/sessions": [
+        "admin"
+      ],
+      "domains/resolve": [
+        "admin"
+      ]
+    },
+    "ownerOnlyPatterns": [],
+    "scopeRule": "Effective permission is the deployment ownerRouteAllowlist intersected with this code scope map. owner is a wildcard; an unmapped route is owner-only.",
+    "unmapped": "owner-only"
   },
   "blocked": {
     "relativeRpcEndpoints": [
@@ -893,6 +1687,22 @@
       {
         "status": 401,
         "code": "gateway/invalid-refresh-token"
+      },
+      {
+        "status": 400,
+        "code": "gateway/invalid-scope"
+      },
+      {
+        "status": 400,
+        "code": "gateway/scope-not-requestable"
+      },
+      {
+        "status": 403,
+        "code": "gateway/insufficient-scope"
+      },
+      {
+        "status": 403,
+        "code": "gateway/owner-scope-required"
       }
     ]
   },
@@ -903,5 +1713,134 @@
     "tls": "The gateway does not terminate TLS. Use a TLS reverse proxy.",
     "origin": "If an Origin header is present it must exactly match allowedOrigins. Bearer requests may omit Origin.",
     "csrf": "Cookie-authenticated unsafe methods require an allowed Origin and x-astronexus-csrf. Bearer requests are exempt."
+  },
+  "scopes": {
+    "catalog": [
+      {
+        "name": "admin",
+        "risk": "high",
+        "description": "Gateway session management, domain policy and system-level account/deviceHub/remoteConnection/remoteAccess/appCast. Does not imply other scopes and cannot create pairing codes or approve elevation."
+      },
+      {
+        "name": "chat",
+        "risk": "medium",
+        "description": "Session conversation, events, models, commands, presets, subagents, jobs/goals/schedules, in-session approvals/questions, uploads and file reads."
+      },
+      {
+        "name": "credentials:read",
+        "risk": "high",
+        "description": "credentials/describe (safe summary only)."
+      },
+      {
+        "name": "credentials:write",
+        "risk": "high",
+        "description": "credentials/set and credentials/unset."
+      },
+      {
+        "name": "devices:read",
+        "risk": "medium",
+        "description": "Device list, routes, streams, device tasks and read-only deviceHub data."
+      },
+      {
+        "name": "devices:write",
+        "risk": "high",
+        "description": "Device routes, pairing, rename, revoke, rotate and task cancellation."
+      },
+      {
+        "name": "memory:read",
+        "risk": "medium",
+        "description": "Memory, experience and episode list/export."
+      },
+      {
+        "name": "memory:write",
+        "risk": "high",
+        "description": "Memory, experience and episode forget/backfill."
+      },
+      {
+        "name": "owner",
+        "risk": "highest",
+        "description": "Legacy wildcard scope. Satisfies every required scope. Only ownerSecret/launchToken login or an explicitly owner-created owner pairing code produces it."
+      },
+      {
+        "name": "permissions:read",
+        "risk": "medium",
+        "description": "Device permission pending/requests/grants/usage/stream."
+      },
+      {
+        "name": "permissions:write",
+        "risk": "high",
+        "description": "Device permission answer/revoke and permissionPresets/set."
+      },
+      {
+        "name": "sessions:read",
+        "risk": "medium",
+        "description": "Owner session list, audit and export."
+      },
+      {
+        "name": "sessions:write",
+        "risk": "high",
+        "description": "Owner session archive, unarchive and delete."
+      },
+      {
+        "name": "settings:read",
+        "risk": "medium",
+        "description": "Settings reads, plugin/market/inventory/events, MCP/connectors/skills lists."
+      },
+      {
+        "name": "settings:write",
+        "risk": "high",
+        "description": "Settings updates, plugin install/uninstall/enable/upgrade, market indexes, MCP restart and connector saves. Plugin install is host code execution."
+      },
+      {
+        "name": "terminal",
+        "risk": "high",
+        "description": "Terminal create, attach, watch and close."
+      },
+      {
+        "name": "updates:read",
+        "risk": "low",
+        "description": "Client release list, update status and update audit."
+      },
+      {
+        "name": "updates:write",
+        "risk": "high",
+        "description": "Release refresh and device update start/cancel."
+      },
+      {
+        "name": "workspace:read",
+        "risk": "medium",
+        "description": "Workspace metadata, workspaceFiles reads/search/stat/changes, read-only directory picker and office preview."
+      },
+      {
+        "name": "workspace:write",
+        "risk": "high",
+        "description": "Workspace create/rename/delete/initialize/archive/pin, directory creation, office generation and forgePanel."
+      }
+    ],
+    "highRisk": [
+      "admin",
+      "credentials:read",
+      "credentials:write",
+      "devices:write",
+      "memory:write",
+      "owner",
+      "permissions:write",
+      "sessions:write",
+      "settings:write",
+      "terminal",
+      "updates:write",
+      "workspace:write"
+    ],
+    "defaultPairing": [
+      "chat"
+    ],
+    "ownerScope": "owner",
+    "maxPerToken": 32,
+    "enforcement": "Every HTTP relay and WebSocket mux open must match the deployment allowlist and the code scope map. Authorization uses the live session scopes; access-token scopes are a display/audit snapshot. Unmapped endpoints are owner-only. executor/device traffic remains permanently denied.",
+    "notes": [
+      "Scopes are capability labels, not per-session or per-workspace resource ACLs.",
+      "ownerSecret and launchToken logins produce owner sessions. Owner-created pairing codes default to the configured safe default scopes.",
+      "Login and refresh never accept client-supplied scopes; refresh keeps the session's base scopes."
+    ]
   }
 }

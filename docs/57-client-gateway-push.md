@@ -100,7 +100,7 @@ DSH owner 可见事件 ──> Gateway Push Observer ──> Classifier/Dedupe �
 - **撤销**：当前 client logout → 删当前 client 的订阅；`logout {all:true}`、client management 撤销 client、签名密钥轮换/epoch 递增 → 删全部或对应 client 的订阅。已发出的通知无法撤回，因此 payload 必须无内容；app 打开后重新拉取状态。
 - **TTL/上限**：无心跳的订阅过期（建议 30 天）；每 client 订阅数有上限（建议 8）；provider 连续失败则停用。注册、列表、撤销都写审计。
 
-Owner scoping：查询全部按 `ownerId` 过滤；client 只能看到/撤销自己的订阅。设备 token（client-agent）不能用于 Gateway，也不接收 Gateway push；executor 事件不进入 push。未来 scopes/elevation 后，push 管理归 owner scope，不做匿名或设备级授权。
+Owner scoping：查询全部按 `ownerId` 过滤；client 只能看到/撤销自己的订阅。设备 token（client-agent）不能用于 Gateway，也不接收 Gateway push；executor 事件不进入 push。alpha.5 scopes 之后，`/client/push/*` 保持按当前 `sid` 的自助端点，不额外要求 owner scope；client 只能管理自己的订阅，owner 通过撤销 session 或关闭 push 配置来控制。
 
 ## 5. Deep link
 

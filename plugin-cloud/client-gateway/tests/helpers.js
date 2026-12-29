@@ -408,6 +408,7 @@ export function connectWebSocket({ port, headers = {}, path = "/api/remote.mux" 
     req.on("upgrade", (res, socket, head) => {
       const parser = new WebSocketFrameParser();
       const messages = [];
+      const closeFrames = [];
       const waiters = [];
       let closed = false;
       const deliver = () => {
@@ -424,6 +425,12 @@ export function connectWebSocket({ port, headers = {}, path = "/api/remote.mux" 
             deliver();
           } else if (frame.opcode === 8) {
             closed = true;
+            if (frame.payload.length >= 2) {
+              closeFrames.push({
+                code: frame.payload.readUInt16BE(0),
+                reason: frame.payload.subarray(2).toString("utf8"),
+              });
+            }
             for (const waiter of waiters.splice(0)) waiter.reject(new Error("WebSocket closed"));
           }
         }
@@ -438,6 +445,7 @@ export function connectWebSocket({ port, headers = {}, path = "/api/remote.mux" 
         status: res.statusCode,
         headers: res.headers,
         socket,
+        closeFrames,
         sendText(text) {
           socket.write(encodeFrame({ opcode: 1, payload: Buffer.from(text), mask: true }));
         },

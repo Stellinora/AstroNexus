@@ -126,6 +126,7 @@ test("loadConfig validates pairing lifetime and the optional QR gateway origin",
   );
   assert.equal(config.pairing.ttlSeconds, 120);
   assert.equal(config.pairing.gatewayUrl, "https://gateway.example.com");
+  assert.deepEqual(config.pairing.defaultScopes, ["chat"]);
   const fromEnv = loadConfig(base(), {
     CLIENT_GATEWAY_PAIRING_TTL_SECONDS: "45",
     CLIENT_GATEWAY_PAIRING_GATEWAY_URL: "https://pair.example.com",
@@ -136,5 +137,31 @@ test("loadConfig validates pairing lifetime and the optional QR gateway origin",
   assert.throws(
     () => loadConfig(base({ pairing: { gatewayUrl: "https://gateway.example.com/path" } }), {}),
     /origin/,
+  );
+});
+
+test("loadConfig validates safe pairing defaults and keeps elevation disabled", () => {
+  const defaults = loadConfig(base(), {});
+  assert.deepEqual(defaults.pairing.defaultScopes, ["chat"]);
+  assert.equal(defaults.elevation.enabled, false);
+  assert.equal(defaults.elevation.requestTtlSeconds, 600);
+  assert.equal(defaults.elevation.grantTtlSeconds, 900);
+  assert.equal(defaults.elevation.maxGrantTtlSeconds, 3600);
+  const configured = loadConfig(
+    base({ pairing: { defaultScopes: ["chat", "workspace:read"] } }),
+    {},
+  );
+  assert.deepEqual(configured.pairing.defaultScopes, ["chat", "workspace:read"]);
+  assert.throws(() => loadConfig(base({ pairing: { defaultScopes: [] } }), {}), /non-empty/);
+  assert.throws(() => loadConfig(base({ pairing: { defaultScopes: ["owner"] } }), {}), /high-risk|owner/);
+  assert.throws(() => loadConfig(base({ pairing: { defaultScopes: ["terminal"] } }), {}), /high-risk|owner/);
+  assert.throws(() => loadConfig(base({ pairing: { defaultScopes: ["unknown"] } }), {}), /unknown/);
+  assert.throws(
+    () => loadConfig(base({ elevation: { enabled: true } }), {}),
+    /elevation is not implemented/,
+  );
+  assert.throws(
+    () => loadConfig(base({ elevation: { grantTtlSeconds: 7200 } }), {}),
+    /must not exceed/,
   );
 });
