@@ -187,8 +187,40 @@ export class PushOutbox {
         continue;
       }
       summary.processed += 1;
+      const payload = this.payloadFor(entry);
       const targets = this.registry.dispatchTargets(ownerId);
       if (targets.length === 0) {
+        // A live app stream is itself a push consumer: it can receive attention events even
+        // before the killed-process UnifiedPush subscription has been registered. Prefer it
+        // when there are no provider targets at all; a stream write failure still falls through
+        // to the existing no-subscription retry.
+        if (this.streams !== undefined && typeof this.streams.activeSessions === "function") {
+          let streamed = 0;
+          for (const sessionId of this.streams.activeSessions()) {
+            let written = 0;
+            try {
+              written = this.streams.deliver(sessionId, payload);
+            } catch (error) {
+              this.log("push stream deliver failed:", error instanceof Error ? error.message : String(error));
+              written = 0;
+            }
+            if (typeof written === "number" && written > 0) streamed += 1;
+          }
+          if (streamed > 0) {
+            entry.status = "sent";
+            entry.lastError = undefined;
+            summary.delivered += 1;
+            this.audit.record({
+              event: "push.dispatch",
+              outcome: "ok",
+              kind: entry.kind,
+              provider: "stream",
+              attempt: entry.attempts + 1,
+            });
+            summary.results.push({ id: entry.id, kind: entry.kind, ok: true, delivered: streamed });
+            continue;
+          }
+        }
         entry.attempts += 1;
         entry.lastError = "gateway/push-no-subscriptions";
         this.audit.record({
@@ -204,7 +236,6 @@ export class PushOutbox {
         continue;
       }
 
-      const payload = this.payloadFor(entry);
       const priority = HIGH_PRIORITY_KINDS.has(entry.kind) ? "high" : "normal";
       const collapseKey =
         entry.target !== undefined && entry.target.sessionId !== undefined

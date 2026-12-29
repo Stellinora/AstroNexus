@@ -656,6 +656,9 @@ fallback when the app is killed or no stream is active.
   A failed stream write falls back to the provider. Multiple subscriptions for the same
   session do not produce duplicate stream writes. An outbox entry is `sent` when at least
   one target or stream delivered; existing retry semantics are unchanged.
+- With no provider subscriptions at all, an active stream is still a consumer: the outbox
+  writes the payload to the active stream and marks the entry sent. Keeping a UnifiedPush/FCM
+  subscription is still recommended as the killed-process fallback.
 - Session revocation, logout, logout-all and session revoke-all end the affected streams.
   Gateway shutdown ends all streams.
 - Audit: opening a stream records `push.stream`; stream delivery records `push.dispatch`

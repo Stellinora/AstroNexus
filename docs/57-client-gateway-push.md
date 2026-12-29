@@ -110,6 +110,7 @@ Owner scoping：查询全部按 `ownerId` 过滤；client 只能看到/撤销自
 - **鉴权与绑定**：沿用 `/client/auth/*` 的 owner 鉴权（Android bearer；支持的场景用 cookie）。流绑定到 access token 的 `sid`；不接受 query 里的 `sessionId`，也不接受 `clientId`。session 撤销、logout、logout-all、session revoke-all 会结束对应流。
 - **事件格式**：`event: push`，`data` 是第 3.2 节同一个 content-free payload v1 JSON（`{v,id,kind,ts,target}`）；不包含 token、endpoint、keys、消息或正文。流上只发送 attention 事件和 SSE 注释（`: connected`、`: keepalive`），不发送其他状态或历史。
 - **Presence 语义**：outbox 在 flush 时，对每个订阅目标的 `sessionId` 先尝试写活动流；成功则把该目标视为已送达并审计 `push.dispatch`（`provider:"stream"`），不再调用 UnifiedPush/FCM；该 session 的其他订阅也不重复写流。没有活动流或写入失败则回退 provider。entry 只要至少一个目标/流送达就标记 `sent`，其余重试语义不变。
+- **无订阅目标时**：只要存在活动流，outbox 也会把事件直接写给流（流本身是消费者）；App 仍建议保留 UnifiedPush 订阅作为进程被终止时的兜底。
 - **不重放**：流只在 app 连接期间存活；断线期间的事件不会补发。重连后客户端按第 6 节从 DSH 状态/快照重同步，不能假设流上有 cursor。
 - **审计**：流打开记录 `push.stream`；流送达记录 `push.dispatch`（`provider:"stream"`）。审计不记录 payload 内容、token 或响应数据。
 

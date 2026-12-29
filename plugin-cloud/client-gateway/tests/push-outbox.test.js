@@ -288,6 +288,43 @@ test("an active SSE stream suppresses the provider and marks the entry sent", as
   }
 });
 
+test("an active SSE stream can receive even when no provider subscription exists", async () => {
+  const fake = new FakePushProvider();
+  const delivered = [];
+  const streams = {
+    activeSessions: () => ["sid-stream-only"],
+    deliver: (_sessionId, payload) => {
+      delivered.push(payload);
+      return 1;
+    },
+  };
+  const outbox = new PushOutbox({
+    registry: {
+      dispatchTargets: () => [],
+      recordSuccess() {},
+      recordFailure() {},
+      removeUnregistered() {
+        return false;
+      },
+    },
+    providers: new PushProviderRegistry([fake]),
+    streams,
+    audit: { record() {} },
+    now: () => 1_000,
+    ttlMs: 60_000,
+  });
+
+  const queued = outbox.enqueue({ type: "job.finished", status: "completed", jobId: "job-stream-only" });
+  assert.equal(queued.ok, true);
+  const summary = await outbox.flush();
+
+  assert.equal(summary.delivered, 1);
+  assert.equal(fake.sent.length, 0);
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].kind, "job.completed");
+  assert.equal(outbox.entries.get(queued.entry.id).status, "sent");
+});
+
 test("a failed stream write falls back to the provider", async () => {
   let calls = 0;
   const streams = {
