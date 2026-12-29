@@ -51,11 +51,12 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 
 ## 本版要点（@PRODUCT_VERSION@）
 
-- **Client Gateway 核心（0.3.0-alpha.5）**：新增独立监听地址/端口的 owner 网关，作为独立 client-ui / Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
+- **Client Gateway 核心（0.3.0-alpha.6）**：新增独立监听地址/端口的 owner 网关，作为独立 client-ui / Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
 - **鉴权**：`/client/auth/login`（`launchToken` 或 `ownerSecret`）签发 Gateway access/refresh token；Web cookie、Android bearer；refresh 轮换；Gateway 内部持有 DSH owner cookie，不暴露给客户端。
 - **转发**：按 allowlist 转发 DSH Web RPC、`/_astronexus/*` owner routes、SSE、WebSocket `/api/remote.mux`、文件上传/导出；拒绝 `/_astronexus/executor/*` 和设备 token。
 - **安全**：CORS/Origin/Host/CSRF、审计、限流、token 撤销；不做开放代理；不做 DSH core patch。
 - **0.2.5 基础**：tool-first client update / identity domain / D3/D5 控制继续保留；client-agent 仍 `0.2.0`。
+- **alpha.6 新增**：elevation 端点（request/get/approve/deny/revoke，owner 且不同 session 批准、TTL、审计，默认 disabled，可用 `CLIENT_GATEWAY_ELEVATION_ENABLED=true` 开启）；DSH owner 事件 observer（设备权限请求/任务终态/client 更新，默认 disabled，可用 `CLIENT_GATEWAY_PUSH_OBSERVER_ENABLED=true` 开启）；UnifiedPush/WebPush（RFC 8291）provider；DSH 工具审批/提问/session turn 仍未自动推送。
 - **alpha.5 新增**：per-client scopes（20 个 scope、配对默认 `chat`、旧 token/session 兼容 `owner`、HTTP 与 mux 强制执行、owner-only 配对/会话管理、admin 限制）；push 订阅注册表（register/unregister/list、sid 绑定、撤销联动、FCM provider 抽象、内容无关 payload/outbox、审计）；manifest 增加 scopes 映射；elevation 端点仍未实现、DSH owner 事件 observer 尚未接入。
 - **alpha.4 新增**：owner 配对码 API（创建/列出/撤销，单次/过期/哈希存储，QR payload）；`/client/auth/login` 支持 `pairingCode`；Gateway 客户端会话列表/单个或全部撤销；Android RPC manifest 与一致性校验；push/background 设计文档。
 - **alpha.3 修复**：owner bootstrap 文件解析从 `dsh web: <url>` 行中提取 URL/token（alpha.2 的 `ownerSecret` 登录 503 已修复）；保留 alpha.2 的已有 profile 安装、DSH schema、entry-url 竞态修复。
