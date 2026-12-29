@@ -32,6 +32,10 @@ import {
   createDomainOwnerHandler,
   DOMAIN_OWNER_PATH,
 } from "./owner-routes.js";
+import {
+  createDomainModelTools,
+  domainToolApproval,
+} from "./model-tools.js";
 
 export const name = "astronexus-identity";
 export const inject = ["tools", "systemPrompt", "sessionProjections", "agents"];
@@ -85,6 +89,15 @@ const DENY_TOOLS = new Set([
   "document_recalculate",
   "plugin_manager",
   "plugin_market",
+  // 0.2.5 tool-first owner operations. These mutate identity domains, client updates, or
+  // episode state and must never be callable from plan/chat. Read-only 0.2.5 tools
+  // (domain_list, client_release_list, client_update_status, client_update_audit,
+  // permission_usage_list) are intentionally absent.
+  "domain_session_create",
+  "domain_resolve",
+  "episode_forget",
+  "client_update",
+  "client_update_cancel",
 ]);
 
 const PLAN_POLICY = `AstroNexus mode plan is enforced read-only: file writes, shell, workspace mutations, memory writes, and delegation tools are blocked. Follow the plan-mode guidance above; do not attempt mutating tool calls.`;
@@ -684,6 +697,17 @@ export async function apply(ctx, rawConfig = {}) {
 
   const identityService = createIdentityService(identityConfig, domainRuntime);
   const modeService = createModeService(ctx, projection, identityConfig, domainRuntime);
+  // One owner-operation instance backs both the owner HTTP routes and the owner-approved
+  // model tools, so validation, workspaceRoots, defaults and audit are identical.
+  const domainOperations = createDomainOwnerHandler({
+    ctx,
+    domainRuntime,
+    modeService,
+    clock,
+    dbPath,
+    log,
+  });
+  registerEffect(ctx, () => () => domainOperations.close());
   if (typeof ctx.provide === "function") {
     registerEffect(ctx, () => ctx.provide(IDENTITY_SERVICE, identityService));
     registerEffect(ctx, () => ctx.provide(MODE_SERVICE, modeService));
@@ -728,6 +752,19 @@ export async function apply(ctx, rawConfig = {}) {
         }
       },
     }));
+  }
+
+  // Owner approval for the two mutating identity-domain tools. Returning `ask` hands the
+  // decision to the DSH approval box; without an answerer (headless) the call fails closed.
+  // domain_list is read-only and is not gated.
+  if (typeof ctx.on === "function") {
+    const registerApproval = () =>
+      ctx.on("tools/pre-execute", async (exec, next) => {
+        const decision = domainToolApproval(exec);
+        return decision === undefined ? next() : decision;
+      });
+    if (typeof ctx.effect === "function") ctx.effect(registerApproval);
+    else registerApproval();
   }
 
   // A global monotonic guard is evaluated after pre-execute policy and before
@@ -994,31 +1031,34 @@ export async function apply(ctx, rawConfig = {}) {
       },
     }));
   };
+  const installDomainModelTools = (toolCtx) => {
+    const tools = toolCtx && toolCtx.tools;
+    if (!tools || typeof tools.register !== "function") return;
+    for (const tool of createDomainModelTools({
+      domainRuntime,
+      operations: domainOperations,
+    })) {
+      registerEffect(toolCtx, () => tools.register(tool));
+    }
+  };
   const installDomainOwnerRoutes = (host) => {
     const webServer = (host && host.webServer) || readService(ctx, "webServer");
     if (!webServer || typeof webServer.register !== "function") return;
-    const owner = createDomainOwnerHandler({
-      ctx,
-      domainRuntime,
-      modeService,
-      clock,
-      dbPath,
-      log,
-    });
     const dispose = webServer.register({
       kind: "prefix",
       path: DOMAIN_OWNER_PATH,
       // Explicit: the default is required, and a device bearer token must never pass.
       auth: "required",
-      handler: owner.handler,
+      handler: domainOperations.handler,
     });
     if (typeof dispose === "function") registerEffect(host || ctx, () => dispose);
-    registerEffect(host || ctx, () => () => owner.close());
   };
   if (typeof ctx.inject === "function") {
+    ctx.inject(["tools"], installDomainModelTools);
     ctx.inject(["commands"], registerModeCommand);
     ctx.inject(["webServer"], installDomainOwnerRoutes);
   } else {
+    installDomainModelTools(ctx);
     registerModeCommand(ctx);
     installDomainOwnerRoutes(ctx);
   }

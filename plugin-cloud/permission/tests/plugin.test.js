@@ -44,6 +44,73 @@ function authorizeBody(taskId, leaseId, overrides = {}) {
   return body;
 }
 
+function fakeDomainService({ bindings = {}, defaultDomainId = "default" } = {}) {
+  return {
+    defaultDomainId,
+    config: { defaultDomainId, domains: [] },
+    listDomains: () => [],
+    getDomain: () => undefined,
+    sessionDomain: (sessionId) => {
+      const domainId = bindings[sessionId];
+      if (domainId === undefined) return undefined;
+      return {
+        sessionId,
+        domainId,
+        source: domainId === "quarantine" ? "quarantine" : "owner",
+        parentSessionId: null,
+        scheduleId: null,
+        createdAt: 1,
+        updatedAt: 1,
+      };
+    },
+  };
+}
+
+/** Seed one permanent grant and one recorded use for the given origin session/domain. */
+async function usePermanentGrant(
+  h,
+  { agentId = "example-pc", sessionId, domainId, capability, tag },
+) {
+  const { task, lease } = await h.startTask({
+    agentId,
+    originSessionId: sessionId,
+    ...(domainId === undefined ? {} : { domainId }),
+  });
+  const pending = await h.callDevice(
+    "permission.authorize",
+    agentId,
+    authorizeBody(task.taskId, lease.leaseId, {
+      capability,
+      requested: "permanent",
+      clientRequestId: `${tag}-request`,
+    }),
+  );
+  assert.equal(pending.status, "pending");
+  const answered = await h.owner("POST", "/answer", {
+    body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
+  });
+  assert.equal(answered.status, 200);
+  const delivered = await h.callDevice("permission.wait", agentId, {
+    taskId: task.taskId,
+    leaseId: lease.leaseId,
+    requestId: pending.requestId,
+  });
+  assert.equal(delivered.status, "granted");
+  h.advance(10);
+  const used = await h.callDevice(
+    "permission.authorize",
+    agentId,
+    authorizeBody(task.taskId, lease.leaseId, {
+      capability,
+      requested: "permanent",
+      clientRequestId: `${tag}-use`,
+    }),
+  );
+  assert.equal(used.status, "granted");
+  await h.tasks.report(lease.leaseId, { kind: "done", summary: "usage seeded" }, h.now());
+  return { task, lease, grantId: delivered.grantId };
+}
+
 /**
  * End-to-end harness: one real SQLite file shared by the real task store and the permission
  * plugin's store, plus a captured gateway hook, a fake web server route table, and a real HTTP
@@ -322,11 +389,24 @@ async function waitFor(predicate, timeoutMs = 2_000) {
   }
 }
 
-test("no model permission tools, new service shape, device methods and required-auth owner route", async () => {
+test("one read-only usage model tool, new service shape, device methods and required-auth owner route", async () => {
   const h = await harness();
   try {
-    assert.deepEqual(inject, [], "the plugin must not hard-inject tools or sessions");
-    assert.equal(h.tools.length, 0, "no model-facing tool may be registered");
+    assert.deepEqual(inject, ["tools"], "only the model tool registry is a hard dependency");
+    assert.equal(h.tools.length, 1, "only the read-only usage tool may be registered");
+    assert.equal(h.tools[0]?.name, "permission_usage_list");
+    for (const forbidden of ["permission_request", "permission_answer", "permission_list"]) {
+      assert.equal(
+        h.tools.some((tool) => tool.name === forbidden),
+        false,
+        `${forbidden} must not be a model tool`,
+      );
+    }
+    assert.equal(
+      h.listeners.get("tools/pre-execute"),
+      undefined,
+      "the read-only usage tool must not be gated by an approval hook",
+    );
     assert.deepEqual([...h.deviceMethods.keys()].sort(), DEVICE_METHODS);
     assert.equal(h.deviceMethods.has("permission.answer"), false, "devices cannot answer");
 
@@ -2061,5 +2141,126 @@ test("device task domain flows into authorize/wait usage and owner domain filter
     assert.equal(service.usage("session-1").length, 0);
   } finally {
     await h.close();
+  }
+});
+
+test("permission_usage_list is read-only and scoped to the current session and trusted domain", async () => {
+  const domains = fakeDomainService({ bindings: { "session-1": "oss" } });
+  const h = await harness({ extraServices: { astronexusDomains: domains } });
+  try {
+    await usePermanentGrant(h, {
+      sessionId: "session-1",
+      domainId: "oss",
+      capability: "cap.oss.one",
+      tag: "oss-one",
+    });
+    await usePermanentGrant(h, {
+      sessionId: "session-1",
+      domainId: "oss",
+      capability: "cap.oss.two",
+      tag: "oss-two",
+    });
+    await usePermanentGrant(h, {
+      sessionId: "session-1",
+      domainId: "closed",
+      capability: "cap.closed",
+      tag: "closed",
+    });
+    await usePermanentGrant(h, {
+      sessionId: "session-2",
+      domainId: "oss",
+      capability: "cap.other-session",
+      tag: "session-two",
+    });
+
+    const service = h.services.get("astronexusPermissions");
+    const before = service.usage("session-1", { domainId: "oss" }).length;
+    assert.equal(before, 4);
+    const tool = h.tools.find((candidate) => candidate.name === "permission_usage_list");
+    assert.ok(tool, "permission_usage_list must be registered");
+    const exec = { agent: { id: "session-1", session: { id: "session-1" } } };
+
+    const result = await tool.execute({}, exec);
+    assert.equal(result.items.length, 4);
+    for (const item of result.items) {
+      assert.equal(item.sessionId, "session-1");
+      assert.equal(item.domainId, "oss");
+      assert.match(item.capability, /^cap\.oss\./);
+      assert.equal(
+        Object.keys(item).some((key) => /token|secret|password|credential/i.test(key)),
+        false,
+        "usage output must not carry credentials",
+      );
+    }
+    // Read-only: the ledger is unchanged, and no approval hook is registered by this plugin.
+    assert.equal(service.usage("session-1", { domainId: "oss" }).length, before);
+    assert.equal(h.listeners.get("tools/pre-execute"), undefined);
+
+    const filtered = await tool.execute({ deviceId: "example-pc", limit: 1 }, exec);
+    assert.equal(filtered.items.length, 1);
+    await assert.rejects(() => tool.execute({ domainId: "closed" }, exec), /does not accept/);
+    await assert.rejects(() => tool.execute({ sessionId: "session-2" }, exec), /does not accept/);
+    await assert.rejects(() => tool.execute({ allDomains: true }, exec), /does not accept/);
+    await assert.rejects(
+      () =>
+        tool.execute(
+          {},
+          { agent: { id: "session-unbound", session: { id: "session-unbound" } } },
+        ),
+      /no trusted identity domain/,
+    );
+    await assert.rejects(() => tool.execute({}, {}), /requires the current cloud session/);
+  } finally {
+    await h.close();
+  }
+});
+
+test("permission_usage_list uses the identity snapshot when no domain service is composed and fails closed when unresolved", async () => {
+  const identity = {
+    get: (target) => ({
+      domainId: target?.id === "session-1" ? "oss" : null,
+    }),
+  };
+  const h = await harness({ extraServices: { astronexusIdentity: identity } });
+  try {
+    await usePermanentGrant(h, {
+      sessionId: "session-1",
+      domainId: "oss",
+      capability: "cap.snapshot",
+      tag: "snapshot",
+    });
+    const tool = h.tools.find((candidate) => candidate.name === "permission_usage_list");
+    const result = await tool.execute(
+      {},
+      { agent: { id: "session-1", session: { id: "session-1" } } },
+    );
+    assert.equal(result.items.length, 2);
+    assert.equal(result.items[0].domainId, "oss");
+    await assert.rejects(
+      () =>
+        tool.execute(
+          {},
+          { agent: { id: "session-2", session: { id: "session-2" } } },
+        ),
+      /no trusted identity domain/,
+    );
+  } finally {
+    await h.close();
+  }
+
+  // No domain service and no identity snapshot: fail closed instead of widening to a default.
+  const bare = await harness();
+  try {
+    const tool = bare.tools.find((candidate) => candidate.name === "permission_usage_list");
+    await assert.rejects(
+      () =>
+        tool.execute(
+          {},
+          { agent: { id: "session-1", session: { id: "session-1" } } },
+        ),
+      /No trusted identity domain service/,
+    );
+  } finally {
+    await bare.close();
   }
 });

@@ -143,6 +143,8 @@ async function harness(options = {}) {
   const dbPath = options.dbPath ?? join(dir, "memory.db");
   const routes = [];
   const disposers = [];
+  const tools = new Map();
+  const hooks = {};
   let gateway;
   let currentPeer = options.peer;
   let closed = false;
@@ -163,6 +165,19 @@ async function harness(options = {}) {
     provide(name, service) {
       if (name === "astronexusGateway") gateway = service;
       return () => {};
+    },
+    tools: {
+      register(definition) {
+        tools.set(definition.name, definition);
+        return () => tools.delete(definition.name);
+      },
+    },
+    on(event, listener) {
+      (hooks[event] ??= []).push(listener);
+      return () => {
+        const index = hooks[event]?.indexOf(listener) ?? -1;
+        if (index >= 0) hooks[event].splice(index, 1);
+      };
     },
   };
   apply(ctx, {
@@ -221,6 +236,8 @@ async function harness(options = {}) {
     dir,
     dbPath,
     routes,
+    tools,
+    hooks,
     gateway,
     origin,
     setPeer(peer) {
@@ -678,6 +695,471 @@ test("owner SSE device snapshot carries the safe update summary", async () => {
     assert.equal(device.update.jobId, created.body.job.jobId);
     assert.equal(res.text.includes("reportToken"), false);
     res.emit("close");
+  } finally {
+    await h.close();
+  }
+});
+
+function rootExec(header = {}) {
+  return {
+    signal: { throwIfAborted() {} },
+    agent: {
+      id: "root-session",
+      session: {
+        id: "root-session",
+        header: { id: "root-session", isSeeded: false, ...header },
+      },
+    },
+  };
+}
+
+function childExec(header = {}) {
+  return {
+    signal: { throwIfAborted() {} },
+    agent: {
+      id: "child-session",
+      session: {
+        id: "child-session",
+        header: { id: "child-session", isSeeded: false, ...header },
+      },
+    },
+  };
+}
+
+function preExecuteOf(h) {
+  return h.hooks["tools/pre-execute"]?.[0];
+}
+
+test("registers the five client update tools and asks only for mutating calls", async () => {
+  const fixture = releaseFixture();
+  const h = await harness({
+    tokens: { "device-token-client1": "client1" },
+    agents: [staticDevice("client1")],
+    clientReleaseSigningKeys: fixture.keys,
+    clientReleaseFetch: fixture.fetchImpl,
+  });
+  try {
+    assert.deepEqual(
+      [...h.tools.keys()].sort(),
+      [
+        "client_release_list",
+        "client_update",
+        "client_update_audit",
+        "client_update_cancel",
+        "client_update_status",
+      ],
+    );
+    const preExecute = preExecuteOf(h);
+    assert.equal(typeof preExecute, "function");
+    const allowNext = async () => ({ kind: "allow" });
+    for (const name of ["client_release_list", "client_update_status", "client_update_audit"]) {
+      const decision = await preExecute({ name, arguments: {} }, allowNext);
+      assert.equal(decision.kind, "allow", `${name} must not require approval`);
+    }
+    const updateAsk = await preExecute(
+      {
+        name: "client_update",
+        arguments: { agentId: "client1", targetVersion: "0.2.1" },
+        agent: rootExec().agent,
+      },
+      allowNext,
+    );
+    assert.equal(updateAsk.kind, "ask");
+    assert.match(updateAsk.reason, /client1/);
+    assert.match(updateAsk.reason, /0\.2\.1/);
+    assert.match(updateAsk.reason, /verified official catalog/);
+    assert.match(updateAsk.displayReason.en, /client1/);
+    assert.match(updateAsk.displayReason.zh, /client1/);
+    const cancelAsk = await preExecute(
+      {
+        name: "client_update_cancel",
+        arguments: { jobId: "update-123", reason: "not now" },
+        agent: rootExec().agent,
+      },
+      allowNext,
+    );
+    assert.equal(cancelAsk.kind, "ask");
+    assert.match(cancelAsk.reason, /update-123/);
+    assert.match(cancelAsk.reason, /not now/);
+    assert.match(cancelAsk.displayReason.en, /Only jobs not yet accepted/);
+    assert.match(cancelAsk.displayReason.zh, /尚未接受/);
+    const unrelated = await preExecute({ name: "workspace_roots", arguments: {} }, allowNext);
+    assert.equal(unrelated.kind, "allow");
+  } finally {
+    await h.close();
+  }
+});
+
+test("read-only update tools expose the verified catalog, safe status, and audit without secrets", async () => {
+  const fixture = releaseFixture();
+  const h = await harness({
+    tokens: { "device-token-client1": "client1" },
+    agents: [staticDevice("client1")],
+    clientReleaseSigningKeys: fixture.keys,
+    clientReleaseFetch: fixture.fetchImpl,
+  });
+  try {
+    h.setPeer(OWNER);
+    assert.equal((await refresh(h, {})).status, 200);
+    const releases = await h.tools.get("client_release_list").execute({}, {});
+    assert.equal(releases.releases.length, 1);
+    assert.equal(releases.releases[0].version, "0.2.1");
+    assert.equal(releases.releases[0].sourceRepository, OFFICIAL_CLIENT_REPOSITORY);
+    assert.equal(releases.refreshedAt > 0, true);
+    assert.equal(releases.truncated, false);
+    const releaseText = JSON.stringify(releases);
+    assert.equal(releaseText.includes("packageUrl"), false);
+    assert.equal(releaseText.includes("manifestText"), false);
+    assert.equal(releaseText.includes("http"), false);
+    assert.equal(releaseText.includes("reportToken"), false);
+
+    // Read-only tools work without an agent/session and without approval.
+    const emptyStatus = await h.tools.get("client_update_status").execute({}, {});
+    assert.deepEqual(emptyStatus.jobs, []);
+    assert.equal(emptyStatus.job, null);
+    assert.equal(emptyStatus.found, false);
+    const emptyAudit = await h.tools.get("client_update_audit").execute({}, {});
+    assert.ok(emptyAudit.audit.some((row) => row.outcome === "success" && row.reason?.includes("added=1")));
+
+    const created = await h.tools
+      .get("client_update")
+      .execute({ agentId: "client1", targetVersion: "0.2.1" }, rootExec());
+    assert.equal(created.job.state, "pending");
+    assert.equal(created.job.action, "wait");
+    assert.equal(created.job.targetVersion, "0.2.1");
+
+    const byJob = await h.tools.get("client_update_status").execute({ jobId: created.job.jobId }, {});
+    assert.equal(byJob.found, true);
+    assert.equal(byJob.job.jobId, created.job.jobId);
+    assert.equal(byJob.jobs.length, 1);
+    const byAgent = await h.tools.get("client_update_status").execute({ agentId: "client1" }, {});
+    assert.equal(byAgent.jobs.length, 1);
+    assert.equal(byAgent.jobs[0].agentId, "client1");
+    const allJobs = await h.tools.get("client_update_status").execute({ limit: 1 }, {});
+    assert.equal(allJobs.jobs.length, 1);
+    assert.equal(allJobs.truncated, false);
+
+    const audit = await h.tools.get("client_update_audit").execute({ jobId: created.job.jobId }, {});
+    assert.ok(audit.audit.some((row) => row.toState === "pending" && row.outcome === "accepted"));
+    const limitedAudit = await h.tools.get("client_update_audit").execute({ limit: 1 }, {});
+    assert.equal(limitedAudit.audit.length, 1);
+    assert.equal(limitedAudit.truncated, true);
+
+    // Offering hands the raw report token to the device only; status/audit must never show it.
+    const offer = await h.device("update-wait", {}, "device-token-client1");
+    const reportToken = offer.body.result.job.reportToken;
+    assert.ok(reportToken.length >= 32);
+    const afterOfferStatus = await h.tools
+      .get("client_update_status")
+      .execute({ jobId: created.job.jobId }, {});
+    const afterOfferAudit = await h.tools
+      .get("client_update_audit")
+      .execute({ jobId: created.job.jobId }, {});
+    assert.equal(JSON.stringify(afterOfferStatus).includes(reportToken), false);
+    assert.equal(JSON.stringify(afterOfferStatus).includes("reportToken"), false);
+    assert.equal(JSON.stringify(afterOfferAudit).includes(reportToken), false);
+    assert.equal(JSON.stringify(afterOfferAudit).includes("reportToken"), false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("mutating update tools ask the owner and fail closed without an answerer or root session", async () => {
+  const fixture = releaseFixture();
+  const h = await harness({
+    tokens: { "device-token-client1": "client1" },
+    agents: [staticDevice("client1")],
+    clientReleaseSigningKeys: fixture.keys,
+    clientReleaseFetch: fixture.fetchImpl,
+  });
+  try {
+    h.setPeer(OWNER);
+    assert.equal((await refresh(h, {})).status, 200);
+    const preExecute = preExecuteOf(h);
+    const allowNext = async () => ({ kind: "allow" });
+
+    // The approval seam resolves `ask` only through an owner answerer. With no answerer (or a
+    // rejected/cancelled approval) DSH denies before the body; the gateway must never emit
+    // `allow` for a mutating update call, and a direct call without the root session fails.
+    const noAnswerer = await preExecute(
+      {
+        name: "client_update",
+        arguments: { agentId: "client1", targetVersion: "0.2.1" },
+        agent: rootExec().agent,
+      },
+      allowNext,
+    );
+    assert.equal(noAnswerer.kind, "ask");
+    assert.notEqual(noAnswerer.kind, "allow");
+
+    await assert.rejects(
+      () =>
+        h.tools
+          .get("client_update")
+          .execute({ agentId: "client1", targetVersion: "0.2.1" }, {}),
+      /owner root session/,
+    );
+    await assert.rejects(
+      () => h.tools.get("client_update_cancel").execute({ jobId: "update-x" }, {}),
+      /owner root session/,
+    );
+    const status = await h.tools.get("client_update_status").execute({}, {});
+    assert.deepEqual(status.jobs, []);
+    const audit = await h.tools.get("client_update_audit").execute({}, {});
+    assert.equal(audit.audit.some((row) => row.toState === "pending"), false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("client_update requires the root session and rejects child/subagent sessions", async () => {
+  const fixture = releaseFixture();
+  const h = await harness({
+    tokens: { "device-token-client1": "client1" },
+    agents: [staticDevice("client1")],
+    clientReleaseSigningKeys: fixture.keys,
+    clientReleaseFetch: fixture.fetchImpl,
+  });
+  try {
+    h.setPeer(OWNER);
+    assert.equal((await refresh(h, {})).status, 200);
+    const update = h.tools.get("client_update");
+    const cancel = h.tools.get("client_update_cancel");
+    const args = { agentId: "client1", targetVersion: "0.2.1" };
+
+    await assert.rejects(
+      () => update.execute(args, childExec({ origin: "subagent", parentSession: "root-session" })),
+      /owner root session/,
+    );
+    await assert.rejects(
+      () => update.execute(args, childExec({ parentSession: "root-session" })),
+      /owner root session/,
+    );
+    await assert.rejects(
+      () => update.execute(args, childExec({ isSeeded: true })),
+      /owner root session/,
+    );
+    await assert.rejects(
+      () => update.execute(args, childExec({ origin: "side" })),
+      /owner root session/,
+    );
+    await assert.rejects(
+      () => update.execute(args, childExec({ origin: "rewind" })),
+      /owner root session/,
+    );
+    await assert.rejects(
+      () => update.execute(args, childExec({ delegationDepth: 1 })),
+      /owner root session/,
+    );
+    await assert.rejects(
+      () => cancel.execute({ jobId: "update-x" }, childExec({ origin: "subagent", parentSession: "root-session" })),
+      /owner root session/,
+    );
+    const status = await h.tools.get("client_update_status").execute({}, {});
+    assert.deepEqual(status.jobs, []);
+
+    // A genuine root session (no child metadata) succeeds.
+    const created = await update.execute(args, rootExec());
+    assert.equal(created.job.state, "pending");
+    assert.equal(created.job.agentId, "client1");
+  } finally {
+    await h.close();
+  }
+});
+
+test("client_update validates the official catalog target and refuses legacy/manual/desktop devices", async () => {
+  const fixture = releaseFixture();
+  const h = await harness({
+    tokens: { "device-token-client1": "client1" },
+    agents: [
+      staticDevice("legacy", { declared: [], version: "0.1.6" }),
+      staticDevice("manual", {
+        declared: [CLIENT_UPDATER_V1_CAPABILITY, CLIENT_UPDATER_MANUAL_CAPABILITY],
+      }),
+      staticDevice("desktop", {
+        declared: [
+          CLIENT_UPDATER_V1_CAPABILITY,
+          CLIENT_UPDATER_AUTO_CAPABILITY,
+          CLIENT_UPDATER_DESKTOP_CAPABILITY,
+        ],
+      }),
+      staticDevice("client1"),
+    ],
+    clientReleaseSigningKeys: fixture.keys,
+    clientReleaseFetch: fixture.fetchImpl,
+  });
+  try {
+    h.setPeer(OWNER);
+    assert.equal((await refresh(h, {})).status, 200);
+    const update = h.tools.get("client_update");
+    const exec = rootExec();
+
+    await assert.rejects(
+      () => update.execute({ agentId: "legacy", targetVersion: "0.2.1" }, exec),
+      /no updater capability/,
+    );
+    await assert.rejects(
+      () => update.execute({ agentId: "manual", targetVersion: "0.2.1" }, exec),
+      /manual updates/,
+    );
+    await assert.rejects(
+      () => update.execute({ agentId: "desktop", targetVersion: "0.2.1" }, exec),
+      /DSH Desktop/,
+    );
+    await assert.rejects(
+      () => update.execute({ agentId: "client1", targetVersion: "9.9.9" }, exec),
+      /not in the verified release catalog/,
+    );
+    await assert.rejects(
+      () => update.execute({ agentId: "missing", targetVersion: "0.2.1" }, exec),
+      /device not found/,
+    );
+
+    // Bodies carrying a URL/command/profile/sha256/manifest are rejected before any store call.
+    for (const extra of [
+      { url: "https://evil.example/x.tgz" },
+      { command: "sh -c evil" },
+      { profile: "desktop" },
+      { sha256: "a".repeat(64) },
+      { manifest: {} },
+    ]) {
+      await assert.rejects(
+        () => update.execute({ agentId: "client1", targetVersion: "0.2.1", ...extra }, exec),
+        /unexpected field/,
+      );
+    }
+    const status = await h.tools.get("client_update_status").execute({}, {});
+    assert.deepEqual(status.jobs, [], "refusals and unexpected fields must not create a job");
+    const audit = await h.tools.get("client_update_audit").execute({}, {});
+    for (const reason of [
+      "legacy-client",
+      "manual-only",
+      "desktop-manual",
+      "release-not-in-catalog",
+    ]) {
+      assert.ok(
+        audit.audit.some((row) => row.outcome === "rejected" && row.reason === reason),
+        `${reason} refusal must be audited`,
+      );
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("a tool-created update drains pull and waits for a running task before offering", async () => {
+  const fixture = releaseFixture();
+  const h = await harness({
+    tokens: { "device-token-client1": "client1" },
+    agents: [staticDevice("client1")],
+    clientReleaseSigningKeys: fixture.keys,
+    clientReleaseFetch: fixture.fetchImpl,
+  });
+  try {
+    h.setPeer(OWNER);
+    assert.equal((await refresh(h, {})).status, 200);
+    const created = await h.tools
+      .get("client_update")
+      .execute({ agentId: "client1", targetVersion: "0.2.1" }, rootExec());
+    assert.equal(created.job.state, "pending");
+
+    await h.gateway.tasks.submit({ agentId: "client1", objective: "queued during update" });
+    const drained = await h.device("pull", { capacity: 1 }, "device-token-client1");
+    assert.equal(drained.status, 200);
+    assert.deepEqual(drained.body.result.tasks, []);
+
+    // A running lease blocks the offer even though the job exists.
+    const claimed = await h.gateway.tasks.claim({
+      agentId: "client1",
+      capacity: 1,
+      now: Date.now(),
+      leaseTtlMs: 60_000,
+    });
+    assert.equal(claimed.length, 1);
+    const blocked = await h.device("update-wait", {}, "device-token-client1");
+    assert.equal(blocked.body.result.job, null);
+    await h.gateway.tasks.report(
+      claimed[0].lease.leaseId,
+      { kind: "done", summary: "finished" },
+      Date.now(),
+    );
+    await h.gateway.tasks.submit({ agentId: "client1", objective: "queued after the lease" });
+
+    const offered = await h.device("update-wait", {}, "device-token-client1");
+    assert.ok(offered.body.result.job);
+    assert.equal(offered.body.result.job.jobId, created.job.jobId);
+    const stillDrained = await h.device("pull", { capacity: 1 }, "device-token-client1");
+    assert.deepEqual(stillDrained.body.result.tasks, []);
+
+    // Cancelling the offered job (through the tool) releases the drain.
+    const cancelled = await h.tools
+      .get("client_update_cancel")
+      .execute({ jobId: created.job.jobId, reason: "not now" }, rootExec());
+    assert.equal(cancelled.job.state, "cancelled");
+    const resumed = await h.device("pull", { capacity: 1 }, "device-token-client1");
+    assert.equal(resumed.body.result.tasks.length, 1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("client_update_cancel is pre-acceptance only and audits refusals", async () => {
+  const fixture = releaseFixture();
+  const h = await harness({
+    tokens: { "device-token-client1": "client1" },
+    agents: [staticDevice("client1")],
+    clientReleaseSigningKeys: fixture.keys,
+    clientReleaseFetch: fixture.fetchImpl,
+  });
+  try {
+    h.setPeer(OWNER);
+    assert.equal((await refresh(h, {})).status, 200);
+    const update = h.tools.get("client_update");
+    const cancel = h.tools.get("client_update_cancel");
+    const exec = rootExec();
+
+    const first = await update.execute({ agentId: "client1", targetVersion: "0.2.1" }, exec);
+    const cancelled = await cancel.execute({ jobId: first.job.jobId, reason: "not now" }, exec);
+    assert.equal(cancelled.job.state, "cancelled");
+    const firstAudit = await h.tools
+      .get("client_update_audit")
+      .execute({ jobId: first.job.jobId }, {});
+    assert.ok(
+      firstAudit.audit.some(
+        (row) =>
+          row.outcome === "accepted" && row.toState === "cancelled" && row.reason === "not now",
+      ),
+    );
+
+    const second = await update.execute({ agentId: "client1", targetVersion: "0.2.1" }, exec);
+    const offer = await h.device("update-wait", {}, "device-token-client1");
+    const job = offer.body.result.job;
+    assert.equal(job.jobId, second.job.jobId);
+    const accepted = await h.device(
+      "update-report",
+      { jobId: job.jobId, state: "accepted" },
+      job.reportToken,
+    );
+    assert.equal(accepted.status, 200);
+    await assert.rejects(
+      () => cancel.execute({ jobId: job.jobId }, exec),
+      /before acceptance/,
+    );
+    const lateAudit = await h.tools
+      .get("client_update_audit")
+      .execute({ jobId: job.jobId }, {});
+    assert.ok(
+      lateAudit.audit.some(
+        (row) => row.outcome === "rejected" && row.reason === "cancel-after-acceptance",
+      ),
+    );
+    await assert.rejects(() => cancel.execute({ jobId: "update-missing" }, exec), /not found/);
+    const missingAudit = await h.tools
+      .get("client_update_audit")
+      .execute({ jobId: "update-missing" }, {});
+    assert.ok(
+      missingAudit.audit.some((row) => row.outcome === "rejected" && row.reason === "job-not-found"),
+    );
   } finally {
     await h.close();
   }

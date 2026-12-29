@@ -35,6 +35,7 @@ const identityProject = (value, fallback) =>
 const fallbackToolDomain = () => DEFAULT_DOMAIN_ID;
 const KINDS = ["fact", "preference", "decision", "workflow", "blocker", "reflection"];
 const EXPERIENCE_LIFECYCLES = ["active", "deprecated", "archived", "soft_deleted"];
+const MAX_EPISODE_FORGET_REASON_CHARS = 500;
 
 function readOptionalService(ctx, name) {
   if (ctx === null || ctx === undefined) return undefined;
@@ -428,6 +429,21 @@ export function apply(ctx, config = {}) {
   ctx.effect(() =>
     ctx.tools.register(memoryForgetTool(store, refresh, resolveToolDomain)),
   );
+  // Episode transcripts are owner-only data. The model may ask to forget one, but the call only
+  // reaches the store after the owner answers the DSH approval box; a headless host with no
+  // answerer refuses the ask and never executes the body. Without a pre-execute hook there is no
+  // approval path at all, so the destructive tool is not registered on such a host.
+  if (typeof ctx.on === "function") {
+    ctx.effect(() =>
+      ctx.on("tools/pre-execute", async (exec, next) => {
+        const decision = episodeForgetApproval(exec);
+        return decision === undefined ? next() : decision;
+      }),
+    );
+    ctx.effect(() =>
+      ctx.tools.register(episodeForgetTool(episodes, resolveToolDomain, recordAudit)),
+    );
+  }
   ctx.effect(() => ctx.tools.register(memoryExportTool(store, resolveToolDomain)));
   ctx.effect(() => ctx.tools.register(memoryStatsTool(store, resolveToolDomain)));
   ctx.effect(() =>
@@ -750,6 +766,148 @@ function memoryForgetTool(store, refresh, resolveDomain = fallbackToolDomain) {
         memoryId: event.memoryId,
         eventId: event.eventId,
         lifecycle: event.lifecycle,
+      };
+    },
+  };
+}
+
+function episodeForgetTool(episodes, resolveDomain = fallbackToolDomain, audit = () => {}) {
+  return {
+    name: "episode_forget",
+    description:
+      "Forget one conversation episode in the current session's trusted identity domain. The owner must approve this call in the approval box; without an answerer it fails closed. The transcript is permanently deleted and only a content-free tombstone remains.",
+    parameters: {
+      type: "object",
+      properties: {
+        episodeId: {
+          type: "integer",
+          minimum: 1,
+          description: "Episode id to forget.",
+        },
+        reason: {
+          type: "string",
+          description: `Optional owner-facing reason (at most ${MAX_EPISODE_FORGET_REASON_CHARS} characters).`,
+        },
+      },
+      required: ["episodeId"],
+      additionalProperties: false,
+    },
+    output: {
+      schema: objectSchema(
+        {
+          episodeId: { type: "number" },
+          lifecycle: { type: "string" },
+          forgottenAt: { type: "number" },
+          reason: { type: "string" },
+        },
+        ["episodeId", "lifecycle", "forgottenAt", "reason"],
+      ),
+      render: (_args, value) => renderText(value),
+    },
+    execute: async (args, exec) => {
+      const sessionId = toolSessionId(exec);
+      const record = (outcome, reason, detail, auditSessionId = sessionId) =>
+        audit({
+          actor: "owner",
+          action: "episode.forget",
+          ...(auditSessionId === "" ? {} : { sessionId: auditSessionId }),
+          outcome,
+          reason,
+          detail,
+        });
+      const input = args !== null && typeof args === "object" ? args : {};
+      if (
+        Object.prototype.hasOwnProperty.call(input, "domainId") ||
+        Object.prototype.hasOwnProperty.call(input, "allDomains")
+      ) {
+        const message =
+          "episode_forget does not accept a domain override; the session's trusted identity domain is used.";
+        record("denied", message, { episodeId: input.episodeId });
+        throw new Error(message);
+      }
+      const episodeId = input.episodeId;
+      if (!Number.isSafeInteger(episodeId) || episodeId < 1) {
+        const message = "episode_forget requires a positive integer episodeId";
+        record("denied", message, { episodeId });
+        throw new Error(message);
+      }
+      let reason;
+      try {
+        reason = parseEpisodeForgetReason(input.reason);
+      } catch (error) {
+        const message = errorMessage(error);
+        record("denied", message, { episodeId });
+        throw error;
+      }
+      let domainId;
+      try {
+        domainId = resolveDomain(exec);
+      } catch (error) {
+        const message = errorMessage(error);
+        record("denied", message, { episodeId });
+        throw error;
+      }
+      const current = await episodes.get(episodeId, { domainId });
+      if (current === undefined) {
+        const message = `episode not found: ${episodeId}`;
+        record("denied", message, { episodeId, domainId, crossDomain: false });
+        throw new Error(message);
+      }
+      if (current.lifecycle === "soft_deleted") {
+        const message = `episode already deleted: ${episodeId}`;
+        record(
+          "conflict",
+          message,
+          { episodeId, domainId, crossDomain: false },
+          current.sessionId,
+        );
+        throw new Error(message);
+      }
+      let result;
+      try {
+        result = await episodes.forget(episodeId, {
+          domainId,
+          ...(reason === undefined ? {} : { reason }),
+        });
+      } catch (error) {
+        record(
+          "error",
+          errorMessage(error),
+          { episodeId, domainId, crossDomain: false },
+          current.sessionId,
+        );
+        throw error;
+      }
+      if (result.alreadyForgotten) {
+        const message = `episode already deleted: ${episodeId}`;
+        record(
+          "conflict",
+          message,
+          { episodeId, domainId, crossDomain: false },
+          current.sessionId,
+        );
+        throw new Error(message);
+      }
+      const episode = result.episode;
+      record(
+        "ok",
+        reason ?? "",
+        {
+          episodeId,
+          domainId,
+          crossDomain: false,
+          turn: current.turn,
+          reflected: current.reflectedAt !== null,
+          transcriptMessages: current.transcript.length,
+          transcriptBytes: Buffer.byteLength(JSON.stringify(current.transcript)),
+        },
+        current.sessionId,
+      );
+      return {
+        episodeId: episode.episodeId,
+        lifecycle: episode.lifecycle,
+        forgottenAt: episode.forgottenAt ?? 0,
+        reason: episode.forgottenReason ?? "",
       };
     },
   };
@@ -1196,6 +1354,65 @@ function explicitOrToolSourceRef(explicit, exec) {
       ? undefined
       : String(explicit);
   return supplied ?? toolWriteSourceRef(exec);
+}
+
+function toolSessionId(exec) {
+  const agent = exec && exec.agent ? exec.agent : undefined;
+  const session = agent && agent.session ? agent.session : undefined;
+  if (session && typeof session.id === "string" && session.id.trim() !== "") {
+    return session.id.trim();
+  }
+  if (agent && typeof agent.id === "string" && agent.id.trim() !== "") {
+    return agent.id.trim();
+  }
+  return "";
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function approvalArg(value, fallback) {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return typeof value === "string" && value.trim() !== ""
+    ? value.trim().slice(0, 500)
+    : fallback;
+}
+
+/**
+ * Owner approval for the one destructive episode tool. The DSH approval pipeline turns this
+ * `ask` into the owner approval box. With no answerer (headless), the pipeline refuses the
+ * call, so the tool body never runs. Read-only memory tools return undefined and proceed.
+ */
+function episodeForgetApproval(exec) {
+  const name = typeof exec?.name === "string" ? exec.name : "";
+  if (name !== "episode_forget") return undefined;
+  const args =
+    exec?.arguments !== null && typeof exec?.arguments === "object" ? exec.arguments : {};
+  const episodeId = approvalArg(args.episodeId, "(episode)");
+  const reason = approvalArg(args.reason, "");
+  const suffix = reason === "" ? "" : ` (${reason})`;
+  return {
+    kind: "ask",
+    reason: `approve forgetting episode ${episodeId}${suffix}`,
+    displayReason: {
+      en: `Forget episode ${episodeId}? Its transcript will be permanently deleted; only a content-free tombstone remains.${reason === "" ? "" : ` Reason: ${reason}`}`,
+      zh: `要遗忘片段 ${episodeId} 吗？其对话记录将被永久删除，只保留不含内容的墓碑。${reason === "" ? "" : `原因：${reason}`}`,
+    },
+  };
+}
+
+function parseEpisodeForgetReason(value) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw new Error("reason must be a string");
+  const text = value.trim();
+  if (text === "") throw new Error("reason must be a non-empty string when provided");
+  if (text.length > MAX_EPISODE_FORGET_REASON_CHARS) {
+    throw new Error(
+      `reason must be at most ${MAX_EPISODE_FORGET_REASON_CHARS} characters`,
+    );
+  }
+  return text;
 }
 
 function lastUserText(messages) {

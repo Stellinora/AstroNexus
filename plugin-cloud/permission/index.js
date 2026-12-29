@@ -13,7 +13,9 @@
  *     when the 0.3 session services are composed;
  *   - the owner API requires `peer.principal.kind === "owner"` and registers with the web
  *     server's default required auth;
- *   - no request/answer/list model tool is registered anywhere in this plugin.
+ *   - the only model tool is the read-only `permission_usage_list`; no request/answer/list
+ *     mutation tool is registered anywhere in this plugin, and the usage tool is scoped to the
+ *     calling session and its trusted identity domain (never all-domain owner data).
  *
  * @module @astronexus/dsh-plugin-permission
  */
@@ -39,11 +41,16 @@ import { HttpError, readJson, sendJson, splitRoute } from "./http.js";
 /** Stable Loader identity. */
 const name = "astronexus-permission";
 
-/** No hard dependency: gateway, webServer and 0.3 session services are read optionally. */
-const inject = [];
+/** `tools` is required for the read-only usage tool; gateway, webServer and 0.3 services are optional. */
+const inject = ["tools"];
 
 const OWNER_PATH = "/_astronexus/permissions";
 const OWNER_ACTOR = "owner";
+const TEXT_BLOCK = "text";
+
+function renderText(value) {
+  return [{ type: TEXT_BLOCK, text: JSON.stringify(value, null, 2) }];
+}
 
 // DSH 0.3 services used to verify that an origin cloud conversation still exists and is usable.
 // They are optional reads: minimal hosts and worker profiles do not compose them.
@@ -138,6 +145,70 @@ function apply(ctx, config = {}) {
     }
     return undefined;
   };
+  /**
+   * Resolve the model tool's current cloud session and trusted identity domain.
+   *
+   * The session comes only from `exec.agent`; a tool argument can never name another session
+   * or domain. The domain comes from the identity plugin's binding store (or its frozen snapshot
+   * when only that service is composed). A missing session, an unbound/quarantined domain, or a
+   * deployment with no trusted resolver fails closed rather than widening to every domain.
+   */
+  const resolveToolSession = (exec) => {
+    const agent = exec && exec.agent ? exec.agent : undefined;
+    const session = agent && agent.session ? agent.session : undefined;
+    const sessionId =
+      session && typeof session.id === "string" && session.id.trim() !== ""
+        ? session.id.trim()
+        : agent && typeof agent.id === "string" && agent.id.trim() !== ""
+          ? agent.id.trim()
+          : "";
+    if (sessionId === "") {
+      throw new Error("permission_usage_list requires the current cloud session.");
+    }
+    const domainService = readDomainService(ctx);
+    if (domainService !== undefined) {
+      let binding;
+      try {
+        binding =
+          typeof domainService.sessionDomain === "function"
+            ? domainService.sessionDomain(sessionId)
+            : undefined;
+      } catch {
+        binding = undefined;
+      }
+      const id =
+        binding && typeof binding.domainId === "string" ? binding.domainId.trim() : "";
+      if (id === "" || id === QUARANTINE_DOMAIN_ID) {
+        throw new Error(
+          "Current session has no trusted identity domain; permission usage is blocked.",
+        );
+      }
+      return { sessionId, domainId: id };
+    }
+    const identity = readService(ctx, "astronexusIdentity");
+    if (identity !== undefined) {
+      let snapshot;
+      try {
+        snapshot =
+          typeof identity.get === "function"
+            ? identity.get(session ?? agent ?? { id: sessionId })
+            : undefined;
+      } catch {
+        snapshot = undefined;
+      }
+      const id =
+        snapshot && typeof snapshot.domainId === "string" ? snapshot.domainId.trim() : "";
+      if (id === "" || id === QUARANTINE_DOMAIN_ID) {
+        throw new Error(
+          "Current session has no trusted identity domain; permission usage is blocked.",
+        );
+      }
+      return { sessionId, domainId: id };
+    }
+    throw new Error(
+      "No trusted identity domain service is available; permission usage is blocked.",
+    );
+  };
   const store = new SqlitePermissionStore(dbPath, {
     now: clock,
     defaultDomainId: initialDefaultDomainId,
@@ -177,6 +248,9 @@ function apply(ctx, config = {}) {
 
   if (typeof ctx.provide === "function") {
     effect(ctx, () => ctx.provide(PERMISSION_SERVICE, service));
+  }
+  if (ctx.tools && typeof ctx.tools.register === "function") {
+    effect(ctx, () => ctx.tools.register(permissionUsageListTool(store, resolveToolSession)));
   }
   effect(ctx, () => () => store.close());
 
@@ -968,6 +1042,121 @@ function grantView(grant, now) {
     revokeReason: grant.revokeReason,
     expiresAt: grant.expiresAt,
     state: grantState(grant, now),
+  };
+}
+
+const NULLABLE_STRING = { anyOf: [{ type: "string" }, { type: "null" }] };
+
+/**
+ * The read-only model tool for D5. It is scoped to the calling cloud session and its trusted
+ * identity domain; it cannot list another session or the owner's all-domain ledger. The view
+ * reuses the owner's explicit safe field list (no request/device credentials exist in the usage
+ * store and none are added here).
+ */
+function permissionUsageListTool(store, resolveToolSession) {
+  return {
+    name: "permission_usage_list",
+    description:
+      "List how this conversation's granted permissions were used, newest first. Read-only; scoped to the current session and its trusted identity domain. Never returns credentials.",
+    parameters: {
+      type: "object",
+      properties: {
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 500,
+          description: "Maximum rows, default 100.",
+        },
+        grantId: { type: "string", description: "Only uses of this grant." },
+        deviceId: { type: "string", description: "Only uses by this device." },
+      },
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: [
+                "usageId",
+                "domainId",
+                "grantId",
+                "requestId",
+                "sessionId",
+                "deviceId",
+                "capability",
+                "kind",
+                "grantedBy",
+                "approvalId",
+                "taskId",
+                "leaseId",
+                "clientRequestId",
+                "callId",
+                "usedAt",
+                "source",
+              ],
+              properties: {
+                usageId: { type: "string" },
+                domainId: { type: "string" },
+                grantId: { type: "string" },
+                requestId: NULLABLE_STRING,
+                sessionId: { type: "string" },
+                deviceId: { type: "string" },
+                capability: { type: "string" },
+                scope: { type: "object", additionalProperties: true },
+                kind: { type: "string" },
+                stopWhen: NULLABLE_STRING,
+                grantedBy: { type: "string" },
+                approvalId: { type: "string" },
+                taskId: { type: "string" },
+                leaseId: { type: "string" },
+                clientRequestId: { type: "string" },
+                callId: NULLABLE_STRING,
+                usedAt: { type: "number" },
+                source: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+      render: (_args, value) => renderText(value),
+    },
+    execute: async (args = {}, exec) => {
+      const input = args !== null && typeof args === "object" ? args : {};
+      if (
+        Object.prototype.hasOwnProperty.call(input, "domainId") ||
+        Object.prototype.hasOwnProperty.call(input, "allDomains") ||
+        Object.prototype.hasOwnProperty.call(input, "sessionId")
+      ) {
+        throw new Error(
+          "permission_usage_list does not accept a session or domain override; the current session's trusted identity domain is used.",
+        );
+      }
+      const { sessionId, domainId } = resolveToolSession(exec);
+      const options = { domainId };
+      if (input.limit !== undefined && input.limit !== null) {
+        const limit = Number(input.limit);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+          throw new Error("limit must be an integer between 1 and 500");
+        }
+        options.limit = limit;
+      }
+      for (const key of ["grantId", "deviceId"]) {
+        const value = input[key];
+        if (value === undefined || value === null) continue;
+        if (typeof value !== "string" || value.trim() === "") {
+          throw new Error(`${key} must be a non-empty string`);
+        }
+        options[key] = value;
+      }
+      return { items: store.usage(sessionId, options).map(usageView) };
+    },
   };
 }
 

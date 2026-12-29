@@ -63,6 +63,7 @@ import {
   fetchVerifiedClientReleases,
   loadClientReleaseSigningKeys,
 } from "./client-releases.js";
+import { clientUpdateApproval, clientUpdateTools } from "./client-update-tools.js";
 import { methodOf, readJson, send } from "./http.js";
 import { syncManagedRouteOverlay } from "./route-overlay.js";
 import { SqliteTemporaryApiKeyStore } from "@astronexus/dsh-domain/credentials/temporary-api-key-store.ts";
@@ -70,8 +71,8 @@ import { SqliteTemporaryApiKeyStore } from "@astronexus/dsh-domain/credentials/t
 /** Stable Loader identity. */
 const name = "astronexus-gateway";
 
-/** No hard service dependency: `webServer` is read optionally, see the module comment. */
-const inject = [];
+/** Model tools are how the owner drives client updates in 0.2.5; `webServer` stays optional. */
+const inject = ["tools"];
 
 /** Methods the gateway itself owns. A plugin must not replace one of these through the hook. */
 const BUILTIN_DEVICE_METHODS = new Set([
@@ -296,6 +297,25 @@ function apply(ctx, config = {}) {
       // Closing an already-closed store is not worth failing shutdown for.
     }
   });
+  // The owner approval pipeline turns these asks into the approval box. Without an answerer
+  // (headless/no owner) DSH's approval seam fails closed, so the mutating tool bodies never run.
+  if (typeof ctx.on === "function") {
+    const registerApproval = () =>
+      ctx.on("tools/pre-execute", async (exec, next) => {
+        const decision = clientUpdateApproval(exec);
+        return decision === undefined ? next() : decision;
+      });
+    if (typeof ctx.effect === "function") ctx.effect(registerApproval);
+    else registerApproval();
+  }
+  // Tool-first update control: the same stores and validation the owner HTTP route uses, with
+  // read-only tools ungated and the two mutating tools gated by the approval hook above.
+  if (ctx.tools !== undefined && typeof ctx.tools.register === "function") {
+    for (const tool of clientUpdateTools({ updateStore, deviceStore, clock })) {
+      if (typeof ctx.effect === "function") ctx.effect(() => ctx.tools.register(tool));
+      else ctx.tools.register(tool);
+    }
+  }
   const clientReleaseSigning = loadClientReleaseSigningKeys(config);
   if (clientReleaseSigning.error !== null) {
     log("client release signing keys:", clientReleaseSigning.error);

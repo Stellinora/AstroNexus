@@ -29,6 +29,7 @@ function createHost(options = {}) {
 	const services = new Map();
 	const sections = new Map();
 	const guards = [];
+	const tools = {};
 	const listeners = new Map();
 	const commandsMap = new Map();
 	const routes = [];
@@ -198,6 +199,12 @@ function createHost(options = {}) {
 			},
 		},
 		tools: {
+			register(tool) {
+				tools[tool.name] = tool;
+				return () => {
+					if (tools[tool.name] === tool) delete tools[tool.name];
+				};
+			},
 			guard(fn) {
 				guards.push(fn);
 				return () => {
@@ -219,6 +226,7 @@ function createHost(options = {}) {
 		commandsMap,
 		sections,
 		guards,
+		tools,
 		listeners,
 		routes,
 		webServer,
@@ -1453,4 +1461,358 @@ test("owner quarantine resolution is single-transition and audited", async () =>
 	const entries = await auditEntries(host.dbPath);
 	assert.ok(entries.some((entry) => entry.action === "domain.resolve" && entry.outcome === "ok"));
 	assert.ok(entries.some((entry) => entry.action === "domain.resolve" && entry.outcome === "conflict"));
+});
+
+function attachSession(host, session) {
+	const agent = { id: session.id, session };
+	host.agents.byId.set(session.id, agent);
+	host.emit("session/created", session);
+	return agent;
+}
+
+/**
+ * Simulate the DSH approval pipeline around a mutating tool. `ask` requires an answerer;
+ * without one the call fails closed before the tool body runs, and a deny does the same.
+ */
+async function callWithOwnerApproval(host, name, args, exec, answer) {
+	const preExecute = host.listeners.get("tools/pre-execute")?.[0];
+	assert.equal(typeof preExecute, "function", "tools/pre-execute hook is missing");
+	const decision = await preExecute(
+		{ name, arguments: args, agent: exec.agent },
+		async () => ({ kind: "allow" }),
+	);
+	if (decision && decision.kind === "ask") {
+		if (answer === undefined) throw new Error("NO_ANSWERER");
+		if (answer !== "allow") throw new Error("OWNER_DENIED");
+	}
+	return host.tools[name].execute(args, exec);
+}
+
+test("identity registers domain_list, domain_session_create and domain_resolve", async () => {
+	const host = await createHost({
+		now: 10_000,
+		config: {
+			domains: [
+				{
+					id: "oss-code",
+					label: "Open-source code",
+					defaultMode: "chat",
+					allowedModes: ["chat", "build"],
+					tools: { deny: ["bash"] },
+					autoMemory: false,
+				},
+			],
+		},
+	});
+	assert.deepEqual(Object.keys(host.tools).sort(), [
+		"domain_list",
+		"domain_resolve",
+		"domain_session_create",
+	]);
+});
+
+test("domain_list is read-only, reports the current domain and policy without approval", async () => {
+	const host = await createHost({
+		now: 10_000,
+		config: {
+			defaultDomainId: "oss-code",
+			domains: [
+				{
+					id: "oss-code",
+					label: "Open-source code",
+					defaultMode: "chat",
+					allowedModes: ["chat", "build"],
+					agentPreset: "standard",
+					permissionPreset: "read-only",
+					approvalPolicy: "ask",
+					workspaceRoots: ["/srv/allowed"],
+					tools: { deny: ["bash"] },
+					autoMemory: false,
+				},
+			],
+		},
+	});
+	const session = makeSession("list-actor", {
+		createdAt: 20_000,
+		cwd: "/srv/allowed/project",
+	});
+	const agent = attachSession(host, session);
+	const preExecute = host.listeners.get("tools/pre-execute")?.[0];
+	const decision = await preExecute(
+		{ name: "domain_list", arguments: {}, agent },
+		async () => ({ kind: "allow" }),
+	);
+	assert.equal(decision.kind, "allow");
+	const listed = await host.tools.domain_list.execute({}, { agent });
+	assert.equal(listed.currentDomainId, "oss-code");
+	assert.equal(listed.defaultDomainId, "oss-code");
+	assert.equal(listed.supportsSessionDomainInheritance, true);
+	const domain = listed.domains.find((entry) => entry.id === "oss-code");
+	assert.equal(domain.label, "Open-source code");
+	assert.deepEqual(domain.allowedModes, ["chat", "build"]);
+	assert.deepEqual(domain.workspaceRoots, ["/srv/allowed"]);
+	assert.deepEqual(domain.tools, { allow: [], deny: ["bash"] });
+	assert.equal(domain.autoMemory, false);
+	assert.equal(domain.agentPreset, "standard");
+	assert.equal(domain.permissionPreset, "read-only");
+	assert.equal(domain.approvalPolicy, "ask");
+});
+
+test("mutating domain tools ask the owner and fail closed without an answerer or on denial", async () => {
+	const host = await createHost({
+		now: 10_000,
+		config: {
+			domains: [{ id: "oss-code", defaultMode: "build", allowedModes: ["build"] }],
+		},
+	});
+	const session = makeSession("approval-actor", { createdAt: 20_000 });
+	const agent = attachSession(host, session);
+	const exec = { agent };
+	const preExecute = host.listeners.get("tools/pre-execute")?.[0];
+
+	const createAsk = await preExecute(
+		{ name: "domain_session_create", arguments: { domainId: "oss-code", cwd: "/work" }, agent },
+		async () => ({ kind: "allow" }),
+	);
+	assert.equal(createAsk.kind, "ask");
+	assert.match(createAsk.reason, /oss-code/);
+	assert.match(createAsk.reason, /\/work/);
+	assert.match(createAsk.displayReason.en, /oss-code/);
+	assert.match(createAsk.displayReason.zh, /oss-code/);
+
+	const resolveAsk = await preExecute(
+		{ name: "domain_resolve", arguments: { sessionId: "q-1", domainId: "oss-code" }, agent },
+		async () => ({ kind: "allow" }),
+	);
+	assert.equal(resolveAsk.kind, "ask");
+	assert.match(resolveAsk.reason, /q-1/);
+	assert.match(resolveAsk.displayReason.zh, /q-1/);
+
+	// No answerer (headless) and an owner denial both stop before the tool body.
+	const requestsBefore = host.sessionController.requests.length;
+	await assert.rejects(
+		callWithOwnerApproval(host, "domain_session_create", { domainId: "oss-code" }, exec, undefined),
+		/NO_ANSWERER/,
+	);
+	assert.equal(host.sessionController.requests.length, requestsBefore);
+	await assert.rejects(
+		callWithOwnerApproval(host, "domain_session_create", { domainId: "oss-code" }, exec, "deny"),
+		/OWNER_DENIED/,
+	);
+	assert.equal(host.sessionController.requests.length, requestsBefore);
+
+	// With an owner answer the same call proceeds through the shared owner logic.
+	const created = await callWithOwnerApproval(
+		host,
+		"domain_session_create",
+		{ domainId: "oss-code" },
+		exec,
+		"allow",
+	);
+	assert.equal(created.domainId, "oss-code");
+	assert.match(created.sessionId, /^session-/);
+	assert.equal(host.sessionController.requests.length, requestsBefore + 1);
+});
+
+test("domain_session_create binds a new session, enforces workspaceRoots and never switches the actor", async () => {
+	const base = mkdtempSync(join(tmpdir(), "astronexus-domain-tool-roots-"));
+	const root = join(base, "allowed");
+	const outside = join(base, "outside");
+	mkdirSync(root);
+	mkdirSync(outside);
+	try {
+		const host = await createHost({
+			now: 10_000,
+			config: {
+				domains: [
+					{
+						id: "scoped",
+						defaultMode: "chat",
+						allowedModes: ["chat", "build"],
+						agentPreset: "standard",
+						permissionPreset: "read-only",
+						approvalPolicy: "ask",
+						workspaceRoots: [root],
+					},
+					{ id: "archived", defaultMode: "build", allowedModes: ["build"], archived: true },
+				],
+			},
+		});
+		const actorSession = makeSession("actor", { createdAt: 20_000 });
+		const actorAgent = attachSession(host, actorSession);
+		const actorBindingBefore = host.domains.sessionDomain("actor");
+		assert.equal(actorBindingBefore.domainId, "default");
+
+		const created = await host.tools.domain_session_create.execute(
+			{ domainId: "scoped", cwd: join(root, "project") },
+			{ agent: actorAgent },
+		);
+		assert.match(created.sessionId, /^session-/);
+		assert.notEqual(created.sessionId, actorSession.id);
+		assert.equal(created.domainId, "scoped");
+		assert.equal(created.mode, "chat");
+		assert.equal(created.agentPreset, "standard");
+		const binding = host.domains.sessionDomain(created.sessionId);
+		assert.equal(binding.domainId, "scoped");
+		assert.equal(binding.source, "owner");
+		const createdAgent = host.agents.get(created.sessionId);
+		assert.equal(host.mode.get(createdAgent).mode, "chat");
+		assert.deepEqual(host.permissionPresets.calls.at(-1), {
+			sessionId: created.sessionId,
+			preset: "read-only",
+		});
+		assert.deepEqual(host.approval.policies.at(-1), {
+			sessionId: created.sessionId,
+			policy: "ask",
+		});
+
+		// The actor keeps its original domain; no tool argument can rebind it.
+		assert.equal(host.domains.sessionDomain("actor").domainId, "default");
+		assert.equal(host.mode.get(actorAgent).domainId, "default");
+
+		await assert.rejects(
+			host.tools.domain_session_create.execute(
+				{ domainId: "scoped", cwd: join(outside, "project") },
+				{ agent: actorAgent },
+			),
+			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
+		);
+		await assert.rejects(
+			host.tools.domain_session_create.execute({ domainId: "scoped" }, { agent: actorAgent }),
+			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_REQUIRED",
+		);
+		await assert.rejects(
+			host.tools.domain_session_create.execute(
+				{ domainId: "scoped", cwd: join(root, "project"), agentPreset: "other" },
+				{ agent: actorAgent },
+			),
+			(error) => error.code === "DOMAIN_AGENT_PRESET_MISMATCH",
+		);
+		await assert.rejects(
+			host.tools.domain_session_create.execute({ domainId: "missing" }, { agent: actorAgent }),
+			(error) => error.code === "DOMAIN_UNKNOWN",
+		);
+		await assert.rejects(
+			host.tools.domain_session_create.execute({ domainId: "archived" }, { agent: actorAgent }),
+			(error) => error.code === "DOMAIN_ARCHIVED",
+		);
+
+		// Only the one valid call reached DSH's session controller.
+		assert.equal(host.sessionController.requests.length, 1);
+		const entries = await auditEntries(host.dbPath);
+		const toolAudit = entries.find(
+			(entry) => entry.action === "domain.session.create" && entry.outcome === "ok",
+		);
+		assert.ok(toolAudit);
+		assert.equal(toolAudit.actor, "owner");
+		assert.equal(toolAudit.detail.via, "tool");
+		assert.equal(toolAudit.detail.actorSessionId, "actor");
+		assert.ok(
+			entries.some(
+				(entry) =>
+					entry.action === "domain.session.create"
+					&& entry.outcome === "denied"
+					&& entry.detail.code === "DOMAIN_WORKSPACE_ROOT_DENIED"
+					&& entry.detail.actorSessionId === "actor",
+			),
+		);
+	} finally {
+		rmSync(base, { recursive: true, force: true });
+	}
+});
+
+test("domain_resolve resolves another quarantine session once and never the current session", async () => {
+	const host = await createHost({
+		now: 10_000,
+		config: {
+			domains: [{ id: "closed-core", defaultMode: "build", allowedModes: ["build"] }],
+		},
+	});
+	const actorSession = makeSession("resolve-actor", { createdAt: 20_000 });
+	const actorAgent = attachSession(host, actorSession);
+	assert.equal(host.domains.sessionDomain("resolve-actor").domainId, "default");
+
+	const quarantined = makeSession("quarantined", { createdAt: 20_000, isSeeded: true });
+	attachSession(host, quarantined);
+	assert.equal(host.domains.sessionDomain("quarantined").domainId, "quarantine");
+
+	const resolved = await host.tools.domain_resolve.execute(
+		{ sessionId: "quarantined", domainId: "closed-core", reason: "owner resolved via tool" },
+		{ agent: actorAgent },
+	);
+	assert.equal(resolved.sessionId, "quarantined");
+	assert.equal(resolved.domainId, "closed-core");
+	assert.equal(resolved.source, "resolve");
+	assert.equal(host.domains.sessionDomain("quarantined").domainId, "closed-core");
+	assert.equal(host.domains.sessionDomain("resolve-actor").domainId, "default");
+
+	await assert.rejects(
+		host.tools.domain_resolve.execute(
+			{ sessionId: "quarantined", domainId: "closed-core" },
+			{ agent: actorAgent },
+		),
+		(error) => error.code === "DOMAIN_BINDING_CONFLICT",
+	);
+	await assert.rejects(
+		host.tools.domain_resolve.execute(
+			{ sessionId: "missing", domainId: "closed-core" },
+			{ agent: actorAgent },
+		),
+		(error) => error.code === "DOMAIN_BINDING_NOT_FOUND",
+	);
+	await assert.rejects(
+		host.tools.domain_resolve.execute(
+			{ sessionId: "resolve-actor", domainId: "closed-core" },
+			{ agent: actorAgent },
+		),
+		/cannot change the current session's domain/,
+	);
+
+	const entries = await auditEntries(host.dbPath);
+	const audit = entries.find(
+		(entry) => entry.action === "domain.resolve" && entry.outcome === "ok",
+	);
+	assert.ok(audit);
+	assert.equal(audit.sessionId, "quarantined");
+	assert.equal(audit.actor, "owner");
+	assert.equal(audit.detail.via, "tool");
+	assert.equal(audit.detail.actorSessionId, "resolve-actor");
+});
+
+test("0.2.5 mutating tool names are denied in chat/plan while read-only tools remain allowed", async () => {
+	const host = await createHost({ now: 10_000 });
+	const session = makeSession("guard-actor", { createdAt: 20_000 });
+	const agent = attachSession(host, session);
+	const guard = host.guards[0];
+	const mutating = [
+		"domain_session_create",
+		"domain_resolve",
+		"episode_forget",
+		"client_update",
+		"client_update_cancel",
+	];
+	const readOnly = [
+		"domain_list",
+		"client_release_list",
+		"client_update_status",
+		"client_update_audit",
+		"permission_usage_list",
+	];
+	// Build mode permits the tools; the domain/mode guard is the only gate here.
+	for (const name of mutating) assert.equal(guard({ agent, name }), undefined);
+
+	const command = host.commandsMap.get("mode");
+	const chat = await command.handler({ agent, rawInput: "chat", attachments: [] });
+	assert.equal(chat.kind, "success");
+	for (const name of mutating) {
+		assert.equal(guard({ agent, name }).info.code, "MODE_DENIED", name);
+	}
+	for (const name of readOnly) assert.equal(guard({ agent, name }), undefined, name);
+
+	const plan = await command.handler({ agent, rawInput: "plan", attachments: [] });
+	assert.equal(plan.kind, "success");
+	for (const name of mutating) {
+		assert.equal(guard({ agent, name }).info.code, "MODE_DENIED", name);
+	}
+	for (const name of readOnly) assert.equal(guard({ agent, name }), undefined, name);
 });

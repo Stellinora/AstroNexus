@@ -288,6 +288,7 @@ test("memory plugin registers knowledge and experience tools", async () => {
     const correct = ctx.tools.defs.get("memory_correct");
     const list = ctx.tools.defs.get("memory_list");
     const forget = ctx.tools.defs.get("memory_forget");
+    const episodeForget = ctx.tools.defs.get("episode_forget");
     const exportTool = ctx.tools.defs.get("memory_export");
     const statsTool = ctx.tools.defs.get("memory_stats");
     const expRemember = ctx.tools.defs.get("experience_remember");
@@ -302,6 +303,7 @@ test("memory plugin registers knowledge and experience tools", async () => {
       correct,
       list,
       forget,
+      episodeForget,
       exportTool,
       statsTool,
       expRemember,
@@ -1767,8 +1769,9 @@ test("memory owner HTTP forgets an episode, purges its transcript, and audits th
       await audit.close();
     }
 
-    // Raw episode transcripts are owner-only; the model gets no episode forget tool.
-    assert.equal(h.ctx.tools.defs.get("episode_forget"), undefined);
+    // Raw episode transcripts stay owner-only. The model can only request a forget through the
+    // approval-gated tool; the tool never returns transcript content.
+    assert.equal(typeof h.ctx.tools.defs.get("episode_forget")?.execute, "function");
   } finally {
     await h.close();
   }
@@ -2522,5 +2525,281 @@ test("memory backfill replays each session into its trusted domain and skips aut
     assert.equal(parseJsonl((await h.call("GET", "/episode/export?domainId=secrets")).body.jsonl).length, 0);
   } finally {
     await h.close();
+  }
+});
+
+/**
+ * Minimal model of the DSH tools/pre-execute approval pipeline for the episode-forget tests:
+ * an `ask` needs an answerer, `allowed-once` proceeds, and a missing/throwing answerer or a
+ * rejection fails closed before the tool body runs.
+ */
+async function runToolThroughApproval(ctx, name, args, exec, answerer) {
+  const preExecute = ctx.listeners.get("tools/pre-execute");
+  const gate =
+    typeof preExecute === "function"
+      ? await preExecute({ name, arguments: args }, async () => ({ kind: "allow" }))
+      : { kind: "allow" };
+  if (gate?.kind === "ask") {
+    if (typeof answerer !== "function") {
+      return { executed: false, code: "APPROVAL_UNAVAILABLE" };
+    }
+    let outcome;
+    try {
+      outcome = await answerer({ name, arguments: args });
+    } catch {
+      return { executed: false, code: "APPROVAL_UNAVAILABLE" };
+    }
+    if (outcome !== "allowed-once") {
+      return { executed: false, code: "APPROVAL_REJECTED" };
+    }
+  } else if (gate?.kind !== "allow") {
+    return { executed: false, code: "DENIED" };
+  }
+  const tool = ctx.tools.defs.get(name);
+  return { executed: true, value: await tool.execute(args, exec) };
+}
+
+test("episode_forget requires owner approval, stays in the trusted domain, audits, and returns only tombstone metadata", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-episode-forget-"));
+  const dbPath = join(dir, "memory.db");
+  const domains = fakeDomainService({
+    bindings: { "s-oss": "oss", "s-closed": "closed" },
+    domains: [{ id: "oss" }, { id: "closed" }],
+  });
+  const ctx = createContext();
+  try {
+    const seed = new SqliteEpisodeStore(dbPath);
+    let ossEpisode;
+    let closedEpisode;
+    try {
+      ossEpisode = await seed.record({
+        sessionId: "s-oss",
+        turn: 1,
+        transcript: [
+          { role: "user", text: "secret oss transcript", seq: 1, source: "human" },
+        ],
+        source: "human",
+        startedAt: 1,
+        endedAt: 2,
+        domainId: "oss",
+      });
+      closedEpisode = await seed.record({
+        sessionId: "s-closed",
+        turn: 1,
+        transcript: [
+          { role: "user", text: "secret closed transcript", seq: 1, source: "human" },
+        ],
+        source: "human",
+        startedAt: 1,
+        endedAt: 2,
+        domainId: "closed",
+      });
+    } finally {
+      await seed.close();
+    }
+
+    ctx.services.set("astronexusDomains", domains);
+    apply(ctx, { dbPath, bootTokenBudget: 200 });
+    const preExecute = ctx.listeners.get("tools/pre-execute");
+    assert.equal(typeof preExecute, "function", "episode_forget must register an approval hook");
+    const allowNext = async () => ({ kind: "allow" });
+    const ask = await preExecute(
+      {
+        name: "episode_forget",
+        arguments: { episodeId: ossEpisode.episodeId, reason: "cleanup" },
+      },
+      allowNext,
+    );
+    assert.equal(ask.kind, "ask");
+    assert.match(ask.reason, new RegExp(String(ossEpisode.episodeId)));
+    assert.match(ask.reason, /cleanup/);
+    assert.match(ask.displayReason.en, /cleanup/);
+    assert.match(ask.displayReason.zh, /cleanup/);
+    assert.deepEqual(
+      await preExecute({ name: "memory_search", arguments: { query: "x" } }, allowNext),
+      { kind: "allow" },
+      "read-only memory tools are not gated",
+    );
+
+    const tool = ctx.tools.defs.get("episode_forget");
+    assert.equal(typeof tool?.execute, "function");
+    const exec = sessionExec("s-oss");
+
+    await assert.rejects(
+      () =>
+        tool.execute(
+          { episodeId: closedEpisode.episodeId, domainId: "closed" },
+          exec,
+        ),
+      /does not accept a domain override/,
+    );
+    await assert.rejects(
+      () => tool.execute({ episodeId: closedEpisode.episodeId }, exec),
+      /episode not found/,
+      "a cross-domain episode must look missing",
+    );
+    await assert.rejects(
+      () => tool.execute({ episodeId: ossEpisode.episodeId }, sessionExec("s-unbound")),
+      /No trusted identity domain/,
+    );
+    await assert.rejects(
+      () => tool.execute({ episodeId: ossEpisode.episodeId, reason: "x".repeat(501) }, exec),
+      /at most 500 characters/,
+    );
+
+    const result = await tool.execute(
+      { episodeId: ossEpisode.episodeId, reason: "cleanup" },
+      exec,
+    );
+    assert.equal(result.episodeId, ossEpisode.episodeId);
+    assert.equal(result.lifecycle, "soft_deleted");
+    assert.equal(typeof result.forgottenAt, "number");
+    assert.equal(result.reason, "cleanup");
+    assert.equal(JSON.stringify(result).includes("secret oss transcript"), false);
+
+    await assert.rejects(
+      () => tool.execute({ episodeId: ossEpisode.episodeId }, exec),
+      /episode already deleted/,
+    );
+
+    const episodes = new SqliteEpisodeStore(dbPath);
+    try {
+      const tombstone = await episodes.get(ossEpisode.episodeId, { domainId: "oss" });
+      assert.equal(tombstone?.lifecycle, "soft_deleted");
+      assert.deepEqual(tombstone?.transcript, []);
+      assert.equal(tombstone?.forgottenReason, "cleanup");
+      const closed = await episodes.get(closedEpisode.episodeId, { domainId: "closed" });
+      assert.equal(closed?.lifecycle, "active");
+      assert.equal(closed?.transcript.length, 1);
+    } finally {
+      await episodes.close();
+    }
+
+    const audit = new SqliteSessionOpsAuditStore(dbPath);
+    try {
+      const entries = audit.list({ limit: 100 });
+      const ok = entries.find(
+        (entry) =>
+          entry.action === "episode.forget" &&
+          entry.outcome === "ok" &&
+          entry.detail?.episodeId === ossEpisode.episodeId,
+      );
+      assert.ok(ok, "successful forget must be audited");
+      assert.equal(ok.actor, "owner");
+      assert.equal(ok.sessionId, "s-oss");
+      assert.equal(ok.detail.domainId, "oss");
+      assert.equal(ok.detail.crossDomain, false);
+      assert.equal(ok.detail.transcriptMessages, 1);
+      assert.equal(ok.reason, "cleanup");
+      assert.ok(
+        entries.some(
+          (entry) =>
+            entry.action === "episode.forget" &&
+            entry.outcome === "denied" &&
+            /domain override/.test(entry.reason ?? ""),
+        ),
+        "a rejected domain override must be audited",
+      );
+      assert.ok(
+        entries.some(
+          (entry) =>
+            entry.action === "episode.forget" &&
+            entry.outcome === "denied" &&
+            /episode not found/.test(entry.reason ?? ""),
+        ),
+        "a cross-domain episode must be audited as not found",
+      );
+      assert.ok(
+        entries.some(
+          (entry) =>
+            entry.action === "episode.forget" &&
+            entry.outcome === "denied" &&
+            /No trusted identity domain/.test(entry.reason ?? ""),
+        ),
+        "an unresolved session must be audited",
+      );
+      assert.ok(
+        entries.some(
+          (entry) =>
+            entry.action === "episode.forget" &&
+            entry.outcome === "conflict" &&
+            entry.detail?.episodeId === ossEpisode.episodeId,
+        ),
+        "a repeat forget must be audited as a conflict",
+      );
+    } finally {
+      await audit.close();
+    }
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("episode_forget approval fails closed when the owner denies or no answerer exists", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-memory-episode-approval-"));
+  const dbPath = join(dir, "memory.db");
+  const ctx = createContext();
+  try {
+    const seed = new SqliteEpisodeStore(dbPath);
+    let episode;
+    try {
+      episode = await seed.record({
+        sessionId: "s-oss",
+        turn: 1,
+        transcript: [{ role: "user", text: "keep me", seq: 1, source: "human" }],
+        source: "human",
+        startedAt: 1,
+        endedAt: 2,
+        domainId: "oss",
+      });
+    } finally {
+      await seed.close();
+    }
+    ctx.services.set(
+      "astronexusDomains",
+      fakeDomainService({ bindings: { "s-oss": "oss" }, domains: [{ id: "oss" }] }),
+    );
+    apply(ctx, { dbPath, bootTokenBudget: 200 });
+    const exec = sessionExec("s-oss");
+
+    const noAnswerer = await runToolThroughApproval(
+      ctx,
+      "episode_forget",
+      { episodeId: episode.episodeId },
+      exec,
+      undefined,
+    );
+    assert.deepEqual(noAnswerer, { executed: false, code: "APPROVAL_UNAVAILABLE" });
+    const denied = await runToolThroughApproval(
+      ctx,
+      "episode_forget",
+      { episodeId: episode.episodeId },
+      exec,
+      async () => "rejected",
+    );
+    assert.deepEqual(denied, { executed: false, code: "APPROVAL_REJECTED" });
+
+    const episodes = new SqliteEpisodeStore(dbPath);
+    try {
+      const stillActive = await episodes.get(episode.episodeId, { domainId: "oss" });
+      assert.equal(stillActive?.lifecycle, "active");
+      assert.equal(stillActive?.transcript.length, 1);
+    } finally {
+      await episodes.close();
+    }
+
+    const allowed = await runToolThroughApproval(
+      ctx,
+      "episode_forget",
+      { episodeId: episode.episodeId },
+      exec,
+      async () => "allowed-once",
+    );
+    assert.equal(allowed.executed, true);
+    assert.equal(allowed.value.lifecycle, "soft_deleted");
+  } finally {
+    ctx.dispose();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

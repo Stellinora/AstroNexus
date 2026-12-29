@@ -85,8 +85,16 @@ test("gateway queue loop works with the retired agent_* tools absent", async () 
     });
     applyOrchestrate(ctx, { debug: true });
 
-    // D2: neither the gateway nor the retired orchestration package registers a model tool.
-    assert.deepEqual([...ctx.defs.keys()], []);
+    // D2: the retired agent_* tools stay absent; the gateway now owns the client-update tools.
+    const toolNames = [...ctx.defs.keys()].sort();
+    assert.deepEqual(toolNames, [
+      "client_release_list",
+      "client_update",
+      "client_update_audit",
+      "client_update_cancel",
+      "client_update_status",
+    ]);
+    assert.equal(toolNames.some((name) => name.startsWith("agent_")), false);
 
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const origin = `http://127.0.0.1:${server.address().port}${PATH}`;

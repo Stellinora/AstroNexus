@@ -110,7 +110,7 @@ export function createDomainOwnerHandler({
     }
     return auditStore;
   };
-  const recordAudit = (entry) => {
+  const recordAuditRaw = (entry) => {
     try {
       audit().record(entry);
     } catch (error) {
@@ -118,13 +118,33 @@ export function createDomainOwnerHandler({
     }
   };
 
-  function listRoute(res) {
-    sendJson(res, 200, {
+  /**
+   * Attach tool-route provenance without changing the owner HTTP audit shape. The actor is
+   * still `owner` because the DSH approval box is the owner's decision; the approving
+   * conversation session is recorded alongside it for tool calls.
+   */
+  const auditMeta = (entry, meta) => {
+    const extra = {};
+    if (meta && typeof meta.via === "string" && meta.via !== "") extra.via = meta.via;
+    if (meta && typeof meta.actorSessionId === "string" && meta.actorSessionId !== "") {
+      extra.actorSessionId = meta.actorSessionId;
+    }
+    return {
+      ...entry,
+      actor: meta && typeof meta.actor === "string" && meta.actor !== "" ? meta.actor : entry.actor,
+      ...(Object.keys(extra).length === 0
+        ? {}
+        : { detail: { ...(entry.detail ?? {}), ...extra } }),
+    };
+  };
+
+  function listRoute() {
+    return {
       ok: true,
       defaultDomainId: domainRuntime.defaultDomainId,
       supportsSessionDomainInheritance: domainRuntime.service.supportsSessionDomainInheritance,
       domains: domainRuntime.config.domains,
-    });
+    };
   }
 
   function preflightDefaults(domain) {
@@ -258,12 +278,13 @@ export function createDomainOwnerHandler({
     return { ok: true, roots: canonicalRoots };
   }
 
-  async function createSessionRoute(req, res) {
-    const input = recordOf(await readJson(req, maxBodyBytes));
+  async function createSessionRoute(input, res, meta = {}) {
+    const recordAudit = (entry) => recordAuditRaw(auditMeta(entry, meta));
     const domainId = textField(input, "domainId");
     const reason = optionalTextField(input, "reason");
     const cwd = optionalTextField(input, "cwd");
     const workspaceId = optionalTextField(input, "workspaceId");
+    const requestedAgentPreset = optionalTextField(input, "agentPreset");
     if (cwd !== undefined && workspaceId !== undefined) {
       throw new HttpError(
         400,
@@ -292,6 +313,25 @@ export function createDomainOwnerHandler({
       });
       throw new HttpError(409, `domain is archived: ${domainId}`, "DOMAIN_ARCHIVED");
     }
+    if (
+      domain.agentPreset !== null
+      && requestedAgentPreset !== undefined
+      && requestedAgentPreset !== domain.agentPreset
+    ) {
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "domain.session.create",
+        outcome: "denied",
+        reason: reason ?? "agentPreset is fixed by the domain policy",
+        detail: { domainId, requestedAgentPreset, domainAgentPreset: domain.agentPreset },
+      });
+      throw new HttpError(
+        409,
+        `domain "${domainId}" fixes agentPreset to "${domain.agentPreset}"`,
+        "DOMAIN_AGENT_PRESET_MISMATCH",
+      );
+    }
+    const agentPreset = domain.agentPreset ?? requestedAgentPreset ?? null;
     const controller = readService(ctx, "sessionController");
     if (!controller || typeof controller.create !== "function") {
       recordAudit({
@@ -361,7 +401,7 @@ export function createDomainOwnerHandler({
       const request = { sessionId };
       if (workspaceId !== undefined) request.workspaceId = workspaceId;
       else if (cwd !== undefined) request.cwd = cwd;
-      if (domain.agentPreset !== null) request.agentPreset = domain.agentPreset;
+      if (agentPreset !== null) request.agentPreset = agentPreset;
       created = await controller.create(request);
     } catch (error) {
       const mapped = mapControllerError(error);
@@ -491,17 +531,19 @@ export function createDomainOwnerHandler({
         defaultMode: domain.defaultMode,
       },
     });
-    sendJson(res, 200, {
+    const payload = {
       ok: true,
       sessionId,
       domainId,
       agentPreset: created.agentPreset ?? null,
       mode: domain.defaultMode,
-    });
+    };
+    if (res !== undefined) sendJson(res, 200, payload);
+    return payload;
   }
 
-  async function resolveRoute(req, res) {
-    const input = recordOf(await readJson(req, maxBodyBytes));
+  async function resolveRoute(input, res, meta = {}) {
+    const recordAudit = (entry) => recordAuditRaw(auditMeta(entry, meta));
     const sessionId = textField(input, "sessionId");
     const domainId = textField(input, "domainId");
     const reason = optionalTextField(input, "reason");
@@ -552,12 +594,14 @@ export function createDomainOwnerHandler({
       ...(reason === undefined ? {} : { reason }),
       detail: { domainId, source: binding.source },
     });
-    sendJson(res, 200, {
+    const payload = {
       ok: true,
       sessionId,
       domainId: binding.domainId,
       source: binding.source,
-    });
+    };
+    if (res !== undefined) sendJson(res, 200, payload);
+    return payload;
   }
 
   return {
@@ -575,17 +619,17 @@ export function createDomainOwnerHandler({
         const method = String(req.method ?? "GET").toUpperCase();
         if (route.tail === "" || route.tail === "list") {
           if (method !== "GET") return methodNotAllowed(res, "GET");
-          listRoute(res);
+          sendJson(res, 200, listRoute());
           return;
         }
         if (route.tail === "sessions") {
           if (method !== "POST") return methodNotAllowed(res, "POST");
-          await createSessionRoute(req, res);
+          await createSessionRoute(recordOf(await readJson(req, maxBodyBytes)), res);
           return;
         }
         if (route.tail === "resolve") {
           if (method !== "POST") return methodNotAllowed(res, "POST");
-          await resolveRoute(req, res);
+          await resolveRoute(recordOf(await readJson(req, maxBodyBytes)), res);
           return;
         }
         sendJson(res, 404, { ok: false, error: { message: "unknown route" } });
@@ -604,6 +648,17 @@ export function createDomainOwnerHandler({
         log(`domain owner route failed: ${error instanceof Error ? error.message : String(error)}`);
         sendJson(res, 500, { ok: false, error: { message: "internal error" } });
       }
+    },
+    // Shared with the model tools so owner HTTP and owner-approved tool calls execute the
+    // exact same validation, workspaceRoots, default-application and audit logic.
+    list() {
+      return listRoute();
+    },
+    createSession(input, meta) {
+      return createSessionRoute(input, undefined, meta);
+    },
+    resolve(input, meta) {
+      return resolveRoute(input, undefined, meta);
     },
     close() {
       if (auditStore !== undefined) {
