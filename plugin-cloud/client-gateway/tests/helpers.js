@@ -287,6 +287,7 @@ export async function startGatewayHarness(overrides = {}, options = {}) {
     },
     overrides,
   );
+  if (options.clearLaunchToken === true) config.upstream.launchToken = undefined;
   const disposers = [];
   const handlers = new Map();
   const provided = {};

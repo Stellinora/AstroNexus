@@ -157,6 +157,33 @@ export class UpstreamSession {
   }
 
   /**
+   * Read a launch token from a deployment-owned bootstrap file. The cloud image
+   * writes the signed Web entry URL there after the Web listener starts; the file
+   * is the fallback when the entry-url event was announced before this plugin
+   * registered its listener. The token stays in memory and is never returned.
+   */
+  readLaunchTokenFromFile() {
+    if (typeof this.config.launchTokenFile !== "string" || this.config.launchTokenFile === "") {
+      return undefined;
+    }
+    try {
+      const text = readFileSync(this.config.launchTokenFile, "utf8").trim();
+      if (text === "") return undefined;
+      let token = text;
+      const match = text.match(/https?:\/\/\S+/u);
+      if (match !== null) {
+        const parsed = new URL(match[0]);
+        token = parsed.searchParams.get("token") ?? "";
+      }
+      if (token === "") return undefined;
+      this.launchToken = token;
+      return token;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * Return a usable Cookie header, exchanging the retained launch token when needed.
    * @returns the private Cookie header.
    */

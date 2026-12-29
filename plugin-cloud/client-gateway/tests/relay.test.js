@@ -233,9 +233,10 @@ test("entry-url announced while the listener is starting still bootstraps the ow
 test("a deployment bootstrap file can supply the launch token", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-gateway-token-"));
   const file = join(dir, "owner-bootstrap-url");
-  writeFileSync(file, `http://127.0.0.1:3080/?token=${VALID_LAUNCH_TOKEN}\n`, { mode: 0o600 });
+  writeFileSync(file, `dsh web: http://127.0.0.1:3080/?token=${VALID_LAUNCH_TOKEN}\n`, { mode: 0o600 });
   const h = await startGatewayHarness(
-    { upstream: { launchToken: undefined, launchTokenFile: file } },
+    { upstream: { launchTokenFile: file } },
+    { clearLaunchToken: true },
   );
   try {
     const session = await login(h.gateway.port);
