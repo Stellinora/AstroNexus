@@ -1,7 +1,7 @@
-# Android RPC manifest（Client Gateway 0.3.0-alpha.6）
+# Android RPC manifest（Client Gateway 0.3.0）
 
 机器可读清单：[rpc-manifest.json](../../plugin-cloud/client-gateway/rpc-manifest.json)。  
-固定基座：`0.3.0-alpha.6` / DSH `0.3.0-rc.4`。Android 只通过 Client Gateway 访问 DSH，不直连 DSH Web，也不拿 DSH owner cookie。网关语义见 [55-client-gateway.md](../55-client-gateway.md)。
+固定基座：`0.3.0` / DSH `0.3.0-rc.4`。Android 只通过 Client Gateway 访问 DSH，不直连 DSH Web，也不拿 DSH owner cookie。网关语义见 [55-client-gateway.md](../55-client-gateway.md)。
 
 ## 1. Android 怎么消费
 

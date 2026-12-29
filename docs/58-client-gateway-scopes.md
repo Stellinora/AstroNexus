@@ -1,4 +1,4 @@
-# 58 · Client Gateway scopes 与提权设计（Cloud 0.3.0-alpha.6）
+# 58 · Client Gateway scopes 与提权设计（Cloud 0.3.0）
 
 > 状态：设计（2026-12-29）；alpha.5 已实现 scope model、HTTP/mux enforcement、配对默认 chat、admin 限制与 push 自助端点；alpha.6 已实现 elevation 端点（默认 disabled）。依据：[55 · Client Gateway](55-client-gateway.md)、[57 · 推送与后台行为](57-client-gateway-push.md)、[Gateway CONTRACT](../plugin-cloud/client-gateway/CONTRACT.md)、[0.3.0-alpha.5 计划](internal/58-0.3.0-alpha.5-计划.md)。DSH 基座固定 `0.3.0-rc.4`。
 >

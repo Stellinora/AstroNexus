@@ -51,30 +51,24 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 
 ## 本版要点（@PRODUCT_VERSION@）
 
-- **Client Gateway 核心（0.3.0-alpha.6）**：新增独立监听地址/端口的 owner 网关，作为独立 client-ui / Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
-- **鉴权**：`/client/auth/login`（`launchToken` 或 `ownerSecret`）签发 Gateway access/refresh token；Web cookie、Android bearer；refresh 轮换；Gateway 内部持有 DSH owner cookie，不暴露给客户端。
-- **转发**：按 allowlist 转发 DSH Web RPC、`/_astronexus/*` owner routes、SSE、WebSocket `/api/remote.mux`、文件上传/导出；拒绝 `/_astronexus/executor/*` 和设备 token。
-- **安全**：CORS/Origin/Host/CSRF、审计、限流、token 撤销；不做开放代理；不做 DSH core patch。
-- **0.2.5 基础**：tool-first client update / identity domain / D3/D5 控制继续保留；client-agent 仍 `0.2.0`。
-- **alpha.6 新增**：elevation 端点（request/get/approve/deny/revoke，owner 且不同 session 批准、TTL、审计，默认 disabled，可用 `CLIENT_GATEWAY_ELEVATION_ENABLED=true` 开启）；DSH owner 事件 observer（设备权限请求/任务终态/client 更新，默认 disabled，可用 `CLIENT_GATEWAY_PUSH_OBSERVER_ENABLED=true` 开启）；UnifiedPush/WebPush（RFC 8291）provider；DSH 工具审批/提问/session turn 仍未自动推送。
-- **alpha.5 新增**：per-client scopes（20 个 scope、配对默认 `chat`、旧 token/session 兼容 `owner`、HTTP 与 mux 强制执行、owner-only 配对/会话管理、admin 限制）；push 订阅注册表（register/unregister/list、sid 绑定、撤销联动、FCM provider 抽象、内容无关 payload/outbox、审计）；manifest 增加 scopes 映射；elevation 端点仍未实现、DSH owner 事件 observer 尚未接入。
-- **alpha.4 新增**：owner 配对码 API（创建/列出/撤销，单次/过期/哈希存储，QR payload）；`/client/auth/login` 支持 `pairingCode`；Gateway 客户端会话列表/单个或全部撤销；Android RPC manifest 与一致性校验；push/background 设计文档。
-- **alpha.3 修复**：owner bootstrap 文件解析从 `dsh web: <url>` 行中提取 URL/token（alpha.2 的 `ownerSecret` 登录 503 已修复）；保留 alpha.2 的已有 profile 安装、DSH schema、entry-url 竞态修复。
-- **alpha.2 修复**：新镜像会同步安装 `client-gateway` 到已有 Web profile；修复 `permission_usage_list` 的 DSH schema（`oneOf`）；Gateway 启动前先注册 entry-url 监听并支持 owner bootstrap 文件回退，避免启动竞态导致无法取得 DSH owner session。
-- **验证**：全量 `939 tests / 936 pass / 0 fail / 3 skipped`；workspace `52 passed`；Gateway 核心 45 tests（fake DSH upstream）。
-- **发行范围**：cloud 发行线；**预发布**；**多租户明确不做**。
+- **Client Gateway（0.3.0）**：独立监听地址/端口的 owner 网关，是独立 client-ui / Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。汇总 alpha.1–alpha.6：owner 登录/refresh、配对码、客户端会话撤销、per-client scopes、owner 批准的 elevation、push 订阅注册表、FCM/UnifiedPush 适配、DSH owner 事件 observer、Android RPC manifest。
+- **身份域与 tool-first 控制（0.2.4/0.2.5）**：身份域、memory/experience/episode/task/permission usage 隔离、client-agent 升级下发、签名 manifest、Workspace Domains UI；client update / identity domain / D3/D5 model tools 与 owner approval。
+- **client-agent 0.2.0**：签名更新 manifest、Linux headless updater helper；Desktop/Windows manual-only；`0.1.6` 及更早需手动安装 `0.2.0`。
+- **验证**：全量 `1027 tests / 1024 pass / 0 fail / 3 skipped`；workspace `52 passed`；Gateway 131 tests。
+- **发行范围**：cloud 发行线；**正式版**；**多租户明确不做**。client-ui 与 Android UI 由独立项目/并行工作交付，不包含在本 Release。
 
 ## 本版范围与已知限制（@CHANNEL@）
 
 - **发行边界**：本版本为@RELEASE_CHANNEL_LABEL@；发行本身@RELEASE_CUTOVER_NOTE@。当前镜像内 DSH 基座为 `@DSH_VERSION@`；本 Release 只发布该基座对应的云端镜像。
 - **平台/租户**：仅 `@IMAGE_PLATFORM@` 镜像；**单租户**。**多租户明确不做**；人的登录/认证与反向代理/TLS 仍按仓库决策暂缓。模板默认只绑回环或受控内网地址。
-- **Gateway 启用**：Web 镜像已装配 `astronexus-client-gateway`，但默认 `disabled`；必须设置 `CLIENT_GATEWAY_OWNER_SECRET`、`CLIENT_GATEWAY_TOKEN_SECRET`、`CLIENT_GATEWAY_ALLOWED_HOSTS`、`CLIENT_GATEWAY_ALLOWED_ORIGINS` 后启用。Gateway 监听 3090，DSH 上游 3080；容器内 entrypoint 设置 `CLIENT_GATEWAY_UPSTREAM_HOST`。Gateway 不终止 TLS，生产必须放在 TLS 反代之后。
+- **Gateway 启用**：Web 镜像已装配 `astronexus-client-gateway`，默认 `disabled`；必须设置 `CLIENT_GATEWAY_OWNER_SECRET`、`CLIENT_GATEWAY_TOKEN_SECRET`、`CLIENT_GATEWAY_ALLOWED_HOSTS`、`CLIENT_GATEWAY_ALLOWED_ORIGINS` 后启用。Gateway 监听 3090，DSH 上游 3080；容器内 entrypoint 设置 `CLIENT_GATEWAY_UPSTREAM_HOST`。Gateway 不终止 TLS，生产必须放在 TLS 反代之后。
 - **Gateway 边界**：client-ui / Android 全部走 Gateway；DSH Web UI 直连 DSH；client-agent 设备流量直连 `/_astronexus/executor/*`，Gateway 拒绝 executor/device token。Gateway 不是开放代理。
-- **Gateway alpha 限制**：尚无 owner 配对页/QR、客户端管理 UI、Android RPC manifest/codegen、push/background、管理 scopes/elevation 或稳定 API 翻译层；Android 需要实现 DSH RPC + `/api/remote.mux`。真实 DSH/Android 验收未完成。Gateway token 代表整个 owner 会话；DSH Web 登出不会自动撤销 Gateway 客户端，需 `/client/auth/logout {all:true}` 或轮换签名 secret。
-- **0.2.5 tool-first 边界**：写工具依赖 DSH owner approval；无 answerer 的 headless 环境拒绝执行；`client_update` 仅 root session、官方已验证 catalog、auto 设备。无 owner UI/CLI。
-- **身份域边界**：域绑定不写 DSH event；`visibility=global` 仅在域内生效；旧数据归入 `default` 域；普通 DSH 新会话不应用 default domain 的 preset/approval；DSH 原生 session 列表不按域过滤。
-- **client-agent 升级边界**：`0.1.6` 及更早必须手动安装 `0.2.0`；Desktop / Windows manual-only；Linux helper 与 `0.2.0 → 0.2.1` 真实验收未完成。
+- **Gateway 权限**：默认新配对码为 `["chat"]`；ownerSecret/launchToken 登录为 `owner`；旧 token/session 缺 scopes 按 `owner` 兼容。Elevation 默认 disabled（`CLIENT_GATEWAY_ELEVATION_ENABLED=true` 开启）；push observer 默认 disabled（`CLIENT_GATEWAY_PUSH_OBSERVER_ENABLED=true` 开启）。当前无 DSH Web 配对页/客户端管理 UI。
+- **Gateway 推送**：FCM/UnifiedPush 适配与内容无关 payload/outbox 已实现；observer 覆盖设备权限请求、任务终态和 client 更新结果，DSH 工具审批、`userQuestions/*`、session turn、DSH job/follow/scheduled-job 仍未自动产生推送；outbox 为内存态，无 HA；FCM/UnifiedPush 生产凭据未配置。
+- **Android/client-ui**：独立 UI 不包含在本 Release；Android 需要实现 DSH RPC + `/api/remote.mux`；manifest 提供 allowlist/端点/事件契约，但不包含每个方法的完整 payload/response schema；没有 Kotlin codegen。
+- **client-agent 升级**：`0.1.6` 及更早必须手动安装 `0.2.0`；Desktop / Windows manual-only；Linux helper 与 `0.2.0 → 0.2.1` 真实验收未完成。
+- **身份域边界**：域绑定不写 DSH event；`visibility=global` 仅在域内生效；旧数据归入 `default` 域；普通 DSH 新会话不应用 default domain 的 preset/approval；DSH 原生 session 列表不按域过滤；真实 DSH 0008/0009 运行验收未完成。
 - **B6 日志脱敏范围**：容器级 supervisor 覆盖继承 stdout/stderr 的 Node 与非 Node 子进程；不覆盖子进程绕过 stdout/stderr 直写文件/syslog/`/proc/1/fd/1`、历史日志以及非 UTF-8/加密编码。
-- **升级/回滚**：0.2.0/0.2.4/0.2.5 已完成真实升级；0.2.1/0.2.2/0.2.3 与跨 DSH 大版本回滚未演练；0.3.0-alpha.1 为预发布，不建议直接用于重要数据。B7 备份仍不包含 profile 用户层 provider/默认模型配置。
-- **后续范围**：alpha.2 配对/QR、客户端管理、Android manifest/codegen、push/background；alpha.3 管理 scopes/elevation、可选翻译层、全量 parity；Windows/portable、手机端、iOS 官方包按用户决定延后。
+- **升级/回滚**：0.2.0/0.2.4/0.2.5 已完成真实升级；0.2.1/0.2.2/0.2.3/0.3.0-alpha.* 与跨 DSH 大版本回滚未演练；0.3.0 部署前请先在隔离环境验证备份与恢复。B7 备份仍不包含 profile 用户层 provider/默认模型配置。
+- **后续范围**：DSH 工具审批/提问/session 事件 observer、FCM/UnifiedPush 生产发送、outbox 持久化/HA、配对/管理 UI、WebPush 前端偏好、Android/client-ui 联调与正式 APK 发布。
 - **凭据边界**：发布包不含任何密钥或机器私有配置。owner/启动日志、`dsh.env`、设备凭据与配对码均按敏感数据处理；不要粘贴到聊天、工单或公开 issue。

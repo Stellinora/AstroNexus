@@ -1,6 +1,6 @@
-# Client Gateway（Cloud 0.3.0-alpha.6 草案）
+# Client Gateway（Cloud 0.3.0）
 
-> 状态：网关核心已实现并在 lenovocentre 的 `0.3.0-alpha.6` 上完成真实 owner 登录、DSH RPC、owner-route 转发、配对码登录、会话撤销、per-client scopes、elevation 提权与 push 订阅验证；alpha.6 的 DSH owner 事件 observer 已启用（未配置推送 provider）。Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.0-alpha.6**；DSH 基座固定 `0.3.0-rc.4`。  
+> 状态：0.3.0 稳定版。网关核心已在 lenovocentre 的 alpha.6 上完成真实 owner 登录、DSH RPC、owner-route 转发、配对码登录、会话撤销、per-client scopes、elevation 提权与 push 订阅验证；DSH owner 事件 observer 已启用（未配置推送 provider）。Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.0**；DSH 基座固定 `0.3.0-rc.4`。  
 > 目标：独立 client-ui 与 Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
 
 ## 1. 流量边界

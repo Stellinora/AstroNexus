@@ -1,4 +1,4 @@
-# Client Gateway contract (Cloud 0.3.0-alpha.6)
+# Client Gateway contract (Cloud 0.3.0)
 
 This package is the separate-listener front door for independent `client-ui` and Android.
 It is not mounted by the current Docker image or profile; the wiring steps are at the end.
