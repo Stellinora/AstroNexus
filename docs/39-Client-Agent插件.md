@@ -44,6 +44,7 @@ Configure 页呈现 `cloudBaseUrl`、`pairingCode`、`allowedRoots`、`workingDi
 - Linux headless + systemd user 可安装独立 updater helper 自动更新；DSH Desktop 与 Windows 当前 manual-only。
 - 云端 owner API：`/_astronexus/devices/client-releases`、`client-releases-refresh`、`update`、`update-cancel`、`update-status`、`update-audit`；本版没有 owner 升级 UI/CLI。
 - 设备列表/SSE 返回安全的 `update` 摘要；不暴露 report token、URL 或命令。
+- 0.2.5 增加模型工具 `client_release_list` / `client_update_status` / `client_update_audit` / `client_update` / `client_update_cancel`；写操作需 owner approval，`client_update` 仅 root session。
 
 ## 设备协议
 
