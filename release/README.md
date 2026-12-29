@@ -26,11 +26,14 @@ Release 资产：
 
 安装与部署见 [Client Agent 说明](../plugin-client/client-agent/README.md)、[云端部署说明](../infra/docker/README.md)。
 
-## 手机端发布策略（2026-12-28）
+## 手机端发布（Android）
 
-手机端尚未实现；以下只记录发布策略，不代表已有产物。
+Android 客户端当前在 `mobile/`（AstroNexus fork of `sorsama/deepseek-harness-mobile`，尚未并入 AN git）；只保留 `astronexus` flavor，包名 `com.astronexus.mobile`，应用名 `AstroNexus`。当前 release APK 只用临时测试 keystore 验证过签名链路；正式发布仍待项目自己的 keystore 与 CI 接入。
 
-- **Android**：官方发布签名 APK，走 GitHub Releases。发布线标签待定（建议 `android-v*`）。release keystore、密码、alias 只放 GitHub Secrets，不进仓库；CI 构建、签名、校验并上传 APK 与 SHA-256。不强制上 Google Play；上架 Google Play 另行决策。
+- **Android**：官方发布签名 APK，走 GitHub Releases，标签 `android-v*`。release keystore、密码、alias 只放 GitHub Secrets，不进仓库；`mobile/.github/workflows/release.yml` 构建、签名、校验并上传 `AstroNexus-<版本>.apk` 与 `SHA256SUMS.txt`。不强制上 Google Play；上架 Google Play 另行决策。
+- 需要的 secrets：`ANDROID_RELEASE_KEYSTORE_BASE64`、`ANDROID_RELEASE_KEYSTORE_PASSWORD`、`ANDROID_RELEASE_KEY_ALIAS`、`ANDROID_RELEASE_KEY_PASSWORD`。
+- 构建命令：`./gradlew :app:assembleAstronexusRelease`（签名环境变量 `DSH_KEYSTORE` / `DSH_KEYSTORE_PASSWORD` / `DSH_KEY_ALIAS` / `DSH_KEY_PASSWORD`）；版本来自 `android-v<版本>` 标签。
+- Android push 使用 UnifiedPush（不依赖 GMS/FCM）；用户需安装 ntfy 等 distributor，Gateway 部署需配置 `CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS`（如 `ntfy.sh` 或自托管 host[:port]），否则发送 fail closed。
 - **iOS**：不发布官方 ipa、TestFlight 或 App Store 包；只保留 iOS 源码和 Xcode 构建说明，由部署者自行签名 / 构建。AN 不承担 Apple Developer Program、证书、描述文件、App Store Connect 与审核。
 - 官方只承诺 Android APK；自部署者可以自行构建 Android / iOS。以后若要官方 iOS 包，单独立项。
 

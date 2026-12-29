@@ -10,7 +10,7 @@
 - 推送注册、owner 归属、订阅生命周期都收口在 Gateway；Android 与 client-ui 不直连 DSH，不接触 DSH owner cookie。
 - Android v1 使用 **UnifiedPush**（自托管 ntfy/distributor，WebPush `aes128gcm`，无 VAPID），不要求 Google/FCM 注册；FCM data-only 仅作兼容/后置。client-ui Web 用 **SSE（前台）+ WebPush（后台，后续）**。provider 密钥不进仓库、不进客户端。
 - 后台不靠常驻长连接：断线或进程被杀后由 push 唤醒，短同步后恢复；会话事件用 `seq`/`beforeSeq` 续传，owner SSE 用列表快照重同步。
-- alpha.4 只交付本文与契约（事件种类、payload、注册 API、deep link、manifest 字段）；push registry、发送与 Android 集成在后续阶段。
+- alpha.4 交付本文与契约；alpha.5 已实现 Gateway push registry/provider/outbox；alpha.6 已实现 DSH owner 事件 observer；Android UnifiedPush 集成已落地。
 
 ## 2. 事件分类：push vs pull
 
