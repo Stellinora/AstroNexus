@@ -55,6 +55,14 @@ function boolean(value, field, fallback) {
   return value;
 }
 
+function envBoolean(value, field, fallback) {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "boolean") return value;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  fail(`${field} must be a boolean`);
+}
+
 function stringList(value, field) {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
@@ -338,7 +346,11 @@ export function loadConfig(raw = {}, env = process.env) {
   if (typeof observerConfig !== "object" || Array.isArray(observerConfig)) {
     fail("push.observer must be an object");
   }
-  const pushObserverEnabled = boolean(observerConfig.enabled, "push.observer.enabled", false);
+  const pushObserverEnabled = envBoolean(
+    observerConfig.enabled ?? env.CLIENT_GATEWAY_PUSH_OBSERVER_ENABLED,
+    "push.observer.enabled",
+    false,
+  );
   const pushObserverUpdatePollMs = integer(
     observerConfig.updatePollMs,
     "push.observer.updatePollMs",
@@ -396,7 +408,11 @@ export function loadConfig(raw = {}, env = process.env) {
   const upstreamCaFile = optionalString(raw.upstream?.caFile, "upstream.caFile");
 
   const elevationConfig = raw.elevation ?? {};
-  const elevationEnabled = boolean(elevationConfig.enabled, "elevation.enabled", false);
+  const elevationEnabled = envBoolean(
+    elevationConfig.enabled ?? env.CLIENT_GATEWAY_ELEVATION_ENABLED,
+    "elevation.enabled",
+    false,
+  );
   const elevationRequestTtlSeconds = integer(
     elevationConfig.requestTtlSeconds,
     "elevation.requestTtlSeconds",
