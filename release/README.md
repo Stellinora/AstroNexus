@@ -1,6 +1,6 @@
 # 发行线与发布
 
-cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。手机端 Android 客户端将另开一条发布线（尚未实现）；iOS 不发布官方包，只保留源码与构建说明。当前已发布 cloud 0.2.5，client-agent 为 0.2.0；仓库目标 cloud 0.3.0-alpha.2（未发布）；多租户明确不做。
+cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。手机端 Android 客户端将另开一条发布线（尚未实现）；iOS 不发布官方包，只保留源码与构建说明。当前已发布 cloud 0.2.5，client-agent 为 0.2.0；仓库目标 cloud 0.3.0-alpha.3（未发布）；多租户明确不做。
 
 ## 当前已发布
 
