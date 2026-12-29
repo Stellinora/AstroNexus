@@ -50,6 +50,7 @@ COPY plugin-cloud/bundle ./bundle
 COPY plugin-cloud/web-bundle ./web-bundle
 COPY plugin-cloud/theme ./theme
 COPY plugin-cloud/ui ./ui
+COPY plugin-cloud/client-gateway ./client-gateway
 COPY plugin-cloud/temporary-key ./temporary-key
 COPY plugin-cloud/identity ./identity
 # domain 是共享的纯逻辑层（memory / experience / episode / executor 的契约与存储实现），
@@ -98,6 +99,7 @@ RUN set -eux; \
     ln -sfn ../../permission /opt/astronexus/node_modules/@astronexus/dsh-plugin-permission; \
     ln -sfn ../../session-ops /opt/astronexus/node_modules/@astronexus/dsh-plugin-session-ops; \
     ln -sfn ../../device-permission /opt/astronexus/node_modules/@astronexus/dsh-plugin-device-permission; \
+    ln -sfn ../../client-gateway /opt/astronexus/node_modules/@astronexus/dsh-plugin-client-gateway; \
     ln -sfn "$(npm root -g)/@deepseek-ai/dsh/node_modules/yaml" /opt/astronexus/node_modules/yaml; \
     node -e "const fs=require('fs');const p='/opt/astronexus/bundle/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));delete d.dependencies;fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"; \
     node -e "const fs=require('fs');const p='/opt/astronexus/temporary-key/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));delete d.dependencies;fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"; \
@@ -133,6 +135,7 @@ RUN set -eux; \
     dsh plugin --profile astronexus-web add /opt/astronexus/identity; \
     dsh plugin --profile astronexus-web add /opt/astronexus/theme; \
     dsh plugin --profile astronexus-web add /opt/astronexus/ui; \
+    dsh plugin --profile astronexus-web add /opt/astronexus/client-gateway; \
     dsh plugin --profile astronexus-web add /opt/astronexus/web-bundle; \
     dsh plugin --profile astronexus add /opt/astronexus/workspace; \
     dsh plugin --profile astronexus-web add /opt/astronexus/workspace; \
@@ -170,6 +173,7 @@ RUN set -eux; \
     grep -q 'searchProvider: multi' /opt/astronexus/composed-web.yml; \
     grep -q 'astronexus-theme' /opt/astronexus/composed-web.yml; \
     grep -q 'astronexus-ui' /opt/astronexus/composed-web.yml; \
+    grep -q 'astronexus-client-gateway' /opt/astronexus/composed-web.yml; \
     awk '/id: session-log-deepseek/{f=1} f&&/disabled: true/{found=1;exit} END{exit !found}' /opt/astronexus/composed-web.yml
 
 # 现有 client-entrypoint 直接把 /opt/astronexus/profile-worker 拷进各自容器的 DSH_HOME，
@@ -193,6 +197,6 @@ RUN ln -sfn /workspace /home/dsh/workspaces
 
 USER dsh
 WORKDIR /workspace
-EXPOSE 3080
+EXPOSE 3080 3090
 # 容器级 stdout/stderr 脱敏主管：包住真正入口，覆盖 Node 与非 Node 子进程输出。
 ENTRYPOINT ["/opt/astronexus/log-supervisor.mjs"]

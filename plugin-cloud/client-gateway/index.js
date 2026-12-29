@@ -1,0 +1,58 @@
+/**
+ * Client Gateway: the single owner-authenticated door for independent Web and
+ * Android clients.
+ *
+ * The plugin opens a separate HTTP listener, keeps a DSH owner session private,
+ * and relays only configured `/api/*` methods, `/_astronexus/*` owner routes,
+ * SSE, file routes and allowlisted `/api/remote.mux` streams. It does not serve
+ * the DSH Web UI and does not accept device-token or executor traffic.
+ *
+ * @module @astronexus/dsh-plugin-client-gateway
+ */
+
+import { startGateway } from "./lib/server.js";
+
+/** Stable Loader identity. */
+export const name = "astronexus-client-gateway";
+
+/**
+ * The gateway needs the DSH Web listener because its owner session is obtained
+ * through the Web entry URL. A headless profile must not activate it.
+ */
+export const inject = ["webServer"];
+
+/**
+ * Start the listener and capture the DSH launch token when WebApp announces its
+ * entry URL. The token is kept inside the upstream session and is never exposed
+ * to a client.
+ *
+ * @param ctx - DSH plugin context.
+ * @param config - gateway row configuration; see CONTRACT.md.
+ */
+export async function apply(ctx, config = {}) {
+  const debug = config?.debug === true;
+  const log = (...args) => {
+    if (debug) console.error("[astronexus-client-gateway]", ...args);
+  };
+  const gateway = await startGateway(config, { log });
+
+  if (typeof ctx.on === "function") {
+    ctx.on("webserver/entry-url", (baseUrl, entries) => {
+      gateway.captureLaunchToken(baseUrl, entries);
+    });
+  }
+
+  if (typeof ctx.provide === "function") {
+    // Never expose the resolved config: it contains the token signing secret,
+    // owner secret and the private upstream session.
+    ctx.provide("astronexusClientGateway", {
+      host: gateway.host,
+      port: gateway.port,
+      close: gateway.close,
+    });
+  }
+
+  if (typeof ctx.effect === "function") {
+    ctx.effect(() => () => gateway.close());
+  }
+}

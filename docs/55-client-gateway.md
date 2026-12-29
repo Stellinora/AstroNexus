@@ -1,6 +1,6 @@
 # Client Gateway（Cloud 0.3.0-alpha.1 草案）
 
-> 状态：设计草案，网关核心实现中。版本：**0.3.0-alpha.1**；DSH 基座固定 `0.3.0-rc.4`。  
+> 状态：网关核心已实现，Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.0-alpha.1**；DSH 基座固定 `0.3.0-rc.4`。  
 > 目标：独立 client-ui 与 Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
 
 ## 1. 流量边界
@@ -27,16 +27,20 @@ https://<gateway-host>:<gateway-port>
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/client/auth/login` | 用 DSH owner pairing code / launch token 换取 Gateway 会话；返回 access/refresh token，Web 可同时设置 HttpOnly cookie |
-| POST | `/client/auth/refresh` | 用 refresh token 或 cookie 刷新 access token |
-| POST | `/client/auth/logout` | 撤销当前 Gateway 会话 |
+| POST | `/client/auth/login` | 用 `{launchToken}` 或 `{ownerSecret}` 换取 Gateway 会话；返回 access/refresh token，并设置 HttpOnly cookie |
+| POST | `/client/auth/refresh` | 用 refresh token 或 cookie 刷新 access token；refresh token 轮换 |
+| POST | `/client/auth/logout` | 撤销当前 Gateway 会话；`{all:true}` 撤销全部 |
 | GET | `/client/auth/me` | 返回 owner 摘要与当前 scopes |
 
-> login 的精确请求字段（`pairingCode` / `launchToken`）与二维码流程由网关核心和 alpha.2 的配对页最终确定；路径和 token 语义按上表。
+> 登录请求字段已确定为 `launchToken` 或 `ownerSecret`；owner 配对页/QR 在 alpha.2。
+>
+> 登录成功返回 `accessToken`、`refreshToken`、`expiresIn`、`refreshExpiresIn`、`csrfToken`、`owner`；cookie 名为 `astronexus_gw_access` / `astronexus_gw_refresh` / `astronexus_gw_csrf`。默认 access 15 分钟、refresh 30 天。
 
 - Android：`Authorization: Bearer <accessToken>`。
+- Gateway 内部通过 DSH Web `webserver/entry-url` 捕获 launch token，并用它换取 DSH owner cookie；也可配置 `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN` 或 `CLIENT_GATEWAY_DSH_OWNER_COOKIE` 作为 bootstrap。
 - Web：Gateway 自有 cookie，或 bearer；cookie 写操作带 `X-CSRF-Token`。
 - Gateway 内部持有 DSH owner cookie；客户端永远拿不到它。
+- 独立 Web 的 cookie 写操作需要 allowed Origin + `x-astronexus-csrf`；Android bearer 不依赖 cookie/CSRF。
 - Gateway token 只代表 owner 会话；设备 token 不可用于 Gateway。
 
 ## 3. DSH Web RPC 转发
@@ -164,8 +168,14 @@ Gateway 将 owner token 映射到 owner 身份；以下路由 owner-only：
 - DSH Web UI 不经过 Gateway；其 owner 登录仍走 DSH Web。
 - 全量功能对齐按阶段推进：alpha.1 网关核心，alpha.2 配对/客户端管理/Android manifest，alpha.3+ 管理 scopes/可选翻译/全量 parity。
 
-## 7. 待确认
+## 7. 部署/启用
 
-- Gateway login 精确请求字段（pairing code vs launch token）和二维码/配对页流程。
-- Gateway allowlist 的最终 DSH RPC 子集（先覆盖聊天核心 + owner routes，再扩展管理/终端/插件）。
+- Web bundle 已装配 `astronexus-client-gateway` 行；默认 `disabled`，仅当 `CLIENT_GATEWAY_OWNER_SECRET` 和 `CLIENT_GATEWAY_TOKEN_SECRET` 同时存在时启用。
+- 启用前设置：`CLIENT_GATEWAY_ALLOWED_HOSTS`、`CLIENT_GATEWAY_ALLOWED_ORIGINS`（空 = 仅 Android/原生 bearer）、两个 secret；Gateway 监听 3090，DSH 上游仍 3080。
+- Gateway 不终止 TLS；生产必须放在 TLS 反代之后。
+- `allowedOrigins` 为空时独立 Web 会被 CORS 拒绝；client-ui 上线前配置其 origin。
+
+## 8. 待确认
+
 - Android 是否接受 DSH RPC/mux 实现成本，或需要 alpha.2 翻译层。
+- 管理 scopes/elevation 的拆分（alpha.3）。

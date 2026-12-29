@@ -21,6 +21,8 @@ test("web bundle owns the Web-only preset and plugin rows while the profile patc
   assert.match(patch, /- id: session-log-deepseek\n\s+disabled: true/);
   assert.match(patch, /- id: astronexus-theme/);
   assert.match(patch, /- id: astronexus-ui/);
+  assert.match(patch, /- id: astronexus-client-gateway/);
+  assert.match(patch, /name: '@astronexus\/dsh-plugin-client-gateway'/);
   assert.doesNotMatch(patch, /- id: llm-pi-ai/, "provider rows are user/Web-UI settings, not managed Web defaults");
   assert.match(userPatch, /\n\[\]\s*$/, "the Web profile patch must remain a valid empty user sequence");
   assert.doesNotMatch(userPatch, /- id: preset-standard/, "managed rows must not be copied back into the user layer");

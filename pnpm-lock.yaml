@@ -218,6 +218,8 @@ importers:
 
   plugin-cloud/bundle: {}
 
+  plugin-cloud/client-gateway: {}
+
   plugin-cloud/device-provider:
     dependencies:
       '@astronexus/dsh-domain':

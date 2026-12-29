@@ -33,6 +33,7 @@ services:
     ports:
       # 默认只绑回环。生产主机在私有 .env 里显式设成 tailnet 地址，不要写 0.0.0.0。
       - "${DSH_BIND_ADDR:-127.0.0.1}:${DSH_PORT:-3080}:3080"
+      - "${CLIENT_GATEWAY_BIND_ADDR:-127.0.0.1}:${CLIENT_GATEWAY_PORT:-3090}:3090"
     volumes:
       - dsh-home:/home/dsh/.dsh
       - ${WORKSPACE_DIR:-./workspace}:/workspace

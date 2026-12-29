@@ -1,0 +1,1066 @@
+/**
+ * The independent client-gateway listener.
+ *
+ * Routes:
+ *   POST /client/auth/login, /refresh, /logout
+ *   GET  /client/auth/me
+ *   ANY  /api/<allowlisted method or file route>
+ *   ANY  /_astronexus/<allowlisted owner route>
+ *   WS   /api/remote.mux (allowlisted `open` frames only)
+ *
+ * Everything else is a 404. The listener never serves the DSH Web UI and never
+ * relays a request without an allowlist match and an upstream owner session.
+ *
+ * @module @astronexus/dsh-plugin-client-gateway/server
+ */
+
+import http from "node:http";
+import { TextDecoder } from "node:util";
+
+import { AuditLog } from "./audit.js";
+import { COOKIE, CSRF_HEADER, TokenError, TokenStore, authenticate, newCsrfToken, ownerSecretMatches } from "./auth.js";
+import { compileOwnerRouteAllowlist, compileRpcAllowlist, deniedDeviceEndpoint } from "./allowlist.js";
+import { loadConfig } from "./config.js";
+import {
+  GatewayError,
+  clearCookie,
+  forwardRequestHeaders,
+  forwardResponseHeaders,
+  parseCookies,
+  readJsonBody,
+  requestId,
+  sendError,
+  sendJson,
+  serializeCookie,
+} from "./http.js";
+import { RateLimiter } from "./rate-limit.js";
+import { checkSource, corsHeaders, preflightHeaders } from "./policy.js";
+import { UpstreamAuthError, UpstreamSession } from "./upstream.js";
+import {
+  WebSocketFrameParser,
+  WebSocketProtocolError,
+  acceptKey,
+  closeFrame,
+  validateClientMuxMessage,
+} from "./ws.js";
+
+const AUTH_PREFIX = "/client/auth";
+const API_PREFIX = "/api/";
+const OWNER_PREFIX = "/_astronexus/";
+const MUX_PATH = "/api/remote.mux";
+const MAX_AUTH_BODY_BYTES = 64 * 1024;
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+function jsonObject(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new GatewayError(400, "gateway/bad-request", "request body must be a JSON object");
+  }
+  return value;
+}
+
+function requireJson(req) {
+  const type = String(req.headers["content-type"] ?? "").split(";", 1)[0]?.trim().toLowerCase();
+  if (type !== "application/json") {
+    throw new GatewayError(415, "gateway/unsupported-media-type", "content-type must be application/json");
+  }
+}
+
+async function readAuthBody(req, { required = true } = {}) {
+  const length = Number(req.headers["content-length"] ?? "0");
+  const hasBody = length > 0 || req.headers["transfer-encoding"] !== undefined;
+  if (!required && !hasBody) return {};
+  requireJson(req);
+  return jsonObject(await readJsonBody(req, MAX_AUTH_BODY_BYTES));
+}
+
+function sameSecret(left, right) {
+  return typeof left === "string" && typeof right === "string" && left !== "" && ownerSecretMatches(left, right);
+}
+
+function pathPartOf(rawUrl) {
+  const at = rawUrl.indexOf("?");
+  return at === -1 ? rawUrl : rawUrl.slice(0, at);
+}
+
+function unsafeRawPath(rawUrl) {
+  const path = pathPartOf(rawUrl);
+  if (path.length > 8192) return true;
+  if (path.includes("\\") || path.includes("\0") || path.includes("//")) return true;
+  if (path.includes("..")) return true;
+  if (/%2e|%2f|%5c|%00|%25/iu.test(path)) return true;
+  return false;
+}
+
+function isSse(headers) {
+  const type = headers["content-type"];
+  return typeof type === "string" && type.toLowerCase().startsWith("text/event-stream");
+}
+
+function remoteAddress(req) {
+  return req.socket.remoteAddress ?? "unknown";
+}
+
+function authErrorStatus(error) {
+  if (error instanceof UpstreamAuthError) {
+    return error.code === "gateway/invalid-owner-credential" ? 401 : 503;
+  }
+  return 503;
+}
+
+function errorResponse(error) {
+  if (error instanceof TokenError) {
+    return { status: 401, code: error.code, message: error.message };
+  }
+  if (error instanceof GatewayError) {
+    return { status: error.status, code: error.code, message: error.message };
+  }
+  if (error instanceof UpstreamAuthError) {
+    return { status: authErrorStatus(error), code: error.code, message: error.message };
+  }
+  return { status: 500, code: "gateway/internal", message: "internal gateway error" };
+}
+
+/** Start one gateway listener. */
+export async function startGateway(rawConfig = {}, { env = process.env, now = Date.now, log = () => {} } = {}) {
+  const config = loadConfig(rawConfig, env);
+  const audit = new AuditLog(config.audit.path, { now, log });
+  const tokenStore = new TokenStore({
+    signingSecret: config.token.signingSecret,
+    accessTtlSeconds: config.token.accessTtlSeconds,
+    refreshTtlSeconds: config.token.refreshTtlSeconds,
+    statePath: config.state.path,
+    now,
+    log,
+  });
+  const upstream = UpstreamSession.create(config.upstream, { now, log });
+  const rpcAllowed = compileRpcAllowlist(config.rpcAllowlist);
+  const ownerAllowed = compileOwnerRouteAllowlist(config.ownerRouteAllowlist);
+  const limiter = new RateLimiter({
+    windowMs: config.rateLimit.windowMs,
+    max: config.rateLimit.maxRequests,
+    now,
+  });
+  const authLimiter = new RateLimiter({
+    windowMs: config.rateLimit.authWindowMs,
+    max: config.rateLimit.authMaxRequests,
+    now,
+  });
+  const wsCounts = new Map();
+  const upgradedSockets = new Set();
+
+  const cookiesFor = (pair, csrf) => [
+    serializeCookie(COOKIE.access, pair.accessToken, {
+      maxAgeSeconds: pair.expiresIn,
+      httpOnly: true,
+      secure: config.cookies.secure,
+      sameSite: config.cookies.sameSite,
+    }),
+    serializeCookie(COOKIE.refresh, pair.refreshToken, {
+      maxAgeSeconds: pair.refreshExpiresIn,
+      httpOnly: true,
+      secure: config.cookies.secure,
+      sameSite: config.cookies.sameSite,
+    }),
+    serializeCookie(COOKIE.csrf, csrf, {
+      maxAgeSeconds: pair.refreshExpiresIn,
+      httpOnly: false,
+      secure: config.cookies.secure,
+      sameSite: config.cookies.sameSite,
+    }),
+  ];
+  const clearCookies = () => [
+    clearCookie(COOKIE.access, { secure: config.cookies.secure, sameSite: config.cookies.sameSite }),
+    clearCookie(COOKIE.refresh, { secure: config.cookies.secure, sameSite: config.cookies.sameSite }),
+    clearCookie(COOKIE.csrf, { secure: config.cookies.secure, sameSite: config.cookies.sameSite }),
+  ];
+
+  const tokenPayload = (pair) => ({
+    ok: true,
+    tokenType: "Bearer",
+    accessToken: pair.accessToken,
+    refreshToken: pair.refreshToken,
+    expiresIn: pair.expiresIn,
+    refreshExpiresIn: pair.refreshExpiresIn,
+    csrfToken: pair.csrfToken,
+    owner: { id: "owner" },
+  });
+
+  const issueSession = () => {
+    const pair = tokenStore.issuePair();
+    const csrf = newCsrfToken();
+    return { ...pair, csrfToken: csrf };
+  };
+
+  const requireCsrf = (req, cookies) => {
+    const header = req.headers[CSRF_HEADER];
+    const cookie = cookies.get(COOKIE.csrf);
+    if (!sameSecret(typeof header === "string" ? header : "", cookie)) {
+      throw new GatewayError(403, "gateway/csrf-required", "a matching CSRF token is required");
+    }
+  };
+
+  const requireOrigin = (origin) => {
+    if (origin === undefined) {
+      throw new GatewayError(403, "gateway/origin-required", "an allowed Origin is required for this request");
+    }
+  };
+
+  async function login(req, res, origin, auditBase) {
+    if (req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const body = await readAuthBody(req);
+    const hasLaunchToken = typeof body.launchToken === "string" && body.launchToken !== "";
+    const hasOwnerSecret = typeof body.ownerSecret === "string" && body.ownerSecret !== "";
+    if (hasLaunchToken === hasOwnerSecret) {
+      throw new GatewayError(400, "gateway/bad-request", "provide exactly one of launchToken or ownerSecret");
+    }
+    if (hasLaunchToken) {
+      if (!config.ownerAuth.allowLaunchToken) {
+        throw new GatewayError(403, "gateway/launch-token-disabled", "launch-token login is disabled");
+      }
+      await upstream.authenticateLaunchToken(body.launchToken);
+    } else {
+      if (config.ownerAuth.secret === undefined || !ownerSecretMatches(config.ownerAuth.secret, body.ownerSecret)) {
+        throw new GatewayError(401, "gateway/invalid-owner-credential", "invalid owner credential");
+      }
+      try {
+        await upstream.ensure();
+      } catch {
+        throw new GatewayError(503, "gateway/upstream-unavailable", "DSH owner session is unavailable");
+      }
+    }
+    const pair = issueSession();
+    audit.record({
+      ...auditBase,
+      event: "auth.login",
+      outcome: "ok",
+      principal: "owner",
+      auth: hasLaunchToken ? "launch-token" : "owner-secret",
+    });
+    sendJson(res, 200, tokenPayload(pair), {
+      ...(origin === undefined ? {} : corsHeaders(origin)),
+      "set-cookie": cookiesFor(pair, pair.csrfToken),
+    });
+  }
+
+  async function refresh(req, res, origin, auditBase) {
+    if (req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const body = await readAuthBody(req);
+    const cookies = parseCookies(req.headers.cookie);
+    const bodyToken = typeof body.refreshToken === "string" && body.refreshToken !== "" ? body.refreshToken : undefined;
+    const token = bodyToken ?? cookies.get(COOKIE.refresh);
+    if (token === undefined) {
+      throw new GatewayError(401, "gateway/invalid-refresh-token", "refresh token is required");
+    }
+    if (bodyToken === undefined) {
+      requireOrigin(origin);
+      requireCsrf(req, cookies);
+    }
+    tokenStore.consumeRefresh(token);
+    const pair = issueSession();
+    audit.record({ ...auditBase, event: "auth.refresh", outcome: "ok", principal: "owner", auth: "refresh" });
+    sendJson(res, 200, tokenPayload(pair), {
+      ...(origin === undefined ? {} : corsHeaders(origin)),
+      "set-cookie": cookiesFor(pair, pair.csrfToken),
+    });
+  }
+
+  async function logout(req, res, origin, auditBase) {
+    if (req.method !== "POST") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const body = await readAuthBody(req, { required: false });
+    const cookies = parseCookies(req.headers.cookie);
+    let access;
+    try {
+      access = authenticate(req.headers, cookies, tokenStore);
+    } catch {
+      access = undefined;
+    }
+    const bodyToken = typeof body.refreshToken === "string" && body.refreshToken !== "" ? body.refreshToken : undefined;
+    const refreshToken = bodyToken ?? cookies.get(COOKIE.refresh);
+    if (access === undefined && refreshToken === undefined) {
+      throw new GatewayError(401, "gateway/unauthorized", "an access or refresh token is required");
+    }
+    const cookieAuth = access?.kind === "cookie" || (access === undefined && bodyToken === undefined);
+    if (cookieAuth) {
+      requireOrigin(origin);
+      requireCsrf(req, cookies);
+    }
+    const all = body.all === true;
+    if (all) tokenStore.revokeAll();
+    else {
+      if (access !== undefined) tokenStore.revokeAccess(access.payload);
+      if (refreshToken !== undefined) tokenStore.revokeRefresh(refreshToken);
+    }
+    audit.record({
+      ...auditBase,
+      event: "auth.logout",
+      outcome: "ok",
+      principal: "owner",
+      auth: access?.kind ?? "refresh",
+      reason: all ? "all" : "session",
+    });
+    sendJson(res, 200, { ok: true, revoked: true }, {
+      ...(origin === undefined ? {} : corsHeaders(origin)),
+      "set-cookie": clearCookies(),
+    });
+  }
+
+  function me(req, res, origin, auditBase) {
+    if (req.method !== "GET") {
+      throw new GatewayError(405, "gateway/method-not-allowed", "method not allowed");
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    const access = authenticate(req.headers, cookies, tokenStore);
+    if (access === undefined) throw new GatewayError(401, "gateway/unauthorized", "authentication is required");
+    audit.record({
+      ...auditBase,
+      event: "auth.me",
+      outcome: "ok",
+      principal: "owner",
+      auth: access.kind,
+    });
+    sendJson(res, 200, {
+      ok: true,
+      owner: { id: "owner" },
+      auth: access.kind,
+      expiresAt: access.payload.exp * 1000,
+      scopes: ["owner"],
+    }, origin === undefined ? {} : corsHeaders(origin));
+  }
+
+  function relayTarget(pathname) {
+    if (pathname.startsWith(API_PREFIX)) {
+      const endpoint = pathname.slice(API_PREFIX.length);
+      if (endpoint === "remote.mux") {
+        throw new GatewayError(426, "gateway/websocket-required", "this path requires a WebSocket upgrade");
+      }
+      return { kind: "rpc", value: endpoint, allowed: rpcAllowed(endpoint) };
+    }
+    if (pathname.startsWith(OWNER_PREFIX)) {
+      const route = pathname.slice(OWNER_PREFIX.length);
+      return { kind: "owner", value: route, allowed: ownerAllowed(route) };
+    }
+    return undefined;
+  }
+
+  async function relay(req, res, origin, auditBase, rawUrl, pathname, access) {
+    if (unsafeRawPath(rawUrl)) {
+      throw new GatewayError(400, "gateway/path-denied", "request path is not allowed");
+    }
+    const target = relayTarget(pathname);
+    if (target === undefined) {
+      throw new GatewayError(404, "gateway/not-found", "not found");
+    }
+    if (target.value === "" || !target.allowed) {
+      const code = deniedDeviceEndpoint(target.value) ? "gateway/device-traffic-denied" : "gateway/path-denied";
+      audit.record({
+        ...auditBase,
+        event: "relay.denied",
+        outcome: "denied",
+        reason: code,
+        principal: "owner",
+        auth: access.kind,
+      });
+      throw new GatewayError(403, code, "this path is not allowed");
+    }
+    if (access.kind === "cookie" && UNSAFE_METHODS.has(req.method ?? "")) {
+      requireOrigin(origin);
+      requireCsrf(req, parseCookies(req.headers.cookie));
+    }
+    try {
+      await upstream.ensure();
+    } catch {
+      throw new GatewayError(503, "gateway/upstream-unavailable", "DSH owner session is unavailable");
+    }
+    const parsed = new URL(rawUrl, "http://gateway.invalid");
+    await relayHttp(req, res, origin, auditBase, `${parsed.pathname}${parsed.search}`, access);
+  }
+
+  function relayHttp(req, res, origin, auditBase, upstreamPath, access) {
+    return new Promise((resolve) => {
+      let settled = false;
+      let retried = false;
+      let currentRequest;
+      const method = req.method ?? "GET";
+      const retryable = method === "GET" || method === "HEAD";
+
+      const finish = () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+
+      const fail = (error, status, code, message) => {
+        if (settled) return;
+        currentRequest?.destroy();
+        audit.record({
+          ...auditBase,
+          event: "relay.error",
+          outcome: "error",
+          reason: code,
+          principal: "owner",
+          auth: access.kind,
+        });
+        if (!res.headersSent) {
+          sendError(res, status, code, message, origin === undefined ? {} : corsHeaders(origin));
+        } else if (!res.writableEnded) {
+          res.destroy();
+        }
+        finish();
+      };
+
+      const open = () => {
+        if (settled) return;
+        const headers = forwardRequestHeaders(req.headers);
+        const request = upstream.request(method, upstreamPath, headers);
+        currentRequest = request;
+        let responded = false;
+        request.on("response", (response) => {
+          responded = true;
+          const status = response.statusCode ?? 502;
+          if (status === 401 && retryable && !retried) {
+            retried = true;
+            response.resume();
+            upstream.refreshAfterUnauthorized().then(open, (error) => {
+              fail(error, 503, "gateway/upstream-unavailable", "DSH owner session is unavailable");
+            });
+            return;
+          }
+          if (status === 401) {
+            response.resume();
+            // A body-carrying request is not safe to replay, but the held Cookie is
+            // already known to be stale. Refresh it for the next request.
+            void upstream.refreshAfterUnauthorized().catch(() => {});
+            fail(new Error("upstream unauthorized"), 502, "gateway/upstream-unauthorized", "DSH rejected the gateway owner session");
+            return;
+          }
+          const headersOut = forwardResponseHeaders(response.headers);
+          if (origin !== undefined) Object.assign(headersOut, corsHeaders(origin));
+          if (isSse(response.headers)) {
+            headersOut["cache-control"] = "no-cache, no-transform";
+            headersOut["x-accel-buffering"] = "no";
+          }
+          audit.record({
+            ...auditBase,
+            event: "relay.forward",
+            outcome: "ok",
+            principal: "owner",
+            auth: access.kind,
+            status,
+            upstreamStatus: status,
+            durationMs: now() - auditBase.startedAt,
+          });
+          res.writeHead(status, headersOut);
+          if (isSse(response.headers)) res.flushHeaders();
+          response.pipe(res);
+          response.on("error", () => {
+            if (!res.writableEnded) res.destroy();
+            finish();
+          });
+          res.on("close", () => {
+            if (!res.writableEnded) request.destroy();
+            finish();
+          });
+        });
+        request.on("error", () => {
+          if (!responded) {
+            fail(new Error("upstream request failed"), 502, "gateway/upstream-unavailable", "DSH is unavailable");
+          } else if (!res.writableEnded) {
+            res.destroy();
+            finish();
+          }
+        });
+        res.on("close", () => {
+          if (!res.writableEnded) request.destroy();
+          finish();
+        });
+        req.on("aborted", () => request.destroy());
+        req.on("error", () => {
+          currentRequest?.destroy();
+          finish();
+        });
+        if (retryable) request.end();
+        else req.pipe(request);
+      };
+
+      open();
+    });
+  }
+
+  function rejectUpgrade(socket, status, code, message) {
+    if (socket.destroyed) return;
+    const body = JSON.stringify({ ok: false, error: { code, message } });
+    const reason = http.STATUS_CODES[status] ?? "Error";
+    socket.write(
+      `HTTP/1.1 ${status} ${reason}\r\n` +
+        "Connection: close\r\n" +
+        "Content-Type: application/json; charset=utf-8\r\n" +
+        `Content-Length: ${Buffer.byteLength(body)}\r\n` +
+        "Cache-Control: no-store\r\n" +
+        "\r\n" +
+        body,
+    );
+    socket.end();
+  }
+
+  function validateUpgrade(req) {
+    const upgrade = String(req.headers.upgrade ?? "").toLowerCase();
+    const version = String(req.headers["sec-websocket-version"] ?? "");
+    const key = req.headers["sec-websocket-key"];
+    if (
+      upgrade !== "websocket" ||
+      version !== "13" ||
+      typeof key !== "string" ||
+      !/^[A-Za-z0-9+/]{22}==$/u.test(key)
+    ) {
+      return undefined;
+    }
+    let decoded;
+    try {
+      decoded = Buffer.from(key, "base64");
+    } catch {
+      return undefined;
+    }
+    if (decoded.byteLength !== 16) return undefined;
+    return key;
+  }
+
+  function websocketLimit(remote) {
+    const current = wsCounts.get(remote) ?? 0;
+    if (current >= config.rateLimit.wsMaxConnections) return false;
+    wsCounts.set(remote, current + 1);
+    return true;
+  }
+
+  function releaseWebsocket(remote) {
+    const current = wsCounts.get(remote) ?? 0;
+    if (current <= 1) wsCounts.delete(remote);
+    else wsCounts.set(remote, current - 1);
+  }
+
+  async function upgrade(req, clientSocket, head) {
+    const id = requestId();
+    const remote = remoteAddress(req);
+    const startedAt = now();
+    // The socket is not yet owned by a protocol handler while authentication and
+    // the upstream handshake are pending. Keep an early transport error from
+    // becoming an unhandled EventEmitter error; later handlers still run.
+    clientSocket.on("error", () => {});
+    const rawUrl = req.url ?? "/";
+    let pathname = "/";
+    try {
+      pathname = new URL(rawUrl, "http://gateway.invalid").pathname;
+    } catch {
+      rejectUpgrade(clientSocket, 400, "gateway/bad-request", "invalid request target");
+      return;
+    }
+    const auditBase = {
+      requestId: id,
+      remoteAddress: remote,
+      method: "GET",
+      path: pathname,
+      startedAt,
+    };
+    if (unsafeRawPath(rawUrl)) {
+      audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: "gateway/path-denied", status: 400 });
+      rejectUpgrade(clientSocket, 400, "gateway/path-denied", "request path is not allowed");
+      return;
+    }
+    if (pathname !== MUX_PATH) {
+      audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: "gateway/path-denied" });
+      rejectUpgrade(clientSocket, 404, "gateway/not-found", "not found");
+      return;
+    }
+    const source = checkSource(req.headers, config);
+    if (!source.ok) {
+      audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: source.code, status: source.status });
+      rejectUpgrade(clientSocket, source.status, source.code, source.message);
+      return;
+    }
+    const origin = source.origin;
+    const limit = limiter.take(remote);
+    if (!limit.allowed) {
+      audit.record({ ...auditBase, event: "rate.limit", outcome: "denied", reason: "ws", status: 429 });
+      rejectUpgrade(clientSocket, 429, "gateway/rate-limited", "rate limit exceeded");
+      return;
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    let access;
+    try {
+      access = authenticate(req.headers, cookies, tokenStore);
+    } catch (error) {
+      const mapped = errorResponse(error);
+      audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: mapped.code, status: mapped.status });
+      rejectUpgrade(clientSocket, mapped.status, mapped.code, mapped.message);
+      return;
+    }
+    if (access === undefined) {
+      audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: "gateway/unauthorized", status: 401 });
+      rejectUpgrade(clientSocket, 401, "gateway/unauthorized", "authentication is required");
+      return;
+    }
+    if (access.kind === "cookie" && origin === undefined) {
+      audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: "gateway/origin-required", status: 403 });
+      rejectUpgrade(clientSocket, 403, "gateway/origin-required", "an allowed Origin is required");
+      return;
+    }
+    const key = validateUpgrade(req);
+    if (key === undefined) {
+      audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: "gateway/bad-websocket-handshake", status: 400 });
+      rejectUpgrade(clientSocket, 400, "gateway/bad-websocket-handshake", "invalid WebSocket handshake");
+      return;
+    }
+    if (!websocketLimit(remote)) {
+      audit.record({ ...auditBase, event: "rate.limit", outcome: "denied", reason: "ws-connections", status: 429 });
+      rejectUpgrade(clientSocket, 429, "gateway/rate-limited", "too many WebSocket connections");
+      return;
+    }
+    let released = false;
+    const release = () => {
+      if (!released) {
+        released = true;
+        releaseWebsocket(remote);
+      }
+    };
+    try {
+      await upstream.ensure();
+    } catch (error) {
+      release();
+      audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: "gateway/upstream-unavailable", status: 503 });
+      rejectUpgrade(clientSocket, 503, "gateway/upstream-unavailable", "DSH owner session is unavailable");
+      return;
+    }
+
+    let opened = false;
+    let retried = false;
+    let currentRequest;
+    let pendingClosed = false;
+    clientSocket.on("error", () => {
+      if (!opened) {
+        pendingClosed = true;
+        currentRequest?.destroy();
+        release();
+      }
+    });
+    clientSocket.once("close", () => {
+      if (!opened) {
+        pendingClosed = true;
+        currentRequest?.destroy();
+        release();
+      }
+    });
+    const openUpstream = () => {
+      if (clientSocket.destroyed) {
+        release();
+        return;
+      }
+      const request = upstream.upgradeRequest(MUX_PATH, {
+        upgrade: "websocket",
+        connection: "Upgrade",
+        "sec-websocket-key": key,
+        "sec-websocket-version": "13",
+      });
+      currentRequest = request;
+      request.on("upgrade", (response, upstreamSocket, upstreamHead) => {
+        const expected = acceptKey(key);
+        const actual = response.headers["sec-websocket-accept"];
+        if (
+          actual !== expected ||
+          response.headers["sec-websocket-extensions"] !== undefined ||
+          response.headers["sec-websocket-protocol"] !== undefined
+        ) {
+          upstreamSocket.destroy();
+          release();
+          rejectUpgrade(clientSocket, 502, "gateway/upstream-protocol-error", "DSH WebSocket handshake failed");
+          return;
+        }
+        if (pendingClosed || clientSocket.destroyed) {
+          upstreamSocket.destroy();
+          release();
+          return;
+        }
+        opened = true;
+        clientSocket.write(
+          "HTTP/1.1 101 Switching Protocols\r\n" +
+            "Upgrade: websocket\r\n" +
+            "Connection: Upgrade\r\n" +
+            `Sec-WebSocket-Accept: ${acceptKey(key)}\r\n` +
+            "\r\n",
+        );
+        if (upstreamHead.length > 0) clientSocket.write(upstreamHead);
+        upgradedSockets.add(clientSocket);
+        upgradedSockets.add(upstreamSocket);
+        audit.record({
+          ...auditBase,
+          event: "ws.open",
+          outcome: "ok",
+          principal: "owner",
+          auth: access.kind,
+          durationMs: now() - startedAt,
+        });
+        let closed = false;
+        const closeBoth = (code, reason) => {
+          if (closed) return;
+          closed = true;
+          release();
+          if (!clientSocket.destroyed) {
+            try {
+              clientSocket.write(closeFrame(code, reason));
+            } catch {
+              // The socket may already be gone.
+            }
+            try {
+              clientSocket.end();
+            } catch {
+              // The socket may already be gone.
+            }
+          }
+          upstreamSocket.destroy();
+          upgradedSockets.delete(clientSocket);
+          upgradedSockets.delete(upstreamSocket);
+          audit.record({
+            ...auditBase,
+            event: "ws.close",
+            outcome: "ok",
+            principal: "owner",
+            auth: access.kind,
+            durationMs: now() - startedAt,
+          });
+        };
+        const parser = new WebSocketFrameParser({
+          maxFrameBytes: config.ws.maxFrameBytes,
+          requireMasked: true,
+        });
+        const state = { streams: new Set() };
+        let message = undefined;
+        const forward = (raw) => {
+          if (!upstreamSocket.write(raw)) {
+            clientSocket.pause();
+            upstreamSocket.once("drain", () => {
+              if (!clientSocket.destroyed) clientSocket.resume();
+            });
+          }
+        };
+        const completeText = (frames, payload) => {
+          let text;
+          try {
+            text = utf8.decode(payload);
+            validateClientMuxMessage(text, state, rpcAllowed);
+          } catch (error) {
+            const reason = error instanceof WebSocketProtocolError ? error.message : "invalid mux message";
+            const code = error instanceof WebSocketProtocolError ? error.closeCode : 1008;
+            audit.record({
+              ...auditBase,
+              event: "ws.denied",
+              outcome: "denied",
+              reason: "gateway/ws-frame-denied",
+              principal: "owner",
+              auth: access.kind,
+            });
+            closeBoth(code, reason);
+            return false;
+          }
+          for (const frame of frames) forward(frame.raw);
+          return true;
+        };
+        const consume = (frames) => {
+          for (const frame of frames) {
+            if (frame.opcode === 8 || frame.opcode === 9 || frame.opcode === 10) {
+              forward(frame.raw);
+              continue;
+            }
+            if (frame.opcode === 2) {
+              audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: "gateway/ws-binary-denied" });
+              closeBoth(1003, "binary mux frames are not supported");
+              return false;
+            }
+            if (frame.opcode === 1) {
+              if (message !== undefined) {
+                closeBoth(1002, "unexpected text frame during a fragmented message");
+                return false;
+              }
+              if (frame.payload.length > config.ws.maxMessageBytes) {
+                closeBoth(1009, "mux message is too large");
+                return false;
+              }
+              if (frame.fin) {
+                if (!completeText([frame], frame.payload)) return false;
+              } else {
+                message = { frames: [frame], chunks: [frame.payload], size: frame.payload.length };
+              }
+              continue;
+            }
+            if (frame.opcode === 0) {
+              if (message === undefined) {
+                closeBoth(1002, "unexpected continuation frame");
+                return false;
+              }
+              message.size += frame.payload.length;
+              if (message.size > config.ws.maxMessageBytes) {
+                closeBoth(1009, "mux message is too large");
+                return false;
+              }
+              message.frames.push(frame);
+              message.chunks.push(frame.payload);
+              if (frame.fin) {
+                const complete = message;
+                message = undefined;
+                if (!completeText(complete.frames, Buffer.concat(complete.chunks))) return false;
+              }
+            }
+          }
+          return true;
+        };
+        const onClientData = (chunk) => {
+          let frames;
+          try {
+            frames = parser.push(chunk);
+          } catch (error) {
+            const code = error instanceof WebSocketProtocolError ? error.closeCode : 1002;
+            const reason = error instanceof WebSocketProtocolError ? error.message : "invalid WebSocket frame";
+            audit.record({
+              ...auditBase,
+              event: "ws.denied",
+              outcome: "denied",
+              reason: "gateway/ws-frame-denied",
+              principal: "owner",
+              auth: access.kind,
+            });
+            closeBoth(code, reason);
+            return;
+          }
+          consume(frames);
+        };
+        clientSocket.on("data", onClientData);
+        if (head.length > 0) onClientData(head);
+        upstreamSocket.on("data", (chunk) => {
+          if (!clientSocket.write(chunk)) upstreamSocket.pause();
+        });
+        clientSocket.on("drain", () => upstreamSocket.resume());
+        upstreamSocket.on("drain", () => clientSocket.resume());
+        clientSocket.on("error", () => closeBoth(1011, "client transport failed"));
+        upstreamSocket.on("error", () => closeBoth(1011, "upstream transport failed"));
+        clientSocket.on("close", () => {
+          if (!closed) {
+            closed = true;
+            release();
+            upstreamSocket.destroy();
+            upgradedSockets.delete(clientSocket);
+            upgradedSockets.delete(upstreamSocket);
+            audit.record({
+              ...auditBase,
+              event: "ws.close",
+              outcome: "ok",
+              principal: "owner",
+              auth: access.kind,
+              durationMs: now() - startedAt,
+            });
+          }
+        });
+        upstreamSocket.on("close", () => {
+          if (!closed) closeBoth(1001, "upstream closed");
+        });
+      });
+      request.on("response", (response) => {
+        if (pendingClosed) {
+          response.resume();
+          return;
+        }
+        const status = response.statusCode ?? 502;
+        response.resume();
+        if (status === 401 && !retried) {
+          retried = true;
+          upstream.refreshAfterUnauthorized().then(openUpstream, (error) => {
+            release();
+            audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: "gateway/upstream-unavailable", status: 503 });
+            rejectUpgrade(clientSocket, 503, "gateway/upstream-unavailable", "DSH owner session is unavailable");
+          });
+          return;
+        }
+        release();
+        void upstream.refreshAfterUnauthorized().catch(() => {});
+        audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: "gateway/upstream-rejected", status: 502 });
+        rejectUpgrade(clientSocket, 502, "gateway/upstream-rejected", "DSH rejected the WebSocket upgrade");
+      });
+      request.on("error", () => {
+        if (opened || pendingClosed) return;
+        release();
+        audit.record({ ...auditBase, event: "ws.denied", outcome: "denied", reason: "gateway/upstream-unavailable", status: 502 });
+        rejectUpgrade(clientSocket, 502, "gateway/upstream-unavailable", "DSH is unavailable");
+      });
+      request.end();
+    };
+    openUpstream();
+  }
+
+  const server = http.createServer((req, res) => {
+    void handleRequest(req, res).catch((error) => {
+      if (!res.headersSent) sendError(res, 500, "gateway/internal", "internal gateway error");
+      else if (!res.writableEnded) res.destroy();
+      log("unhandled request failure:", error instanceof Error ? error.message : String(error));
+    });
+  });
+
+  server.on("clientError", (_error, socket) => {
+    if (!socket.destroyed) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+  });
+
+  server.on("upgrade", (req, socket, head) => {
+    void upgrade(req, socket, head).catch((error) => {
+      log("unhandled upgrade failure:", error instanceof Error ? error.message : String(error));
+      if (!socket.destroyed) socket.destroy();
+    });
+  });
+
+  async function handleRequest(req, res) {
+    const id = requestId();
+    const startedAt = now();
+    const remote = remoteAddress(req);
+    const rawUrl = req.url ?? "/";
+    let pathname = "/";
+    try {
+      pathname = new URL(rawUrl, "http://gateway.invalid").pathname;
+    } catch {
+      sendError(res, 400, "gateway/bad-request", "invalid request target");
+      return;
+    }
+    if (unsafeRawPath(rawUrl)) {
+      sendError(res, 400, "gateway/path-denied", "request path is not allowed");
+      return;
+    }
+    const auditBase = {
+      requestId: id,
+      remoteAddress: remote,
+      method: req.method,
+      path: pathname,
+      startedAt,
+    };
+    const source = checkSource(req.headers, config);
+    if (!source.ok) {
+      audit.record({ ...auditBase, event: "request.denied", outcome: "denied", reason: source.code, status: source.status });
+      sendError(res, source.status, source.code, source.message);
+      return;
+    }
+    const origin = source.origin;
+    const cors = origin === undefined ? {} : corsHeaders(origin);
+
+    const limit = limiter.take(remote);
+    if (!limit.allowed) {
+      audit.record({ ...auditBase, event: "rate.limit", outcome: "denied", reason: "general", status: 429 });
+      res.setHeader("retry-after", String(Math.max(1, Math.ceil(limit.retryAfterMs / 1000))));
+      sendError(res, 429, "gateway/rate-limited", "rate limit exceeded", cors);
+      return;
+    }
+
+    if (req.method === "OPTIONS") {
+      if (origin === undefined) {
+        sendError(res, 403, "gateway/origin-denied", "origin is required for a CORS preflight");
+        return;
+      }
+      res.writeHead(204, preflightHeaders(origin));
+      res.end();
+      return;
+    }
+
+    try {
+      if (pathname === `${AUTH_PREFIX}/login`) {
+        const authLimit = authLimiter.take(remote);
+        if (!authLimit.allowed) {
+          res.setHeader("retry-after", String(Math.max(1, Math.ceil(authLimit.retryAfterMs / 1000))));
+          audit.record({ ...auditBase, event: "rate.limit", outcome: "denied", reason: "auth", status: 429 });
+          throw new GatewayError(429, "gateway/rate-limited", "rate limit exceeded");
+        }
+        await login(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname === `${AUTH_PREFIX}/refresh`) {
+        const authLimit = authLimiter.take(remote);
+        if (!authLimit.allowed) {
+          res.setHeader("retry-after", String(Math.max(1, Math.ceil(authLimit.retryAfterMs / 1000))));
+          audit.record({ ...auditBase, event: "rate.limit", outcome: "denied", reason: "auth", status: 429 });
+          throw new GatewayError(429, "gateway/rate-limited", "rate limit exceeded");
+        }
+        await refresh(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname === `${AUTH_PREFIX}/logout`) {
+        await logout(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname === `${AUTH_PREFIX}/me`) {
+        me(req, res, origin, auditBase);
+        return;
+      }
+      if (pathname.startsWith(API_PREFIX) || pathname.startsWith(OWNER_PREFIX)) {
+        const cookies = parseCookies(req.headers.cookie);
+        const access = authenticate(req.headers, cookies, tokenStore);
+        if (access === undefined) {
+          throw new GatewayError(401, "gateway/unauthorized", "authentication is required");
+        }
+        await relay(req, res, origin, auditBase, rawUrl, pathname, access);
+        return;
+      }
+      throw new GatewayError(404, "gateway/not-found", "not found");
+    } catch (error) {
+      const mapped = errorResponse(error);
+      audit.record({
+        ...auditBase,
+        event: "request.error",
+        outcome: "error",
+        reason: mapped.code,
+        status: mapped.status,
+      });
+      if (!res.headersSent) sendError(res, mapped.status, mapped.code, mapped.message, cors);
+      else if (!res.writableEnded) res.destroy();
+      if (!(error instanceof TokenError) && !(error instanceof GatewayError) && !(error instanceof UpstreamAuthError)) {
+        log("request failure:", error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
+
+  await new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.off("listening", onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      resolve();
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(config.bind.port, config.bind.host);
+  });
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : config.bind.port;
+
+  const close = async () => {
+    for (const socket of upgradedSockets) socket.destroy();
+    upgradedSockets.clear();
+    await new Promise((resolve) => {
+      server.close(() => resolve());
+      if (typeof server.closeAllConnections === "function") server.closeAllConnections();
+    });
+  };
+
+  return {
+    config,
+    server,
+    host: config.bind.host,
+    port,
+    upstream,
+    tokenStore,
+    audit,
+    close,
+    captureLaunchToken(baseUrl, entries) {
+      return upstream.captureLaunchTokenFromEntries(baseUrl, entries);
+    },
+  };
+}

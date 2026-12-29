@@ -1,0 +1,17 @@
+{
+  "name": "@astronexus/dsh-plugin-client-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Owner-authenticated, allowlisted relay from independent clients to the DSH Web API.",
+  "license": "MIT",
+  "main": "index.js",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.3.0-rc.4"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  }
+}

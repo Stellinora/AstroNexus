@@ -45,6 +45,82 @@
       name: '@astronexus/dsh-plugin-theme'
     - id: astronexus-ui
       name: '@astronexus/dsh-plugin-ui'
+    - id: astronexus-client-gateway
+      name: '@astronexus/dsh-plugin-client-gateway'
+      disabled: !!js !process.env.CLIENT_GATEWAY_OWNER_SECRET || !process.env.CLIENT_GATEWAY_TOKEN_SECRET
+      config:
+        bind:
+          host: 0.0.0.0
+          port: 3090
+        upstream:
+          protocol: http
+          host: 127.0.0.1
+          port: 3080
+        ownerAuth:
+          secretEnv: CLIENT_GATEWAY_OWNER_SECRET
+          allowLaunchToken: true
+        token:
+          signingSecretEnv: CLIENT_GATEWAY_TOKEN_SECRET
+        cookies:
+          secure: false
+          sameSite: Lax
+        allowedHosts: !!js (process.env.CLIENT_GATEWAY_ALLOWED_HOSTS || 'localhost:3090,127.0.0.1:3090').split(',').map((value) => value.trim()).filter(Boolean)
+        allowedOrigins: !!js (process.env.CLIENT_GATEWAY_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean)
+        rpcAllowlist:
+          - session/*
+          - workspace/*
+          - workspaceFiles/*
+          - commands/*
+          - models/*
+          - llm/*
+          - settings/*
+          - pluginManager/*
+          - pluginMarket/*
+          - pluginInventory/*
+          - pluginEvents/*
+          - agentPresets/*
+          - permissionPresets/*
+          - userQuestions/*
+          - toolResults/*
+          - job/*
+          - goals/*
+          - schedule/*
+          - terminal/*
+          - subagents/*
+          - agentTeams/*
+          - account/*
+          - remoteConnection/*
+          - deviceHub/*
+          - messageFeedback/*
+          - sessionFeedback/*
+          - skills/*
+          - web/*
+          - speech/*
+          - readAloud/*
+          - officePreview/*
+          - officeKit/*
+          - cuaAccess/*
+          - directoryPicker/*
+          - fileUploads/*
+          - fileReferences/*
+          - actionCards/*
+          - connectors/*
+          - connectorAccounts/*
+          - appCast/*
+          - credentials/*
+          - $events
+          - file
+        ownerRouteAllowlist:
+          - devices/*
+          - tasks/*
+          - domains/*
+          - memory/*
+          - permissions/*
+          - sessions/*
+          - brand
+          - brand/asset/*
+        audit:
+          path: /home/dsh/.dsh/client-gateway/audit.jsonl
 
 # ---- preset-*：0.3.0-rc.2 官方结构，仅改 persona.prefix ----
 # ---- preset-standard：0.3.0-rc.2 官方结构，仅改 persona.prefix ----

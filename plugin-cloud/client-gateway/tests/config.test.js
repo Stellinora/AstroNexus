@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { ClientGatewayConfigError, loadConfig } from "../lib/config.js";
+
+function base(overrides = {}) {
+  return {
+    bind: { host: "127.0.0.1", port: 3090 },
+    upstream: { host: "127.0.0.1", port: 3080, launchToken: "launch-token" },
+    ownerAuth: { secret: "owner-secret-0123456789", allowLaunchToken: true },
+    token: { signingSecret: "token-signing-secret-0123456789abcdef" },
+    allowedHosts: ["client.example"],
+    allowedOrigins: ["https://client.example"],
+    rpcAllowlist: ["session/list"],
+    ownerRouteAllowlist: ["sessions/export"],
+    audit: { path: "/tmp/client-gateway-test-audit.jsonl" },
+    ...overrides,
+  };
+}
+
+test("loadConfig resolves a complete row and preserves the allowlists", () => {
+  const config = loadConfig(base(), {});
+  assert.equal(config.bind.host, "127.0.0.1");
+  assert.equal(config.bind.port, 3090);
+  assert.equal(config.upstream.authority, "127.0.0.1:3080");
+  assert.deepEqual(config.allowedHosts, ["client.example"]);
+  assert.deepEqual(config.allowedOrigins, ["https://client.example"]);
+  assert.deepEqual(config.rpcAllowlist, ["session/list"]);
+  assert.deepEqual(config.ownerRouteAllowlist, ["sessions/export"]);
+  assert.equal(config.state.path.endsWith("client-gateway-state.json"), true);
+});
+
+test("loadConfig fails closed when required allowlists or credentials are missing", () => {
+  assert.throws(() => loadConfig(base({ allowedHosts: [] }), {}), ClientGatewayConfigError);
+  assert.throws(() => loadConfig(base({ rpcAllowlist: [] }), {}), ClientGatewayConfigError);
+  assert.throws(() => loadConfig(base({ ownerRouteAllowlist: [] }), {}), ClientGatewayConfigError);
+  assert.throws(() => loadConfig(base({ ownerAuth: {} }), {}), ClientGatewayConfigError);
+  assert.throws(() => loadConfig(base({ token: {} }), {}), ClientGatewayConfigError);
+  assert.throws(() => loadConfig(base({ upstream: { port: 3080 } }), {}), ClientGatewayConfigError);
+});
+
+test("loadConfig rejects an unbounded allowlist and malformed origins", () => {
+  assert.throws(() => loadConfig(base({ rpcAllowlist: ["*"] }), {}), /unbounded/);
+  assert.throws(() => loadConfig(base({ ownerRouteAllowlist: ["*"] }), {}), /unbounded/);
+  assert.throws(() => loadConfig(base({ allowedOrigins: ["*"] }), {}), /explicit/);
+  assert.throws(() => loadConfig(base({ allowedOrigins: ["https://client.example/path"] }), {}), /origin/);
+  assert.throws(() => loadConfig(base({ allowedOrigins: ["null"] }), {}), /explicit/);
+  assert.throws(() => loadConfig(base({ allowedHosts: ["https://client.example"] }), {}), /bare host/);
+});
+
+test("loadConfig requires strong token signing material", () => {
+  assert.throws(
+    () => loadConfig(base({ token: { signingSecret: "short" } }), {}),
+    /at least 32 bytes/,
+  );
+  const config = loadConfig(
+    base({ token: { signingSecretEnv: "GATEWAY_TOKEN_SECRET" } }),
+    { GATEWAY_TOKEN_SECRET: "x".repeat(40) },
+  );
+  assert.equal(config.token.signingSecret, "x".repeat(40));
+});
+
+test("loadConfig resolves owner and upstream secrets from named environment variables", () => {
+  const config = loadConfig(
+    base({
+      ownerAuth: { secretEnv: "GATEWAY_OWNER_SECRET" },
+      upstream: { host: "127.0.0.1", port: 3080, launchTokenEnv: "GATEWAY_LAUNCH_TOKEN" },
+    }),
+    {
+      GATEWAY_OWNER_SECRET: "owner-secret-from-env-123",
+      GATEWAY_LAUNCH_TOKEN: "launch-from-env",
+    },
+  );
+  assert.equal(config.ownerAuth.secret, "owner-secret-from-env-123");
+  assert.equal(config.upstream.launchToken, "launch-from-env");
+  assert.equal(config.ownerAuth.allowLaunchToken, false);
+});
+
+test("loadConfig allows a native-only deployment with no browser origins", () => {
+  const config = loadConfig(base({ allowedOrigins: [] }), {});
+  assert.deepEqual(config.allowedOrigins, []);
+});
+
+test("loadConfig preserves bracketed IPv6 host allowlist entries", () => {
+  const config = loadConfig(base({ allowedHosts: ["[::1]:3090", "[2001:db8::1]"] }), {});
+  assert.deepEqual(config.allowedHosts, ["[::1]:3090", "[2001:db8::1]"]);
+});
+
+test("loadConfig rejects SameSite=None without Secure cookies", () => {
+  assert.throws(
+    () => loadConfig(base({ cookies: { secure: false, sameSite: "None" } }), {}),
+    /requires cookies.secure/,
+  );
+  const config = loadConfig(base({ cookies: { secure: true, sameSite: "None" } }), {});
+  assert.equal(config.cookies.sameSite, "None");
+  assert.equal(config.cookies.secure, true);
+});

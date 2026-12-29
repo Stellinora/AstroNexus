@@ -994,6 +994,8 @@ test("provider preservation: the profile patch is user-owned and managed Web row
   assert.match(entrypoint, /\.astronexus-managed-web\.patch\.yml/);
 
   const dockerfile = docker("Dockerfile");
+  assert.match(dockerfile, /COPY plugin-cloud\/client-gateway \.\/client-gateway/);
+  assert.match(dockerfile, /dsh plugin --profile astronexus-web add \/opt\/astronexus\/client-gateway/);
   assert.match(dockerfile, /COPY plugin-cloud\/web-bundle \.\/web-bundle/);
   assert.match(dockerfile, /COPY infra\/docker\/profile-migrate\.mjs \/opt\/astronexus\/profile-migrate\.mjs/);
   assert.match(dockerfile, /dsh plugin --profile astronexus-web add \/opt\/astronexus\/web-bundle/);
@@ -1012,6 +1014,7 @@ test("provider preservation: the profile patch is user-owned and managed Web row
   );
   assert.match(webBundle, /- id: preset-standard/);
   assert.match(webBundle, /- id: astronexus-theme/);
+  assert.match(webBundle, /- id: astronexus-client-gateway/);
 
   const profile = JSON.parse(readFileSync(
     new URL("../../core/profiles/astronexus-web/package.json", import.meta.url),
