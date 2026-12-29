@@ -81,7 +81,7 @@
 
 ## 9. 实现进展（2026-12-29）
 
-- 源码：`sorsama/deepseek-harness-mobile` 已拉到 `mobile/`（upstream `289b9e4`），当前开发分支 `astronexus/android-gateway`，最新提交 `7279b3a`（首轮 `ebfb879`）。
+- 源码：`sorsama/deepseek-harness-mobile` 已拉到 `mobile/`（upstream `289b9e4`），当前开发分支 `astronexus/android-gateway`，最新提交 `9dc40ce`（首轮 `ebfb879`）。
 - 已完成并通过测试：
   - `core/.../wire/GatewayAuth.kt`：`/client/auth/login|refresh|logout|me`、token 解析与 Gateway 错误信封。
   - `GatewaySession` 保存 Gateway 返回的 `sessionId` / `scopes`，为后续 push 订阅与 scope 门控留字段。
@@ -97,14 +97,15 @@
   - Gateway push（UnifiedPush）：新增 `webpush.js`（RFC 8291 `aes128gcm`，Node 内建 crypto）、`UnifiedPushProvider`、`keys` 存储/脱敏、`CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS` allowlist；FCM 仅保留兼容；docs/57 与 CONTRACT 已改为 Android v1 UnifiedPush。
   - 通知深链：新增 `astronexus://session/<sessionId>`，同时兼容旧 `dshmobile://host/current/session/<sessionId>`；`MainActivity` 等 Gateway 连接后调用 `SessionStore.openSession`。
   - 长连接优先：`NotificationObserver` 与 `PushRepository` 共享 `LongConnectionNotifications`；App 连接存活时，DSH 原生审批/提问/会话完成由长连接通知显示，UnifiedPush 同 session/channel 在 30 秒内不重复；通知 ID 对齐，后到的通知覆盖先到的。
+  - 通知设置：Settings 增加“通知设置”入口（`NotificationSettingsScreen` / `NotificationSettingsViewModel`）：系统通知总开关状态与跳转、按分类跳转系统通知设置、应用内提醒开关、后台长连接开关、UnifiedPush 推送入口和状态；从系统设置返回时自动刷新状态。
   - Android：新增 `astronexus` flavor：`applicationId = com.astronexus.mobile`、应用名 AstroNexus、AN 轨道图标；不包含内置 harness / updater / Play Billing / tips。
   - 删除上游 `github` / `play` flavor，只保留 `astronexus`；`src/github` / `src/play` 源码目录保留但不再参与编译。
   - `plugin-cloud/web-bundle/cordis.patch.yml` 的 Gateway `rpcAllowlist` 补了 `$events/result`、`session.export`、`desktopFiles/*`、`subscriptions-auth.*`、`sessionReferenceResolver/*`。
 - 验证：
   - `./gradlew -Pdsh.iosOnly=true :core:jvmTest` 通过。
   - `./gradlew :app:assembleAstronexusDebug` 通过，产出 `mobile/app/build/outputs/apk/astronexus/debug/app-astronexus-debug.apk`（`com.astronexus.mobile.debug`；AN flavor）。
-  - `./gradlew :app:testAstronexusDebugUnitTest` 通过。
   - `./gradlew :app:compileAstronexusDebugKotlin` 通过（含 UnifiedPush 客户端与推送设置 UI）。
+  - `./gradlew :app:testAstronexusDebugUnitTest` 通过（含通知设置与长连接优先相关代码）。
   - `./gradlew :app:lintAstronexusDebug` 通过。
   - `./gradlew :app:assembleAstronexusRelease` 通过（本地因 WSL 资源限制用 `--no-daemon` 并跳过 lintVital）；用临时测试 keystore 签名后 `apksigner verify` 通过，包名 `com.astronexus.mobile`、label AstroNexus。正式签名仍需项目自己的 release keystore。
   - `mobile/.github/workflows/ci.yml` 改为 AN 的 Android tests/lint/debug APK；`release.yml` 改为 `android-v*` 标签触发、secrets 签名、`apksigner` 校验和 draft GitHub Release。`release/README.md` 已记录 Android secrets 与构建命令。
