@@ -996,6 +996,10 @@ test("provider preservation: the profile patch is user-owned and managed Web row
   const dockerfile = docker("Dockerfile");
   assert.match(dockerfile, /COPY plugin-cloud\/client-gateway \.\/client-gateway/);
   assert.match(dockerfile, /dsh plugin --profile astronexus-web add \/opt\/astronexus\/client-gateway/);
+  assert.match(
+    docker("docker-entrypoint.sh"),
+    /for bundle in \/opt\/astronexus\/theme \/opt\/astronexus\/ui \/opt\/astronexus\/client-gateway \/opt\/astronexus\/web-bundle/,
+  );
   assert.match(dockerfile, /COPY plugin-cloud\/web-bundle \.\/web-bundle/);
   assert.match(dockerfile, /COPY infra\/docker\/profile-migrate\.mjs \/opt\/astronexus\/profile-migrate\.mjs/);
   assert.match(dockerfile, /dsh plugin --profile astronexus-web add \/opt\/astronexus\/web-bundle/);

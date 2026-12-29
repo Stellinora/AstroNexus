@@ -395,6 +395,11 @@ test("one read-only usage model tool, new service shape, device methods and requ
     assert.deepEqual(inject, ["tools"], "only the model tool registry is a hard dependency");
     assert.equal(h.tools.length, 1, "only the read-only usage tool may be registered");
     assert.equal(h.tools[0]?.name, "permission_usage_list");
+    assert.equal(
+      JSON.stringify(h.tools[0]?.output?.schema ?? {}).includes('"anyOf"'),
+      false,
+      "DSH tool schema subset does not support anyOf",
+    );
     for (const forbidden of ["permission_request", "permission_answer", "permission_list"]) {
       assert.equal(
         h.tools.some((tool) => tool.name === forbidden),

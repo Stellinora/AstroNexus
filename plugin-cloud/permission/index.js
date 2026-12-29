@@ -1045,7 +1045,7 @@ function grantView(grant, now) {
   };
 }
 
-const NULLABLE_STRING = { anyOf: [{ type: "string" }, { type: "null" }] };
+const NULLABLE_STRING = { oneOf: [{ type: "string" }, { type: "null" }] };
 
 /**
  * The read-only model tool for D5. It is scoped to the calling cloud session and its trusted

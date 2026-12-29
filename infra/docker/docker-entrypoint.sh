@@ -88,7 +88,7 @@ else
     dsh plugin --profile "$profile" add "$bundle" >/dev/null 2>&1 || true
   done
   if [[ "$profile" == *-web ]]; then
-    for bundle in /opt/astronexus/theme /opt/astronexus/ui /opt/astronexus/web-bundle; do
+    for bundle in /opt/astronexus/theme /opt/astronexus/ui /opt/astronexus/client-gateway /opt/astronexus/web-bundle; do
       [[ -d "$bundle" ]] || continue
       dsh plugin --profile "$profile" add "$bundle" >/dev/null 2>&1 || true
     done
