@@ -177,9 +177,9 @@ test("cloud release metadata keeps product version, release tag and DSH base sep
   const meta = META;
   assert.equal(meta.schemaVersion, 1);
   assert.equal(meta.line, "cloud");
-  assert.equal(meta.version, "0.2.5");
-  assert.equal(meta.prerelease, false);
-  assert.equal(meta.channel, "stable");
+  assert.equal(meta.version, "0.3.0-alpha.1");
+  assert.equal(meta.prerelease, true);
+  assert.equal(meta.channel, "alpha");
   assert.equal(meta.tag, `cloud-v${meta.version}`);
   assert.equal(meta.base.dsh, "0.3.0-rc.4");
   assert.equal(meta.base.node, "24.22.3");
@@ -199,7 +199,7 @@ test("cloud release metadata keeps product version, release tag and DSH base sep
   assert.equal(valid.status, 0, valid.stderr);
   assert.equal(valid.stdout.trim(), meta.tag);
 
-  const wrongTag = runNode(["meta", "--mode", "release", "--check-tag", "v0.2.5"]);
+  const wrongTag = runNode(["meta", "--mode", "release", "--check-tag", "v0.3.0-alpha.1"]);
   assert.notEqual(wrongTag.status, 0, "a generic v* tag must not be accepted as the cloud release tag");
   assert.match(wrongTag.stderr, /does not match/);
 
@@ -215,11 +215,11 @@ test("meta writes the expected GitHub Actions outputs", () => {
     const run = runNode(["meta", "--mode", "verification", "--github-output"], { GITHUB_OUTPUT: output });
     assert.equal(run.status, 0, run.stderr);
     const text = readFileSync(output, "utf8");
-    assert.match(text, /^PRODUCT_VERSION=0\.2\.5$/m);
-    assert.match(text, /^RELEASE_TAG=cloud-v0\.2\.5$/m);
+    assert.match(text, /^PRODUCT_VERSION=0\.3\.0-alpha\.1$/m);
+    assert.match(text, /^RELEASE_TAG=cloud-v0\.3\.0-alpha\.1$/m);
     assert.match(text, /^DSH_VERSION=0\.3\.0-rc\.4$/m);
     assert.match(text, /^RELEASE_MODE=verification$/m);
-    assert.match(text, /^PRERELEASE=false$/m);
+    assert.match(text, /^PRERELEASE=true$/m);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -426,7 +426,7 @@ test("release build stages pinned assets with version, DSH base and verifiable c
 
     assert.equal(manifest.version, META.version);
     assert.equal(manifest.tag, META.tag);
-    assert.equal(manifest.prerelease, false);
+    assert.equal(manifest.prerelease, true);
     assert.equal(manifest.distribution, "github-release");
     assert.equal(manifest.dsh.version, META.base.dsh);
     assert.equal(manifest.image.ref, IMAGE_REF);
@@ -507,7 +507,7 @@ test("release build stages pinned assets with version, DSH base and verifiable c
       "release notes must not instruct users to verify a removed outer SHA256SUMS asset",
     );
     // 稳定版发行说明不能继续把本版本描述为 beta 预发布。
-    assert.match(notes, /正式版（stable）/);
+    assert.match(notes, /预发布（alpha）/);
     assert.equal(/\*\*预发布（prerelease）\*\*/.test(notes), false);
     assert.equal(/本版本为 beta 预发布/.test(notes), false);
     assert.equal(/已知边界（beta）/.test(readme), false);
