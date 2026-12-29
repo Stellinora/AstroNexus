@@ -20,5 +20,5 @@ pnpm run check        # typecheck + 依赖规则 + 测试 + workspace 脚本测�
 
 ## 发行
 
-- [AstroNexus Cloud 0.2.4](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.2.4)
+- [AstroNexus Cloud 0.2.5](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.2.5)
 - [AstroNexus Client Agent 0.2.0](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.2.0)

@@ -1,15 +1,15 @@
 # 发行线与发布
 
-cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。手机端 Android 客户端将另开一条发布线（尚未实现）；iOS 不发布官方包，只保留源码与构建说明。当前已发布 cloud 0.2.4，client-agent 为 0.2.0；仓库目标 cloud 0.2.5（未发布）；多租户明确不做。
+cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `cloud-v*`、`client-v*` 标签；client-ui 尚未实现。手机端 Android 客户端将另开一条发布线（尚未实现）；iOS 不发布官方包，只保留源码与构建说明。当前已发布 cloud 0.2.5，client-agent 为 0.2.0；多租户明确不做。
 
 ## 当前已发布
 
 | 发行线 | 产品版本 | Release | 镜像 / 包 | DSH | Node |
 |---|---|---|---|---|---|
-| cloud | 0.2.4 | [`cloud-v0.2.4`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.2.4) | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.2.4@sha256:3af8012c59d9bda774392eaf11cf05cade849d0b346c4cc427a05053c6b72fec` | 基座 `0.3.0-rc.4` | `24.22.3` |
+| cloud | 0.2.5 | [`cloud-v0.2.5`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.2.5) | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.2.5@sha256:2ed34f4ce7755791f356a61ea2e4e5fdd2f4858b371dda4728587b3f31f032ca` | 基座 `0.3.0-rc.4` | `24.22.3` |
 | client-agent | 0.2.0 | [`client-v0.2.0`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.2.0) | `@astronexus/dsh-client-agent`（GitHub Release tarball） | 兼容 `^0.3.0-rc.2`，已验证 `0.3.0-rc.4` | `>=24` |
 
-`release/cloud.json` 已切到 `0.2.5` / `cloud-v0.2.5`（未发布）；本表仍是当前已发布版本。cloud 不生成 `latest` 镜像标签，发布包固定到 `tag@digest`。
+cloud 不生成 `latest` 镜像标签，发布包固定到 `tag@digest`。
 
 Release 资产：
 
