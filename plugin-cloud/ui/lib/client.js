@@ -384,6 +384,75 @@ window.__ModuleLoader__.load({
 				"section.devices": "设备管理",
 				"section.tasks": "任务",
 				"section.workspace": "AstroNexus 工作区",
+				"section.clientGateway": "Gateway 配对",
+				"gateway.title": "Gateway 客户端与配对",
+				"gateway.subtitle": "生成一次性配对码，管理已配对的独立客户端。权限、设备和任务仍由现有页面管理。",
+				"gateway.loading": "加载 Gateway 配对信息…",
+				"gateway.load.error": "无法读取 Gateway 配对信息，请稍后重试。",
+				"gateway.forbidden": "只有 owner 可以管理 Gateway 配对。",
+				"gateway.unavailable": "Client Gateway 未启用或不可用。需要部署方配置 CLIENT_GATEWAY_* 后重启。",
+				"gateway.gatewayUrl": "Gateway 地址",
+				"gateway.ttl": "配对码有效期",
+				"gateway.ttl.seconds": "{seconds} 秒",
+				"gateway.defaultScopes": "默认权限范围",
+				"gateway.createdBy": "创建方式",
+				"gateway.scopes.none": "无",
+				"gateway.auth.owner-secret": "owner secret",
+				"gateway.auth.launch-token": "launch token",
+				"gateway.auth.pairing-code": "配对码",
+				"gateway.auth.dsh-owner-session": "Web UI 登录",
+				"gateway.auth.owner": "owner",
+				"gateway.refresh": "刷新",
+				"gateway.refreshing": "刷新中…",
+				"gateway.note": "设备权限、设备列表和任务请在设置中的「设备管理」「任务」页面管理；本页不另建权限模型。",
+				"gateway.pair.title": "生成配对码",
+				"gateway.pair.hint": "配对码默认 300 秒内有效、仅可使用一次。请通过可信渠道交给客户端，不要写入日志。",
+				"gateway.pair.label": "客户端名称（可选）",
+				"gateway.pair.placeholder": "例如：我的 Android 手机",
+				"gateway.pair.generate": "生成配对码",
+				"gateway.pair.generating": "生成中…",
+				"gateway.pair.code": "配对码",
+				"gateway.pair.qr": "QR 内容",
+				"gateway.pair.copy": "复制",
+				"gateway.pair.copied": "已复制",
+				"gateway.pair.copyFailed": "复制失败，请手动选择文本复制。",
+				"gateway.pair.expires": "有效期至",
+				"gateway.pair.expiresIn": "{seconds} 秒内有效",
+				"gateway.pair.onceHint": "配对码和 QR 内容只在创建时显示一次；刷新或离开页面后无法再次查看。",
+				"gateway.pair.remove": "移除显示的配对码",
+				"gateway.pair.error.label": "客户端名称最多 {max} 个字符。",
+				"gateway.pair.error.missingId": "缺少配对码标识。",
+				"gateway.pair.error.generate": "生成配对码失败：{message}",
+				"gateway.pairCodes.title": "配对码",
+				"gateway.pairCodes.empty": "没有配对码。",
+				"gateway.pairCodes.label": "名称",
+				"gateway.pairCodes.scopes": "权限范围",
+				"gateway.pairCodes.created": "创建时间",
+				"gateway.pairCodes.expires": "过期时间",
+				"gateway.pairCodes.revoke": "撤销",
+				"gateway.pairCodes.revoking": "撤销中…",
+				"gateway.pairCodes.status.active": "有效",
+				"gateway.pairCodes.status.used": "已使用",
+				"gateway.pairCodes.status.expired": "已过期",
+				"gateway.pairCodes.status.revoked": "已撤销",
+				"gateway.pairCodes.status.unknown": "未知",
+				"gateway.pairCodes.error.revoke": "撤销配对码失败：{message}",
+				"gateway.sessions.title": "已配对客户端",
+				"gateway.sessions.empty": "没有已配对的客户端。",
+				"gateway.sessions.label": "名称",
+				"gateway.sessions.scopes": "权限范围",
+				"gateway.sessions.created": "创建时间",
+				"gateway.sessions.lastUsed": "最近使用",
+				"gateway.sessions.expires": "过期时间",
+				"gateway.sessions.revoke": "撤销",
+				"gateway.sessions.revokeAll": "撤销全部会话",
+				"gateway.sessions.confirmAll": "撤销全部已配对客户端的会话？",
+				"gateway.sessions.error.missingId": "缺少客户端会话标识。",
+				"gateway.sessions.error.revoke": "撤销客户端会话失败：{message}",
+				"gateway.sessions.status.active": "有效",
+				"gateway.sessions.status.expired": "已过期",
+				"gateway.sessions.status.revoked": "已撤销",
+				"gateway.sessions.status.unknown": "未知",
 			},
 			en: {
 				"common.unknown": "Unknown",
@@ -761,6 +830,75 @@ window.__ModuleLoader__.load({
 				"section.devices": "Devices",
 				"section.tasks": "Tasks",
 				"section.workspace": "AstroNexus workspace",
+				"section.clientGateway": "Gateway pairing",
+				"gateway.title": "Gateway clients and pairing",
+				"gateway.subtitle": "Create one-time pairing codes and manage paired independent clients. Permissions, devices and tasks stay on their existing pages.",
+				"gateway.loading": "Loading Gateway pairing…",
+				"gateway.load.error": "Cannot read Gateway pairing data. Try again later.",
+				"gateway.forbidden": "Only the owner can manage Gateway pairing.",
+				"gateway.unavailable": "Client Gateway is disabled or unavailable. The deployment must set CLIENT_GATEWAY_* and restart.",
+				"gateway.gatewayUrl": "Gateway address",
+				"gateway.ttl": "Pairing code lifetime",
+				"gateway.ttl.seconds": "{seconds} seconds",
+				"gateway.defaultScopes": "Default scopes",
+				"gateway.createdBy": "Created by",
+				"gateway.scopes.none": "None",
+				"gateway.auth.owner-secret": "owner secret",
+				"gateway.auth.launch-token": "launch token",
+				"gateway.auth.pairing-code": "pairing code",
+				"gateway.auth.dsh-owner-session": "Web UI login",
+				"gateway.auth.owner": "owner",
+				"gateway.refresh": "Refresh",
+				"gateway.refreshing": "Refreshing…",
+				"gateway.note": "Manage device permissions, devices and tasks on the Devices and Tasks pages; this page does not add a second permission model.",
+				"gateway.pair.title": "Create a pairing code",
+				"gateway.pair.hint": "Pairing codes expire in 300 seconds by default and work once. Hand them to the client over a trusted channel; do not write them to logs.",
+				"gateway.pair.label": "Client name (optional)",
+				"gateway.pair.placeholder": "For example: my Android phone",
+				"gateway.pair.generate": "Create pairing code",
+				"gateway.pair.generating": "Creating…",
+				"gateway.pair.code": "Pairing code",
+				"gateway.pair.qr": "QR payload",
+				"gateway.pair.copy": "Copy",
+				"gateway.pair.copied": "Copied",
+				"gateway.pair.copyFailed": "Copy failed. Select the text and copy it manually.",
+				"gateway.pair.expires": "Expires",
+				"gateway.pair.expiresIn": "Valid for {seconds} seconds",
+				"gateway.pair.onceHint": "The pairing code and QR payload are shown only once; they cannot be viewed again after a refresh or after leaving this page.",
+				"gateway.pair.remove": "Remove displayed pairing code",
+				"gateway.pair.error.label": "Client name may contain at most {max} characters.",
+				"gateway.pair.error.missingId": "Pairing code ID is missing.",
+				"gateway.pair.error.generate": "Failed to create the pairing code: {message}",
+				"gateway.pairCodes.title": "Pairing codes",
+				"gateway.pairCodes.empty": "No pairing codes.",
+				"gateway.pairCodes.label": "Name",
+				"gateway.pairCodes.scopes": "Scopes",
+				"gateway.pairCodes.created": "Created",
+				"gateway.pairCodes.expires": "Expires",
+				"gateway.pairCodes.revoke": "Revoke",
+				"gateway.pairCodes.revoking": "Revoking…",
+				"gateway.pairCodes.status.active": "Active",
+				"gateway.pairCodes.status.used": "Used",
+				"gateway.pairCodes.status.expired": "Expired",
+				"gateway.pairCodes.status.revoked": "Revoked",
+				"gateway.pairCodes.status.unknown": "Unknown",
+				"gateway.pairCodes.error.revoke": "Failed to revoke the pairing code: {message}",
+				"gateway.sessions.title": "Paired clients",
+				"gateway.sessions.empty": "No paired clients.",
+				"gateway.sessions.label": "Name",
+				"gateway.sessions.scopes": "Scopes",
+				"gateway.sessions.created": "Created",
+				"gateway.sessions.lastUsed": "Last used",
+				"gateway.sessions.expires": "Expires",
+				"gateway.sessions.revoke": "Revoke",
+				"gateway.sessions.revokeAll": "Revoke all sessions",
+				"gateway.sessions.confirmAll": "Revoke all paired client sessions?",
+				"gateway.sessions.error.missingId": "Client session ID is missing.",
+				"gateway.sessions.error.revoke": "Failed to revoke the client session: {message}",
+				"gateway.sessions.status.active": "Active",
+				"gateway.sessions.status.expired": "Expired",
+				"gateway.sessions.status.revoked": "Revoked",
+				"gateway.sessions.status.unknown": "Unknown",
 			},
 		};
 		for (const locale of Object.keys(dictionaries)) Object.freeze(dictionaries[locale]);
@@ -2239,6 +2377,321 @@ window.__ModuleLoader__.load({
     position: static;
     flex-direction: row;
     overflow-x: auto;
+  }
+}
+`;
+
+		const gatewayCss = `
+.astronexus-gw-root {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+
+.astronexus-gw-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.astronexus-gw-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+
+.astronexus-gw-subtitle {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-gw-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.astronexus-gw-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.astronexus-gw-panel-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.astronexus-gw-panel-title {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.astronexus-gw-hint {
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-gw-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.astronexus-gw-label {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-gw-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  outline: none;
+}
+
+.astronexus-gw-input::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.astronexus-gw-input:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.astronexus-gw-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.astronexus-gw-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.astronexus-gw-btn:hover:not(:disabled) {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.astronexus-gw-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.astronexus-gw-btn--primary {
+  border-color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.astronexus-gw-btn--danger {
+  border-color: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.astronexus-gw-code-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 0.5px dashed var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-base);
+}
+
+.astronexus-gw-code-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.astronexus-gw-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.astronexus-gw-chip--active {
+  border-color: var(--dsw-alias-state-success-primary);
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.astronexus-gw-chip--revoked,
+.astronexus-gw-chip--expired,
+.astronexus-gw-chip--used {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.astronexus-gw-code {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-markdown-code-block);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.astronexus-gw-qr {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-markdown-code-block);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--ds-font-family-code);
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.astronexus-gw-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  min-width: 0;
+}
+
+.astronexus-gw-meta-item {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.astronexus-gw-meta-label {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-gw-meta-value {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-gw-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.astronexus-gw-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-base);
+}
+
+.astronexus-gw-item-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.astronexus-gw-item-title {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-gw-error {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-gw-empty,
+.astronexus-gw-note {
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+@media (max-width: 640px) {
+  .astronexus-gw-root {
+    gap: 14px;
+  }
+
+  .astronexus-gw-panel {
+    padding: 10px;
   }
 }
 `;
@@ -6516,11 +6969,660 @@ window.__ModuleLoader__.load({
 			});
 		}
 
+		const GATEWAY_API = "/_astronexus/client-gateway";
+		const GATEWAY_PAIRING_LABEL_MAX = 64;
+		const GATEWAY_PAIRING_STATUS_LABELS = {
+			active: "gateway.pairCodes.status.active",
+			used: "gateway.pairCodes.status.used",
+			expired: "gateway.pairCodes.status.expired",
+			revoked: "gateway.pairCodes.status.revoked",
+			unknown: "gateway.pairCodes.status.unknown",
+		};
+		const GATEWAY_SESSION_STATUS_LABELS = {
+			active: "gateway.sessions.status.active",
+			expired: "gateway.sessions.status.expired",
+			revoked: "gateway.sessions.status.revoked",
+			unknown: "gateway.sessions.status.unknown",
+		};
+		const GATEWAY_AUTH_LABELS = {
+			"owner-secret": "gateway.auth.owner-secret",
+			"launch-token": "gateway.auth.launch-token",
+			"pairing-code": "gateway.auth.pairing-code",
+			"dsh-owner-session": "gateway.auth.dsh-owner-session",
+			owner: "gateway.auth.owner",
+		};
+
+		function gatewayScopeList(value, t = defaultTranslate) {
+			if (!Array.isArray(value)) return [];
+			return value
+				.map((item) => permissionText(item, t).trim())
+				.filter((item) => item !== "");
+		}
+
+		function gatewayAuthLabel(creator, t = defaultTranslate) {
+			const value = permissionObject(creator);
+			const auth = permissionText(value.auth, t).trim();
+			if (auth === "") return "—";
+			return permissionLabel(auth, GATEWAY_AUTH_LABELS, t);
+		}
+
+		function gatewayPairingView(pairing, t = defaultTranslate) {
+			t = asTranslator(t);
+			const value = permissionObject(pairing);
+			const status = permissionText(value.status, t).trim().toLowerCase() || "unknown";
+			const scopes = gatewayScopeList(value.scopes, t);
+			return {
+				id: permissionText(value.id, t).trim(),
+				code: permissionText(value.code, t).trim(),
+				qrPayload: permissionText(value.qrPayload, t).trim(),
+				label: permissionText(value.label, t).trim(),
+				scopesLabel: scopes.length === 0 ? t("gateway.scopes.none") : scopes.join(", "),
+				createdAt: formatPermissionTime(value.createdAt, t),
+				expiresAt: formatPermissionTime(value.expiresAt, t),
+				expiresIn: value.expiresIn,
+				status,
+				statusLabel: permissionLabel(status, GATEWAY_PAIRING_STATUS_LABELS, t),
+				createdByLabel: gatewayAuthLabel(value.createdBy, t),
+				canRevoke: status === "active",
+			};
+		}
+
+		function gatewayPairingViews(pairingCodes, t = defaultTranslate) {
+			return permissionObjects(pairingCodes).map((pairing) => gatewayPairingView(pairing, t));
+		}
+
+		function gatewaySessionView(session, t = defaultTranslate) {
+			t = asTranslator(t);
+			const value = permissionObject(session);
+			const status = permissionText(value.status, t).trim().toLowerCase() || "unknown";
+			const scopes = gatewayScopeList(value.scopes, t);
+			return {
+				id: permissionText(value.id, t).trim(),
+				label: permissionText(value.label, t).trim(),
+				scopesLabel: scopes.length === 0 ? t("gateway.scopes.none") : scopes.join(", "),
+				createdAt: formatPermissionTime(value.createdAt, t),
+				lastUsedAt: formatPermissionTime(value.lastUsedAt, t),
+				expiresAt: formatPermissionTime(value.expiresAt, t),
+				creatorLabel: gatewayAuthLabel(value.creator, t),
+				status,
+				statusLabel: permissionLabel(status, GATEWAY_SESSION_STATUS_LABELS, t),
+				canRevoke: status === "active",
+			};
+		}
+
+		function gatewaySessionViews(sessions, t = defaultTranslate) {
+			return permissionObjects(sessions).map((session) => gatewaySessionView(session, t));
+		}
+
+		function gatewayPairingLabel(value, t = defaultTranslate) {
+			const label = permissionText(value, t).trim();
+			if (label === "") return undefined;
+			if ([...label].length > GATEWAY_PAIRING_LABEL_MAX) {
+				throw new Error(t("gateway.pair.error.label", { max: GATEWAY_PAIRING_LABEL_MAX }));
+			}
+			return label;
+		}
+
+		function gatewayPairingCreateRequest(input, t = defaultTranslate) {
+			const value = permissionObject(input);
+			const label = gatewayPairingLabel(value.label, t);
+			return label === undefined ? {} : { label };
+		}
+
+		function gatewayPairingRevokeRequest(id, t = defaultTranslate) {
+			const value = permissionText(id, t).trim();
+			if (value === "") throw new Error(t("gateway.pair.error.missingId"));
+			return { id: value };
+		}
+
+		function gatewaySessionRevokeRequest(id, all, t = defaultTranslate) {
+			if (all === true) return { all: true };
+			const value = permissionText(id, t).trim();
+			if (value === "") throw new Error(t("gateway.sessions.error.missingId"));
+			return { id: value };
+		}
+
+		function GatewayMeta(props) {
+			return jsx("div", {
+				className: "astronexus-gw-meta-item",
+				children: [
+					jsx("span", { className: "astronexus-gw-meta-label", children: props.label }),
+					jsx("span", { className: "astronexus-gw-meta-value", children: props.value }),
+				],
+			});
+		}
+
+		function GatewayPairingSection(props) {
+			const t = componentTranslator(props && props.t);
+			const [pairingCodes, setPairingCodes] = useState([]);
+			const [sessions, setSessions] = useState([]);
+			const [gatewayInfo, setGatewayInfo] = useState(null);
+			const [loaded, setLoaded] = useState(false);
+			const [loading, setLoading] = useState(true);
+			const [error, setError] = useState("");
+			const [forbidden, setForbidden] = useState(false);
+			const [unavailable, setUnavailable] = useState(false);
+			const [reloadToken, setReloadToken] = useState(0);
+			const [label, setLabel] = useState("");
+			const [busy, setBusy] = useState(false);
+			const [createError, setCreateError] = useState("");
+			const [created, setCreated] = useState(null);
+			const [copied, setCopied] = useState("");
+			const [revokingId, setRevokingId] = useState("");
+			const [listError, setListError] = useState("");
+
+			useEffect(() => {
+				let alive = true;
+				const controller = new AbortController();
+				setLoading(true);
+				(async () => {
+					try {
+						const [statusPayload, pairingPayload, sessionPayload] = await Promise.all([
+							permissionRequestJson(GATEWAY_API + "/status", { signal: controller.signal }, t),
+							permissionRequestJson(GATEWAY_API + "/pairing", { signal: controller.signal }, t),
+							permissionRequestJson(GATEWAY_API + "/sessions", { signal: controller.signal }, t),
+						]);
+						if (!alive) return;
+						setGatewayInfo(permissionObject(statusPayload.gateway));
+						setPairingCodes(permissionObjects(pairingPayload.pairingCodes));
+						setSessions(permissionObjects(sessionPayload.sessions));
+						setLoaded(true);
+						setError("");
+						setForbidden(false);
+						setUnavailable(false);
+					} catch (failure) {
+						if (!alive || (failure && failure.name === "AbortError")) return;
+						const status = failure && typeof failure.status === "number" ? failure.status : 0;
+						if (status === 403) {
+							setForbidden(true);
+							setError("");
+							setUnavailable(false);
+						} else if (status === 404) {
+							setUnavailable(true);
+							setError("");
+							setForbidden(false);
+						} else if (status === 401) {
+							setError(t("common.sessionExpired"));
+						} else {
+							setError(t("gateway.load.error"));
+						}
+					} finally {
+						if (alive) setLoading(false);
+					}
+				})();
+				return () => {
+					alive = false;
+					controller.abort();
+				};
+			}, [reloadToken]);
+
+			const refresh = useCallback(() => setReloadToken((value) => value + 1), []);
+
+			const create = async () => {
+				if (busy) return;
+				setCreateError("");
+				setCopied("");
+				let body;
+				try {
+					body = gatewayPairingCreateRequest({ label }, t);
+				} catch (failure) {
+					setCreateError(permissionErrorMessage(
+						failure,
+						t("gateway.pair.error.label", { max: GATEWAY_PAIRING_LABEL_MAX }),
+					));
+					return;
+				}
+				setBusy(true);
+				try {
+					const payload = await permissionRequestJson(GATEWAY_API + "/pairing", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify(body),
+					}, t);
+					setCreated(permissionObject(payload.pairing));
+					setLabel("");
+					setReloadToken((value) => value + 1);
+				} catch (failure) {
+					setCreateError(t("gateway.pair.error.generate", {
+						message: permissionErrorMessage(failure, t("common.pleaseRetry")),
+					}));
+				} finally {
+					setBusy(false);
+				}
+			};
+
+			const revokePairing = async (id) => {
+				if (revokingId !== "") return;
+				setListError("");
+				setRevokingId(id);
+				try {
+					await permissionRequestJson(GATEWAY_API + "/pairing/revoke", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify(gatewayPairingRevokeRequest(id, t)),
+					}, t);
+					setReloadToken((value) => value + 1);
+				} catch (failure) {
+					setListError(t("gateway.pairCodes.error.revoke", {
+						message: permissionErrorMessage(failure, t("common.pleaseRetry")),
+					}));
+				} finally {
+					setRevokingId("");
+				}
+			};
+
+			const revokeSession = async (id, all) => {
+				if (revokingId !== "") return;
+				if (
+					all === true &&
+					typeof window !== "undefined" &&
+					typeof window.confirm === "function" &&
+					!window.confirm(t("gateway.sessions.confirmAll"))
+				) return;
+				setListError("");
+				setRevokingId(all === true ? "all" : id);
+				try {
+					await permissionRequestJson(GATEWAY_API + "/sessions/revoke", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify(gatewaySessionRevokeRequest(id, all === true, t)),
+					}, t);
+					setReloadToken((value) => value + 1);
+				} catch (failure) {
+					setListError(t("gateway.sessions.error.revoke", {
+						message: permissionErrorMessage(failure, t("common.pleaseRetry")),
+					}));
+				} finally {
+					setRevokingId("");
+				}
+			};
+
+			const copyText = async (text, key) => {
+				if (typeof text !== "string" || text === "") return;
+				try {
+					if (
+						typeof navigator !== "undefined" &&
+						navigator.clipboard &&
+						typeof navigator.clipboard.writeText === "function"
+					) {
+						await navigator.clipboard.writeText(text);
+						setCopied(key);
+						setListError("");
+					} else {
+						setListError(t("gateway.pair.copyFailed"));
+					}
+				} catch {
+					setListError(t("gateway.pair.copyFailed"));
+				}
+			};
+
+			const header = jsx("header", {
+				className: "astronexus-gw-header",
+				children: [
+					jsx("h2", { className: "astronexus-gw-title", children: t("gateway.title") }),
+					jsx("p", { className: "astronexus-gw-subtitle", children: t("gateway.subtitle") }),
+				],
+			});
+
+			if (forbidden) {
+				return jsx("section", {
+					className: "astronexus-gw-root",
+					"aria-label": t("gateway.title"),
+					children: [
+						header,
+						jsx("p", { className: "astronexus-gw-empty", children: t("gateway.forbidden") }),
+					],
+				});
+			}
+			if (unavailable) {
+				return jsx("section", {
+					className: "astronexus-gw-root",
+					"aria-label": t("gateway.title"),
+					children: [
+						header,
+						jsx("p", { className: "astronexus-gw-empty", children: t("gateway.unavailable") }),
+					],
+				});
+			}
+			if (!loaded) {
+				return jsx("section", {
+					className: "astronexus-gw-root",
+					"aria-label": t("gateway.title"),
+					children: [
+						header,
+						loading
+							? jsx("p", { className: "astronexus-gw-empty", children: t("gateway.loading") })
+							: jsx("p", { className: "astronexus-gw-error", role: "alert", children: error }),
+					],
+				});
+			}
+
+			const pairingRows = gatewayPairingViews(pairingCodes, t);
+			const sessionRows = gatewaySessionViews(sessions, t);
+			const info = permissionObject(gatewayInfo);
+			const infoPairing = permissionObject(info.pairing);
+			const infoScopes = gatewayScopeList(infoPairing.defaultScopes, t);
+			const createdView = created === null ? null : gatewayPairingView(created, t);
+
+			return jsx("section", {
+				className: "astronexus-gw-root",
+				"aria-label": t("gateway.title"),
+				children: [
+					header,
+					jsx("div", {
+						className: "astronexus-gw-toolbar",
+						children: jsx("button", {
+							type: "button",
+							className: "astronexus-gw-btn",
+							disabled: loading,
+							onClick: refresh,
+							children: loading ? t("gateway.refreshing") : t("gateway.refresh"),
+						}),
+					}),
+					permissionText(infoPairing.gatewayUrl, t) !== ""
+						? jsx("div", {
+							className: "astronexus-gw-meta",
+							children: [
+								jsx(GatewayMeta, {
+									key: "url",
+									label: t("gateway.gatewayUrl"),
+									value: permissionText(infoPairing.gatewayUrl, t),
+								}),
+								jsx(GatewayMeta, {
+									key: "ttl",
+									label: t("gateway.ttl"),
+									value: t("gateway.ttl.seconds", { seconds: Number(infoPairing.ttlSeconds) || 0 }),
+								}),
+								jsx(GatewayMeta, {
+									key: "scopes",
+									label: t("gateway.defaultScopes"),
+									value: infoScopes.length === 0 ? t("gateway.scopes.none") : infoScopes.join(", "),
+								}),
+							],
+						})
+						: null,
+					listError !== ""
+						? jsx("p", { className: "astronexus-gw-error", role: "alert", children: listError })
+						: null,
+					jsx("div", {
+						className: "astronexus-gw-panel",
+						children: [
+							jsx("h3", { className: "astronexus-gw-panel-title", children: t("gateway.pair.title") }),
+							jsx("p", { className: "astronexus-gw-hint", children: t("gateway.pair.hint") }),
+							jsx("div", {
+								className: "astronexus-gw-field",
+								children: [
+									jsx("label", { className: "astronexus-gw-label", children: t("gateway.pair.label") }),
+									jsx("input", {
+										type: "text",
+										className: "astronexus-gw-input",
+										value: label,
+										maxLength: GATEWAY_PAIRING_LABEL_MAX,
+										placeholder: t("gateway.pair.placeholder"),
+										disabled: busy,
+										onChange: (event) => setLabel(event.target.value),
+									}),
+								],
+							}),
+							jsx("div", {
+								className: "astronexus-gw-actions",
+								children: jsx("button", {
+									type: "button",
+									className: "astronexus-gw-btn astronexus-gw-btn--primary",
+									disabled: busy,
+									onClick: () => { void create(); },
+									children: busy ? t("gateway.pair.generating") : t("gateway.pair.generate"),
+								}),
+							}),
+							createError !== ""
+								? jsx("p", { className: "astronexus-gw-error", role: "alert", children: createError })
+								: null,
+							createdView === null
+								? null
+								: jsx("div", {
+									className: "astronexus-gw-code-box",
+									"aria-live": "polite",
+									children: [
+										jsx("div", {
+											className: "astronexus-gw-code-head",
+											children: [
+												jsx("span", { className: "astronexus-gw-chip", children: t("gateway.pair.code") }),
+												jsx("button", {
+													type: "button",
+													className: "astronexus-gw-btn",
+													onClick: () => { void copyText(createdView.code, "code"); },
+													children: copied === "code" ? t("gateway.pair.copied") : t("gateway.pair.copy"),
+												}),
+											],
+										}),
+										jsx("code", { className: "astronexus-gw-code", children: createdView.code }),
+										jsx("div", {
+											className: "astronexus-gw-code-head",
+											children: [
+												jsx("span", { className: "astronexus-gw-chip", children: t("gateway.pair.qr") }),
+												jsx("button", {
+													type: "button",
+													className: "astronexus-gw-btn",
+													onClick: () => { void copyText(createdView.qrPayload, "qr"); },
+													children: copied === "qr" ? t("gateway.pair.copied") : t("gateway.pair.copy"),
+												}),
+											],
+										}),
+										jsx("code", { className: "astronexus-gw-qr", children: createdView.qrPayload }),
+										jsx("div", {
+											className: "astronexus-gw-meta",
+											children: [
+												createdView.label !== ""
+													? jsx(GatewayMeta, {
+														key: "label",
+														label: t("gateway.pair.label"),
+														value: createdView.label,
+													})
+													: null,
+												jsx(GatewayMeta, {
+													key: "expires",
+													label: t("gateway.pair.expires"),
+													value: createdView.expiresAt,
+												}),
+												jsx(GatewayMeta, {
+													key: "ttl",
+													label: t("gateway.ttl"),
+													value: t("gateway.pair.expiresIn", {
+														seconds: Number(createdView.expiresIn) || 0,
+													}),
+												}),
+											],
+										}),
+										jsx("p", {
+											className: "astronexus-gw-hint",
+											children: t("gateway.pair.onceHint"),
+										}),
+										jsx("div", {
+											className: "astronexus-gw-actions",
+											children: jsx("button", {
+												type: "button",
+												className: "astronexus-gw-btn",
+												onClick: () => {
+													setCreated(null);
+													setCopied("");
+												},
+												children: t("gateway.pair.remove"),
+											}),
+										}),
+									],
+								}),
+						],
+					}),
+					jsx("div", {
+						className: "astronexus-gw-panel",
+						children: [
+							jsx("h3", { className: "astronexus-gw-panel-title", children: t("gateway.pairCodes.title") }),
+							pairingRows.length === 0
+								? jsx("p", { className: "astronexus-gw-empty", children: t("gateway.pairCodes.empty") })
+								: jsx("ul", {
+									className: "astronexus-gw-list",
+									children: pairingRows.map((row) => jsx("li", {
+										key: row.id,
+										className: "astronexus-gw-item",
+										"data-status": row.status,
+										children: [
+											jsx("div", {
+												className: "astronexus-gw-item-head",
+												children: [
+													jsx("span", {
+														className: "astronexus-gw-item-title",
+														children: row.label === "" ? row.id : row.label,
+													}),
+													jsx("span", {
+														className: "astronexus-gw-chip astronexus-gw-chip--" + row.status,
+														children: row.statusLabel,
+													}),
+												],
+											}),
+											jsx("div", {
+												className: "astronexus-gw-meta",
+												children: [
+													jsx(GatewayMeta, {
+														key: "scopes",
+														label: t("gateway.pairCodes.scopes"),
+														value: row.scopesLabel,
+													}),
+													jsx(GatewayMeta, {
+														key: "created",
+														label: t("gateway.pairCodes.created"),
+														value: row.createdAt,
+													}),
+													jsx(GatewayMeta, {
+														key: "expires",
+														label: t("gateway.pairCodes.expires"),
+														value: row.expiresAt,
+													}),
+													jsx(GatewayMeta, {
+														key: "by",
+														label: t("gateway.createdBy"),
+														value: row.createdByLabel,
+													}),
+												],
+											}),
+											row.canRevoke
+												? jsx("div", {
+													className: "astronexus-gw-actions",
+													children: jsx("button", {
+														type: "button",
+														className: "astronexus-gw-btn astronexus-gw-btn--danger",
+														disabled: revokingId === row.id,
+														onClick: () => { void revokePairing(row.id); },
+														children: revokingId === row.id
+															? t("gateway.pairCodes.revoking")
+															: t("gateway.pairCodes.revoke"),
+													}),
+												})
+												: null,
+										],
+									})),
+								}),
+						],
+					}),
+					jsx("div", {
+						className: "astronexus-gw-panel",
+						children: [
+							jsx("div", {
+								className: "astronexus-gw-panel-head",
+								children: [
+									jsx("h3", {
+										className: "astronexus-gw-panel-title",
+										children: t("gateway.sessions.title"),
+									}),
+									sessionRows.some((row) => row.canRevoke)
+										? jsx("button", {
+											type: "button",
+											className: "astronexus-gw-btn astronexus-gw-btn--danger",
+											disabled: revokingId === "all",
+											onClick: () => { void revokeSession("", true); },
+											children: t("gateway.sessions.revokeAll"),
+										})
+										: null,
+								],
+							}),
+							sessionRows.length === 0
+								? jsx("p", { className: "astronexus-gw-empty", children: t("gateway.sessions.empty") })
+								: jsx("ul", {
+									className: "astronexus-gw-list",
+									children: sessionRows.map((row) => jsx("li", {
+										key: row.id,
+										className: "astronexus-gw-item",
+										"data-status": row.status,
+										children: [
+											jsx("div", {
+												className: "astronexus-gw-item-head",
+												children: [
+													jsx("span", {
+														className: "astronexus-gw-item-title",
+														children: row.label === "" ? row.id : row.label,
+													}),
+													jsx("span", {
+														className: "astronexus-gw-chip astronexus-gw-chip--" + row.status,
+														children: row.statusLabel,
+													}),
+												],
+											}),
+											jsx("div", {
+												className: "astronexus-gw-meta",
+												children: [
+													jsx(GatewayMeta, {
+														key: "scopes",
+														label: t("gateway.sessions.scopes"),
+														value: row.scopesLabel,
+													}),
+													jsx(GatewayMeta, {
+														key: "created",
+														label: t("gateway.sessions.created"),
+														value: row.createdAt,
+													}),
+													jsx(GatewayMeta, {
+														key: "lastUsed",
+														label: t("gateway.sessions.lastUsed"),
+														value: row.lastUsedAt,
+													}),
+													jsx(GatewayMeta, {
+														key: "expires",
+														label: t("gateway.sessions.expires"),
+														value: row.expiresAt,
+													}),
+													jsx(GatewayMeta, {
+														key: "by",
+														label: t("gateway.createdBy"),
+														value: row.creatorLabel,
+													}),
+												],
+											}),
+											row.canRevoke
+												? jsx("div", {
+													className: "astronexus-gw-actions",
+													children: jsx("button", {
+														type: "button",
+														className: "astronexus-gw-btn astronexus-gw-btn--danger",
+														disabled: revokingId === row.id,
+														onClick: () => { void revokeSession(row.id, false); },
+														children: t("gateway.sessions.revoke"),
+													}),
+												})
+												: null,
+										],
+									})),
+								}),
+						],
+					}),
+					jsx("p", { className: "astronexus-gw-note", children: t("gateway.note") }),
+				],
+			});
+		}
+
 		function apply(ctx) {
 			localeRuntime = ctx && ctx.locale ? ctx.locale : null;
 			const tag = document.createElement("style");
 			tag.dataset.plugin = "@astronexus/dsh-plugin-ui";
-			tag.textContent = permissionsCss + devicesCss + tasksCss + workspaceCss;
+			tag.textContent = permissionsCss + devicesCss + tasksCss + workspaceCss + gatewayCss;
 			document.head.appendChild(tag);
 			workspaceSessionService = ctx && ctx.sessions ? ctx.sessions : null;
 			if (ctx && typeof ctx.effect === "function") {
@@ -6582,10 +7684,18 @@ window.__ModuleLoader__.load({
 						label: () => t("section.workspace"),
 						locale: NS,
 					}, WorkspaceSection);
+					const disposeClientGateway = ctx.slots.register({
+						name: "settings.section",
+						id: "astronexus-client-gateway",
+						order: 32,
+						label: () => t("section.clientGateway"),
+						locale: NS,
+					}, GatewayPairingSection);
 					return () => {
 						if (typeof disposeTasks === "function") disposeTasks();
 						if (typeof disposeDevices === "function") disposeDevices();
 						if (typeof disposeWorkspace === "function") disposeWorkspace();
+						if (typeof disposeClientGateway === "function") disposeClientGateway();
 					};
 				});
 			}
@@ -6674,6 +7784,19 @@ window.__ModuleLoader__.load({
 			WorkspaceUsageCard,
 			WorkspaceEpisodeCard,
 			WorkspaceSection,
+		});
+		exports.__gatewayPairingTest = Object.freeze({
+			GATEWAY_PAIRING_LABEL_MAX,
+			gatewayScopeList,
+			gatewayAuthLabel,
+			gatewayPairingView,
+			gatewayPairingViews,
+			gatewaySessionView,
+			gatewaySessionViews,
+			gatewayPairingCreateRequest,
+			gatewayPairingRevokeRequest,
+			gatewaySessionRevokeRequest,
+			GatewayPairingSection,
 		});
 		exports.__sessionDeleteTest = Object.freeze({
 			createSessionDeleteContribution,

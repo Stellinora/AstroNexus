@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "kind": "astronexus.client-gateway.rpc-manifest",
   "gateway": {
-    "versionLabel": "0.3.0",
+    "versionLabel": "0.3.1",
     "package": "@astronexus/dsh-plugin-client-gateway",
     "profile": "astronexus-web",
     "rowId": "astronexus-client-gateway",

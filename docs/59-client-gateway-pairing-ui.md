@@ -1,6 +1,6 @@
 # 59 · Client Gateway 配对与客户端管理 UI 计划
 
-> 状态：计划（2026-12-29）。先写计划，不实现。依据：[55 · Client Gateway](55-client-gateway.md)、[56 · Android 客户端接入计划](56-Android客户端接入计划.md)、[58 · Client Gateway scopes 与提权设计](58-client-gateway-scopes.md)、[36 · 设备侧权限申请通道](36-设备侧权限申请通道设计.md)。
+> 状态：Phase 1 已实现（cloud 0.3.1，2026-12-29）；Phase 2/3 未开始。依据：[55 · Client Gateway](55-client-gateway.md)、[56 · Android 客户端接入计划](56-Android客户端接入计划.md)、[58 · Client Gateway scopes 与提权设计](58-client-gateway-scopes.md)、[36 · 设备侧权限申请通道](36-设备侧权限申请通道设计.md)。
 
 ## 1. 结论
 
@@ -8,7 +8,7 @@
 - **Android 只输入 pairing code**，不创建、不管理配对码，也不提供手机权限面板或独立的 API 权限设置。
 - **配对码由已经登录 Web UI 的用户创建**，使用 Web UI 的登录态，不要求部署方的 owner secret / launch token，也不要求手机用户是“掌控这个网站的人”。
 - **权限统一使用 Web UI 已有的权限设计**（docs/36 + `plugin-cloud/permission` + Web 权限面板）；不在 Android/API 侧另起一套手机权限或 API 权限模型。
-- **“永久态”指页面和已配对客户端列表长期存在**；配对码本身仍是短时、一次性（默认 300 秒），不是永久凭据。如果“永久态”是指永久有效的配对码，需要另行确认安全取舍。
+- **“永久态”指页面和已配对客户端列表长期存在**；配对码本身仍是短时、一次性（默认 300 秒），不是永久凭据（已确认；不提供永久配对码）。
 
 ## 2. 页面与能力
 
@@ -35,36 +35,49 @@
 
 ## 3. 认证与 API
 
-现有 Gateway 端点可继续使用：
+现有 Gateway 端点继续保留（独立客户端使用）：
 
 - `POST /client/auth/pairing`（创建；返回 code/QR，仅一次）
 - `GET /client/auth/pairing`（列表元数据）
 - `POST /client/auth/pairing/revoke`
 - `GET /client/auth/sessions`、`POST /client/auth/sessions/revoke`
 
-关键点是 Web UI 的认证路径：
+Web UI 使用 DSH Web 同源管理接口（Phase 1 已实现，cloud 0.3.1）：
 
-- Web UI 用户已经通过 DSH Web 的 owner 登录；配对页应通过 Web UI 的登录态调用管理能力，不能要求用户在浏览器里输入部署方 owner secret。
-- 首选由 Gateway 插件在 DSH Web 同源提供管理接口，使用 DSH Web owner 会话；或提供一次性的 owner-session 交换。具体实现前需要确认。
-- `client-ui` 使用 Gateway owner cookie/bearer；cookie 写操作继续要求 allowed Origin + CSRF。
+| 方法 | 路径（DSH Web，owner 登录态） | 说明 |
+|---|---|---|
+| GET | `/_astronexus/client-gateway/status` | 配对码有效期、默认 scopes、Gateway 地址（只读） |
+| GET | `/_astronexus/client-gateway/pairing` | 列出配对码元数据（不含 code/QR/hash） |
+| POST | `/_astronexus/client-gateway/pairing` | 创建配对码；只接受可选 `label`，不接受 scopes |
+| POST | `/_astronexus/client-gateway/pairing/revoke` | 撤销配对码（`{id}`） |
+| GET | `/_astronexus/client-gateway/sessions` | 列出已配对客户端会话元数据 |
+| POST | `/_astronexus/client-gateway/sessions/revoke` | 撤销单个会话（`{id}`）或全部（`{all:true}`） |
+
+- 认证：DSH Web owner 登录态；路由 `auth: required`，处理函数再要求 owner principal；不要求部署方 owner secret/launch token。
+- 变更请求必须是 `application/json`；创建/撤销都写 Gateway 的 `audit.jsonl`，`auth` 记为 `dsh-owner-session`。
 - 配对码仍短时、一次性；列表/审计不返回 code/QR/hash；创建和撤销都写审计。
+- 创建不接收 scopes；使用 `pairing.defaultScopes`（默认 `["chat"]`）。页面只读展示 scopes，不提供 scope 选择。
+- `qrPayload` 的 `gateway` 取 `pairing.gatewayUrl`；未配置时取 Gateway 监听地址（bind host + port）；bind 为通配地址时优先取第一个 `allowedHosts`，再退回 DSH Web 请求主机名。反向代理/端口映射场景应设置 `CLIENT_GATEWAY_PAIRING_GATEWAY_URL`。
+- `client-ui` 之后使用 Gateway owner cookie/bearer；cookie 写操作继续要求 allowed Origin + CSRF。同源管理接口也可经 Gateway 的 owner-route allowlist 转发（需要 owner scope）。
+
+实现位置：`plugin-cloud/client-gateway/lib/management.js`（同源路由）、`plugin-cloud/ui/lib/client.js`（设置页）、对应测试。
 
 ## 4. 权限设计
 
 - 设备侧权限继续使用 Web UI 的既有设计：`docs/36` 的“永久 / 单次 / 段落 / 拒绝”四种授予、`plugin-cloud/permission` 存储和 Web 权限面板。
 - Android 不再实现 `DevicePermissionScreen`、`GatewayOwnerApi` 的 permissions 调用、`GatewaySession.scopes` 或单独的 API 权限 UI。
-- Gateway 服务端已有的 alpha.5 scopes（docs/58）是既有 API 授权实现；本计划不新增第二套权限模型，也不把 raw scopes 暴露给手机配对页。是否需要/如何把 Web UI 权限映射到现有 scopes，作为实现前待确认项。
+- Gateway 服务端已有的 alpha.5 scopes（docs/58）是既有 API 授权实现；Phase 1 不新增第二套权限模型，也不把 raw scopes 暴露为选择项。Web UI 现有权限设计与 Gateway scopes 的映射仍待确认；当前配对码固定使用配置的默认 scopes。
 
 ## 5. 阶段
 
-1. **Phase 0**：本计划；删除 Android/计划里重复的手机权限、API 权限和配对 UI 设计。
-2. **Phase 1**：Web UI 永久配对/客户端管理页；Web UI → Gateway 的 owner 认证路径；生成/QR/列表/撤销/客户端撤销。
+1. **Phase 0**：已完成（本计划；删除 Android/计划里重复的手机权限、API 权限和配对 UI 设计）。
+2. **Phase 1**：已完成（cloud 0.3.1）：Web UI 永久配对/客户端管理页；DSH Web 同源 owner 管理接口；生成/QR payload/列表/撤销/客户端撤销。
 3. **Phase 2**：client-ui 做同一页；Android 登录页收敛为 Pairing code only。
-4. **Phase 3**：QR 扫码、权限/提权管理、推送订阅管理（按需）。
+4. **Phase 3**：QR 图片渲染/扫码、权限/提权管理、推送订阅管理（按需）。
 
 ## 6. 待确认
 
-1. Web UI 调用 Gateway 管理接口的认证路径：Gateway 插件同源接口，还是 DSH Web owner session 交换。
-2. “永久态”是指永久页面/客户端列表，还是也要永久有效的配对码；后者会改变当前 300 秒一次性安全模型。
-3. Web UI 现有权限设计如何映射到 Gateway 的 API scopes；是否需要保留 scopes 作为内部实现。
-4. Web UI/client-ui 是否直接显示二维码；Android 后续是否增加 Gateway QR 扫码。
+1. 已定：Web UI 使用 Gateway 插件在 DSH Web 的同源接口（不是 owner-session 交换）。
+2. 已定：“永久态”指永久页面/客户端列表；配对码仍 300 秒、一次性。
+3. 未定：Web UI 现有权限设计如何映射到 Gateway 的 API scopes；Phase 1 不暴露 scope 选择，配对码用配置默认 scopes。
+4. 未定：二维码图片渲染与扫码；Phase 1 展示 `qrPayload` 文本，Android 扫码后置 Phase 3。

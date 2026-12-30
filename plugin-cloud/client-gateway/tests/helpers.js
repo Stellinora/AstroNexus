@@ -291,6 +291,8 @@ export async function startGatewayHarness(overrides = {}, options = {}) {
   const disposers = [];
   const handlers = new Map();
   const provided = {};
+  const routes = [];
+  const services = new Map();
   const ctx = {
     on(event, handler) {
       handlers.set(event, handler);
@@ -305,7 +307,19 @@ export async function startGatewayHarness(overrides = {}, options = {}) {
       provided[name] = service;
       return () => {};
     },
+    get(name) {
+      return services.get(name);
+    },
   };
+  services.set("webServer", {
+    register(registration) {
+      routes.push(registration);
+      return () => {
+        const index = routes.indexOf(registration);
+        if (index >= 0) routes.splice(index, 1);
+      };
+    },
+  });
   const applyPromise = applyGateway(ctx, config);
   if (options.emitEntryUrlBeforeReady === true) {
     const handler = handlers.get("webserver/entry-url");
@@ -322,6 +336,7 @@ export async function startGatewayHarness(overrides = {}, options = {}) {
     dir,
     config,
     gateway,
+    routes,
     async emitEntryUrl(entries = [{ label: "dsh web", url: `http://127.0.0.1:${fake.port}/?token=${VALID_LAUNCH_TOKEN}` }]) {
       const handler = handlers.get("webserver/entry-url");
       assert.ok(handler, "gateway did not register an entry-url listener");

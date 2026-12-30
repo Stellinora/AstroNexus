@@ -1,6 +1,6 @@
-# Client Gateway（Cloud 0.3.0）
+# Client Gateway（Cloud 0.3.1）
 
-> 状态：0.3.0 稳定版。网关核心已在 lenovocentre 的 alpha.6 上完成真实 owner 登录、DSH RPC、owner-route 转发、配对码登录、会话撤销、per-client scopes、elevation 提权与 push 订阅验证；DSH owner 事件 observer 已启用（未配置推送 provider）。Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.0**；DSH 基座固定 `0.3.0-rc.4`。  
+> 状态：0.3.1 稳定版（2026-12-29）。Web UI 配对/客户端管理页已实现；网关核心已在 lenovocentre 的 alpha.6 上完成真实 owner 登录、DSH RPC、owner-route 转发、配对码登录、会话撤销、per-client scopes、elevation 提权与 push 订阅验证；DSH owner 事件 observer 已启用（未配置推送 provider）。Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.1**；DSH 基座固定 `0.3.0-rc.4`。  
 > 目标：独立 client-ui 与 Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
 
 ## 1. 流量边界
@@ -43,11 +43,11 @@ https://<gateway-host>:<gateway-port>
 | POST | `/client/auth/elevation/revoke` | owner 或请求 session 撤销 |
 | POST | `/client/auth/sessions/revoke` | owner 撤销单个/全部会话；也支持 `DELETE /client/auth/sessions/<id>` |
 
-> 登录请求字段为 `launchToken`、`ownerSecret` 或 `pairingCode` 三选一；alpha.4 已提供配对码 API。配对/客户端管理 UI 计划见 [59 · 配对与客户端管理 UI](59-client-gateway-pairing-ui.md)：Web UI 永久页，client-ui 后续，Android 只输入配对码；不要求部署方 owner secret/launch token。
+> 登录请求字段为 `launchToken`、`ownerSecret` 或 `pairingCode` 三选一；alpha.4 已提供配对码 API。配对/客户端管理 UI 见 [59 · 配对与客户端管理 UI](59-client-gateway-pairing-ui.md)：Web UI 永久页已在 0.3.1 实现，client-ui 后续，Android 只输入配对码；不要求部署方 owner secret/launch token。
 >
 > 登录成功返回 `accessToken`、`refreshToken`、`expiresIn`、`refreshExpiresIn`、`csrfToken`、`owner`；cookie 名为 `astronexus_gw_access` / `astronexus_gw_refresh` / `astronexus_gw_csrf`。默认 access 15 分钟、refresh 30 天。
 >
-> alpha.5 scopes：新配对码默认 `["chat"]`；`ownerSecret`/`launchToken` 登录和旧 token/session 缺失 scopes 时按 `owner` 兼容；`owner` 只能显式配对或 ownerSecret 登录获得，不能通过刷新/提权获得。`admin` 可列出/撤销非 owner 会话，但不能创建配对码、改 scopes 或撤销 owner。scope 映射以 `docs/58-client-gateway-scopes.md` 与 `rpc-manifest.json` 为准；elevation 端点尚未实现。
+> alpha.5 scopes：新配对码默认 `["chat"]`；`ownerSecret`/`launchToken` 登录和旧 token/session 缺失 scopes 时按 `owner` 兼容；`owner` 只能显式配对或 ownerSecret 登录获得，不能通过刷新/提权获得。`admin` 可列出/撤销非 owner 会话，但不能创建配对码、改 scopes 或撤销 owner。scope 映射以 `docs/58-client-gateway-scopes.md` 与 `rpc-manifest.json` 为准；elevation 端点已在 0.3.0-alpha.6 实现（默认 disabled）。
 >
 > 配对码默认 300 秒有效、单次使用；`qrPayload` 形如 `astronexus://pair?code=...&gateway=...`。会话撤销会持久化并立即拒绝 access/refresh/relay；不返回任何 token 或 hash。
 
@@ -57,6 +57,25 @@ https://<gateway-host>:<gateway-port>
 - Gateway 内部持有 DSH owner cookie；客户端永远拿不到它。
 - 独立 Web 的 cookie 写操作需要 allowed Origin + `x-astronexus-csrf`；Android bearer 不依赖 cookie/CSRF。
 - Gateway token 只代表 owner 会话；设备 token 不可用于 Gateway。
+
+### 2.2 Web UI 同源配对管理接口（0.3.1）
+
+DSH Web UI 已持有 owner 登录态，配对/客户端管理走 DSH Web 同源接口（不是 Gateway 监听端口），因此不需要部署方 owner secret/launch token：
+
+| 方法 | 路径（DSH Web） | 说明 |
+|---|---|---|
+| GET | `/_astronexus/client-gateway/status` | 配对码有效期、默认 scopes、Gateway 地址（只读） |
+| GET | `/_astronexus/client-gateway/pairing` | 列出配对码元数据（不返回 code/QR/hash） |
+| POST | `/_astronexus/client-gateway/pairing` | 创建配对码；只接受可选 `label`，不接受 scopes |
+| POST | `/_astronexus/client-gateway/pairing/revoke` | 撤销配对码（`{id}`） |
+| GET | `/_astronexus/client-gateway/sessions` | 列出已配对客户端会话元数据 |
+| POST | `/_astronexus/client-gateway/sessions/revoke` | 撤销单个会话（`{id}`）或全部（`{all:true}`） |
+
+- 路由注册为 `auth: required`，处理函数再要求 owner principal；非 owner / 匿名拒绝。
+- 创建使用 `pairing.defaultScopes`（默认 `["chat"]`）；变更请求必须是 `application/json`；创建/撤销写 `audit.jsonl`，`auth` 记为 `dsh-owner-session`。
+- 配对码仍 300 秒、一次性；列表/审计不返回 code/QR/hash。
+- `qrPayload` 的 `gateway` 取 `pairing.gatewayUrl`；未配置时取 Gateway 监听地址（bind host + port）；bind 为通配地址时优先取第一个 `allowedHosts`，再退回 DSH Web 请求主机名。反向代理/端口映射场景设置 `CLIENT_GATEWAY_PAIRING_GATEWAY_URL`。
+- 同源接口位于 `/_astronexus/*`，Gateway 客户端（owner scope）也可经 owner-route allowlist 转发；client-ui 后续复用。
 
 ## 3. DSH Web RPC 转发
 

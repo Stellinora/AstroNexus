@@ -1,6 +1,6 @@
 # 56 · Android 客户端接入计划（Client Gateway）
 
-> 状态：计划（2026-12-29），未开始实现。选型与接入边界已定；手机 agent 后置，runtime / 模式细节可后改。
+> 状态：计划（2026-12-29）；Android 0.1.0 已发布，Web UI 配对/客户端管理页在 cloud 0.3.1 已实现；手机 agent 后置，runtime / 模式细节可后改。
 >
 > 依据：[55 · Client Gateway](55-client-gateway.md)、[54 · Client Gateway 计划](internal/54-client-api-计划.md)、[DSH RPC 方法清单](api/dsh-0.3.0-rc.4-rpc-methods.md)、[51 · 身份域设计](internal/51-身份域设计.md)、[47 · 身份与模式](47-身份与模式.md)、[39 · Client Agent](39-Client-Agent插件.md)、[release/README](../release/README.md)。
 
@@ -8,9 +8,9 @@
 
 - **Android 发官方签名 APK**；iOS 只保留源码 / 构建说明，不发官方包（见 [release/README](../release/README.md)）。
 - **基座**：fork [sorsama/deepseek-harness-mobile](https://github.com/sorsama/deepseek-harness-mobile)，Android 单端 Kotlin / Compose。不自己写 Flutter，不选 Clarklevis 的 mobile gateway。
-- **接入**：Android 只走 Client Gateway（当前工作区 `0.3.0-alpha.3`；`alpha.1` relay-only 基线仍兼容）；不直连 DSH Web，不拿 DSH owner cookie。
+- **接入**：Android 只走 Client Gateway（当前工作区 `0.3.1`；`alpha.1` relay-only 基线仍兼容）；不直连 DSH Web，不拿 DSH owner cookie。
 - **手机 agent**：后置，同一个 app；作为设备角色直连 DSH `/_astronexus/executor/*`，不经过 Gateway；UI 通过 Gateway owner routes 管理 / 审批。
-- **权限/配对**：统一使用 Web UI 已有的权限设计（docs/36 + `plugin-cloud/permission` + Web 权限面板）；不在 Android 或 API 侧另做手机权限/API 权限设置。配对码由 Web UI 永久配对页创建，Android 只输入；见 [59](59-client-gateway-pairing-ui.md)。手机 agent 后置，其权限设计另行按同一套 Web UI 权限设计展开。
+- **权限/配对**：统一使用 Web UI 已有的权限设计（docs/36 + `plugin-cloud/permission` + Web 权限面板）；不在 Android 或 API 侧另做手机权限/API 权限设置。配对码由 Web UI 永久配对页创建（0.3.1 已实现），Android 只输入；见 [59](59-client-gateway-pairing-ui.md)。手机 agent 后置，其权限设计另行按同一套 Web UI 权限设计展开。
 
 ## 2. 角色与流量
 
@@ -50,7 +50,7 @@
 
 ## 6. 阶段
 
-1. **Phase 0**：对齐 Gateway 当前 `0.3.0-alpha.3`（`alpha.1` relay-only 基线）；fork sorsama，Android-only 裁剪；接 Gateway auth / token / DSH RPC / mux；先跑通会话列表、聊天、审批；保留 harness 源码不打包。
+1. **Phase 0**：对齐 Gateway 当前 `0.3.1`（`alpha.1` relay-only 基线）；fork sorsama，Android-only 裁剪；接 Gateway auth / token / DSH RPC / mux；先跑通会话列表、聊天、审批；保留 harness 源码不打包。
 2. **Phase 1**：接 Gateway owner routes（devices / tasks / sessions）；做 push stream / UnifiedPush；出签名 APK；跟 `alpha.2` 的配对 / QR / Android manifest / push 对齐。
 3. **Phase 2**：加手机 agent 模块 / 进程；定 runtime；权限/配对按 Web UI 现有设计和 [59](59-client-gateway-pairing-ui.md)。
 4. **Phase 3**：补身份 / 模式 UI；iOS 只保留源码 / 构建说明；官方 iOS 包另立项。

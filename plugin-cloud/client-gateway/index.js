@@ -11,6 +11,7 @@
  */
 
 import { startGateway } from "./lib/server.js";
+import { installManagementRoutes } from "./lib/management.js";
 
 /** Stable Loader identity. */
 export const name = "astronexus-client-gateway";
@@ -54,6 +55,20 @@ export async function apply(ctx, config = {}) {
     gateway.captureLaunchToken(pendingEntry.baseUrl, pendingEntry.entries);
     pendingEntry = undefined;
   }
+
+  // The Web UI already has a DSH owner session, so pairing and client-session
+  // management can be served same-origin on the DSH Web listener instead of
+  // asking the browser for the deployment owner secret. These routes share the
+  // Gateway's TokenStore and AuditLog.
+  installManagementRoutes(ctx, {
+    config: gateway.config,
+    tokenStore: gateway.tokenStore,
+    audit: gateway.audit,
+    gatewayPort: gateway.port,
+    pushRegistry: gateway.pushRegistry,
+    pushStreams: gateway.pushStreams,
+    log,
+  });
 
   if (typeof ctx.provide === "function") {
     // Never expose the resolved config: it contains the token signing secret,

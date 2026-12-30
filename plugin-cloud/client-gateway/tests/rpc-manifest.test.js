@@ -42,12 +42,12 @@ function inventoryMatches(pattern, sources) {
   return sources.inventory.methods.filter((method) => !deniedDeviceEndpoint(method) && matcher.test(method));
 }
 
-test("manifest declares the 0.3.0 / DSH rc.4 surface and its derived sections match the sources", () => {
+test("manifest declares the 0.3.1 / DSH rc.4 surface and its derived sections match the sources", () => {
   const sources = loadSources();
   const manifest = sources.manifest;
   assert.equal(manifest.schemaVersion, 1);
   assert.equal(manifest.kind, "astronexus.client-gateway.rpc-manifest");
-  assert.equal(manifest.gateway.versionLabel, "0.3.0");
+  assert.equal(manifest.gateway.versionLabel, "0.3.1");
   assert.equal(manifest.gateway.dshPin, "0.3.0-rc.4");
   assert.equal(manifest.gateway.dshPin, sources.packageJson.engines.dsh);
   assert.equal(manifest.gateway.dshInventory.source, `docs/api/dsh-${manifest.gateway.dshPin}-rpc-methods.md`);
