@@ -652,14 +652,14 @@ test("rejects a cloud workspace target that does not match the task cwd", async 
   }
 });
 
-test("rejects a read-only cloud workspace target on this device", async () => {
+test("accepts a read-only cloud workspace target", async () => {
   const tree = makeTempTree();
   try {
     const host = createFakeHost();
     const executor = createLocalAgentExecutor(host.ctx);
     const outcome = await executor.execute(
       {
-        objective: "write in a read-only target",
+        objective: "inspect a read-only target",
         cwd: tree.outside,
         workspaceTarget: {
           workspaceId: "ws-1",
@@ -673,9 +673,92 @@ test("rejects a read-only cloud workspace target on this device", async () => {
       },
       { settings: settingsFor(tree.root, { allowedRoots: [], workingDirectory: "" }) },
     );
-    assert.equal(outcome.kind, "failed");
-    assert.match(outcome.error, /read-only cloud workspace targets/);
-    assert.equal(host.created.length, 0);
+    assert.equal(outcome.kind, "done");
+    assert.equal(host.created[0].options.meta.cwd, realpathSync(tree.outside));
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("writes inside a read-only workspace root ask the cloud for fs.write approval", async () => {
+  const tree = makeTempTree();
+  try {
+    const controller = new AbortController();
+    let host;
+    let failure;
+    let insideAsk;
+    let insideApproval;
+    let outsideResult;
+    let writePath;
+    host = createFakeHost({
+      waitForAbort: true,
+      onFollowup: () => {
+        void (async () => {
+          try {
+            writePath = join(tree.outside, "report.md");
+            insideAsk = await host.bus.waterfall(
+              "tools/pre-execute",
+              { callId: "write-inside", name: "write", arguments: { file_path: writePath } },
+              async () => ({ kind: "allow" }),
+            );
+            insideApproval = await host.bus.waterfall("approval/request", {
+              toolName: "write",
+              callId: "write-inside",
+              reason: insideAsk.reason,
+            });
+            outsideResult = await host.bus.waterfall(
+              "tools/pre-execute",
+              { callId: "write-outside", name: "write", arguments: { file_path: join(tree.root, "outside.md") } },
+              async () => ({ kind: "allow" }),
+            );
+          } catch (error) {
+            failure = error;
+          } finally {
+            controller.abort();
+          }
+        })();
+      },
+    });
+    const bridgeCalls = [];
+    const approvalBridge = {
+      async answer(request, options) {
+        bridgeCalls.push({ request, options });
+        return "rejected";
+      },
+    };
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      {
+        objective: "write in a read-only root",
+        cwd: tree.outside,
+        workspaceTarget: {
+          workspaceId: "ws-1",
+          workspaceName: "acme",
+          device: "device-a",
+          path: tree.outside,
+          role: "primary",
+          mode: "ro",
+          name: "api",
+        },
+      },
+      {
+        signal: controller.signal,
+        settings: settingsFor(tree.root, { approvalPolicy: "ask", allowedRoots: [], workingDirectory: "" }),
+        approvalBridge,
+      },
+    );
+
+    if (failure !== undefined) throw failure;
+    assert.equal(outcome.kind, "cancelled");
+    assert.equal(insideAsk.kind, "ask");
+    assert.match(insideAsk.reason, /read-only workspace root requires cloud approval/);
+    assert.match(insideAsk.reason, /report\.md/);
+    assert.equal(insideApproval, "rejected");
+    assert.deepEqual(outsideResult, { kind: "allow" }, "writes outside the read-only root are not this guard's concern");
+    assert.equal(bridgeCalls.length, 1);
+    assert.equal(bridgeCalls[0].options.capability, "fs.write");
+    assert.deepEqual(bridgeCalls[0].options.scope, { paths: [writePath] });
+    assert.match(bridgeCalls[0].options.what, /read-only workspace root/);
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });
   }
@@ -765,22 +848,21 @@ test("rejects a task grant whose path does not match the task cwd", async () => 
   }
 });
 
-test("rejects a read-only task grant on this device", async () => {
+test("accepts a read-only task grant", async () => {
   const tree = makeTempTree();
   try {
     const host = createFakeHost();
     const executor = createLocalAgentExecutor(host.ctx);
     const outcome = await executor.execute(
       {
-        objective: "use a read-only grant",
+        objective: "read from a read-only grant",
         cwd: tree.outside,
         taskGrant: taskGrantFor(tree, { mode: "ro" }),
       },
       { settings: settingsFor(tree.root, { allowedRoots: [], workingDirectory: "" }) },
     );
-    assert.equal(outcome.kind, "failed");
-    assert.match(outcome.error, /read-only cloud task grants/);
-    assert.equal(host.created.length, 0);
+    assert.equal(outcome.kind, "done");
+    assert.equal(host.created[0].options.meta.cwd, realpathSync(tree.outside));
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });
   }

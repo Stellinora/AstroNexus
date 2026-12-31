@@ -86,8 +86,8 @@ function resolveCloudTarget(requestedCwd, target, label) {
   if (typeof target !== "object" || target === null || Array.isArray(target)) {
     return { error: `${label} is invalid` };
   }
-  if (target.mode !== "rw") {
-    return { error: `read-only cloud ${label}s are not supported by this device` };
+  if (target.mode !== "rw" && target.mode !== "ro") {
+    return { error: `${label} mode must be ro or rw` };
   }
   const targetPath = typeof target.path === "string" ? target.path.trim() : "";
   if (targetPath === "" || !isAbsolute(targetPath)) {
@@ -98,7 +98,8 @@ function resolveCloudTarget(requestedCwd, target, label) {
   if (!isDirectory(targetReal)) return { error: `${label} is not a directory` };
 
   const requested = typeof requestedCwd === "string" ? requestedCwd.trim() : "";
-  if (requested === "") return { cwd: targetReal };
+  const readOnly = target.mode === "ro" ? { readOnly: true } : {};
+  if (requested === "") return { cwd: targetReal, ...readOnly };
   if (!isAbsolute(requested)) return { error: "task cwd must be an absolute path" };
   const requestedReal = realpathIfPresent(requested);
   if (requestedReal === undefined) return { error: "task cwd does not exist" };
@@ -106,7 +107,7 @@ function resolveCloudTarget(requestedCwd, target, label) {
   if (requestedReal !== targetReal) {
     return { error: `task cwd does not match the cloud ${label}` };
   }
-  return { cwd: requestedReal };
+  return { cwd: requestedReal, ...readOnly };
 }
 
 /**
@@ -121,10 +122,12 @@ function resolveCloudTarget(requestedCwd, target, label) {
  */
 function resolveCloudAuthorization(requestedCwd, workspaceTarget, taskGrant) {
   let authorized;
+  let readOnly = false;
   if (workspaceTarget !== undefined && workspaceTarget !== null) {
     const result = resolveCloudTarget(requestedCwd, workspaceTarget, "workspace target");
     if (result.error !== undefined) return result;
     authorized = result;
+    readOnly = result.readOnly === true;
   }
   if (taskGrant !== undefined && taskGrant !== null) {
     if (typeof taskGrant !== "object" || Array.isArray(taskGrant)) {
@@ -147,13 +150,16 @@ function resolveCloudAuthorization(requestedCwd, workspaceTarget, taskGrant) {
       return { error: "task cwd does not match both the cloud workspace target and task grant" };
     }
     authorized = result;
+    readOnly = readOnly || result.readOnly === true;
   }
-  return authorized;
+  if (authorized === undefined) return undefined;
+  return { cwd: authorized.cwd, ...(readOnly ? { readOnly: true } : {}) };
 }
 
 /**
  * 任务带有云端 workspace target 或 task grant 时以云端授权为准；否则把 cwd
- * 限制在本机 allowedRoots/workingDirectory 内。返回已解析的绝对路径。
+ * 限制在本机 allowedRoots/workingDirectory 内。返回已解析的绝对路径；只读根带
+ * `readOnly: true`，写入该根需要另行向 owner 申请。
  * 错误信息不包含本机根目录，避免把宿主目录结构交给云端。
  * @param requestedCwd - 任务 envelope 里的 cwd，null/空表示使用默认目录。
  * @param settings - allowedRoots 与 workingDirectory。
@@ -646,6 +652,17 @@ export function createLocalAgentExecutor(ctx, options = {}) {
               };
             }
           }
+          if (access?.mode === "write" && cwdResult.readOnly === true) {
+            const outside = targetsOutsideRoots(access.targets, [cwdResult.cwd]);
+            const inside = access.targets.filter((target) => !outside.includes(target));
+            if (inside.length > 0) {
+              access.readOnlyRoot = true;
+              return {
+                kind: "ask",
+                reason: `Write inside a read-only workspace root requires cloud approval: ${inside.join(", ")}`,
+              };
+            }
+          }
           return typeof next === "function" ? next() : undefined;
         });
         // Under ask, register a terminal answerer for this agent (and its scoped descendants).
@@ -675,7 +692,9 @@ export function createLocalAgentExecutor(ctx, options = {}) {
                       paths: access.targets,
                       ...(access.pathKinds === undefined ? {} : { pathKinds: access.pathKinds }),
                     },
-                    what: `${access.mode === "read" ? "Read" : "Write"} outside the task workspace: ${access.targets.join(", ")}`,
+                    what: access.readOnlyRoot === true
+                      ? `Write inside a read-only workspace root: ${access.targets.join(", ")}`
+                      : `${access.mode === "read" ? "Read" : "Write"} outside the task workspace: ${access.targets.join(", ")}`,
                   });
                 }
               : () => "unavailable";
