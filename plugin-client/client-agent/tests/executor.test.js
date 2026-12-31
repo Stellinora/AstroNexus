@@ -151,6 +151,7 @@ function createFakeHost(options = {}) {
   const subagents = {
     async waitForTreeWork(agent) {
       subagentCalls.push(agent);
+      if (typeof options.onChildWork === "function") options.onChildWork(agent);
       if (options.childWork === "once") {
         childWorkCalls += 1;
         return childWorkCalls === 1;
@@ -1545,6 +1546,48 @@ test("a task temporaryKey is applied to the provider credential for the run and 
 
     assert.equal(outcome.kind, "done");
     assert.equal(seenDuringAgent, "sk-temporary-123456");
+    assert.equal(store.stored, undefined);
+    assert.deepEqual(
+      store.calls.filter((call) => call.op === "set" || call.op === "unset").map((call) => [call.op, call.ref]),
+      [["set", ref], ["unset", ref]],
+    );
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("a task temporaryKey stays available while subagent tree work runs and is cleared after the task", async () => {
+  const tree = makeTempTree();
+  const ref = "ASTRO_TEST_SUBAGENT_TASK_PROVIDER_KEY";
+  try {
+    const store = makeWritableCredentialStore();
+    const seenDuringChildWork = [];
+    const host = createFakeHost({
+      configEditor: makePiAiConfigEditor("task-provider", ref),
+      credentials: store,
+      // The DSH subagent tool shares the provider credential store with its parent. The parent
+      // waits for tree work before the executor clears the key, so this is the window in which a
+      // child reads the same temporary credential.
+      onChildWork: () => {
+        seenDuringChildWork.push(store.stored);
+      },
+    });
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      {
+        taskId: "task-temp-subagent",
+        objective: "delegate to a child",
+        cwd: null,
+        model: "task-model",
+        provider: "task-provider",
+        temporaryKey: { apiKey: "sk-temporary-subagent", keyId: "key-sub", expiresAt: Date.now() + 60_000 },
+      },
+      { settings: settingsFor(tree.root) },
+    );
+
+    assert.equal(outcome.kind, "done");
+    assert.equal(host.subagentCalls.length, 1);
+    assert.deepEqual(seenDuringChildWork, ["sk-temporary-subagent"]);
     assert.equal(store.stored, undefined);
     assert.deepEqual(
       store.calls.filter((call) => call.op === "set" || call.op === "unset").map((call) => [call.op, call.ref]),
