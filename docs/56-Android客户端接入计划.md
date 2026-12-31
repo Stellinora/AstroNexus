@@ -1,6 +1,6 @@
 # 56 · Android 客户端接入计划（Client Gateway）
 
-> 状态：计划（2026-12-29）；Android 0.1.0 已发布，Web UI 配对/客户端管理页在 cloud 0.3.1 已实现；手机 agent 后置，runtime / 模式细节可后改。
+> 状态：计划（2026-12-29）；Android 0.1.1 已发布，Web UI 配对/客户端管理页在 cloud 0.3.1 已实现；手机 agent 后置，runtime / 模式细节可后改。
 >
 > 依据：[55 · Client Gateway](55-client-gateway.md)、[54 · Client Gateway 计划](internal/54-client-api-计划.md)、[DSH RPC 方法清单](api/dsh-0.3.0-rc.4-rpc-methods.md)、[51 · 身份域设计](internal/51-身份域设计.md)、[47 · 身份与模式](47-身份与模式.md)、[39 · Client Agent](39-Client-Agent插件.md)、[release/README](../release/README.md)。
 
@@ -103,13 +103,13 @@
   - `./gradlew :app:assembleAstronexusRelease` 通过（本地因 WSL 资源限制用 `--no-daemon` 并跳过 lintVital）；用临时测试 keystore 签名后 `apksigner verify` 通过，包名 `com.astronexus.mobile`、label AstroNexus。正式签名仍需项目自己的 release keystore。
   - `mobile/.github/workflows/ci.yml` 改为 AN 的 Android tests/lint/debug APK；`release.yml` 改为 `android-v*` 标签触发、secrets 签名、`apksigner` 校验和 draft GitHub Release。`release/README.md` 已记录 Android secrets 与构建命令。
   - 首个 Android 正式发布：`android-v0.1.0`（`AstroNexus-0.1.0.apk`、`AstroNexus-Android-0.1.0-source.tar.gz`、`SHA256SUMS.txt`）；APK 版本 `0.1.0`、包名 `com.astronexus.mobile`、正式 release keystore 签名。
-  - 0.1.0 发布版仍包含旧的手机权限面板/API 权限字段；main 已在 `3dd0184` 删除，下一版 Android 发布不再包含。权限管理统一归 Web UI（见 [59](59-client-gateway-pairing-ui.md)）。
+  - 修复发布 `android-v0.1.1`（2026-12-31）：移除 0.1.0 的旧手机权限面板/API 权限字段；登录默认 Pairing code；修复 Web UI 配对页默认 chat 导致 App 大量 403/mux 被关；Web UI 配对页改为创建 owner 配对码（手机完整/最高权限）。Gateway 需部署包含 `35eb552` 的版本。
   - Gateway：`node --test plugin-cloud/client-gateway/tests/push.test.js plugin-cloud/client-gateway/tests/push-outbox.test.js plugin-cloud/client-gateway/tests/push-unifiedpush.test.js plugin-cloud/client-gateway/tests/config.test.js` 通过（39/39）；全量 client-gateway 测试 142/142。
 - 未完成：
   - devices / tasks / sessions / domains 的完整 owner routes UI 尚未接入（push stream 已覆盖这些源的 attention 通知）；权限管理归 Web UI，Android 不提供权限面板/API 权限设置。
   - iOS targets、旧 harness / relay / Termux 源码仍在仓库（AN flavor 不打包它们）。
-  - 正式 release keystore 已生成并由 release owner 本机保管，不入库；首个 `android-v0.1.0` 已发布，但 `mobile/.github/workflows/release.yml` 尚未在 GitHub Actions 实际跑过（本次由本机构建/上传）。
-  - 首个 AN Android 版本号为 `0.1.0`；本地构建 fallback 仍是上游 `0.27.1`，release 通过 `DSH_VERSION_NAME` 设置版本。
+  - 正式 release keystore 已生成并由 release owner 本机保管，不入库；`android-v0.1.1` 已发布，但 `mobile/.github/workflows/release.yml` 尚未在 GitHub Actions 实际跑过（本次由本机构建/上传）。
+  - 当前 AN Android 版本为 `0.1.1`；本地构建 fallback 仍是上游 `0.27.1`，release 通过 `DSH_VERSION_NAME` 设置版本。
   - 真实 Gateway + DSH 联调（当前只到编译、单测和 JVM 单测）。
   - UnifiedPush 真机 / distributor / ntfy 联调尚未做；VAPID_REQUIRED 的分发器暂不支持（ntfy 不需要 VAPID）；Gateway 部署必须设置 `CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS`，否则发送 fail closed。
   - AN owner attention events 已改走 App 长连接（`/client/push/stream`，进程存活时）；UnifiedPush 仍作为进程被杀后的兜底，真实 Gateway / 设备联调尚未完成。

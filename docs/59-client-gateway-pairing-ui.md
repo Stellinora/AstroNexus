@@ -85,4 +85,4 @@ Web UI 使用 DSH Web 同源管理接口（Phase 1 已实现，cloud 0.3.1）：
 ## 7. 已知问题（2026-12-31，Android 0.1.0 实测反馈）
 
 - 已修复（2026-12-31）：Web UI 配对页创建 `owner` 配对码；App 获得完整/最高权限。此前默认 `chat` 会导致 App 的 `workspace/follow` 被关、Settings / Workspace / Terminal / Account 403。
-- 0.1.0 还包含旧的手机权限面板/API 权限字段（main 已删除，0.1.1 发布后不再包含）。
+- 0.1.0 还包含旧的手机权限面板/API 权限字段；0.1.1 已发布并移除。
