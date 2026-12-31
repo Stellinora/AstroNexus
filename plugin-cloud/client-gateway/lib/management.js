@@ -24,6 +24,14 @@ export const MANAGEMENT_PATH = "/_astronexus/client-gateway";
 /** Audit/auth marker for the DSH Web owner session (no deployment secret was presented). */
 export const MANAGEMENT_AUTH = "dsh-owner-session";
 
+/**
+ * Web UI pairing is the phone path: it always issues the owner scope, so the
+ * Android app has full permanent capability after pairing. Independent clients
+ * and the Gateway's own `/client/auth/pairing` endpoint keep using the
+ * configured default scopes.
+ */
+const WEB_PAIRING_SCOPES = Object.freeze(["owner"]);
+
 const MAX_BODY_BYTES = 16 * 1024;
 
 function remoteAddress(req) {
@@ -156,7 +164,7 @@ export function createManagementHandler({
             gateway: {
               pairing: {
                 ttlSeconds: config.pairing.ttlSeconds,
-                defaultScopes: config.pairing.defaultScopes,
+                defaultScopes: WEB_PAIRING_SCOPES,
                 gatewayUrl: gatewayOrigin(config, gatewayPort, req),
               },
             },
@@ -183,13 +191,13 @@ export function createManagementHandler({
             throw new GatewayError(
               400,
               "gateway/bad-request",
-              "scopes are not accepted on this route; the configured pairing default scopes apply",
+              "scopes are not accepted on this route; Web UI pairing always grants owner scope",
             );
           }
           const label = normalizeLabel(body.label);
           const created = tokenStore.createPairingCode({
             creator: { kind: "owner", auth: MANAGEMENT_AUTH, principal: "owner" },
-            scopes: config.pairing.defaultScopes,
+            scopes: WEB_PAIRING_SCOPES,
             label,
           });
           const qrPayload = pairingQrPayload(created.code, gatewayOrigin(config, gatewayPort, req));

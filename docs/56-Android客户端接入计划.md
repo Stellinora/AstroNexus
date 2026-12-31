@@ -11,6 +11,7 @@
 - **接入**：Android 只走 Client Gateway（当前工作区 `0.3.1`；`alpha.1` relay-only 基线仍兼容）；不直连 DSH Web，不拿 DSH owner cookie。
 - **手机 agent**：后置，同一个 app；作为设备角色直连 DSH `/_astronexus/executor/*`，不经过 Gateway；UI 通过 Gateway owner routes 管理 / 审批。
 - **权限/配对**：统一使用 Web UI 已有的权限设计（docs/36 + `plugin-cloud/permission` + Web 权限面板）；不在 Android 或 API 侧另做手机权限/API 权限设置。配对码由 Web UI 永久配对页创建（0.3.1 已实现），Android 只输入；见 [59](59-client-gateway-pairing-ui.md)。手机 agent 后置，其权限设计另行按同一套 Web UI 权限设计展开。
+- **配对码权限**：Web UI 配对页固定创建 `owner` 配对码（手机拥有完整/最高权限，不逐次提权）；此前默认 `chat` 会让 App 的 `workspace/follow` 被关、Settings / Workspace / Terminal / Account 403。Gateway 自有 `/client/auth/pairing` 仍保留配置默认（默认 `chat`）；手机侧不再选择 scopes。
 
 ## 2. 角色与流量
 
@@ -57,7 +58,7 @@
 
 ## 7. 待定 / 风险
 
-- 配对/客户端管理 UI 由 Web UI 永久页先做、client-ui 后续；Android 只输入配对码（见 [59](59-client-gateway-pairing-ui.md)）。当前 Web UI 配对页只创建默认 `chat` 码，而 App 的 `workspace/follow` 需要 `workspace:read`，会导致 mux 被关/大量报错；这是 Android 目前不可用的首要原因。
+- 配对/客户端管理 UI 由 Web UI 永久页先做、client-ui 后续；Android 只输入配对码（见 [59](59-client-gateway-pairing-ui.md)）。Web UI 配对页已改为固定 `owner`，修复 App 因默认 `chat` 导致的 mux 被关/大量 403；Gateway 需部署到包含该修复的版本。
 - Gateway allowlist 最终范围；owner routes 是否全部可用；Android RPC / mux 的实现成本（sorsama core 已覆盖大部分）。
 - 手机 agent runtime：原生最小 agent vs 嵌入式 DSH worker；sorsama harness 需要协议 / 沙箱适配。
 - 手机 agent 的低权限/报告目录/后台策略后置；不在此处另定义手机权限或 API 权限设置。

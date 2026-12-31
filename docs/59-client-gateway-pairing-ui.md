@@ -16,7 +16,7 @@
 
 位置：DSH Web UI 设置/连接区域的永久“Gateway 客户端与配对”页。
 
-- 生成配对码：标签、用途、过期时间；不暴露 Gateway 的 `owner`/`chat` scope 选择，权限由 Web UI 现有权限设计决定。
+- 生成配对码：标签、用途、过期时间；Web UI 配对页固定创建 `owner` 权限的配对码（手机 App 完整/最高权限），不暴露 `owner`/`chat` scope 选择。Gateway 自己的 `/client/auth/pairing` 仍保留配置默认（默认 `chat`），供独立客户端使用。
 - 展示 code 与 `qrPayload`（仅创建时一次）；复制；过期提示。
 - 列出活动配对码元数据（不返回 code/QR/hash）；撤销。
 - 列出已配对客户端/session 元数据（label、scopes、createdAt/lastSeen、状态）；撤销。
@@ -56,7 +56,7 @@ Web UI 使用 DSH Web 同源管理接口（Phase 1 已实现，cloud 0.3.1）：
 - 认证：DSH Web owner 登录态；路由 `auth: required`，处理函数再要求 owner principal；不要求部署方 owner secret/launch token。
 - 变更请求必须是 `application/json`；创建/撤销都写 Gateway 的 `audit.jsonl`，`auth` 记为 `dsh-owner-session`。
 - 配对码仍短时、一次性；列表/审计不返回 code/QR/hash；创建和撤销都写审计。
-- 创建不接收 scopes；使用 `pairing.defaultScopes`（默认 `["chat"]`）。页面只读展示 scopes，不提供 scope 选择。
+- 创建不接收 scopes；Web UI 同源管理接口固定使用 `["owner"]`。Gateway 自有 `/client/auth/pairing` 仍使用 `pairing.defaultScopes`（默认 `["chat"]`）。页面只读展示 scopes，不提供 scope 选择。
 - `qrPayload` 的 `gateway` 取 `pairing.gatewayUrl`；未配置时取 Gateway 监听地址（bind host + port）；bind 为通配地址时优先取第一个 `allowedHosts`，再退回 DSH Web 请求主机名。反向代理/端口映射场景应设置 `CLIENT_GATEWAY_PAIRING_GATEWAY_URL`。
 - `client-ui` 之后使用 Gateway owner cookie/bearer；cookie 写操作继续要求 allowed Origin + CSRF。同源管理接口也可经 Gateway 的 owner-route allowlist 转发（需要 owner scope）。
 
@@ -66,7 +66,7 @@ Web UI 使用 DSH Web 同源管理接口（Phase 1 已实现，cloud 0.3.1）：
 
 - 设备侧权限继续使用 Web UI 的既有设计：`docs/36` 的“永久 / 单次 / 本任务 / 段落 / 拒绝”授予、`plugin-cloud/permission` 存储和 Web 权限面板。
 - Android 不再实现 `DevicePermissionScreen`、`GatewayOwnerApi` 的 permissions 调用、`GatewaySession.scopes` 或单独的 API 权限 UI。
-- Gateway 服务端已有的 alpha.5 scopes（docs/58）是既有 API 授权实现；Phase 1 不新增第二套权限模型，也不把 raw scopes 暴露为选择项。Web UI 现有权限设计与 Gateway scopes 的映射仍待确认；当前配对码固定使用配置的默认 scopes。
+- Gateway 服务端已有的 alpha.5 scopes（docs/58）是既有 API 授权实现；Phase 1 不新增第二套权限模型，也不把 raw scopes 暴露为选择项。Web UI 配对页固定给手机 `owner`；后续若要给非 owner 设备更细的权限，再定义 phone preset。
 
 ## 5. 阶段
 
@@ -79,12 +79,10 @@ Web UI 使用 DSH Web 同源管理接口（Phase 1 已实现，cloud 0.3.1）：
 
 1. 已定：Web UI 使用 Gateway 插件在 DSH Web 的同源接口（不是 owner-session 交换）。
 2. 已定：“永久态”指永久页面/客户端列表；配对码仍 300 秒、一次性。
-3. 未定：Web UI 现有权限设计如何映射到 Gateway 的 API scopes；Phase 1 不暴露 scope 选择，配对码用配置默认 scopes。
+3. 已定（2026-12-31）：Web UI 配对页固定 `owner`（手机拥有永久最高权限，不逐次提权）；后续非 owner 手机的细粒度 preset 另行设计。
 4. 未定：二维码图片渲染与扫码；Phase 1 展示 `qrPayload` 文本，Android 扫码后置 Phase 3。
 
 ## 7. 已知问题（2026-12-31，Android 0.1.0 实测反馈）
 
-- Web UI 配对页当前创建的是配置默认的 `chat` 配对码；Android App 连接时会打开 `workspace/follow`，需要 `workspace:read`；Gateway 会关闭 mux，App 表现为大量报错/连不上。
-- `chat` 也不含 `sessions:read`、`settings:read`、`terminal`、`admin` 等，App 的 Settings / Workspace / Terminal / Account 页面会继续 403。
-- 0.1.0 还包含旧的手机权限面板/API 权限字段（main 已删除，尚未发布 0.1.1）。
-- 修复前提：Web UI 配对页必须给手机默认“完整手机客户端”权限（至少 `workspace:read`，完整功能通常需要 owner）或定义 phone scope preset；不能继续只发 `chat`。
+- 已修复（2026-12-31）：Web UI 配对页创建 `owner` 配对码；App 获得完整/最高权限。此前默认 `chat` 会导致 App 的 `workspace/follow` 被关、Settings / Workspace / Terminal / Account 403。
+- 0.1.0 还包含旧的手机权限面板/API 权限字段（main 已删除，0.1.1 发布后不再包含）。

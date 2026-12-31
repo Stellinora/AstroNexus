@@ -76,7 +76,7 @@ test("Web UI owner creates a pairing code through the same-origin route", async 
     assert.match(pairing.code, /^[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){4}$/u);
     assert.equal(pairing.label, "My phone");
     assert.equal(pairing.expiresIn, 300);
-    assert.deepEqual(pairing.scopes, ["chat"]);
+    assert.deepEqual(pairing.scopes, ["owner"]);
     assert.deepEqual(pairing.createdBy, {
       kind: "owner",
       auth: "dsh-owner-session",
@@ -205,7 +205,7 @@ test("management status exposes defaults and routes reject unknown methods", asy
     const status = await m.call("GET", "/status");
     assert.equal(status.status, 200);
     assert.equal(status.body.gateway.pairing.ttlSeconds, 300);
-    assert.deepEqual(status.body.gateway.pairing.defaultScopes, ["chat"]);
+    assert.deepEqual(status.body.gateway.pairing.defaultScopes, ["owner"]);
     assert.equal(
       status.body.gateway.pairing.gatewayUrl,
       `http://127.0.0.1:${m.h.gateway.port}`,
