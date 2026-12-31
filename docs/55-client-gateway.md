@@ -121,7 +121,7 @@ DSH RPC envelope：
 | 命令/模式 | `commands/list`、`commands/execute` |
 | 模型 | `models/catalog`、`llm/listProviders`、`llm/listConfigurableProviders`、`llm/discoverModels` |
 | 审批/提问 | `userQuestions/answer`、`userQuestions/attachWait`、`userQuestions/holdTimeout`、`userQuestions/watchTimeout`、`toolResults/watch` |
-| 权限预设 | `permissionPresets/catalog`、`permissionPresets/set` |
+| 权限预设 | `permissionPresets/catalog`（`permissionPresets/set` 已锁定） |
 | agent preset | `agentPresets/list`、`agentPresets/read`、`agentPresets/select`、`agentPresets/composed` |
 | 子代理/团队 | `subagents/prompt`、`subagents/interruptByUser`、`subagents/selectModelByUser`、`agentTeams/setEnabled` |
 | 反馈 | `messageFeedback/*`、`sessionFeedback/record` |

@@ -1657,6 +1657,46 @@ test("the runner injects the envelope temporaryKey into the worker env without a
   }
 });
 
+test("a task temporaryKey does not override a local provider env key in the runner", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
+  const envFile = join(dir, "task-key.txt");
+  const fake = fakeDsh(
+    dir,
+    `printf '%s|%s' "$ASTRO_TASK_API_KEY" "$OPENCODE_API_KEY" > "$TASK_ENV_FILE"\nprintf 'ok\n'\n`,
+  );
+  const cloud = await fakeCloud({
+    queue: [
+      envelope({
+        taskId: "t-local-override",
+        objective: "do the thing",
+        requires: ["shell"],
+        model: "task-model",
+        provider: "task-provider",
+        temporaryKey: { apiKey: "sk-runner-temp-123456", keyId: "key-runner", expiresAt: Date.now() + 60_000 },
+      }),
+    ],
+  });
+  const runner = cloud.spawnRunner({
+    ASTRO_DSH_COMMAND: fake,
+    TASK_ENV_FILE: envFile,
+    ASTRO_TASK_API_KEY_ENV: "OPENCODE_API_KEY",
+    OPENCODE_API_KEY: "sk-runner-local-env",
+  });
+  try {
+    const reported = await waitFor(
+      () => cloud.reports.find((entry) => entry.taskId === "t-local-override"),
+      8_000,
+    );
+    assert.ok(reported, `task never reported; stderr:\n${runner.stderr()}`);
+    assert.equal(reported.outcome.kind, "done");
+    assert.equal(readFileSync(envFile, "utf8"), "|sk-runner-local-env");
+    assert.equal(cloud.calls.filter((call) => call.method === "temporary-key").length, 0);
+  } finally {
+    await stopChild(runner.child);
+    await cloud.close();
+  }
+});
+
 test("a task without an envelope temporaryKey keeps the worker's local provider key", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
   const envFile = join(dir, "task-key.txt");

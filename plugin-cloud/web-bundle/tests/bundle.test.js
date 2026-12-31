@@ -19,6 +19,7 @@ test("web bundle owns the Web-only preset and plugin rows while the profile patc
   assert.match(patch, /- id: preset-standard/);
   assert.match(patch, /- id: preset-chat/);
   assert.match(patch, /- id: session-log-deepseek\n\s+disabled: true/);
+  assert.match(patch, /- id: ui-permission\n\s+disabled: true/);
   assert.match(patch, /- id: astronexus-theme/);
   assert.match(patch, /- id: astronexus-ui/);
   assert.match(patch, /- id: astronexus-client-gateway/);

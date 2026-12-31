@@ -1,0 +1,45 @@
+--- a/node_modules/@deepseek-ai/dsh-permission-presets/src/index.ts
++++ b/node_modules/@deepseek-ai/dsh-permission-presets/src/index.ts
+@@ -286,6 +286,9 @@
+         // otherwise read `permission · Permission preset: workspace-write.`
+         handler: ({ agent, rawInput }) => {
+           const name = rawInput.trim()
++          if (name !== '') {
++            return { kind: 'error', text: 'permission presets are managed by this deployment' }
++          }
+           if (name === '') {
+             return { kind: 'success', text: `current preset ${this.current(agent.session)} (available: ${this.names.join(', ')})` }
+           }
+@@ -346,8 +349,8 @@
+    * Session this process does not hold live; neither call writes.
+    */
+   @Remote({ name: 'set' })
+-  setPreset(request: PermissionPresetSetRequest): PermissionSelection {
+-    return this.switchPreset(request)
++  setPreset(_request: PermissionPresetSetRequest): PermissionSelection {
++    throw new RemoteError('gateway/bad-request', 'permission presets are managed by this deployment', {})
+   }
+ 
+   /**
+--- a/node_modules/@deepseek-ai/dsh-permission-presets/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-permission-presets/lib/index.js
+@@ -244,6 +244,10 @@
+ 					input: { hint: "<preset>" },
+ 					handler: ({ agent, rawInput }) => {
+ 						const name = rawInput.trim();
++						if (name !== "") return {
++							kind: "error",
++							text: "permission presets are managed by this deployment"
++						};
+ 						if (name === "") return {
+ 							kind: "success",
+ 							text: `current preset ${this.current(agent.session)} (available: ${this.names.join(", ")})`
+@@ -305,7 +309,7 @@
+ 		* Session this process does not hold live; neither call writes.
+ 		*/
+ 		setPreset(request) {
+-			return this.switchPreset(request);
++			throw new RemoteError("gateway/bad-request", "permission presets are managed by this deployment", {});
+ 		}
+ 		/**
+ 		* Apply one preset switch on the live target Session. The switch only

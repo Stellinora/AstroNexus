@@ -58,7 +58,7 @@ export function createConfigSchema(z) {
       .string()
       .default(DEFAULT_PERMISSION_PRESET)
       .description(
-        "DSH permission preset applied to every cloud-created local agent so device tasks run with the local user's full access. Defaults to danger-full-access; set another configured preset name to restrict it, or leave empty to keep the deployment default.",
+        "DSH permission preset applied to every cloud-created local agent. Defaults to workspace-write so task writes stay in the workspace and wider writes escalate to the cloud owner; set another configured preset name to change it, or leave empty to keep the deployment default.",
       )
       .volatile(),
     declaredCapabilities: z

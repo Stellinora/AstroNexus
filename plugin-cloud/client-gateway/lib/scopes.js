@@ -79,7 +79,7 @@ export const SCOPE_CATALOG = Object.freeze({
   }),
   "permissions:write": Object.freeze({
     risk: "high",
-    description: "Device permission answer/revoke and permissionPresets/set.",
+    description: "Device permission answer/revoke.",
   }),
   "settings:read": Object.freeze({
     risk: "medium",
@@ -318,7 +318,6 @@ const RPC_SCOPE_RULES = compileRules([
       "forgePanel/*",
     ],
   },
-  { scopes: ["permissions:write"], patterns: ["permissionPresets/set"] },
   {
     scopes: ["settings:read"],
     patterns: [

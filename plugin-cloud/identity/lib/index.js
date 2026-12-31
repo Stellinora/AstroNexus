@@ -4,8 +4,8 @@
  * Identity is the immutable session scope (session/header plus deployment
  * owner/tenant/workspace labels). Mode is the mutable working posture:
  *   build (default) - normal execution
- *   chat            - read-only conversation
- *   plan            - DSH plan mode plus hard read-only tool gating
+ *   chat            - conversation; writes only to cloud deliverables/temp
+ *   plan            - DSH plan mode plus the same file-write boundary
  *
  * `plan` deliberately keeps DSH `dsh-plan-mode` as the only plan state; this
  * plugin only adds the AN mode projection, the chat/build state, and the hard
@@ -22,6 +22,8 @@ import {
   targetWithinWorkspaceRoots,
   workspaceRootsUsable,
 } from "@astronexus/dsh-domain/identity/workspace-roots.ts";
+
+import { modeAllowsFileWrite } from "@astronexus/dsh-domain/permission/file-policy.ts";
 
 import {
   createDomainRuntime,
@@ -52,8 +54,11 @@ const QUARANTINE_DOMAIN_ID = "quarantine";
 
 /**
  * Tools that can mutate files, processes, workspaces, memory, or delegate work.
- * The guard denies these in plan/chat. Deny names are accepted even when the
- * tool is not currently registered, so the list can cover optional plugins.
+ * The guard denies these in plan/chat, except that deliverable writes
+ * (`write`, `edit`, and targets of `apply_patch`) inside the cloud output/temp
+ * areas are allowed.
+ * Deny names are accepted even when the tool is not currently registered, so
+ * the list can cover optional plugins.
  */
 const DENY_TOOLS = new Set([
   "bash",
@@ -100,8 +105,8 @@ const DENY_TOOLS = new Set([
   "client_update_cancel",
 ]);
 
-const PLAN_POLICY = `AstroNexus mode plan is enforced read-only: file writes, shell, workspace mutations, memory writes, and delegation tools are blocked. Follow the plan-mode guidance above; do not attempt mutating tool calls.`;
-const CHAT_POLICY = `AstroNexus mode chat is read-only: answer and discuss using read, search, web, memory-read, and skill tools. File writes, shell, workspace mutations, memory writes, and delegation tools are blocked. Ask the user to switch to build mode when changes are needed.`;
+const PLAN_POLICY = `AstroNexus mode plan: file writes are allowed only inside the session working directory (deliverables) and temporary areas. Shell, workspace mutations, memory writes, and delegation tools are blocked. Follow the plan-mode guidance above; do not instead attempt blocked tool calls.`;
+const CHAT_POLICY = `AstroNexus mode chat: answer and discuss using read, search, web, memory-read, skill, and deliverable-write tools. File writes are limited to the session working directory (deliverables) and temporary areas; shell, workspace mutations, memory writes, and delegation tools are blocked. Ask the user to switch to build mode for other changes.`;
 
 function modeUnavailable(message = "Session mode state is unavailable.") {
   const error = new Error(message);
@@ -313,6 +318,28 @@ function normalizeIdentityConfig(raw) {
     tenantId,
     workspaceId,
   };
+}
+
+/**
+ * The cloud output directory is the Session working directory reported by the
+ * working-directory service. Header cwd is a fallback for compositions that
+ * do not expose that service. A relative or absent value fails closed in the
+ * mode guard's file-write check.
+ */
+function sessionWorkingDirectory(ctx, agent) {
+  const session = agent && agent.session ? agent.session : undefined;
+  if (!session) return undefined;
+  try {
+    const workingDirectory = typeof ctx.get === "function" ? ctx.get("workingDirectory") : undefined;
+    if (workingDirectory && typeof workingDirectory.get === "function") {
+      const cwd = workingDirectory.get(session);
+      if (typeof cwd === "string" && cwd !== "") return cwd;
+    }
+  } catch {
+    // Fall through to the immutable header cwd.
+  }
+  const header = session.header && typeof session.header === "object" ? session.header : undefined;
+  return header && typeof header.cwd === "string" && header.cwd !== "" ? header.cwd : undefined;
 }
 
 function sessionIdentity(session, config, domainId) {
@@ -860,6 +887,18 @@ export async function apply(ctx, rawConfig = {}) {
       }
       const mode = evaluation.effective;
       if (mode === "build" || !DENY_TOOLS.has(exec.name)) return undefined;
+      if (exec.name === "write" || exec.name === "edit" || exec.name === "apply_patch") {
+        const allowed = modeAllowsFileWrite(exec.name, exec.arguments, {
+          mode,
+          cwd: sessionWorkingDirectory(ctx, agent),
+        });
+        if (allowed) return undefined;
+        const reason = `Mode "${mode}" allows file writes only inside the session output directory or a temporary area.`;
+        return {
+          reason,
+          info: { name: exec.name, code: "MODE_WRITE_TARGET_DENIED", reason },
+        };
+      }
       const reason = `Mode "${mode}" does not allow tool "${exec.name}". Switch to build mode to use it.`;
       return {
         reason,

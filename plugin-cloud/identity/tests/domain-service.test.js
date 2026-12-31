@@ -126,6 +126,11 @@ function createHost(options = {}) {
 			this.calls.push(request);
 			return { currentValue: request.preset };
 		},
+		set(session, preset) {
+			const request = { sessionId: session.id, preset };
+			this.calls.push(request);
+			return { currentValue: preset };
+		},
 	};
 	const approval = {
 		policies: [],
@@ -534,7 +539,7 @@ test("subagent effective mode is capped by the ancestor chain and queued parent 
 	host.agents.byId.set(child2.id, child2Agent);
 	host.emit("session/created", child2);
 	assert.equal(host.mode.get(child2Agent).mode, "chat");
-	assert.equal(host.guards[0]({ agent: child2Agent, name: "write" }).info.code, "MODE_DENIED");
+	assert.equal(host.guards[0]({ agent: child2Agent, name: "write" }).info.code, "MODE_WRITE_TARGET_DENIED");
 	host.state.live = false;
 });
 

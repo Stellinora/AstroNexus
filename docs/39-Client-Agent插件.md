@@ -23,7 +23,7 @@ Host `Config` 字段均为 volatile，可由配置页或 profile 配置修改：
 | `pairingCode` | `""` | owner 生成的一次性配对码；配对成功后尝试清除 |
 | `allowedRoots` | `[]` | 无云端 `workspaceTarget` 时的本地 fallback 目录 |
 | `workingDirectory` | `""` | 无云端 target 时的默认目录 |
-| `permissionPreset` | `"danger-full-access"` | 云端任务本地 Agent 的 DSH 权限预设 |
+| `permissionPreset` | `"workspace-write"` | 云端任务本地 Agent 的 DSH 权限预设；工作区外的写经 sandbox 升级走 owner 审批 |
 | `agentPreset` | `""` | 任务 Agent preset；空则用部署默认 |
 | `declaredCapabilities` | `[]` | enroll / hello 时公告的额外能力 |
 | `approvalPolicy` | `"ask"` | `ask` 走云端 owner 审批；`never` 直接拒绝 |
@@ -64,6 +64,7 @@ Configure 页呈现 `cloudBaseUrl`、`pairingCode`、`allowedRoots`、`workingDi
 - 每个任务创建独立 Agent/session；任务目标作为 user message 提交，等待 `agent.whenIdle()` 与子代理树结束，最后一条 assistant 文本作为结果。
 - 任务 `cwd` 经 `realpath` / `stat` 校验：带 `workspaceTarget` 或 `taskGrant` 时以云端授权为准，否则必须落在本地 fallback 内；失败关闭。
 - 任务期间发送 heartbeat，并用 `/cancel-wait` 长轮询即时接收 owner 取消；该路由不可用时回退 heartbeat。任务结束清理 Agent 与 watcher。
+- 模型凭据：任务带 `provider`/`model` 时，设备本地该 provider 已有可用凭据（`credentials.describe().configured`）就优先使用本地 key，不覆盖；本地没有可用 key 时才临时应用任务 envelope 带来的 `temporaryKey`，任务结束 `unset`。任务内子代理沿用任务凭据，不单独向云端申请 provider/key/model。更新后的临时 key 优先策略在任务执行前检查一次，本地已有 key 时不会写入凭据文件。独立 `device/runner` 路径按 `ASTRO_TASK_API_KEY_ENV` 指向的环境变量判断本地 key；它不读取 DSH 凭据文件，worker profile 的本地凭据是否被覆盖仍取决于 worker 的加载方式。
 - 默认 `approvalPolicy: "ask"`：需要审批的工具调用经 `permission.authorize` / `permission.wait` 向云端 owner 申请；只放行 `granted` 且 `kind` 为 `single` / `permanent`。
 - `denied` 映射为 `rejected`；取消、过期、已消费、撤销映射为 `cancelled`；超时、网络失败、未知响应映射为 `unavailable`，均失败关闭。
 - 段落授予不在本桥支持范围内：owner 若选段落，设备尽力撤销该授予并失败关闭。

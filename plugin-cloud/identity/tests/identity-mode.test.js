@@ -197,9 +197,30 @@ test("the mode guard blocks mutating tools in chat/plan but allows read-only too
 	assert.equal(guard({ agent, name: "bash" }), undefined);
 	assert.equal(mode.set(agent, "chat"), "committed");
 	assert.equal(guard({ agent, name: "bash" }).info.code, "MODE_DENIED");
-	assert.equal(guard({ agent, name: "write" }).info.code, "MODE_DENIED");
+	assert.equal(guard({ agent, name: "write" }).info.code, "MODE_WRITE_TARGET_DENIED");
 	assert.equal(guard({ agent, name: "run_code" }).info.code, "MODE_DENIED");
 	assert.equal(guard({ agent, name: "device_delegate" }).info.code, "MODE_DENIED");
+	// Deliverables and temporary files stay writable in chat/plan; everything else is denied.
+	assert.equal(guard({ agent, name: "write", arguments: { file_path: "/workspace/report.md" } }), undefined);
+	assert.equal(guard({ agent, name: "edit", arguments: { file_path: "notes.md" } }), undefined);
+	assert.equal(guard({ agent, name: "write", arguments: { file_path: "/etc/passwd" } }).info.code, "MODE_WRITE_TARGET_DENIED");
+	assert.equal(guard({ agent, name: "write", arguments: { file_path: "/workspace/../etc/passwd" } }).info.code, "MODE_WRITE_TARGET_DENIED");
+	assert.equal(
+		guard({
+			agent,
+			name: "apply_patch",
+			arguments: { input: "*** Begin Patch\n*** Add File: /workspace/report.md\n+hello\n*** End Patch" },
+		}),
+		undefined,
+	);
+	assert.equal(
+		guard({
+			agent,
+			name: "apply_patch",
+			arguments: { input: "*** Begin Patch\n*** Add File: /etc/passwd\n+hello\n*** End Patch" },
+		}).info.code,
+		"MODE_WRITE_TARGET_DENIED",
+	);
 	assert.equal(guard({ agent, name: "read" }), undefined);
 	assert.equal(guard({ agent, name: "web_search" }), undefined);
 	assert.equal(guard({ agent, name: "memory_search" }), undefined);
@@ -215,6 +236,8 @@ test("plan mode is delegated to /plan and keeps the same read-only guard", async
 	assert.equal(mode.get(agent).mode, "plan");
 	assert.equal(guards[0]({ agent, name: "bash" }).info.code, "MODE_DENIED");
 	assert.equal(guards[0]({ agent, name: "read" }), undefined);
+	assert.equal(guards[0]({ agent, name: "write", arguments: { file_path: "/workspace/plan.md" } }), undefined);
+	assert.equal(guards[0]({ agent, name: "write", arguments: { file_path: "/etc/passwd" } }).info.code, "MODE_WRITE_TARGET_DENIED");
 });
 
 test("the /mode command validates input, reports the current mode, and exits plan for chat/build", async () => {
@@ -241,10 +264,12 @@ test("prompt policy/status sections reflect chat and plan, and build has no poli
 	assert.equal(policy.text({ agent }), "");
 	assert.match(status.text({ agent }), /build/);
 	assert.equal(mode.set(agent, "chat"), "committed");
-	assert.match(policy.text({ agent }), /read-only/);
+	assert.match(policy.text({ agent }), /deliverables/);
+	assert.match(policy.text({ agent }), /temporary areas/);
 	assert.match(status.text({ agent }), /chat/);
 	session.planState = { active: true, wanted: null, running: null, entered: true };
-	assert.match(policy.text({ agent }), /plan is enforced read-only/);
+	assert.match(policy.text({ agent }), /mode plan/);
+	assert.match(policy.text({ agent }), /deliverables/);
 	assert.match(status.text({ agent }), /plan/);
 });
 

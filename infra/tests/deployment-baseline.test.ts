@@ -84,6 +84,22 @@ test("the frozen DSH cwd pass-through patch is registered for device delegation"
   assert.match(provider, /capabilities:\s*\{[\s\S]*\bcwd:\s*true\b/);
 });
 
+test("the frozen permission-preset lock closes the user switch entry points", () => {
+  const patch = readFileSync(
+    new URL("../../core/patches/0010-lock-permission-presets.patch", import.meta.url),
+    "utf8",
+  );
+  const registry = readFileSync(
+    new URL("../../core/patches/README.md", import.meta.url),
+    "utf8",
+  );
+  assert.match(registry, /\| `0010-lock-permission-presets\.patch` \| `0\.3\.0-rc\.4` \|/);
+  assert.match(patch, /permission presets are managed by this deployment/);
+  assert.match(patch, /setPreset\(_request: PermissionPresetSetRequest\)/);
+  assert.match(patch, /b\/node_modules\/@deepseek-ai\/dsh-permission-presets\/lib\/index\.js/);
+  assert.match(patch, /throw new RemoteError\('gateway\/bad-request', 'permission presets are managed by this deployment', \{\}\)/);
+});
+
 test("the frozen permission-preset switch leaves approval policy untouched", () => {
   const patch = readFileSync(
     new URL("../../core/patches/0005-decouple-approval-from-preset.patch", import.meta.url),
@@ -334,6 +350,20 @@ test("0009 binds schedule tasks and pre-binds schedule-created sessions by domai
     false,
     "a session target must keep using that target session's binding",
   );
+});
+
+test("the frozen permission-preset lock applies after 0005 to a DSH 0.3.0-rc.4 tree when one is available", { skip: frozenRc4Tree === undefined ? "set DSH_FROZEN_TREE to an installed DSH 0.3.0-rc.4 tree" : false }, () => {
+  if (spawnSync("patch", ["--version"], { stdio: "ignore" }).status !== 0) return;
+  const tmp = mkdtempSync(join(tmpdir(), "astro-dsh-preset-lock-"));
+  try {
+    for (const name of ["0005-decouple-approval-from-preset.patch", "0010-lock-permission-presets.patch"]) {
+      const patchPath = fileURLToPath(new URL(`../../core/patches/${name}`, import.meta.url));
+      const result = spawnSync("patch", ["-p1", "-i", patchPath], { cwd: tmp, encoding: "utf8" });
+      assert.equal(result.status, 0, `${name} must apply cleanly: ${result.stdout}${result.stderr}`);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test(

@@ -341,9 +341,8 @@ function readTaskTemporaryKey(task) {
 }
 
 /**
- * 读取本任务要应用的 DSH permission preset。缺省时默认 danger-full-access，
- * 让设备任务按本地用户权限执行（sandbox=danger-full-access）；空字符串表示不覆盖
- * 部署默认权限。
+ * 读取本任务要应用的 DSH permission preset。缺省时默认 workspace-write，
+ * 让任务工作区与临时区可写、工作区外写经审批升级；空字符串表示不覆盖部署默认权限。
  * @param settings - readSettings() 的结果。
  * @returns 预设名，或空字符串。
  */
@@ -355,10 +354,11 @@ function readPermissionPreset(settings) {
 
 /**
  * 把本次任务的临时 key 写进该 provider 的凭据引用（`apiKeyEnv`），让本次 Agent 的模型请求
- * 通过 DSH 正常的凭据解析拿到它。DSH 的 credentials 服务按每次操作重新 resolve，所以
- * 无需重启；credentials-local 是唯一内置实现，写入会短暂落盘到 0600 的凭据文件。
- * 返回一个幂等的恢复函数：原来凭据文件里有值就写回旧值，否则 unset，让本地 env/.env 回退
- * 重新生效。找不到 provider 的 apiKeyEnv 或凭据服务不可写时告警并返回 noop（沿用本地 key）。
+ * 通过 DSH 正常的凭据解析拿到它。设备本地已有可用凭据（环境变量或凭据文件）时优先使用本地
+ * key，不覆盖它；只有本地没有可用 key 时才应用任务临时 key。DSH 的 credentials 服务按每次
+ * 操作重新 resolve，所以无需重启；credentials-local 是唯一内置实现，写入会短暂落盘到 0600
+ * 的凭据文件。返回一个幂等的恢复函数：应用过临时 key 时用 unset 让本地 env/.env 回退重新
+ * 生效；未应用（本地已有 key、provider 无 apiKeyEnv、凭据服务不可写）时返回 noop。
  * @param ctx - Host 插件上下文。
  * @param provider - 本次任务的 provider 路由名。
  * @param temporaryKey - envelope 带来的临时 key。
@@ -382,16 +382,17 @@ async function applyTaskTemporaryKey(ctx, provider, temporaryKey, log, taskId) {
     log.warn(`task ${taskId}: temporary key not applied; the DSH credentials service cannot store it`);
     return noop;
   }
-  let previousStored;
-  if (typeof credentials.describe === "function" && typeof credentials.resolve === "function") {
+  if (typeof credentials.describe === "function") {
     try {
       const info = await credentials.describe(apiKeyEnv);
-      if (info?.configured === true && info.source === "file") {
-        const prior = await credentials.resolve(apiKeyEnv);
-        if (typeof prior?.value === "string" && prior.value !== "") previousStored = prior.value;
+      if (info?.configured === true) {
+        // BYOK: the device already has a usable provider credential; the cloud task key is
+        // the fallback only when no local key exists.
+        return noop;
       }
     } catch {
-      // 读不到旧值就按“文件里原本没有”处理，结束时 unset。
+      // A describe failure must not silently discard a local credential: fall back to the
+      // old apply/restore path, which removes only the value it wrote anyway.
     }
   }
   try {
@@ -405,8 +406,7 @@ async function applyTaskTemporaryKey(ctx, provider, temporaryKey, log, taskId) {
     if (restored) return;
     restored = true;
     try {
-      if (previousStored !== undefined) await credentials.set(apiKeyEnv, previousStored);
-      else await credentials.unset(apiKeyEnv);
+      await credentials.unset(apiKeyEnv);
     } catch (error) {
       log.warn(`task ${taskId}: could not restore the provider credential ${apiKeyEnv}: ${messageOf(error)}`);
     }
@@ -656,10 +656,10 @@ export function createLocalAgentExecutor(ctx, options = {}) {
         });
       }
 
-      // 默认按本地用户权限执行设备任务：在首次 turn 前给本次 Session 应用 full-access
-      // permission preset。显式 approvalPolicy 在下面设置，因此预设里的 approval=never
-      // 不会覆盖本插件的审批配置。服务缺失或调用失败只告警并继续，不阻塞任务，
-      // 但把说明带回任务结果。
+      // 默认按 workspace-write 执行设备任务：在首次 turn 前给本次 Session 应用
+      // permission preset，工作区外的写由 DSH sandbox 升级并经云端 owner 审批。
+      // 显式 approvalPolicy 在下面设置，预设里的 approval 旋钮不会覆盖本插件的审批配置。
+      // 服务缺失或调用失败只告警并继续，不阻塞任务，但把说明带回任务结果。
       const permissionPreset = readPermissionPreset(settings);
       if (permissionPreset !== "") {
         try {

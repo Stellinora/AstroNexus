@@ -87,7 +87,7 @@ test("Config exposes the expected native-schema fields and metadata", () => {
   assert.equal(fields.agentPreset.type, "string");
   assert.equal(fields.agentPreset.meta.default, "");
   assert.equal(fields.permissionPreset.type, "string");
-  assert.equal(fields.permissionPreset.meta.default, "danger-full-access");
+  assert.equal(fields.permissionPreset.meta.default, "workspace-write");
 
   assert.equal(fields.approvalPolicy.type, "union");
   assert.deepEqual(fields.approvalPolicy.list, ["ask", "never"]);

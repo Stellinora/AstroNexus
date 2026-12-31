@@ -150,7 +150,7 @@ export function createDomainOwnerHandler({
   function preflightDefaults(domain) {
     if (domain.permissionPreset !== null) {
       const permissionPresets = readService(ctx, "permissionPresets");
-      if (!permissionPresets || typeof permissionPresets.setPreset !== "function") {
+      if (!permissionPresets || typeof permissionPresets.set !== "function") {
         throw new HttpError(
           503,
           "the domain permission preset cannot be applied: permissionPresets is unavailable",
@@ -191,10 +191,13 @@ export function createDomainOwnerHandler({
   async function applyDefaults(domain, sessionId) {
     const agent = readService(ctx, "agents")?.get?.(sessionId);
     if (domain.permissionPreset !== null) {
-      readService(ctx, "permissionPresets").setPreset({
-        sessionId,
-        preset: domain.permissionPreset,
-      });
+      // The DSH Remote `permissionPresets/set` entry point is locked to product control
+      // (core/patches/0010); owner-created sessions apply the domain default through the
+      // service's internal setter, which is the same path the product uses everywhere else.
+      if (!agent) {
+        throw new Error("the created session has no live agent for its permission preset");
+      }
+      readService(ctx, "permissionPresets").set(agent.session, domain.permissionPreset);
     }
     if (domain.approvalPolicy !== null) {
       if (!agent) {

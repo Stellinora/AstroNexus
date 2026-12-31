@@ -36,6 +36,10 @@
   disabled: true
 - id: ui-message-feedback
   disabled: true
+# 权限预设由产品按模式与权限表统一设定；DSH Web 不再向用户暴露预设选择器。
+# core/patches/0010 同时禁用 /permission 切换与 permissionPresets/set 的用户入口。
+- id: ui-permission
+  disabled: true
 
 # ---- AstroNexus web-only plugins: split out of the common bundle assembly layer ----
 # 主题/品牌（host 品牌路由 + client 品牌槽位）和剩余 UI（权限/设备/任务/会话删除）

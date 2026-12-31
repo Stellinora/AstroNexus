@@ -364,7 +364,24 @@ test("applies a configured permission preset other than the default", async () =
     const executor = createLocalAgentExecutor(host.ctx);
     const outcome = await executor.execute(
       { objective: "say hello", cwd: null },
-      { settings: settingsFor(tree.root, { permissionPreset: "  workspace-write  " }) },
+      { settings: settingsFor(tree.root, { permissionPreset: "  read-only  " }) },
+    );
+    assert.equal(outcome.kind, "done");
+    assert.equal(outcome.summary, "fake answer");
+    assert.deepEqual(host.permissionCalls.map((call) => call.name), ["read-only"]);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("defaults to workspace-write when no permission preset is configured", async () => {
+  const tree = makeTempTree();
+  try {
+    const host = createFakeHost();
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      { objective: "say hello", cwd: null },
+      { settings: settingsFor(tree.root, { permissionPreset: undefined }) },
     );
     assert.equal(outcome.kind, "done");
     assert.equal(outcome.summary, "fake answer");
@@ -1198,7 +1215,7 @@ test("a task temporaryKey is applied to the provider credential for the run and 
   }
 });
 
-test("a task temporaryKey restores a previously stored provider credential", async () => {
+test("a task temporaryKey does not override a usable local provider credential", async () => {
   const tree = makeTempTree();
   const ref = "ASTRO_TEST_RESTORE_PROVIDER_KEY";
   try {
@@ -1228,13 +1245,9 @@ test("a task temporaryKey restores a previously stored provider credential", asy
     );
 
     assert.equal(outcome.kind, "done");
-    assert.equal(seenDuringAgent, "sk-temporary-123456");
+    assert.equal(seenDuringAgent, "sk-local-file");
     assert.equal(store.stored, "sk-local-file");
-    assert.deepEqual(
-      store.calls.filter((call) => call.op === "set").map((call) => call.value),
-      ["sk-temporary-123456", "sk-local-file"],
-    );
-    assert.equal(store.calls.some((call) => call.op === "unset"), false);
+    assert.equal(store.calls.some((call) => call.op === "set" || call.op === "unset"), false);
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });
   }

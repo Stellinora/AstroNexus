@@ -1003,9 +1003,6 @@
       "permissionPresets/catalog": [
         "chat"
       ],
-      "permissionPresets/set": [
-        "permissions:write"
-      ],
       "pluginEvents/follow": [
         "settings:read"
       ],
@@ -1369,7 +1366,8 @@
       "cuaAccess/systemStatus",
       "desktopFiles/applications",
       "desktopFiles/canOpen",
-      "desktopFiles/open"
+      "desktopFiles/open",
+      "permissionPresets/set"
     ],
     "ownerOnlyPatterns": [
       "cuaAccess/*",
@@ -1814,7 +1812,7 @@
       {
         "name": "permissions:write",
         "risk": "high",
-        "description": "Device permission answer/revoke and permissionPresets/set."
+        "description": "Device permission answer/revoke."
       },
       {
         "name": "sessions:read",

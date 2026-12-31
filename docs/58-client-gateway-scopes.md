@@ -59,7 +59,7 @@ Android 是易丢失、可被推送唤醒的客户端；client-ui 是独立 Web 
 | `memory:read` | memory/experience/episode 导出与列表。 | 中 |
 | `memory:write` | memory/experience/episode forget、backfill。 | 高 |
 | `permissions:read` | 设备权限 pending/requests/grants/usage/stream。 | 中 |
-| `permissions:write` | 设备权限 answer/revoke、`permissionPresets/set`。 | 高 |
+| `permissions:write` | 设备权限 answer/revoke。 | 高 |
 | `settings:read` | settings 读取、插件/市场/inventory/事件、MCP、connectors、skills 列表。 | 中 |
 | `settings:write` | settings 更新、插件安装/卸载/启停/升级、市场索引、MCP 重启、connector 保存。插件安装等价于宿主机代码执行。 | 高 |
 | `terminal` | `terminal/*` 终端创建、attach、watch、关闭等。 | 高 |
@@ -81,7 +81,6 @@ Android 是易丢失、可被推送唤醒的客户端；client-ui 是独立 Web 
 | `devices:read` | `deviceHub/list`、`deviceHub/presence`、`deviceHub/reportBrowserDetails`、`deviceHub/reportRecognition` |
 | `workspace:read` | `workspace/follow`、`workspaceFiles/list`、`workspaceFiles/read`、`workspaceFiles/readBytes`、`workspaceFiles/search`、`workspaceFiles/stat`、`workspaceFiles/changes`、`file`、`fileReferences/list`、`directoryPicker/list`、`directoryPicker/pick`、`officePreview/*`、`skills/list` |
 | `workspace:write` | `workspace/create`、`workspace/rename`、`workspace/delete`、`workspace/initializeDefault`、`workspace/archiveSession`、`workspace/unarchiveSession`、`workspace/pinSession`、`workspace/unpinSession`、`workspace/archiveAllSessions`、`workspace/insertBefore`、`workspace/insertSessionBefore`、`directoryPicker/createDirectory`、`officeKit/*`、`forgePanel/*` |
-| `permissions:write` | `permissionPresets/set` |
 | `settings:read` | `settings/describe`、`pluginManager/listBundles`、`pluginManager/listPlugins`、`pluginManager/inspect`、`pluginManager/listVersions`、`pluginManager/registries`、`pluginManager/readBundleDetail`、`pluginManager/listVersionExemptions`、`pluginMarket/listIndexes`、`pluginMarket/search`、`pluginMarket/readEntryDetail`、`pluginInventory/list`、`pluginEvents/follow`、`pluginRecommendations/describe`、`pluginRegistryProbe/fastest`、`mcpManager/watch`、`connectors/watchServers`、`connectors/scanImports`、`productAnalytics/*`、`deepseekChatImport/*`、`skills/list` |
 | `settings:write` | `settings/update`、`settings/mutate`、`settings/replace`、`settings/openSettingsDocument`、`pluginManager/installBundle`、`pluginManager/removeBundle`、`pluginManager/setBundleEnabled`、`pluginManager/setPluginEnabled`、`pluginManager/updateBundle`、`pluginManager/cancelInstall`、`pluginManager/waitForInstall`、`pluginManager/setVersionExemption`、`pluginMarket/setIndexes`、`mcpManager/probe`、`mcpManager/restart`、`connectors/saveServer`、`connectors/removeServer`、`connectors/setServerEnabled`、`connectors/importServers`、`connectorAccounts/*` |
 | `terminal` | `terminal/*` |
@@ -90,7 +89,7 @@ Android 是易丢失、可被推送唤醒的客户端；client-ui 是独立 Web 
 | `admin` | `account/*`、`deviceHub/requestLogout`、`remoteConnection/*`、`remoteAccess/*`、`appCast/*` |
 | `owner` only | `dynamicCordisRunner/*`、`cuaAccess/*`、`desktopFiles/*`、`liveshareShares/*`，以及所有未映射端点 |
 
-`sessions:write`、`updates:read`、`updates:write`、`memory:read`、`memory:write`、`permissions:read` 只映射 owner routes；`sessions:read` 还映射上表的 `session.export`；`permissions:write` 另外映射上表的 `permissionPresets/set`。
+`sessions:write`、`updates:read`、`updates:write`、`memory:read`、`memory:write`、`permissions:read` 只映射 owner routes；`sessions:read` 还映射上表的 `session.export`；DSH 权限预设由产品锁定（`core/patches/0010-lock-permission-presets.patch`）：`permissionPresets/set` 不映射任何客户端 scope（仅 owner 且服务端拒绝），`permissionPresets/catalog` 仍为 `chat` 只读。
 
 ### 3.4 Owner route 映射
 

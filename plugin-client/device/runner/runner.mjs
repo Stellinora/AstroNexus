@@ -847,9 +847,11 @@ function workerEnvironment(bridge, envelope = {}) {
   const taskProvider = typeof envelope.provider === "string" ? envelope.provider.trim() : "";
   if (taskModel !== "") env.ASTRO_TASK_MODEL = taskModel;
   if (taskProvider !== "") env.ASTRO_TASK_PROVIDER = taskProvider;
-  // 云端已随任务下发任务级临时 key；只注入本次 worker 子进程，缺省时保留 worker 本地 key。
+  // 云端已随任务下发任务级临时 key；本地 provider key（taskApiKeyEnv 已非空）优先，
+  // 只有本地没有可用 key 时才把临时 key 注入本次 worker 子进程。
   const temporaryKey = taskTemporaryKey(envelope);
-  if (temporaryKey !== undefined) {
+  const localProviderKey = taskApiKeyEnv === "" ? "" : (env[taskApiKeyEnv] ?? "").trim();
+  if (temporaryKey !== undefined && localProviderKey === "") {
     rememberSecret(temporaryKey.apiKey);
     env.ASTRO_TASK_API_KEY = temporaryKey.apiKey;
     if (taskApiKeyEnv !== "") env[taskApiKeyEnv] = temporaryKey.apiKey;
