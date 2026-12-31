@@ -395,6 +395,41 @@ function apply(ctx, rawConfig) {
       }));
     },
     /**
+     * Create an empty workspace for an already owner-authenticated action (the permission panel
+     * when no workspace exists yet). A repeated name reuses the existing workspace. Like
+     * ownerAddRoot this skips the model-tool approval gate and is never a model-facing tool.
+     */
+    ownerCreateWorkspace: async (input = {}) => {
+      const label = checkedName(input.name);
+      const root = await storeRoot(config);
+      const all = await readAll(root);
+      const existing = all.find((entry) => entry.name === label);
+      if (existing !== undefined) {
+        return {
+          workspaceId: existing.workspaceId,
+          name: existing.name,
+          created: false,
+          rootCount: existing.roots.length,
+        };
+      }
+      const definition = {
+        version: 1,
+        workspaceId: newWorkspaceId(),
+        name: label,
+        tenant: typeof input.tenant === "string" ? input.tenant.trim() : config.tenant,
+        preset: typeof input.preset === "string" ? input.preset.trim() : config.preset,
+        roots: [],
+        createdAt: new Date().toISOString(),
+      };
+      await writeDefinition(root, definition);
+      return {
+        workspaceId: definition.workspaceId,
+        name: definition.name,
+        created: true,
+        rootCount: 0,
+      };
+    },
+    /**
      * Add one root for an already owner-authenticated action. This is the service path used by
      * the permission owner route after the human chose "add to workspace". It deliberately skips
      * the tools/pre-execute approval gate, so callers must already have recorded/validated the

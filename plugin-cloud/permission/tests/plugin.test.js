@@ -1326,6 +1326,37 @@ test("task path: the owner can grant for this task only and the device receives 
   }
 });
 
+test("owner can create an empty workspace before adding a requested path", async () => {
+  const names = [];
+  const workspaceService = {
+    list: async () => [{ workspaceId: "ws-fresh", name: "fresh", rootCount: 0 }],
+    ownerCreateWorkspace: async ({ name }) => {
+      names.push(name);
+      return { workspaceId: "ws-fresh", name, created: true, rootCount: 0 };
+    },
+  };
+  const h = await harness({ extraServices: { astronexusWorkspaces: workspaceService } });
+  try {
+    const created = await h.owner("POST", "/workspaces", { body: { name: "fresh" } });
+    assert.equal(created.status, 200);
+    assert.deepEqual(created.body, {
+      ok: true,
+      workspace: { workspaceId: "ws-fresh", name: "fresh", created: true, rootCount: 0 },
+    });
+    const listed = await h.owner("GET", "/workspaces");
+    assert.equal(listed.status, 200);
+    assert.deepEqual(listed.body, {
+      ok: true,
+      workspaces: [{ workspaceId: "ws-fresh", name: "fresh", rootCount: 0 }],
+    });
+    const missing = await h.owner("POST", "/workspaces", { body: {} });
+    assert.equal(missing.status, 400);
+    assert.deepEqual(names, ["fresh"]);
+  } finally {
+    await h.close();
+  }
+});
+
 test("owner can add a file request's parent to a workspace and grant it for this task", async () => {
   const added = [];
   const removed = [];

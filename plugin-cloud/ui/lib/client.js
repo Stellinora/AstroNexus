@@ -109,6 +109,9 @@ window.__ModuleLoader__.load({
 				"permission.workspace.namePlaceholder": "例如：reports",
 				"permission.workspace.hint": "加入后当前申请按本任务授权；后续任务可通过该工作区根目录访问。",
 				"permission.workspace.submit": "加入并授权",
+				"permission.workspace.createSubmit": "创建并加入",
+				"permission.workspace.newWorkspaceLabel": "新工作区名称",
+				"permission.workspace.createHint": "没有工作区时，将新建一个空工作区并把该目录加入。",
 				"permission.paragraph.stopWhenLabel": "段落权限的停止条件（必填）",
 				"permission.paragraph.placeholder": "例如：完成本次迁移后",
 				"permission.paragraph.requiredHint": "为空不能提交段落授予；请填写停止条件。",
@@ -569,6 +572,9 @@ window.__ModuleLoader__.load({
 				"permission.workspace.namePlaceholder": "e.g. reports",
 				"permission.workspace.hint": "The current request is granted for this task; later tasks can use this workspace root.",
 				"permission.workspace.submit": "Add and grant",
+				"permission.workspace.createSubmit": "Create and add",
+				"permission.workspace.newWorkspaceLabel": "New workspace name",
+				"permission.workspace.createHint": "With no workspace yet, a new empty workspace is created and this directory is added to it.",
 				"permission.paragraph.stopWhenLabel": "Stop condition for paragraph permission (required)",
 				"permission.paragraph.placeholder": "For example: after this migration finishes",
 				"permission.paragraph.requiredHint": "A paragraph grant needs a stop condition.",
@@ -3669,7 +3675,7 @@ window.__ModuleLoader__.load({
 			};
 		}
 
-		function PendingRequestCard({ request, onAnswer, t: providedT, workspaces = [] }) {
+		function PendingRequestCard({ request, onAnswer, t: providedT, workspaces = [], onCreateWorkspace }) {
 			const t = componentTranslator(providedT);
 			const [busy, setBusy] = useState(false);
 			const [paragraphOpen, setParagraphOpen] = useState(false);
@@ -3679,13 +3685,18 @@ window.__ModuleLoader__.load({
 			const [workspacePath, setWorkspacePath] = useState("");
 			const [workspaceMode, setWorkspaceMode] = useState("rw");
 			const [workspaceName, setWorkspaceName] = useState("");
+			const [workspaceNewName, setWorkspaceNewName] = useState("");
 			const requestId = permissionText(request.requestId, t);
 			const intent = permissionObject(request.intent);
 			const canSubmit = requestId !== "";
 			const trimmedStopWhen = stopWhen.trim();
 			const workspaceTarget = permissionWorkspaceTarget(request, t);
 			const workspaceChoices = Array.isArray(workspaces) ? workspaces : [];
-			const workspaceAvailable = workspaceTarget !== null && workspaceChoices.length > 0;
+			const workspaceAvailable = workspaceTarget !== null
+				&& (workspaceChoices.length > 0 || typeof onCreateWorkspace === "function");
+			const workspaceReady = workspaceChoices.length > 0
+				? workspaceId.trim() !== ""
+				: workspaceNewName.trim() !== "" && typeof onCreateWorkspace === "function";
 
 			const submit = async (decision, kind, nextStopWhen, extra) => {
 				if (busy) return;
@@ -3719,26 +3730,51 @@ window.__ModuleLoader__.load({
 				const first = workspaceChoices[0];
 				setParagraphOpen(false);
 				setWorkspaceId(permissionText(first?.workspaceId, t).trim());
+				setWorkspaceNewName("");
 				setWorkspacePath(workspaceTarget.defaultRoot);
 				setWorkspaceMode(workspaceTarget.defaultMode);
 				setWorkspaceName("");
 				setWorkspaceOpen(true);
 			};
 
-			const submitWorkspace = () => {
-				if (busy) return;
-				const workspace = workspaceId.trim();
+			const buildWorkspaceRoot = (workspace) => {
 				const path = workspacePath.trim();
-				if (workspace === "" || path === "") return;
 				const name = workspaceName.trim();
-				void submit("grant", "task", undefined, {
-					workspaceRoot: {
-						workspace,
-						path,
-						mode: workspaceMode === "ro" ? "ro" : "rw",
-						...(name === "" ? {} : { name }),
-					},
-				});
+				return {
+					workspace,
+					path,
+					mode: workspaceMode === "ro" ? "ro" : "rw",
+					...(name === "" ? {} : { name }),
+				};
+			};
+
+			const submitWorkspace = async () => {
+				if (busy || !workspaceReady) return;
+				const path = workspacePath.trim();
+				if (path === "") return;
+				if (workspaceChoices.length > 0) {
+					const workspace = workspaceId.trim();
+					if (workspace === "") return;
+					await submit("grant", "task", undefined, { workspaceRoot: buildWorkspaceRoot(workspace) });
+					return;
+				}
+				const newName = workspaceNewName.trim();
+				if (newName === "" || typeof onCreateWorkspace !== "function") return;
+				setBusy(true);
+				try {
+					const created = await onCreateWorkspace(newName);
+					const workspace = permissionText(created?.workspaceId, t).trim();
+					if (workspace === "") throw new Error(t("common.pleaseRetry"));
+					await onAnswer(requestId, "grant", "task", undefined, {
+						workspaceRoot: buildWorkspaceRoot(workspace),
+					});
+					setParagraphOpen(false);
+					setWorkspaceOpen(false);
+				} catch {
+					// 失败原因由外层权限面板显示；保留表单，便于重试（同名工作区创建是幂等的）。
+				} finally {
+					setBusy(false);
+				}
 			};
 
 			const onStopWhenKeyDown = (event) => {
@@ -3890,23 +3926,42 @@ window.__ModuleLoader__.load({
 						? jsx("div", {
 							className: "astronexus-perm-editor",
 							children: [
-								jsx("label", {
-									className: "astronexus-perm-field",
-									children: [
-										jsx("span", { className: "astronexus-perm-label", children: t("permission.workspace.workspaceLabel") }),
-										jsx("select", {
-											className: "astronexus-perm-input",
-											value: workspaceId,
-											disabled: busy,
-											onChange: (event) => setWorkspaceId(event.target.value),
-											children: workspaceChoices.map((workspace) => {
-												const id = permissionText(workspace.workspaceId, t).trim();
-												const label = permissionText(workspace.name, t).trim() || id;
-												return jsx("option", { key: id, value: id, children: label });
+								workspaceChoices.length > 0
+									? jsx("label", {
+										className: "astronexus-perm-field",
+										children: [
+											jsx("span", { className: "astronexus-perm-label", children: t("permission.workspace.workspaceLabel") }),
+											jsx("select", {
+												className: "astronexus-perm-input",
+												value: workspaceId,
+												disabled: busy,
+												onChange: (event) => setWorkspaceId(event.target.value),
+												children: workspaceChoices.map((workspace) => {
+													const id = permissionText(workspace.workspaceId, t).trim();
+													const label = permissionText(workspace.name, t).trim() || id;
+													return jsx("option", { key: id, value: id, children: label });
+												}),
 											}),
-										}),
-									],
-								}),
+										],
+									})
+									: jsx("label", {
+										className: "astronexus-perm-field",
+										children: [
+											jsx("span", { className: "astronexus-perm-label", children: t("permission.workspace.newWorkspaceLabel") }),
+											jsx("input", {
+												type: "text",
+												className: "astronexus-perm-input",
+												value: workspaceNewName,
+												autoComplete: "off",
+												spellCheck: false,
+												disabled: busy,
+												onChange: (event) => setWorkspaceNewName(event.target.value),
+											}),
+										],
+									}),
+								workspaceChoices.length === 0
+									? jsx("span", { className: "astronexus-perm-hint", children: t("permission.workspace.createHint") })
+									: null,
 								jsx("label", {
 									className: "astronexus-perm-field",
 									children: [
@@ -3963,9 +4018,11 @@ window.__ModuleLoader__.load({
 										jsx("button", {
 											type: "button",
 											className: "astronexus-perm-btn astronexus-perm-btn--primary",
-											disabled: busy || !canSubmit || workspaceId.trim() === "" || workspacePath.trim() === "",
+											disabled: busy || !canSubmit || !workspaceReady || workspacePath.trim() === "",
 											onClick: submitWorkspace,
-											children: t("permission.workspace.submit"),
+											children: workspaceChoices.length > 0
+												? t("permission.workspace.submit")
+												: t("permission.workspace.createSubmit"),
 										}),
 										jsx("button", {
 											type: "button",
@@ -4365,6 +4422,27 @@ window.__ModuleLoader__.load({
 				}
 			}, [reload]);
 
+			const createWorkspace = useCallback(async (name) => {
+				setActionError("");
+				try {
+					const payload = await permissionRequestJson(PERMISSION_API + "/workspaces", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({ name }),
+					}, t);
+					const workspace = permissionObject(payload?.workspace);
+					if (permissionText(workspace.workspaceId, t).trim() === "") {
+						throw new Error(t("common.pleaseRetry"));
+					}
+					return workspace;
+				} catch (failure) {
+					setActionError(t("permission.error.submit", {
+						message: permissionErrorMessage(failure, t("common.pleaseRetry")),
+					}));
+					throw failure;
+				}
+			}, [t]);
+
 			const revoke = useCallback(async (grantId, reason) => {
 				const trimmed = permissionText(reason).trim();
 				const body = {
@@ -4454,6 +4532,7 @@ window.__ModuleLoader__.load({
 										key: permissionText(request.requestId, t) || "pending-" + String(index),
 										request,
 										onAnswer: answer,
+										onCreateWorkspace: createWorkspace,
 										workspaces,
 										t,
 									})),

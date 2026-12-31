@@ -750,14 +750,51 @@ function createOwnerHandler({
       const method = String(req.method ?? "GET").toUpperCase();
       switch (route.tail) {
         case "workspaces": {
-          if (method !== "GET") return methodNotAllowed(res, "GET");
           const workspaces = resolveWorkspaceService();
-          if (workspaces === undefined || workspaces === null || typeof workspaces.list !== "function") {
-            throw new HttpError(503, "workspace service is unavailable");
+          if (method === "GET") {
+            if (workspaces === undefined || workspaces === null || typeof workspaces.list !== "function") {
+              throw new HttpError(503, "workspace service is unavailable");
+            }
+            const list = await workspaces.list();
+            sendJson(res, 200, { ok: true, workspaces: Array.isArray(list) ? list : [] });
+            return;
           }
-          const list = await workspaces.list();
-          sendJson(res, 200, { ok: true, workspaces: Array.isArray(list) ? list : [] });
-          return;
+          if (method === "POST") {
+            if (
+              workspaces === undefined
+              || workspaces === null
+              || typeof workspaces.ownerCreateWorkspace !== "function"
+            ) {
+              throw new HttpError(503, "workspace service is unavailable");
+            }
+            let name;
+            try {
+              const input = recordOf(await readJson(req, maxBodyBytes));
+              name = textField(input, "name");
+            } catch (error) {
+              if (error instanceof HttpError) throw error;
+              throw new HttpError(400, error instanceof Error ? error.message : "invalid request");
+            }
+            let created;
+            try {
+              created = await workspaces.ownerCreateWorkspace({ name });
+            } catch (error) {
+              throw new HttpError(400, error instanceof Error ? error.message : "the workspace was not created");
+            }
+            const workspaceId = typeof created?.workspaceId === "string" ? created.workspaceId : "";
+            if (workspaceId === "") throw new HttpError(500, "workspace service returned no workspace id");
+            sendJson(res, 200, {
+              ok: true,
+              workspace: {
+                workspaceId,
+                name: typeof created.name === "string" ? created.name : name,
+                created: created.created === true,
+                rootCount: Number.isInteger(created.rootCount) ? created.rootCount : 0,
+              },
+            });
+            return;
+          }
+          return methodNotAllowed(res, "GET, POST");
         }
         case "pending": {
           if (method !== "GET") return methodNotAllowed(res, "GET");

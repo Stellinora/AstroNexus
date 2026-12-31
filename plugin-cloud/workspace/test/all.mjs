@@ -290,6 +290,18 @@ check(
   JSON.stringify(ghostResolved),
 );
 
+const fresh = await svc.ownerCreateWorkspace({ name: "fresh-one" });
+check(
+  "ownerCreateWorkspace 创建空工作区",
+  fresh.created === true && fresh.name === "fresh-one" && fresh.rootCount === 0 && typeof fresh.workspaceId === "string",
+  JSON.stringify(fresh),
+);
+const freshAgain = await svc.ownerCreateWorkspace({ name: "fresh-one" });
+check(
+  "ownerCreateWorkspace 同名复用",
+  freshAgain.created === false && freshAgain.workspaceId === fresh.workspaceId && freshAgain.rootCount === 0,
+);
+
 await rm(store, { recursive: true, force: true });
 console.log(`\nworkspace tests: ${passed} passed, ${failures} failed, ${skipped} skipped`);
 console.log(failures === 0 ? "\n全部通过" : `\n${failures} 项失败`);

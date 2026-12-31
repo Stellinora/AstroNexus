@@ -684,6 +684,39 @@ test("pending request cards offer adding a file request to a workspace when one 
 	);
 });
 
+test("pending request cards can create a first workspace when none exists", async () => {
+	const { PendingRequestCard, __i18nTest } = await loadClientModule();
+	const request = {
+		requestId: "req-first-workspace",
+		taskId: "task-1",
+		deviceId: "client1",
+		capability: "fs.write",
+		requested: "task",
+		scope: { paths: ["/srv/outside/report.md"] },
+		intent: { what: "Write the report", why: "publish it with the task" },
+		createdAt: 1766000000000,
+		expiresAt: 1766000600000,
+	};
+	const render = (onCreateWorkspace) => PendingRequestCard({
+		request,
+		onAnswer: async () => {},
+		workspaces: [],
+		onCreateWorkspace,
+		t: __i18nTest.translateFor("en"),
+	});
+	const withCreate = flattenElementNodes(render(async () => ({ workspaceId: "ws-new", name: "fresh" })));
+	assert.ok(
+		withCreate.some((node) => node.type === "button" && node.props?.children === "Add to workspace"),
+		"the workspace action must be offered when the panel can create a first workspace",
+	);
+	const withoutCreate = flattenElementNodes(render(undefined));
+	assert.equal(
+		withoutCreate.some((node) => node.type === "button" && node.props?.children === "Add to workspace"),
+		false,
+		"the workspace action must stay hidden when neither a workspace nor a create callback exists",
+	);
+});
+
 test("权限面板在 en/zh 字典下渲染对应文案", async () => {
 	const { PermissionsPanel, __i18nTest } = await loadClientModule();
 	const enStrings = renderedStrings(PermissionsPanel({
