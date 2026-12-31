@@ -248,26 +248,39 @@ function apply(ctx, config = {}) {
       return undefined;
     }
   };
-  const handleSessionDisposed = (session) => {
-    if (disposed) return;
+  const revokeSessionTemporaryKeys = (id, reason) => {
     try {
-      const id = typeof session === "string" ? session : session?.id;
-      if (typeof id !== "string" || id.trim() === "") return;
-      temporaryKeys.revoke(id, "session-disposed");
-      // Task-scoped keys carry the originating session as their parent. Disposing that session
+      temporaryKeys.revoke(id, reason);
+      // Task-scoped keys carry the originating session as their parent. Closing that session
       // invalidates every task key it spawned, even if the task has not reported yet.
-      temporaryKeys.revokeByParentConversation(id, "session-disposed");
+      temporaryKeys.revokeByParentConversation(id, reason);
     } catch (error) {
       log("temporary key revocation failed:", error?.code ?? "error");
     }
+  };
+  const handleSessionDisposed = (session) => {
+    if (disposed) return;
+    const id = typeof session === "string" ? session : session?.id;
+    if (typeof id !== "string" || id.trim() === "") return;
+    revokeSessionTemporaryKeys(id, "session-disposed");
+  };
+  // Permanent session deletion also ends any standing temporary credential. The session may
+  // never have been live enough to emit session/disposed, so patch 0003's session/removed is a
+  // separate close path.
+  const handleSessionRemoved = (sessionId) => {
+    if (disposed) return;
+    if (typeof sessionId !== "string" || sessionId.trim() === "") return;
+    revokeSessionTemporaryKeys(sessionId, "session-removed");
   };
   if (typeof ctx.on === "function") {
     const register = () => {
       const offIssue = ctx.on("temporary-api-key/issue-request", handleTemporaryKeyRequest);
       const offDisposed = ctx.on("session/disposed", handleSessionDisposed);
+      const offRemoved = ctx.on("session/removed", handleSessionRemoved);
       return () => {
         if (typeof offIssue === "function") offIssue();
         if (typeof offDisposed === "function") offDisposed();
+        if (typeof offRemoved === "function") offRemoved();
       };
     };
     if (typeof ctx.effect === "function") ctx.effect(register);

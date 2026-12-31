@@ -44,6 +44,9 @@ function harness() {
     emitDisposed(session) {
       listeners.get("session/disposed")?.(session);
     },
+    emitRemoved(sessionId) {
+      listeners.get("session/removed")?.(sessionId);
+    },
     setNow(value) {
       now = value;
     },
@@ -181,6 +184,35 @@ test("resolveForSession returns the upstream key only for a matching live tempor
       // Neither stored metadata nor audit rows may contain the upstream secret.
       assert.equal(JSON.stringify(h.gateway.temporaryKeys.listKeys()).includes(secret), false);
       assert.equal(JSON.stringify(h.gateway.temporaryKeys.listAudit()).includes(secret), false);
+    } finally {
+      h.close();
+    }
+  });
+});
+
+test("session/removed revokes the conversation key and audits the revocation", () => {
+  withProviderKey("sk-test-upstream-secret", () => {
+    const h = harness();
+    try {
+      h.emit(request);
+      assert.ok(h.gateway.temporaryKeys.resolveForSession("session-1"));
+      h.emitRemoved("session-1");
+      assert.equal(h.gateway.temporaryKeys.resolveForSession("session-1"), undefined);
+      const keys = h.gateway.temporaryKeys.listKeys("session-1");
+      assert.equal(keys.length, 1);
+      assert.equal(keys[0].revokeReason, "session-removed");
+      const audit = h.gateway.temporaryKeys.listAudit("session-1");
+      assert.equal(audit.at(-1).event, "revoke");
+      assert.equal(audit.at(-1).reason, "session-removed");
+      // Another conversation's key remains usable.
+      const h2 = harness();
+      try {
+        h2.emit(request);
+        h2.emitRemoved("session-other");
+        assert.ok(h2.gateway.temporaryKeys.resolveForSession("session-1"));
+      } finally {
+        h2.close();
+      }
     } finally {
       h.close();
     }

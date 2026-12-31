@@ -117,6 +117,9 @@ async function harness(options = {}) {
     emitDisposed(session) {
       listeners.get("session/disposed")?.(session);
     },
+    emitRemoved(sessionId) {
+      listeners.get("session/removed")?.(sessionId);
+    },
     setNow(value) {
       now = value;
     },
@@ -409,6 +412,24 @@ test("claim key is revoked when the originating conversation is disposed", async
     const audit = h.gateway.temporaryKeys.listAudit(`task:${task.taskId}`);
     assert.equal(audit.at(-1).event, "revoke");
     assert.equal(audit.at(-1).reason, "session-disposed");
+    assert.equal(JSON.stringify(audit).includes(SECRET), false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("claim key is revoked when the originating conversation is permanently deleted", async () => {
+  const h = await harness();
+  try {
+    const task = await h.submit();
+    await h.claim();
+    h.emitRemoved("session-1");
+    const keys = h.gateway.temporaryKeys.listKeys(`task:${task.taskId}`);
+    assert.equal(keys[0].revokedAt !== null, true);
+    assert.equal(keys[0].revokeReason, "session-removed");
+    const audit = h.gateway.temporaryKeys.listAudit(`task:${task.taskId}`);
+    assert.equal(audit.at(-1).event, "revoke");
+    assert.equal(audit.at(-1).reason, "session-removed");
     assert.equal(JSON.stringify(audit).includes(SECRET), false);
   } finally {
     await h.close();
