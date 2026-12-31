@@ -23,6 +23,8 @@
  */
 import { randomUUID } from "node:crypto";
 
+import { fileAccessForTool, readRootsForTask, targetsOutsideRoots } from "./file-access.js";
+
 /** Stable Loader identity. */
 const name = "astronexus-device-permission";
 
@@ -59,6 +61,22 @@ const WAIT_CHUNK_MS = 60_000;
 const DEFAULT_ASK_WAIT_MS = 60_000;
 const DEFAULT_CONTEXT_TIMEOUT_MS = 5_000;
 
+// The worker's cwd is the task workspace. The same path rules as the client-agent apply:
+// reads outside it (or the platform temp area) need a cloud owner decision, and DSH write
+// escalations carry their target paths in the permission request.
+const FILE_READ_ROOTS = readRootsForTask(process.cwd(), []);
+
+function executionCwd(ctx, exec, fallback) {
+  try {
+    const service = typeof ctx?.get === "function" ? ctx.get("workingDirectory") : undefined;
+    const cwd = service && typeof service.get === "function" ? service.get(exec?.agent?.session) : undefined;
+    if (typeof cwd === "string" && cwd !== "") return cwd;
+  } catch {
+    // fall through to the worker's task root
+  }
+  return fallback;
+}
+
 /**
  * @param ctx - plugin context.
  * @param config - optional overrides (`bridgeUrl`, `bridgeSecret`, `askWaitMs`,
@@ -85,6 +103,36 @@ function apply(ctx, config = {}) {
     typeof config.approvalCapability === "function"
       ? config.approvalCapability
       : (toolName) => toolName;
+  const pendingFileCalls = new Map();
+  function fileAccessForApproval(request) {
+    const callId = typeof request?.callId === "string" && request.callId !== "" ? request.callId : "";
+    if (callId === "") return undefined;
+    const access = pendingFileCalls.get(callId);
+    if (access !== undefined) pendingFileCalls.delete(callId);
+    return access;
+  }
+
+  ctx.on("tools/pre-execute", async (exec, next) => {
+    const access = fileAccessForTool(exec?.name, exec?.arguments, executionCwd(ctx, exec, process.cwd()));
+    const callId = typeof exec?.callId === "string" ? exec.callId : "";
+    if (bridge.configured && access !== undefined && callId !== "") {
+      pendingFileCalls.set(callId, access);
+      if (pendingFileCalls.size > 200) {
+        const oldest = pendingFileCalls.keys().next().value;
+        if (oldest !== undefined) pendingFileCalls.delete(oldest);
+      }
+    }
+    if (access?.mode === "read") {
+      const outside = targetsOutsideRoots(access.targets, FILE_READ_ROOTS);
+      if (outside.length > 0) {
+        return {
+          kind: "ask",
+          reason: `Read outside the task workspace requires cloud approval: ${outside.join(", ")}`,
+        };
+      }
+    }
+    return typeof next === "function" ? next() : undefined;
+  });
 
   for (const tool of [
     permissionAskTool(bridge, { waitMs: askWaitMs }),
@@ -139,6 +187,7 @@ function apply(ctx, config = {}) {
           requested: approvalRequested,
           scope: approvalScope,
           capability: approvalCapability,
+          fileAccess: fileAccessForApproval,
         }),
       ),
     );
@@ -456,13 +505,19 @@ async function answerApprovalRequest(bridge, request, options) {
     typeof request?.callId === "string" && request.callId !== "" ? request.callId : undefined;
   const reason =
     typeof request?.reason === "string" ? request.reason.trim().slice(0, 1000) : "";
-  const capability = String(options.capability(toolName));
+  const access = typeof options.fileAccess === "function" ? options.fileAccess(request) : undefined;
+  const capability =
+    access !== undefined
+      ? access.mode === "read" ? "fs.read" : "fs.write"
+      : String(options.capability(toolName));
   const body = {
     clientRequestId: `approval:${callId ?? randomUUID()}`,
     capability,
-    scope: options.scope(),
+    scope: access !== undefined ? { paths: access.targets } : options.scope(),
     intent: {
-      what: `Use the built-in tool "${toolName}" with extra permission.`,
+      what: access !== undefined
+        ? `${access.mode === "read" ? "Read" : "Write"} outside the task workspace: ${access.targets.join(", ")}`
+        : `Use the built-in tool "${toolName}" with extra permission.`,
       why: reason || `The built-in tool "${toolName}" requested approval before running.`,
       how: [`Run the "${toolName}" tool call through the tool approval channel.`],
       risk: "This allows the tool call beyond the worker's base permissions for this request.",

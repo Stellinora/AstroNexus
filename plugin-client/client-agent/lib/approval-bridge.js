@@ -166,14 +166,29 @@ export function createCloudApprovalBridge(options = {}) {
     const callId = typeof request?.callId === "string" && request.callId !== "" ? request.callId : undefined;
     const rawReason = textOf(request?.reason, MAX_REASON_LENGTH);
     const cwd = typeof answerOptions.cwd === "string" && answerOptions.cwd !== "" ? answerOptions.cwd : undefined;
+    const overrideScope =
+      answerOptions.scope !== null
+      && typeof answerOptions.scope === "object"
+      && !Array.isArray(answerOptions.scope)
+        ? answerOptions.scope
+        : undefined;
+    const capability =
+      textOf(answerOptions.capability, MAX_TOOL_NAME_LENGTH) || toolName;
+    const what =
+      textOf(answerOptions.what, MAX_REASON_LENGTH)
+      || `Run the local tool "${toolName}" with extra permission.`;
     const why =
       rawReason === "" ? `The local tool "${toolName}" requested approval before running.` : rawReason;
     const body = {
       clientRequestId: `approval:${callId ?? randomUUID()}`,
-      capability: toolName,
-      ...(cwd === undefined ? {} : { scope: { cwd } }),
+      capability,
+      ...(overrideScope !== undefined
+        ? { scope: overrideScope }
+        : cwd === undefined
+          ? {}
+          : { scope: { cwd } }),
       intent: {
-        what: `Run the local tool "${toolName}" with extra permission.`,
+        what,
         why,
         how: [`Run the "${toolName}" tool call through the DSH approval channel.`],
         risk:

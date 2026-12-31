@@ -183,6 +183,7 @@ function createFakeHost(options = {}) {
   if (options.permissionPresets === false) services.permissionPresets = undefined;
   if (options.credentials !== undefined) services.credentials = options.credentials;
   if (options.configEditor !== undefined) services.configEditor = options.configEditor;
+  if (options.workingDirectory !== undefined) services.workingDirectory = options.workingDirectory;
 
   const loggerMessages = [];
   const logger = {
@@ -1121,6 +1122,193 @@ test("under ask, forwards tool approvals to the cloud bridge and beats a local a
     controller.abort();
     const outcome = await execution;
     assert.equal(outcome.kind, "cancelled");
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("outside file reads ask the cloud with an fs.read capability and the real target path", async () => {
+  const tree = makeTempTree();
+  try {
+    const controller = new AbortController();
+    let host;
+    let failure;
+    let bridgeCalls = [];
+    let askResult;
+    let approvalResult;
+    host = createFakeHost({
+      waitForAbort: true,
+      onFollowup: () => {
+        void (async () => {
+          try {
+            askResult = await host.bus.waterfall(
+              "tools/pre-execute",
+              {
+                callId: "read-outside",
+                name: "read",
+                arguments: { file_path: "/etc/passwd" },
+              },
+              async () => ({ kind: "allow" }),
+            );
+            const approvalRequest = {
+              toolName: "read",
+              callId: "read-outside",
+              reason: askResult.reason,
+            };
+            approvalResult = await host.bus.waterfall("approval/request", approvalRequest);
+          } catch (error) {
+            failure = error;
+          } finally {
+            controller.abort();
+          }
+        })();
+      },
+    });
+    const approvalBridge = {
+      async answer(request, options) {
+        bridgeCalls.push({ request, options });
+        return "rejected";
+      },
+    };
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      { objective: "read a system file", cwd: null },
+      {
+        signal: controller.signal,
+        settings: settingsFor(tree.root, { approvalPolicy: "ask" }),
+        approvalBridge,
+      },
+    );
+
+    if (failure !== undefined) throw failure;
+    assert.equal(outcome.kind, "cancelled");
+    assert.equal(askResult.kind, "ask");
+    assert.match(askResult.reason, /requires cloud approval/);
+    assert.match(askResult.reason, /\/etc\/passwd/);
+    assert.equal(approvalResult, "rejected");
+    assert.equal(bridgeCalls.length, 1);
+    assert.equal(bridgeCalls[0].options.cwd, realpathSync(tree.root));
+    assert.equal(bridgeCalls[0].options.capability, "fs.read");
+    assert.deepEqual(bridgeCalls[0].options.scope, { paths: ["/etc/passwd"] });
+    assert.match(bridgeCalls[0].options.what, /Read outside the task workspace/);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("outside write escalations carry fs.write and the target paths to the cloud", async () => {
+  const tree = makeTempTree();
+  try {
+    const controller = new AbortController();
+    let host;
+    let failure;
+    let bridgeCalls = [];
+    let preExecuteResult;
+    let approvalResult;
+    host = createFakeHost({
+      waitForAbort: true,
+      onFollowup: () => {
+        void (async () => {
+          try {
+            preExecuteResult = await host.bus.waterfall(
+              "tools/pre-execute",
+              {
+                callId: "write-outside",
+                name: "write",
+                arguments: {
+                  file_path: "/etc/astronexus-write-test.txt",
+                  content: "x",
+                  sandbox_permissions: "danger-full-access",
+                  justification: "need to publish the report outside the workspace",
+                },
+              },
+              async () => ({ kind: "allow" }),
+            );
+            approvalResult = await host.bus.waterfall("approval/request", {
+              toolName: "write",
+              callId: "write-outside",
+              reason: "escalate sandbox to danger-full-access: need to publish the report outside the workspace",
+            });
+          } catch (error) {
+            failure = error;
+          } finally {
+            controller.abort();
+          }
+        })();
+      },
+    });
+    const approvalBridge = {
+      async answer(request, options) {
+        bridgeCalls.push({ request, options });
+        return "rejected";
+      },
+    };
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      { objective: "write outside the workspace", cwd: null },
+      {
+        signal: controller.signal,
+        settings: settingsFor(tree.root, { approvalPolicy: "ask" }),
+        approvalBridge,
+      },
+    );
+
+    if (failure !== undefined) throw failure;
+    assert.equal(outcome.kind, "cancelled");
+    assert.deepEqual(preExecuteResult, { kind: "allow" });
+    assert.equal(approvalResult, "rejected");
+    assert.equal(bridgeCalls.length, 1);
+    assert.equal(bridgeCalls[0].options.capability, "fs.write");
+    assert.deepEqual(bridgeCalls[0].options.scope, {
+      paths: ["/etc/astronexus-write-test.txt"],
+    });
+    assert.match(bridgeCalls[0].options.what, /Write outside the task workspace/);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("relative file targets resolve against the execution session's working directory", async () => {
+  const tree = makeTempTree();
+  try {
+    const controller = new AbortController();
+    let host;
+    let failure;
+    let askResult;
+    host = createFakeHost({
+      waitForAbort: true,
+      workingDirectory: { get: () => "/etc" },
+      onFollowup: () => {
+        void (async () => {
+          try {
+            askResult = await host.bus.waterfall(
+              "tools/pre-execute",
+              {
+                callId: "read-relative",
+                name: "read",
+                arguments: { file_path: "passwd" },
+                agent: host.created[0].agent,
+              },
+              async () => ({ kind: "allow" }),
+            );
+          } catch (error) {
+            failure = error;
+          } finally {
+            controller.abort();
+          }
+        })();
+      },
+    });
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      { objective: "read a relative system file", cwd: null },
+      { signal: controller.signal, settings: settingsFor(tree.root) },
+    );
+
+    if (failure !== undefined) throw failure;
+    assert.equal(outcome.kind, "cancelled");
+    assert.equal(askResult.kind, "ask");
+    assert.match(askResult.reason, /\/etc\/passwd/);
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });
   }

@@ -65,6 +65,28 @@ test("asks for a single grant and allows one tool call after the owner answers",
   assert.equal(warnings.length, 0);
 });
 
+test("explicit file capability, target paths, and what replace the generic tool request", async () => {
+  const { bridge, calls } = makeBridge(() => ({
+    status: "granted",
+    kind: "single",
+    grantId: "grant-1",
+  }));
+
+  const outcome = await bridge.answer(approvalRequest, {
+    cwd: "/srv/project",
+    capability: "fs.write",
+    scope: { paths: ["/srv/outside/report.md"] },
+    what: "Write outside the task workspace: /srv/outside/report.md",
+  });
+
+  assert.equal(outcome, "allowed-once");
+  assert.equal(calls[0].body.capability, "fs.write");
+  assert.deepEqual(calls[0].body.scope, { paths: ["/srv/outside/report.md"] });
+  assert.equal(calls[0].body.intent.what, "Write outside the task workspace: /srv/outside/report.md");
+  assert.equal(calls[0].body.intent.why, "run the database migration");
+  assert.equal(calls[0].body.requested, "single");
+});
+
 test("an existing permanent grant allows the call without a new pending request", async () => {
   const { bridge, calls } = makeBridge(() => ({
     status: "granted",

@@ -17,6 +17,7 @@ import { isAbsolute, resolve, sep } from "node:path";
 import { normalizeApprovalPolicy, toStringArray } from "./config-values.js";
 import { DEFAULT_PERMISSION_PRESET } from "./constants.js";
 import { ClientAgentError, isRetryableError, messageOf } from "./errors.js";
+import { fileAccessForTool, readRootsForTask, targetsOutsideRoots } from "./file-access.js";
 
 const MAX_ERROR_LENGTH = 900;
 const MAX_SUMMARY_LENGTH = 2000;
@@ -35,6 +36,24 @@ function isDirectory(path) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Resolve the working directory of one tool execution (an agent's own session
+ * directory, which a subagent may not share with the task root). Falls back to
+ * the task root when the service or session is unavailable.
+ */
+function executionCwd(targets, exec, fallback) {
+  for (const target of targets) {
+    try {
+      const service = target && typeof target.get === "function" ? target.get("workingDirectory") : undefined;
+      const cwd = service && typeof service.get === "function" ? service.get(exec?.agent?.session) : undefined;
+      if (typeof cwd === "string" && cwd !== "") return cwd;
+    } catch {
+      // Try the next context, then the task root.
+    }
+  }
+  return fallback;
 }
 
 function realpathIfPresent(path) {
@@ -473,6 +492,9 @@ export function createLocalAgentExecutor(ctx, options = {}) {
 
     const cwdResult = resolveExecutionCwd(task?.cwd, settings, task?.workspaceTarget, task?.taskGrant);
     if (cwdResult.error !== undefined) return failed(cwdResult.error, false);
+    // File-tool reads outside the task's workspace roots need a cloud owner decision. Writes
+    // go through DSH's sandbox escalation, and the same target paths enrich that request.
+    const fileReadRoots = readRootsForTask(cwdResult.cwd, settings.allowedRoots);
 
     const agents = ctx.get("agents");
     const agentDefaultModel = ctx.get("agentDefaultModel");
@@ -572,7 +594,11 @@ export function createLocalAgentExecutor(ctx, options = {}) {
     let stopAgentErrors = noop;
     let stopSessionEvents = noop;
     let stopApprovalAnswerer = noop;
+    let stopPreExecute = noop;
     let removeAbortListener = noop;
+    // callId -> file target classification for approvals on this task. Bounded so a long task
+    // that never asks for approval cannot accumulate one entry per file read/write.
+    const pendingFileCalls = new Map();
     let restoreTemporaryKey = noop;
     let outcome = { started: false, text: "", reason: undefined };
     let agentFailure;
@@ -598,6 +624,30 @@ export function createLocalAgentExecutor(ctx, options = {}) {
         if (typeof hooks.prepareAgent === "function") {
           await hooks.prepareAgent({ agentCtx, agent, task, context });
         }
+        // File-tool calls are visible to pre-execute; remember their targets by callId so a
+        // DSH approval request can carry fs.read/fs.write + explicit paths to the cloud. Reads
+        // outside the task's workspace roots return `ask`; writes remain DSH sandbox escalations.
+        stopPreExecute = subscribe(agentCtx, "tools/pre-execute", async (exec, next) => {
+          const access = fileAccessForTool(exec?.name, exec?.arguments, executionCwd([agentCtx, ctx], exec, cwdResult.cwd));
+          const callId = typeof exec?.callId === "string" ? exec.callId : "";
+          if (access !== undefined && callId !== "" && approvalPolicy === "ask") {
+            pendingFileCalls.set(callId, access);
+            if (pendingFileCalls.size > 200) {
+              const oldest = pendingFileCalls.keys().next().value;
+              if (oldest !== undefined) pendingFileCalls.delete(oldest);
+            }
+          }
+          if (access?.mode === "read") {
+            const outside = targetsOutsideRoots(access.targets, fileReadRoots);
+            if (outside.length > 0) {
+              return {
+                kind: "ask",
+                reason: `Read outside the task workspace requires cloud approval: ${outside.join(", ")}`,
+              };
+            }
+          }
+          return typeof next === "function" ? next() : undefined;
+        });
         // Under ask, register a terminal answerer for this agent (and its scoped descendants).
         // It runs before ordinary listeners and never calls next(): a local UI answerer must not
         // approve a task that belongs to the cloud owner. Without a bridge the answerer is
@@ -611,7 +661,20 @@ export function createLocalAgentExecutor(ctx, options = {}) {
           }
           const answerFromBridge =
             typeof context.approvalBridge?.answer === "function"
-              ? (request) => context.approvalBridge.answer(request, { cwd: cwdResult.cwd })
+              ? (request) => {
+                  const callId = typeof request?.callId === "string" ? request.callId : "";
+                  const access = callId === "" ? undefined : pendingFileCalls.get(callId);
+                  if (callId !== "") pendingFileCalls.delete(callId);
+                  if (access === undefined) {
+                    return context.approvalBridge.answer(request, { cwd: cwdResult.cwd });
+                  }
+                  return context.approvalBridge.answer(request, {
+                    cwd: cwdResult.cwd,
+                    capability: access.mode === "read" ? "fs.read" : "fs.write",
+                    scope: { paths: access.targets },
+                    what: `${access.mode === "read" ? "Read" : "Write"} outside the task workspace: ${access.targets.join(", ")}`,
+                  });
+                }
               : () => "unavailable";
           const disposer = agentCtx.on(
             "approval/request",
@@ -764,6 +827,8 @@ export function createLocalAgentExecutor(ctx, options = {}) {
       stopAgentErrors();
       stopSessionEvents();
       stopApprovalAnswerer();
+      stopPreExecute();
+      pendingFileCalls.clear();
       removeAbortListener();
       const disposer = handle?.dispose;
       if (typeof disposer === "function") {

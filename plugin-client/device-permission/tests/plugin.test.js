@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { apply } from "../index.js";
@@ -420,6 +421,87 @@ test("the DSH tool approval answerer turns a built-in-tool approval into a cloud
     assert.match(authorize.intent.why, /沙箱权限/);
     assert.equal(bridge.calls[1].action, "permission.wait");
     assert.equal(bridge.calls[1].body.requestId, "req-approval");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("outside file reads ask for cloud approval with fs.read and target paths", async () => {
+  const bridge = await fakeBridge((action) => {
+    if (action === "permission.authorize") {
+      return { status: "granted", kind: "single", grantId: "grant-file-read" };
+    }
+    return {};
+  });
+  try {
+    const { listeners } = mountPlugin({ url: bridge.url, secret: SECRET });
+    const preExecute = listeners.get("tools/pre-execute");
+    assert.equal(typeof preExecute, "function");
+
+    const inside = await preExecute(
+      { callId: "read-inside", name: "read", arguments: { file_path: join(process.cwd(), "package.json") } },
+      async () => ({ kind: "allow" }),
+    );
+    assert.deepEqual(inside, { kind: "allow" });
+
+    const ask = await preExecute(
+      { callId: "read-outside", name: "read", arguments: { file_path: "/etc/passwd" } },
+      async () => ({ kind: "allow" }),
+    );
+    assert.equal(ask.kind, "ask");
+    assert.match(ask.reason, /Read outside the task workspace/);
+
+    const outcome = await requestApproval(listeners, {
+      toolName: "read",
+      callId: "read-outside",
+      reason: ask.reason,
+      signal: new AbortController().signal,
+    });
+    assert.equal(outcome, "allowed-once");
+    const authorize = bridge.calls.find((call) => call.action === "permission.authorize").body;
+    assert.equal(authorize.capability, "fs.read");
+    assert.deepEqual(authorize.scope, { paths: ["/etc/passwd"] });
+    assert.match(authorize.intent.what, /Read outside the task workspace/);
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("outside write escalations carry fs.write and the target path", async () => {
+  const bridge = await fakeBridge((action) => {
+    if (action === "permission.authorize") {
+      return { status: "granted", kind: "single", grantId: "grant-file-write" };
+    }
+    return {};
+  });
+  try {
+    const { listeners } = mountPlugin({ url: bridge.url, secret: SECRET });
+    const preExecute = listeners.get("tools/pre-execute");
+    const allowed = await preExecute(
+      {
+        callId: "write-outside",
+        name: "write",
+        arguments: {
+          file_path: "/etc/astronexus-write-test.txt",
+          sandbox_permissions: "danger-full-access",
+          justification: "publish the report outside the workspace",
+        },
+      },
+      async () => ({ kind: "allow" }),
+    );
+    assert.deepEqual(allowed, { kind: "allow" });
+
+    const outcome = await requestApproval(listeners, {
+      toolName: "write",
+      callId: "write-outside",
+      reason: "escalate sandbox to danger-full-access: publish the report outside the workspace",
+      signal: new AbortController().signal,
+    });
+    assert.equal(outcome, "allowed-once");
+    const authorize = bridge.calls.find((call) => call.action === "permission.authorize").body;
+    assert.equal(authorize.capability, "fs.write");
+    assert.deepEqual(authorize.scope, { paths: ["/etc/astronexus-write-test.txt"] });
+    assert.match(authorize.intent.what, /Write outside the task workspace/);
   } finally {
     await bridge.close();
   }
