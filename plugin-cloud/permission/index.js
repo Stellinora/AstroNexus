@@ -395,6 +395,23 @@ function apply(ctx, config = {}) {
       // A malformed session event must never break the session feed.
     }
   };
+  // DSH's Session Controller emits `session/removed` after a permanent delete (patch 0003).
+  // Close the deleted session's unused grants and undelivered/pending requests now instead of
+  // waiting for the next startup sweep; the sweep remains a safety net for deletes that bypass
+  // this event.
+  const onSessionRemoved = (sessionId) => {
+    try {
+      if (typeof sessionId !== "string" || sessionId === "") return;
+      const result = store.closeSession(sessionId);
+      if (result.revokedGrants > 0 || result.cancelledRequests > 0) {
+        log(
+          `session removed: revoked ${result.revokedGrants} grant(s), cancelled ${result.cancelledRequests} request(s)`,
+        );
+      }
+    } catch {
+      // The event is an optimization/callback; it must not destabilize the host.
+    }
+  };
   const onSessionArchived = (request) => {
     try {
       const sessionId = archivedSessionId(request);
@@ -410,6 +427,7 @@ function apply(ctx, config = {}) {
     }
   };
   listen(ctx, "session/event", onSessionEvent);
+  listen(ctx, "session/removed", onSessionRemoved);
   listen(ctx, "workspace/session-archived", onSessionArchived);
 
   // Startup cleanup of conversations that are archived or no longer stored. DSH 0.3 exposes

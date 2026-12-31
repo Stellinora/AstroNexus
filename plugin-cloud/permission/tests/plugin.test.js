@@ -2425,6 +2425,46 @@ test("workspace/session-archived ends the session's grants and cancel/liveness k
   }
 });
 
+test("session/removed ends the deleted session's grants and cancels pending requests", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask({ originSessionId: "session-remove" });
+    const granted = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        capability: "cap.remove-grant",
+        clientRequestId: "remove-grant",
+      }),
+    );
+    assert.equal(
+      (await h.owner("POST", "/answer", {
+        body: { requestId: granted.requestId, decision: "grant", kind: "permanent" },
+      })).status,
+      200,
+    );
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        capability: "cap.remove-pending",
+        clientRequestId: "remove-pending",
+      }),
+    );
+    assert.equal(pending.status, "pending");
+
+    const service = h.services.get("astronexusPermissions");
+    const grant = service.grants("session-remove")[0];
+    assert.ok(grant);
+
+    await h.emit("session/removed", "session-remove");
+    assert.notEqual(service.getGrant(grant.grantId).revokedAt, null);
+    assert.equal(service.getRequest(pending.requestId).status, "cancelled");
+  } finally {
+    await h.close();
+  }
+});
+
 test("wait polls until its timeout and returns pending when nobody answered; an answer during wait is delivered", async () => {
   const h = await harness({
     realtime: true,
