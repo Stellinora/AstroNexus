@@ -1449,6 +1449,48 @@ test("a failed workspace answer rolls back the root and a file itself is not acc
   }
 });
 
+test("a directory search target can itself be added to a workspace", async () => {
+  const added = [];
+  const workspaceService = {
+    ownerAddRoot: async (input) => {
+      added.push(input);
+      return { workspaceId: "ws-1", workspaceName: "acme", changed: true, rootCount: 3 };
+    },
+  };
+  const h = await harness({ extraServices: { astronexusWorkspaces: workspaceService } });
+  try {
+    const { task, lease } = await h.startTask();
+    const body = authorizeBody(task.taskId, lease.leaseId, {
+      capability: "fs.read",
+      scope: {
+        paths: ["/srv/outside/reports"],
+        pathKinds: { "/srv/outside/reports": "directory" },
+      },
+      requested: "single",
+      clientRequestId: "add-workspace-directory",
+    });
+    const pending = await h.callDevice("permission.authorize", "example-pc", body);
+    assert.equal(pending.status, "pending");
+    const answered = await h.owner("POST", "/answer", {
+      body: {
+        requestId: pending.requestId,
+        decision: "grant",
+        kind: "task",
+        workspaceRoot: { workspace: "acme", path: "/srv/outside/reports", mode: "ro" },
+      },
+    });
+    assert.equal(answered.status, 200);
+    assert.deepEqual(added, [{
+      workspace: "acme",
+      device: "example-pc",
+      path: "/srv/outside/reports",
+      mode: "ro",
+    }]);
+  } finally {
+    await h.close();
+  }
+});
+
 test("paragraph path: human stopWhen, context obligation, device-scoped end, and next authorize denied", async () => {
   const h = await harness();
   try {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { realpathSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { apply } from "../index.js";
@@ -488,6 +489,45 @@ test("outside file reads ask for cloud approval with fs.read and target paths", 
     assert.equal(authorize.capability, "fs.read");
     assert.deepEqual(authorize.scope, { paths: ["/etc/passwd"] });
     assert.match(authorize.intent.what, /Read outside the task workspace/);
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("outside directory searches ask with the search directory classified", async () => {
+  const outsideDirectory = realpathSync(resolve("/"));
+  const bridge = await fakeBridge((action) => {
+    if (action === "permission.authorize") {
+      return { status: "granted", kind: "single", grantId: "grant-file-search" };
+    }
+    return {};
+  });
+  try {
+    const { listeners } = mountPlugin({ url: bridge.url, secret: SECRET });
+    const preExecute = listeners.get("tools/pre-execute");
+    const ask = await preExecute(
+      {
+        callId: "search-outside",
+        name: "glob",
+        arguments: { pattern: "**/*", path: outsideDirectory },
+      },
+      async () => ({ kind: "allow" }),
+    );
+    assert.equal(ask.kind, "ask");
+    assert.match(ask.reason, /Read outside the task workspace/);
+    const outcome = await requestApproval(listeners, {
+      toolName: "glob",
+      callId: "search-outside",
+      reason: ask.reason,
+      signal: new AbortController().signal,
+    });
+    assert.equal(outcome, "allowed-once");
+    const authorize = bridge.calls.find((call) => call.action === "permission.authorize").body;
+    assert.equal(authorize.capability, "fs.read");
+    assert.deepEqual(authorize.scope, {
+      paths: [outsideDirectory],
+      pathKinds: { [outsideDirectory]: "directory" },
+    });
   } finally {
     await bridge.close();
   }

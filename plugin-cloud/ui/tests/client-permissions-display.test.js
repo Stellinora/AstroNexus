@@ -612,7 +612,7 @@ test("pending request cards offer the task-scoped grant in both languages", asyn
 	assert.ok(zhTaskButtons.length > 0, "the Chinese task grant action must be available");
 });
 
-test("workspace-add defaults derive a safe parent directory and mode from a file request", async () => {
+test("workspace-add defaults derive a safe parent or classified search directory and mode", async () => {
 	const { permissionWorkspaceTarget } = await loadClientModule();
 	assert.deepEqual(
 		permissionWorkspaceTarget({ capability: "fs.write", scope: { paths: ["/srv/outside/report.md"] } }),
@@ -621,6 +621,20 @@ test("workspace-add defaults derive a safe parent directory and mode from a file
 	assert.deepEqual(
 		permissionWorkspaceTarget({ capability: "fs.read", scope: { paths: ["C:\\data\\file.txt"] } }),
 		{ paths: ["C:\\data\\file.txt"], defaultRoot: "C:\\data", defaultMode: "ro" },
+	);
+	assert.deepEqual(
+		permissionWorkspaceTarget({
+			capability: "fs.read",
+			scope: {
+				paths: ["/srv/outside/reports"],
+				pathKinds: { "/srv/outside/reports": "directory" },
+			},
+		}),
+		{
+			paths: ["/srv/outside/reports"],
+			defaultRoot: "/srv/outside/reports",
+			defaultMode: "ro",
+		},
 	);
 	assert.equal(
 		permissionWorkspaceTarget({ capability: "fs.read", scope: { paths: ["C:\\file.txt"] } }).defaultRoot,

@@ -513,7 +513,9 @@ async function answerApprovalRequest(bridge, request, options) {
   const body = {
     clientRequestId: `approval:${callId ?? randomUUID()}`,
     capability,
-    scope: access !== undefined ? { paths: access.targets } : options.scope(),
+    scope: access !== undefined
+      ? { paths: access.targets, ...(access.pathKinds === undefined ? {} : { pathKinds: access.pathKinds }) }
+      : options.scope(),
     intent: {
       what: access !== undefined
         ? `${access.mode === "read" ? "Read" : "Write"} outside the task workspace: ${access.targets.join(", ")}`

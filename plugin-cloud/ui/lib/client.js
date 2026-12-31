@@ -101,7 +101,7 @@ window.__ModuleLoader__.load({
 				"permission.workspace.title": "加入工作区",
 				"permission.workspace.workspaceLabel": "目标工作区",
 				"permission.workspace.pathLabel": "目录路径",
-				"permission.workspace.pathHint": "默认是首个申请路径的上级目录；请填写设备上的绝对路径。",
+				"permission.workspace.pathHint": "文件申请默认取其上级目录，目录搜索默认取该目录；请填写设备上的绝对路径。",
 				"permission.workspace.modeLabel": "访问权限",
 				"permission.workspace.mode.ro": "只读",
 				"permission.workspace.mode.rw": "读写",
@@ -561,7 +561,7 @@ window.__ModuleLoader__.load({
 				"permission.workspace.title": "Add to workspace",
 				"permission.workspace.workspaceLabel": "Target workspace",
 				"permission.workspace.pathLabel": "Directory path",
-				"permission.workspace.pathHint": "Defaults to the parent of the first requested path; enter an absolute directory path on the device.",
+				"permission.workspace.pathHint": "Defaults to the parent for a file request or the directory for a directory search; enter an absolute directory path on the device.",
 				"permission.workspace.modeLabel": "Access",
 				"permission.workspace.mode.ro": "Read-only",
 				"permission.workspace.mode.rw": "Read/write",
@@ -3650,14 +3650,17 @@ window.__ModuleLoader__.load({
 				.filter((value) => /^([A-Za-z]:[\\/]|\\\\|\/)/.test(value));
 			if (paths.length === 0) return null;
 			const first = paths[0];
+			const searchKinds = permissionObject(scope.pathKinds);
 			const slash = Math.max(first.lastIndexOf("/"), first.lastIndexOf("\\"));
 			let defaultRoot = first;
-			if (/^[A-Za-z]:[\\/]/.test(first)) {
-				defaultRoot = slash <= 2 ? first.slice(0, 3) : first.slice(0, slash);
-			} else if (slash === 0) {
-				defaultRoot = "/";
-			} else if (slash > 0) {
-				defaultRoot = first.slice(0, slash);
+			if (searchKinds[first] !== "directory") {
+				if (/^[A-Za-z]:[\\/]/.test(first)) {
+					defaultRoot = slash <= 2 ? first.slice(0, 3) : first.slice(0, slash);
+				} else if (slash === 0) {
+					defaultRoot = "/";
+				} else if (slash > 0) {
+					defaultRoot = first.slice(0, slash);
+				}
 			}
 			return {
 				paths,

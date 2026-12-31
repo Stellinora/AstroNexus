@@ -3,15 +3,16 @@
  *
  * The DSH sandbox already decides writes; this module adds the target paths that
  * the cloud owner needs to see for file approvals, and lets the local agent
- * require cloud approval for file reads outside the task's workspace roots.
- * Only the built-in file tools are classified. Shell/code escapes and plugin
+ * require cloud approval for file reads/search outside the task's workspace roots.
+ * Only the built-in file and file-search tools are classified. Shell/code escapes and plugin
  * tools remain outside this boundary.
  */
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, resolve, sep } from "node:path";
 
 const READ_TOOLS = new Set(["read", "read_image"]);
+const SEARCH_TOOLS = new Set(["glob", "grep"]);
 const WRITE_TOOLS = new Set(["write", "edit", "apply_patch"]);
 const PATCH_FILE_HEADER = /^\*\*\* (?:Add File|Update File|Delete File): (.*)$/;
 const PATCH_MOVE_HEADER = /^\*\*\* Move to: (.*)$/;
@@ -63,22 +64,40 @@ function patchTargets(input) {
  * @param toolName - DSH tool name.
  * @param args - parsed tool arguments.
  * @param cwd - task working directory used to resolve relative paths.
- * @returns `{ mode: "read" | "write", toolName, targets }` or undefined for non-file tools.
+ * @returns `{ mode: "read" | "write", toolName, targets, pathKinds? }` or undefined for
+ *   non-file tools. `pathKinds` marks existing search directories so the owner can add
+ *   that directory itself to a workspace instead of its parent.
  */
 export function fileAccessForTool(toolName, args, cwd) {
-  if (!READ_TOOLS.has(toolName) && !WRITE_TOOLS.has(toolName)) return undefined;
+  if (!READ_TOOLS.has(toolName) && !SEARCH_TOOLS.has(toolName) && !WRITE_TOOLS.has(toolName)) return undefined;
   const record = args !== null && typeof args === "object" && !Array.isArray(args) ? args : undefined;
-  const mode = READ_TOOLS.has(toolName) ? "read" : "write";
+  const mode = READ_TOOLS.has(toolName) || SEARCH_TOOLS.has(toolName) ? "read" : "write";
   let rawTargets = [];
   if (toolName === "apply_patch") {
     rawTargets = patchTargets(record?.input);
   } else {
-    const filePath = record?.file_path;
+    const filePath = SEARCH_TOOLS.has(toolName) ? record?.path : record?.file_path;
     if (typeof filePath === "string" && filePath.trim() !== "") rawTargets = [filePath];
   }
   const targets = [...new Set(rawTargets.map((value) => canonicalPath(value, cwd)).filter((value) => value !== undefined))];
   if (targets.length === 0) return undefined;
-  return { mode, toolName, targets };
+  const pathKinds = {};
+  if (SEARCH_TOOLS.has(toolName)) {
+    for (const target of targets) {
+      try {
+        if (statSync(target).isDirectory()) pathKinds[target] = "directory";
+      } catch {
+        // A missing or unreadable search path stays unclassified; the owner then
+        // defaults to the parent directory and the request remains a normal read.
+      }
+    }
+  }
+  return {
+    mode,
+    toolName,
+    targets,
+    ...(Object.keys(pathKinds).length > 0 ? { pathKinds } : {}),
+  };
 }
 
 function insideRoot(root, target) {

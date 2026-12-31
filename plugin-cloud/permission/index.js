@@ -1084,14 +1084,24 @@ function parseWorkspaceRootInput(value) {
 
 function workspaceRootCoversRequest(rootPath, request) {
   if (request.capability !== "fs.read" && request.capability !== "fs.write") return false;
-  const paths = request.scope !== null && typeof request.scope === "object" && Array.isArray(request.scope.paths)
-    ? request.scope.paths
-    : [];
+  const scope = request.scope !== null && typeof request.scope === "object" ? request.scope : undefined;
+  const paths = scope !== undefined && Array.isArray(scope.paths) ? scope.paths : [];
+  const rawKinds = scope !== undefined && scope.pathKinds !== null && typeof scope.pathKinds === "object"
+    && !Array.isArray(scope.pathKinds)
+    ? scope.pathKinds
+    : undefined;
   for (const value of paths) {
     if (typeof value !== "string" || !isAbsoluteWorkspacePath(value)) continue;
     if (!workspacePathWithin(rootPath, value)) continue;
-    // Strictly below the new root: adding a file itself as a root is not a directory edit.
-    if (workspacePathWithin(value, rootPath)) continue;
+    if (workspacePathWithin(value, rootPath)) {
+      // A file target cannot itself become a root; a directory search target can,
+      // but only when the device classified that exact target as a directory.
+      const kind = rawKinds !== undefined && Object.prototype.hasOwnProperty.call(rawKinds, value)
+        ? rawKinds[value]
+        : undefined;
+      if (kind === "directory") return true;
+      continue;
+    }
     return true;
   }
   return false;

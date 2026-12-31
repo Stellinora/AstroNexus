@@ -671,7 +671,10 @@ export function createLocalAgentExecutor(ctx, options = {}) {
                   return context.approvalBridge.answer(request, {
                     cwd: cwdResult.cwd,
                     capability: access.mode === "read" ? "fs.read" : "fs.write",
-                    scope: { paths: access.targets },
+                    scope: {
+                      paths: access.targets,
+                      ...(access.pathKinds === undefined ? {} : { pathKinds: access.pathKinds }),
+                    },
                     what: `${access.mode === "read" ? "Read" : "Write"} outside the task workspace: ${access.targets.join(", ")}`,
                   });
                 }

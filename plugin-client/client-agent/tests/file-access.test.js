@@ -32,6 +32,25 @@ test("fileAccessForTool classifies built-in file tools and resolves targets", ()
       targets: [resolve(tree, "nested/new.txt")],
     });
     assert.equal(fileAccessForTool("edit", { file_path: join(tree, "report.md") }, tree)?.mode, "write");
+    assert.deepEqual(fileAccessForTool("glob", { pattern: "**/*.ts", path: "nested" }, tree), {
+      mode: "read",
+      toolName: "glob",
+      targets: [resolve(tree, "nested")],
+      pathKinds: { [resolve(tree, "nested")]: "directory" },
+    });
+    assert.deepEqual(fileAccessForTool("grep", { pattern: "hello", path: "nested" }, tree), {
+      mode: "read",
+      toolName: "grep",
+      targets: [resolve(tree, "nested")],
+      pathKinds: { [resolve(tree, "nested")]: "directory" },
+    });
+    assert.deepEqual(fileAccessForTool("grep", { pattern: "hello", path: join(tree, "report.md") }, tree), {
+      mode: "read",
+      toolName: "grep",
+      targets: [resolve(tree, "report.md")],
+    });
+    assert.equal(fileAccessForTool("glob", { pattern: "**/*.ts" }, tree), undefined);
+    assert.equal(fileAccessForTool("grep", { pattern: "hello", path: "missing" }, tree)?.pathKinds, undefined);
     assert.equal(fileAccessForTool("bash", { command: "cat report.md" }, tree), undefined);
     assert.equal(fileAccessForTool("read", { file_path: "  " }, tree), undefined);
   } finally {

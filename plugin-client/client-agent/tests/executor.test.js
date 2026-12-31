@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { createLocalAgentExecutor, resolveExecutionCwd } from "../lib/local-agent-executor.js";
@@ -1190,6 +1190,76 @@ test("outside file reads ask the cloud with an fs.read capability and the real t
     assert.equal(bridgeCalls[0].options.cwd, realpathSync(tree.root));
     assert.equal(bridgeCalls[0].options.capability, "fs.read");
     assert.deepEqual(bridgeCalls[0].options.scope, { paths: ["/etc/passwd"] });
+    assert.match(bridgeCalls[0].options.what, /Read outside the task workspace/);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
+test("outside directory searches carry the classified search directory to the cloud", async () => {
+  const tree = makeTempTree();
+  try {
+    const outsideDirectory = realpathSync(resolve("/"));
+    const controller = new AbortController();
+    let host;
+    let failure;
+    let bridgeCalls = [];
+    let askResult;
+    let approvalResult;
+    host = createFakeHost({
+      waitForAbort: true,
+      onFollowup: () => {
+        void (async () => {
+          try {
+            askResult = await host.bus.waterfall(
+              "tools/pre-execute",
+              {
+                callId: "search-outside",
+                name: "glob",
+                arguments: { pattern: "**/*", path: outsideDirectory },
+              },
+              async () => ({ kind: "allow" }),
+            );
+            approvalResult = await host.bus.waterfall("approval/request", {
+              toolName: "glob",
+              callId: "search-outside",
+              reason: askResult.reason,
+            });
+          } catch (error) {
+            failure = error;
+          } finally {
+            controller.abort();
+          }
+        })();
+      },
+    });
+    const approvalBridge = {
+      async answer(request, options) {
+        bridgeCalls.push({ request, options });
+        return "rejected";
+      },
+    };
+    const executor = createLocalAgentExecutor(host.ctx);
+    const outcome = await executor.execute(
+      { objective: "search a system directory", cwd: null },
+      {
+        signal: controller.signal,
+        settings: settingsFor(tree.root, { approvalPolicy: "ask" }),
+        approvalBridge,
+      },
+    );
+
+    if (failure !== undefined) throw failure;
+    assert.equal(outcome.kind, "cancelled");
+    assert.equal(askResult.kind, "ask");
+    assert.match(askResult.reason, /requires cloud approval/);
+    assert.equal(approvalResult, "rejected");
+    assert.equal(bridgeCalls.length, 1);
+    assert.equal(bridgeCalls[0].options.capability, "fs.read");
+    assert.deepEqual(bridgeCalls[0].options.scope, {
+      paths: [outsideDirectory],
+      pathKinds: { [outsideDirectory]: "directory" },
+    });
     assert.match(bridgeCalls[0].options.what, /Read outside the task workspace/);
   } finally {
     rmSync(tree.temp, { recursive: true, force: true });
