@@ -612,6 +612,64 @@ test("pending request cards offer the task-scoped grant in both languages", asyn
 	assert.ok(zhTaskButtons.length > 0, "the Chinese task grant action must be available");
 });
 
+test("workspace-add defaults derive a safe parent directory and mode from a file request", async () => {
+	const { permissionWorkspaceTarget } = await loadClientModule();
+	assert.deepEqual(
+		permissionWorkspaceTarget({ capability: "fs.write", scope: { paths: ["/srv/outside/report.md"] } }),
+		{ paths: ["/srv/outside/report.md"], defaultRoot: "/srv/outside", defaultMode: "rw" },
+	);
+	assert.deepEqual(
+		permissionWorkspaceTarget({ capability: "fs.read", scope: { paths: ["C:\\data\\file.txt"] } }),
+		{ paths: ["C:\\data\\file.txt"], defaultRoot: "C:\\data", defaultMode: "ro" },
+	);
+	assert.equal(
+		permissionWorkspaceTarget({ capability: "fs.read", scope: { paths: ["C:\\file.txt"] } }).defaultRoot,
+		"C:\\",
+	);
+	assert.equal(
+		permissionWorkspaceTarget({ capability: "fs.read", scope: { paths: ["/file.txt"] } }).defaultRoot,
+		"/",
+	);
+	assert.equal(
+		permissionWorkspaceTarget({ capability: "fs.write", scope: { paths: ["relative/file.txt"] } }),
+		null,
+	);
+	assert.equal(permissionWorkspaceTarget({ capability: "bash", scope: { paths: ["/srv/outside/report.md"] } }), null);
+	assert.equal(permissionWorkspaceTarget({ capability: "fs.write", scope: { paths: [] } }), null);
+});
+
+test("pending request cards offer adding a file request to a workspace when one exists", async () => {
+	const { PendingRequestCard, __i18nTest } = await loadClientModule();
+	const request = {
+		requestId: "req-workspace",
+		taskId: "task-1",
+		deviceId: "client1",
+		capability: "fs.write",
+		requested: "task",
+		scope: { paths: ["/srv/outside/report.md"] },
+		intent: { what: "Write the report", why: "publish it with the task" },
+		createdAt: 1766000000000,
+		expiresAt: 1766000600000,
+	};
+	const render = (workspaces) => PendingRequestCard({
+		request,
+		onAnswer: async () => {},
+		workspaces,
+		t: __i18nTest.translateFor("en"),
+	});
+	const withWorkspace = flattenElementNodes(render([{ workspaceId: "ws-1", name: "acme", rootCount: 2 }]));
+	assert.ok(
+		withWorkspace.some((node) => node.type === "button" && node.props?.children === "Add to workspace"),
+		"the workspace action must be offered when a workspace exists",
+	);
+	const withoutWorkspace = flattenElementNodes(render([]));
+	assert.equal(
+		withoutWorkspace.some((node) => node.type === "button" && node.props?.children === "Add to workspace"),
+		false,
+		"the workspace action must not be offered when there is no workspace",
+	);
+});
+
 test("权限面板在 en/zh 字典下渲染对应文案", async () => {
 	const { PermissionsPanel, __i18nTest } = await loadClientModule();
 	const enStrings = renderedStrings(PermissionsPanel({

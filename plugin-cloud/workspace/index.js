@@ -355,9 +355,12 @@ function apply(ctx, rawConfig) {
   });
 
   /**
-   * Handle for sibling plugins. It can read the trust root (never write it) and resolve the two
-   * kinds of temporary dispatch references. Grant consumption is the only mutation, and it only
-   * affects the in-memory grant table above.
+   * Handle for sibling plugins. Read paths can resolve the trust root and the two kinds of
+   * temporary dispatch references. `ownerAddRoot` / `ownerRemoveRoot` mutate workspace.json only
+   * for callers that have already completed an owner-authenticated decision (the permission
+   * owner route); the model-facing workspace_root_add/remove tools still go through the
+   * tools/pre-execute approval hook above. Grant consumption only affects the in-memory grant
+   * table.
    */
   const service = {
     resolve: async (reference, options = {}) => {
@@ -390,6 +393,44 @@ function apply(ctx, rawConfig) {
         name: definition.name,
         rootCount: definition.roots.length,
       }));
+    },
+    /**
+     * Add one root for an already owner-authenticated action. This is the service path used by
+     * the permission owner route after the human chose "add to workspace". It deliberately skips
+     * the tools/pre-execute approval gate, so callers must already have recorded/validated the
+     * owner's decision; it never becomes a model-callable tool by itself.
+     */
+    ownerAddRoot: async (input = {}) => {
+      const root = await storeRoot(config);
+      const definition = await requireDefinition(root, input.workspace);
+      const entry = normalizeRoot(input);
+      const { changed } = attachRoot(definition, entry);
+      if (changed) await writeDefinition(root, definition);
+      return {
+        workspaceId: definition.workspaceId,
+        workspaceName: definition.name,
+        changed,
+        rootCount: definition.roots.length,
+      };
+    },
+    /** Remove one root for rollback or owner cleanup; only called by owner-authenticated flows. */
+    ownerRemoveRoot: async (input = {}) => {
+      const root = await storeRoot(config);
+      const definition = await requireDefinition(root, input.workspace);
+      const before = definition.roots.length;
+      definition.roots = definition.roots.filter((entry) => {
+        if (input.name !== undefined && entry.name === input.name) return false;
+        if (input.device !== undefined && input.path !== undefined && entry.device === input.device && entry.path === input.path) return false;
+        return true;
+      });
+      const removed = definition.roots.length !== before;
+      if (removed) await writeDefinition(root, definition);
+      return {
+        workspaceId: definition.workspaceId,
+        changed: removed,
+        removed,
+        rootCount: definition.roots.length,
+      };
     },
     /**
      * Find one device's primary writable root across every workspace.

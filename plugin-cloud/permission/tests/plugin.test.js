@@ -1326,6 +1326,129 @@ test("task path: the owner can grant for this task only and the device receives 
   }
 });
 
+test("owner can add a file request's parent to a workspace and grant it for this task", async () => {
+  const added = [];
+  const removed = [];
+  const workspaceService = {
+    list: async () => [{ workspaceId: "ws-1", name: "acme", rootCount: 2 }],
+    ownerAddRoot: async (input) => {
+      added.push(input);
+      return { workspaceId: "ws-1", workspaceName: "acme", changed: true, rootCount: 3 };
+    },
+    ownerRemoveRoot: async (input) => {
+      removed.push(input);
+      return { workspaceId: "ws-1", changed: true, removed: true, rootCount: 2 };
+    },
+  };
+  const h = await harness({ extraServices: { astronexusWorkspaces: workspaceService } });
+  try {
+    const { task, lease } = await h.startTask();
+    const body = authorizeBody(task.taskId, lease.leaseId, {
+      capability: "fs.write",
+      scope: { paths: ["/srv/outside/report.md"] },
+      requested: "single",
+      clientRequestId: "add-workspace-1",
+    });
+    const pending = await h.callDevice("permission.authorize", "example-pc", body);
+    assert.equal(pending.status, "pending");
+
+    const listed = await h.owner("GET", "/workspaces");
+    assert.equal(listed.status, 200);
+    assert.deepEqual(listed.body, {
+      ok: true,
+      workspaces: [{ workspaceId: "ws-1", name: "acme", rootCount: 2 }],
+    });
+
+    const answered = await h.owner("POST", "/answer", {
+      body: {
+        requestId: pending.requestId,
+        decision: "grant",
+        kind: "task",
+        workspaceRoot: { workspace: "acme", path: "/srv/outside", mode: "rw", name: "outside" },
+      },
+    });
+    assert.equal(answered.status, 200);
+    assert.deepEqual(added, [
+      { workspace: "acme", device: "example-pc", path: "/srv/outside", mode: "rw", name: "outside" },
+    ]);
+    assert.equal(removed.length, 0);
+
+    const decision = await h.callDevice("permission.wait", "example-pc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+    });
+    assert.equal(decision.status, "granted");
+    assert.equal(decision.kind, "task");
+  } finally {
+    await h.close();
+  }
+});
+
+test("a failed workspace answer rolls back the root and a file itself is not accepted as a root", async () => {
+  const added = [];
+  const removed = [];
+  const workspaceService = {
+    list: async () => [{ workspaceId: "ws-1", name: "acme", rootCount: 2 }],
+    ownerAddRoot: async (input) => {
+      added.push(input);
+      return { workspaceId: "ws-1", changed: true, rootCount: 3 };
+    },
+    ownerRemoveRoot: async (input) => {
+      removed.push(input);
+      return { workspaceId: "ws-1", removed: true, rootCount: 2 };
+    },
+  };
+  const h = await harness({ extraServices: { astronexusWorkspaces: workspaceService } });
+  try {
+    const { task, lease } = await h.startTask();
+    const base = authorizeBody(task.taskId, lease.leaseId, {
+      capability: "fs.write",
+      scope: { paths: ["/srv/outside/report.md"] },
+      requested: "single",
+      clientRequestId: "add-workspace-reject",
+    });
+    const rejected = await h.callDevice("permission.authorize", "example-pc", base);
+    assert.equal(rejected.status, "pending");
+    const fileAsRoot = await h.owner("POST", "/answer", {
+      body: {
+        requestId: rejected.requestId,
+        decision: "grant",
+        kind: "task",
+        workspaceRoot: { workspace: "acme", path: "/srv/outside/report.md", mode: "rw" },
+      },
+    });
+    assert.equal(fileAsRoot.status, 400);
+    assert.equal(added.length, 0);
+
+    const second = authorizeBody(task.taskId, lease.leaseId, {
+      capability: "fs.write",
+      scope: { paths: ["/srv/outside/report.md"] },
+      requested: "single",
+      clientRequestId: "add-workspace-rollback",
+    });
+    const pending = await h.callDevice("permission.authorize", "example-pc", second);
+    assert.equal(pending.status, "pending");
+    const firstAnswer = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "single" },
+    });
+    assert.equal(firstAnswer.status, 200);
+    const conflicting = await h.owner("POST", "/answer", {
+      body: {
+        requestId: pending.requestId,
+        decision: "grant",
+        kind: "task",
+        workspaceRoot: { workspace: "acme", path: "/srv/outside", mode: "rw" },
+      },
+    });
+    assert.equal(conflicting.status, 409);
+    assert.equal(added.length, 1);
+    assert.deepEqual(removed, [{ workspace: "acme", device: "example-pc", path: "/srv/outside" }]);
+  } finally {
+    await h.close();
+  }
+});
+
 test("paragraph path: human stopWhen, context obligation, device-scoped end, and next authorize denied", async () => {
   const h = await harness();
   try {

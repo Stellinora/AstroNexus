@@ -33,7 +33,12 @@ import {
   GATEWAY_SERVICE,
   PERMISSION_SERVICE,
   readDomainService,
+  WORKSPACE_SERVICE,
 } from "@astronexus/dsh-domain/executor/services.ts";
+import {
+  isAbsoluteWorkspacePath,
+  workspacePathWithin,
+} from "@astronexus/dsh-domain/identity/workspace-roots.ts";
 import { DEFAULT_DOMAIN_ID, QUARANTINE_DOMAIN_ID, normalizeDomainId } from "@astronexus/dsh-domain/scope.ts";
 
 import { HttpError, readJson, sendJson, splitRoute } from "./http.js";
@@ -339,6 +344,7 @@ function apply(ctx, config = {}) {
       requireActiveTask,
       assertOriginSessionUsable,
       defaultDomainId: currentDefaultDomainId,
+      resolveWorkspaceService: () => readService(ctx, WORKSPACE_SERVICE),
     });
     const dispose = webServer.register({
       kind: "prefix",
@@ -728,6 +734,7 @@ function createOwnerHandler({
   requireActiveTask,
   assertOriginSessionUsable,
   defaultDomainId,
+  resolveWorkspaceService,
 }) {
   return async (req, res, peer) => {
     try {
@@ -742,6 +749,16 @@ function createOwnerHandler({
       }
       const method = String(req.method ?? "GET").toUpperCase();
       switch (route.tail) {
+        case "workspaces": {
+          if (method !== "GET") return methodNotAllowed(res, "GET");
+          const workspaces = resolveWorkspaceService();
+          if (workspaces === undefined || workspaces === null || typeof workspaces.list !== "function") {
+            throw new HttpError(503, "workspace service is unavailable");
+          }
+          const list = await workspaces.list();
+          sendJson(res, 200, { ok: true, workspaces: Array.isArray(list) ? list : [] });
+          return;
+        }
         case "pending": {
           if (method !== "GET") return methodNotAllowed(res, "GET");
           const sessionId = queryField(route.query, "sessionId");
@@ -805,6 +822,7 @@ function createOwnerHandler({
             requireActiveTask,
             assertOriginSessionUsable,
             maxBodyBytes,
+            resolveWorkspaceService,
           });
           return;
         }
@@ -924,19 +942,24 @@ function servePermissionStream(
 async function answerHandler(
   req,
   res,
-  { store, requireActiveTask, assertOriginSessionUsable, maxBodyBytes },
+  { store, requireActiveTask, assertOriginSessionUsable, maxBodyBytes, resolveWorkspaceService },
 ) {
   let input;
   let requestId;
   let decision;
   let kind;
   let stopWhen;
+  let workspaceRoot;
   try {
     input = recordOf(await readJson(req, maxBodyBytes));
     requestId = textField(input, "requestId");
     decision = textField(input, "decision");
     if (decision !== "grant" && decision !== "deny") {
       throw new HttpError(400, "decision must be grant or deny");
+    }
+    const wantsWorkspaceRoot = input.workspaceRoot !== undefined && input.workspaceRoot !== null;
+    if (wantsWorkspaceRoot && decision !== "grant") {
+      throw new HttpError(400, "workspaceRoot requires a grant answer");
     }
     if (decision === "grant") {
       if (typeof input.kind !== "string" || !GRANT_KINDS.has(input.kind)) {
@@ -949,6 +972,12 @@ async function answerHandler(
           throw new HttpError(400, "a paragraph answer needs stopWhen");
         }
         stopWhen = input.stopWhen.trim();
+      }
+      if (wantsWorkspaceRoot) {
+        if (kind !== "task") {
+          throw new HttpError(400, "adding a workspace root requires a task grant");
+        }
+        workspaceRoot = parseWorkspaceRootInput(input.workspaceRoot);
       }
     }
   } catch (error) {
@@ -972,6 +1001,38 @@ async function answerHandler(
     throw new HttpError(/unavailable/.test(message) ? 503 : 409, message);
   }
 
+  if (workspaceRoot !== undefined && !workspaceRootCoversRequest(workspaceRoot.path, request)) {
+    throw new HttpError(
+      400,
+      "the workspace root must be a parent directory of at least one requested path for fs.read or fs.write",
+    );
+  }
+
+  let workspaceService;
+  let addedWorkspace = false;
+  if (workspaceRoot !== undefined) {
+    workspaceService = resolveWorkspaceService();
+    if (
+      workspaceService === undefined
+      || workspaceService === null
+      || typeof workspaceService.ownerAddRoot !== "function"
+    ) {
+      throw new HttpError(503, "workspace service is unavailable");
+    }
+    try {
+      const added = await workspaceService.ownerAddRoot({
+        workspace: workspaceRoot.workspace,
+        device: request.deviceId,
+        path: workspaceRoot.path,
+        mode: workspaceRoot.mode,
+        ...(workspaceRoot.name === undefined ? {} : { name: workspaceRoot.name }),
+      });
+      addedWorkspace = added?.changed === true;
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "the workspace root was not added");
+    }
+  }
+
   try {
     store.answer({
       requestId,
@@ -982,11 +1043,58 @@ async function answerHandler(
       approvalId: `appr_${randomUUID()}`,
     });
   } catch (error) {
+    if (workspaceRoot !== undefined && addedWorkspace) {
+      try {
+        await workspaceService.ownerRemoveRoot({
+          workspace: workspaceRoot.workspace,
+          device: request.deviceId,
+          path: workspaceRoot.path,
+        });
+      } catch {
+        // Best effort: keep the original answer error; the workspace root remains auditable.
+      }
+    }
     const message = error instanceof Error ? error.message : String(error);
     if (/not found/.test(message)) throw new HttpError(404, message);
     throw new HttpError(409, message);
   }
   sendJson(res, 200, { ok: true });
+}
+
+function parseWorkspaceRootInput(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new HttpError(400, "workspaceRoot must be an object");
+  }
+  const workspace = typeof value.workspace === "string" ? value.workspace.trim() : "";
+  if (workspace === "") throw new HttpError(400, "workspaceRoot.workspace is required");
+  const path = typeof value.path === "string" ? value.path.trim() : "";
+  if (path === "" || !isAbsoluteWorkspacePath(path)) {
+    throw new HttpError(400, "workspaceRoot.path must be an absolute directory path");
+  }
+  if (value.mode !== "ro" && value.mode !== "rw") {
+    throw new HttpError(400, "workspaceRoot.mode must be ro or rw");
+  }
+  let name;
+  if (value.name !== undefined && value.name !== null) {
+    if (typeof value.name !== "string") throw new HttpError(400, "workspaceRoot.name must be a string");
+    if (value.name.trim() !== "") name = value.name.trim();
+  }
+  return { workspace, path, mode: value.mode, ...(name === undefined ? {} : { name }) };
+}
+
+function workspaceRootCoversRequest(rootPath, request) {
+  if (request.capability !== "fs.read" && request.capability !== "fs.write") return false;
+  const paths = request.scope !== null && typeof request.scope === "object" && Array.isArray(request.scope.paths)
+    ? request.scope.paths
+    : [];
+  for (const value of paths) {
+    if (typeof value !== "string" || !isAbsoluteWorkspacePath(value)) continue;
+    if (!workspacePathWithin(rootPath, value)) continue;
+    // Strictly below the new root: adding a file itself as a root is not a directory edit.
+    if (workspacePathWithin(value, rootPath)) continue;
+    return true;
+  }
+  return false;
 }
 
 function requestView(request) {

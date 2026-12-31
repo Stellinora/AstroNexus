@@ -143,6 +143,36 @@ check("resolveRoot 导出可用", resolveRoot(def, { intent: "write" }).ok === t
 // 兄弟插件用的只读服务：靠它把「工作区 + 别名」翻译成 (device, path)
 const svc = provided.astronexusWorkspaces;
 check("提供 astronexusWorkspaces 服务", svc !== undefined && typeof svc.resolve === "function");
+const ownerAdded = await svc.ownerAddRoot({
+  workspace: "acme",
+  device: "example-pc",
+  path: "/srv/outside",
+  name: "outside",
+  mode: "ro",
+});
+check(
+  "ownerAddRoot 写入目录并回报根数量",
+  ownerAdded.changed === true && ownerAdded.rootCount === 3 && ownerAdded.workspaceName === "acme",
+  JSON.stringify(ownerAdded),
+);
+const ownerDuplicate = await svc.ownerAddRoot({
+  workspace: "acme",
+  device: "example-pc",
+  path: "/srv/outside",
+});
+check("ownerAddRoot 同路径幂等", ownerDuplicate.changed === false);
+const ownerRemoved = await svc.ownerRemoveRoot({
+  workspace: "acme",
+  device: "example-pc",
+  path: "/srv/outside",
+});
+check("ownerRemoveRoot 移除目录并回报根数量", ownerRemoved.removed === true && ownerRemoved.rootCount === 2);
+const ownerRemovedAgain = await svc.ownerRemoveRoot({
+  workspace: "acme",
+  device: "example-pc",
+  path: "/srv/outside",
+});
+check("ownerRemoveRoot 重复移除幂等", ownerRemovedAgain.removed === false);
 const picked = await svc.resolve("acme", { name: "api" });
 check("服务能按别名选中设备目录",
   picked.ok === true && picked.root.device === "example-pc" && picked.root.path === "/srv/acme-api",
