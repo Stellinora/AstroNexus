@@ -36,8 +36,8 @@ import { DEFAULT_DOMAIN_ID, normalizeDomainId, resolveDomainQuery } from "../sco
 import type { DomainQuery } from "../scope.ts";
 import { ensureDomainColumn } from "../identity/schema.ts";
 
-/** The three kinds a requester may ask for. `deny` is an answer, not a grant. */
-export type GrantKind = "permanent" | "single" | "paragraph";
+/** The grant kinds a requester may ask for; `deny` is an answer, not a grant. */
+export type GrantKind = "permanent" | "single" | "paragraph" | "task";
 
 /** Lifecycle of a permission request. */
 export type RequestStatus = "pending" | "answered" | "delivered" | "expired" | "cancelled";
@@ -382,7 +382,7 @@ export const REQUEST_HISTORY_DEFAULTS = {
   maxLimit: 500,
 } as const;
 
-const KINDS: readonly GrantKind[] = ["permanent", "single", "paragraph"];
+const KINDS: readonly GrantKind[] = ["permanent", "single", "paragraph", "task"];
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS permission_request (
@@ -644,7 +644,7 @@ export class SqlitePermissionStore {
   }
 
   /**
-   * The atomic device-side entry point: either match a standing permanent/paragraph grant, reuse
+   * The atomic device-side entry point: either match a standing permanent/paragraph/task grant, reuse
    * the idempotent request for `(taskId, leaseId, clientRequestId)`, or create a new pending
    * request. A `single` grant is never handed out here — only `wait` can claim it.
    * @param input - subject, origin session/device, task/lease context, and idempotency key.
@@ -671,9 +671,9 @@ export class SqlitePermissionStore {
       this.#sweep(now);
 
       const existing = this.#requestByClientKey(taskId, leaseId, clientRequestId);
-      const matching = this.#matchingGrant({ sessionId, deviceId, capability, scopeKey, now });
+      const matching = this.#matchingGrant({ sessionId, deviceId, capability, scopeKey, taskId, now });
       if (matching !== undefined) {
-        // The idempotent retry may be the first time the device sees a permanent/paragraph answer
+        // The idempotent retry may be the first time the device sees a permanent/paragraph/task answer
         // that a human gave after the original authorize response was lost. It just took the
         // decision, so mark that specific answered request delivered. A single is never delivered
         // here: only `wait` can consume it.
@@ -1382,18 +1382,23 @@ export class SqlitePermissionStore {
     readonly deviceId: string;
     readonly capability: string;
     readonly scopeKey: string | null;
+    readonly taskId: string;
     readonly now: number;
   }): GrantRow | undefined {
     const rows = this.#db
       .prepare(
-        `SELECT * FROM permission_grant
-         WHERE session_id = ? AND device_id = ? AND capability = ? AND revoked_at IS NULL
-           AND kind IN ('permanent', 'paragraph')
-           AND granted_by IS NOT NULL AND approval_id IS NOT NULL
-           AND (expires_at IS NULL OR expires_at > ?)
-         ORDER BY created_at DESC, grant_id DESC`,
+        `SELECT g.* FROM permission_grant g
+         LEFT JOIN permission_request r ON r.request_id = g.request_id
+         WHERE g.session_id = ? AND g.device_id = ? AND g.capability = ? AND g.revoked_at IS NULL
+           AND g.granted_by IS NOT NULL AND g.approval_id IS NOT NULL
+           AND (g.expires_at IS NULL OR g.expires_at > ?)
+           AND (
+             g.kind IN ('permanent', 'paragraph')
+             OR (g.kind = 'task' AND r.task_id = ?)
+           )
+         ORDER BY g.created_at DESC, g.grant_id DESC`,
       )
-      .all(query.sessionId, query.deviceId, query.capability, query.now) as unknown as GrantRow[];
+      .all(query.sessionId, query.deviceId, query.capability, query.now, query.taskId) as unknown as GrantRow[];
     for (const row of rows) {
       if (!isEffectiveGrantRow(row, query.now)) continue;
       if (scopeKeyFromJson(row.scope_json) !== query.scopeKey) continue;

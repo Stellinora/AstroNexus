@@ -1288,6 +1288,44 @@ test("single path: wait consumes once, a retry sees consumed, and the next autho
   }
 });
 
+test("task path: the owner can grant for this task only and the device receives the task kind", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask();
+    const body = authorizeBody(task.taskId, lease.leaseId, {
+      capability: "cap.task",
+      scope: { paths: ["/srv/outside/report.md"] },
+      requested: "task",
+    });
+    const pending = await h.callDevice("permission.authorize", "example-pc", body);
+    assert.equal(pending.status, "pending");
+
+    const answered = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "task" },
+    });
+    assert.equal(answered.status, 200);
+
+    const decision = await h.callDevice("permission.wait", "example-pc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+    });
+    assert.equal(decision.status, "granted");
+    assert.equal(decision.kind, "task");
+
+    const again = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      { ...body, clientRequestId: "client-2" },
+    );
+    assert.equal(again.status, "granted");
+    assert.equal(again.kind, "task");
+    assert.equal(again.grantId, decision.grantId);
+  } finally {
+    await h.close();
+  }
+});
+
 test("paragraph path: human stopWhen, context obligation, device-scoped end, and next authorize denied", async () => {
   const h = await harness();
   try {

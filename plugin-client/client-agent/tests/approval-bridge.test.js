@@ -98,6 +98,18 @@ test("an existing permanent grant allows the call without a new pending request"
   assert.deepEqual(calls.map((call) => call.method), ["permission.authorize"]);
 });
 
+test("a task grant is accepted for this tool call; the cloud enforces its task binding", async () => {
+  const { bridge, calls } = makeBridge(() => ({
+    status: "granted",
+    kind: "task",
+    grantId: "grant-task",
+  }));
+
+  assert.equal(await bridge.answer(approvalRequest, { cwd: "/srv/project" }), "allowed-once");
+  assert.deepEqual(calls.map((call) => call.method), ["permission.authorize"]);
+  assert.equal(calls[0].body.requested, "single");
+});
+
 test("an owner-created permanent grant returned by wait allows only this tool call", async () => {
   const { bridge } = makeBridge((method) =>
     method === "permission.authorize"

@@ -10,10 +10,10 @@
  * Nothing passed to the local agent contains the token or cloud URL.
  *
  * The device always asks for one use (`requested: "single"`). The human may still grant a
- * permanent grant in the owner UI; single is consumed by the cloud when `permission.wait`
- * returns it. There is no local grant cache and no local approval path. Missing credentials,
- * a rejected request, an expired grant, a timeout, or an aborted task all end in an outcome
- * that denies the tool call.
+ * permanent, task, or single permission in the owner UI; single is consumed by the cloud when
+ * `permission.wait` returns it, while a task grant is only matched by the same cloud task. There
+ * is no local grant cache and no local approval path. Missing credentials, a rejected request,
+ * an expired grant, a timeout, or an aborted task all end in an outcome that denies the tool call.
  *
  * Paragraph grants are not implementable without the device-side obligation injection and
  * `permission_end` surface. If the owner grants one anyway, this bridge revokes it best-effort
@@ -63,7 +63,9 @@ function objectResult(result) {
 }
 
 function grantedKind(result) {
-  return result.kind === "single" || result.kind === "permanent" ? result.kind : undefined;
+  return result.kind === "single" || result.kind === "permanent" || result.kind === "task"
+    ? result.kind
+    : undefined;
 }
 
 /**

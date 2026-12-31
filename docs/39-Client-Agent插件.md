@@ -66,9 +66,9 @@ Configure 页呈现 `cloudBaseUrl`、`pairingCode`、`allowedRoots`、`workingDi
 - 任务期间发送 heartbeat，并用 `/cancel-wait` 长轮询即时接收 owner 取消；该路由不可用时回退 heartbeat。任务结束清理 Agent 与 watcher。
 - 模型凭据：任务带 `provider`/`model` 时，设备本地该 provider 已有可用凭据（`credentials.describe().configured`）就优先使用本地 key，不覆盖；本地没有可用 key 时才临时应用任务 envelope 带来的 `temporaryKey`，任务结束 `unset`。任务内子代理沿用任务凭据，不单独向云端申请 provider/key/model。更新后的临时 key 优先策略在任务执行前检查一次，本地已有 key 时不会写入凭据文件。独立 `device/runner` 路径按 `ASTRO_TASK_API_KEY_ENV` 指向的环境变量判断本地 key；它不读取 DSH 凭据文件，worker profile 的本地凭据是否被覆盖仍取决于 worker 的加载方式。
 - 工作区外文件访问：agent 的 `tools/pre-execute` 检查内置文件工具（`read` / `read_image` / `write` / `edit` / `apply_patch`）。任务 cwd、`allowedRoots` 和平台临时区之外的读取返回 `ask`，经下面的云桥请求 owner；写入仍由 DSH `workspace-write` 沙箱升级触发审批。请求使用 `capability: fs.read|fs.write`、`scope: { paths: [解析后的绝对路径] }`（存在时取 `realpath`），`apply_patch` 汇总全部目标。此守卫只覆盖内置文件工具；`bash` / `run_code` / 插件工具不在内，未在任务中下发的其他设备 workspace roots 也会被视为工作区外。
-- 默认 `approvalPolicy: "ask"`：需要审批的工具调用经 `permission.authorize` / `permission.wait` 向云端 owner 申请；只放行 `granted` 且 `kind` 为 `single` / `permanent`。
+- 默认 `approvalPolicy: "ask"`：需要审批的工具调用经 `permission.authorize` / `permission.wait` 向云端 owner 申请；只放行 `granted` 且 `kind` 为 `single` / `permanent` / `task`。
 - `denied` 映射为 `rejected`；取消、过期、已消费、撤销映射为 `cancelled`；超时、网络失败、未知响应映射为 `unavailable`，均失败关闭。
-- 段落授予不在本桥支持范围内：owner 若选段落，设备尽力撤销该授予并失败关闭。
+- 段落授予不在本桥支持范围内：owner 若选段落，设备尽力撤销该授予并失败关闭。`task` 授予由云端按 `taskId` 限制在当前任务，下一次同任务 `authorize` 才会匹配。
 - 设备 token 只存在 DSH credentials；普通配置、日志、状态接口都不包含 token 或配对码。状态接口为 owner-only。
 - 新版自动声明 `x-astronexus-task-grant`；云端 route 的显式 allow 列表须包含该能力（allow 为空时自动允许全部 declared）。
 

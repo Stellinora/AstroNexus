@@ -198,6 +198,32 @@ test("permission_ask sends the subject over the bridge and returns a granted par
   }
 });
 
+test("permission_ask accepts task as a requested and returned grant", async () => {
+  const bridge = await fakeBridge((action) => {
+    if (action === "permission.authorize") {
+      return { status: "pending", requestId: "req-task", expiresAt: 1234 };
+    }
+    if (action === "permission.wait") {
+      return { status: "granted", requestId: "req-task", kind: "task", grantId: "grant-task" };
+    }
+    return {};
+  });
+  try {
+    const { tools } = mountPlugin({ url: bridge.url, secret: SECRET, config: { askWaitMs: 1_000 } });
+    const result = await tools.get("permission_ask").execute(
+      { capability: "fs.read", intent: INTENT, requested: "task" },
+      toolExec("call-task"),
+    );
+    assert.equal(result.status, "granted");
+    assert.equal(result.kind, "task");
+    assert.equal(result.grantId, "grant-task");
+    assert.match(result.message, /task grant/);
+    assert.equal(bridge.calls[0].body.requested, "task");
+  } finally {
+    await bridge.close();
+  }
+});
+
 test("permission_ask returns denied and does not turn it into permission", async () => {
   const bridge = await fakeBridge((action) => {
     if (action === "permission.authorize") return { status: "pending", requestId: "req-deny" };

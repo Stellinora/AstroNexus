@@ -30,6 +30,7 @@ window.__ModuleLoader__.load({
 				"permission.kind.permanent": "永久",
 				"permission.kind.single": "单次",
 				"permission.kind.paragraph": "段落",
+				"permission.kind.task": "本任务",
 				"permission.state.active": "生效",
 				"permission.state.consumed": "已使用",
 				"permission.state.revoked": "已撤销",
@@ -94,6 +95,7 @@ window.__ModuleLoader__.load({
 				"permission.action.permanent": "永久",
 				"permission.action.single": "单次",
 				"permission.action.paragraph": "段落",
+				"permission.action.task": "本任务",
 				"permission.action.deny": "不予",
 				"permission.paragraph.stopWhenLabel": "段落权限的停止条件（必填）",
 				"permission.paragraph.placeholder": "例如：完成本次迁移后",
@@ -476,6 +478,7 @@ window.__ModuleLoader__.load({
 				"permission.kind.permanent": "Permanent",
 				"permission.kind.single": "Once",
 				"permission.kind.paragraph": "Paragraph",
+				"permission.kind.task": "This task",
 				"permission.state.active": "Active",
 				"permission.state.consumed": "Used",
 				"permission.state.revoked": "Revoked",
@@ -540,6 +543,7 @@ window.__ModuleLoader__.load({
 				"permission.action.permanent": "Permanent",
 				"permission.action.single": "Once",
 				"permission.action.paragraph": "Paragraph",
+				"permission.action.task": "This task",
 				"permission.action.deny": "Deny",
 				"permission.paragraph.stopWhenLabel": "Stop condition for paragraph permission (required)",
 				"permission.paragraph.placeholder": "For example: after this migration finishes",
@@ -2700,6 +2704,7 @@ window.__ModuleLoader__.load({
 			permanent: "permission.kind.permanent",
 			single: "permission.kind.single",
 			paragraph: "permission.kind.paragraph",
+			task: "permission.kind.task",
 		};
 		const PERMISSION_STATE_LABELS = {
 			active: "permission.state.active",
@@ -3708,6 +3713,13 @@ window.__ModuleLoader__.load({
 								disabled: busy || !canSubmit,
 								onClick: () => { void submit("grant", "single"); },
 								children: t("permission.action.single"),
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-perm-btn",
+								disabled: busy || !canSubmit,
+								onClick: () => { void submit("grant", "task"); },
+								children: t("permission.action.task"),
 							}),
 							jsx("button", {
 								type: "button",
@@ -7728,6 +7740,7 @@ window.__ModuleLoader__.load({
 			permissionNotificationPlan,
 			DevicePermissionsSection,
 			PermissionsPanel,
+			PendingRequestCard,
 		});
 		exports.__devicesTest = Object.freeze({
 			DEVICE_LABEL_MAX,

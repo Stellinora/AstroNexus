@@ -577,6 +577,41 @@ test("终态历史在 en 字典下展示英文标签且不生成危险元素", a
 	}
 });
 
+test("pending request cards offer the task-scoped grant in both languages", async () => {
+	const { PendingRequestCard, __i18nTest } = await loadClientModule();
+	const request = {
+		requestId: "req-task",
+		taskId: "task-1",
+		deviceId: "client1",
+		capability: "fs.read",
+		requested: "task",
+		scope: { paths: ["/srv/outside/report.md"] },
+		intent: { what: "Read an outside report", why: "compare it with the task output" },
+		createdAt: 1766000000000,
+		expiresAt: 1766000600000,
+	};
+	const render = (locale) => PendingRequestCard({
+		request,
+		onAnswer: async () => {},
+		t: __i18nTest.translateFor(locale),
+	});
+	const en = render("en");
+	const enLabels = renderedStrings(en);
+	assert.ok(enLabels.includes("This task"));
+	const enTaskButtons = flattenElementNodes(en).filter(
+		(node) => node.type === "button" && node.props?.children === "This task",
+	);
+	assert.ok(enTaskButtons.length > 0, "the task grant action must be available");
+
+	const zh = render("zh");
+	const zhLabels = renderedStrings(zh);
+	assert.ok(zhLabels.includes("本任务"));
+	const zhTaskButtons = flattenElementNodes(zh).filter(
+		(node) => node.type === "button" && node.props?.children === "本任务",
+	);
+	assert.ok(zhTaskButtons.length > 0, "the Chinese task grant action must be available");
+});
+
 test("权限面板在 en/zh 字典下渲染对应文案", async () => {
 	const { PermissionsPanel, __i18nTest } = await loadClientModule();
 	const enStrings = renderedStrings(PermissionsPanel({

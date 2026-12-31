@@ -644,6 +644,45 @@ test("a human answer must carry an actor and approvalId; deny is audited; replay
   }
 });
 
+test("task grants match only the task that requested and received them", () => {
+  const { store } = memoryStore();
+  try {
+    const request = authorize(store, {
+      taskId: "task-1",
+      leaseId: "lease-1",
+      clientRequestId: "task-grant",
+      capability: "cap.task",
+      requested: "task",
+    });
+    assert.equal(request.status, "pending");
+    const grant = answer(store, request.requestId!, { kind: "task" });
+    assert.equal(grant?.kind, "task");
+    assert.equal(grant?.stopWhen, undefined);
+    assert.equal(grant?.expiresAt, null);
+
+    const sameTask = authorize(store, {
+      taskId: "task-1",
+      leaseId: "lease-1",
+      clientRequestId: "task-next",
+      capability: "cap.task",
+    });
+    assert.equal(sameTask.status, "granted");
+    assert.equal(sameTask.kind, "task");
+    assert.equal(sameTask.grantId, grant!.grantId);
+
+    const otherTask = authorize(store, {
+      taskId: "task-2",
+      leaseId: "lease-2",
+      clientRequestId: "task-other",
+      capability: "cap.task",
+    });
+    assert.equal(otherTask.status, "pending");
+    assert.notEqual(otherTask.requestId, request.requestId);
+  } finally {
+    store.close();
+  }
+});
+
 test("the answer may be narrower or wider; paragraph requires a human-confirmed stopWhen and replays agree", () => {
   const { store } = memoryStore();
   try {

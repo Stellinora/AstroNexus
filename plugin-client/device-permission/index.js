@@ -45,7 +45,7 @@ const ACTIONS = new Set([
 ]);
 const CONTEXT_NAME = "astronexus-device-permission";
 const TEXT_BLOCK = "text";
-const KINDS = ["permanent", "single", "paragraph"];
+const KINDS = ["permanent", "single", "paragraph", "task"];
 const STATUSES = [
   "granted",
   "pending",
@@ -276,7 +276,7 @@ function permissionAskTool(bridge, { waitMs }) {
   return {
     name: "permission_ask",
     description:
-      "Ask the cloud user for extra permission beyond your base tools. Use only when the task genuinely needs a capability or scope you do not already hold. The request is answered by the human through the cloud. This tool waits for a decision up to a bounded time and returns an explicit status; pending, denied, expired, cancelled, consumed, or revoked is NOT permission, so never proceed as if the action were allowed. When status is granted, the result includes the grantId and, for a paragraph grant, the human-confirmed stopWhen. A paragraph grant creates an obligation shown in runtime context; call permission_end when that stopWhen is reached.",
+      "Ask the cloud user for extra permission beyond your base tools. Use only when the task genuinely needs a capability or scope you do not already hold. The request is answered by the human through the cloud. This tool waits for a decision up to a bounded time and returns an explicit status; pending, denied, expired, cancelled, consumed, or revoked is NOT permission, so never proceed as if the action were allowed. When status is granted, the result includes the grantId and the kind; a task grant lasts only for the current cloud task, and a paragraph grant also includes the human-confirmed stopWhen. A paragraph grant creates an obligation shown in runtime context; call permission_end when that stopWhen is reached.",
     parameters: {
       type: "object",
       properties: {
@@ -309,7 +309,7 @@ function permissionAskTool(bridge, { waitMs }) {
           type: "string",
           enum: KINDS,
           description:
-            "Kind you want: permanent (until the cloud conversation ends), single (one use), or paragraph (until the human-confirmed stopWhen). The human may choose a narrower kind.",
+            "Kind you want: permanent (until the cloud conversation ends), single (one use), paragraph (until the human-confirmed stopWhen), or task (until the current cloud task ends). The human may choose a different kind.",
         },
         stopWhen: {
           type: "string",
@@ -326,7 +326,7 @@ function permissionAskTool(bridge, { waitMs }) {
       const capability = textArg(input.capability, "capability");
       const requested = input.requested;
       if (!KINDS.includes(requested)) {
-        throw new Error("requested must be permanent, single, or paragraph");
+        throw new Error("requested must be permanent, single, paragraph, or task");
       }
       const intent = objectArg(input.intent, "intent");
       const callId =
@@ -495,8 +495,8 @@ function permissionCancelTool(bridge) {
 
 /**
  * Translate a DSH 0.3 approval request into one cloud permission request. The approval seam is
- * one-shot only; it never stores a grant. Permanent/paragraph/single kinds remain cloud decisions,
- * and a paragraph grant is injected through `permission.context` on the next model step.
+ * one-shot only; it never stores a grant. Permanent/paragraph/single/task kinds remain cloud
+ * decisions, and a paragraph grant is injected through `permission.context` on the next model step.
  */
 async function answerApprovalRequest(bridge, request, options) {
   const toolName =
@@ -638,6 +638,9 @@ function permissionMessage(status, { capability, kind, stopWhen, requestId }) {
       }
       if (kind === "single") {
         return `Granted ${subject} as a single-use grant; it was consumed by this approval, so use it for this action only.`;
+      }
+      if (kind === "task") {
+        return `Granted ${subject} as a task grant for the current cloud task.`;
       }
       return `Granted ${subject}.`;
     case "pending":

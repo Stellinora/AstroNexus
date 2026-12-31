@@ -47,6 +47,7 @@ const inject = ["tools"];
 const OWNER_PATH = "/_astronexus/permissions";
 const OWNER_ACTOR = "owner";
 const TEXT_BLOCK = "text";
+const GRANT_KINDS = new Set(["permanent", "single", "paragraph", "task"]);
 
 function renderText(value) {
   return [{ type: TEXT_BLOCK, text: JSON.stringify(value, null, 2) }];
@@ -424,8 +425,8 @@ function buildDeviceHandlers({
     const clientRequestId = textField(input, "clientRequestId");
     const capability = textField(input, "capability");
     const requested = textField(input, "requested");
-    if (requested !== "permanent" && requested !== "single" && requested !== "paragraph") {
-      throw new Error("requested must be permanent, single, or paragraph");
+    if (!GRANT_KINDS.has(requested)) {
+      throw new Error("requested must be permanent, single, paragraph, or task");
     }
     const callId = optionalTextField(input, "callId");
     const stopWhen = optionalTextField(input, "stopWhen");
@@ -938,8 +939,8 @@ async function answerHandler(
       throw new HttpError(400, "decision must be grant or deny");
     }
     if (decision === "grant") {
-      if (input.kind !== "permanent" && input.kind !== "single" && input.kind !== "paragraph") {
-        throw new HttpError(400, "answer kind must be permanent, single, or paragraph");
+      if (typeof input.kind !== "string" || !GRANT_KINDS.has(input.kind)) {
+        throw new HttpError(400, "answer kind must be permanent, single, paragraph, or task");
       }
       kind = input.kind;
       if (kind === "paragraph") {

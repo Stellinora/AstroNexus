@@ -64,7 +64,7 @@ Web UI 使用 DSH Web 同源管理接口（Phase 1 已实现，cloud 0.3.1）：
 
 ## 4. 权限设计
 
-- 设备侧权限继续使用 Web UI 的既有设计：`docs/36` 的“永久 / 单次 / 段落 / 拒绝”四种授予、`plugin-cloud/permission` 存储和 Web 权限面板。
+- 设备侧权限继续使用 Web UI 的既有设计：`docs/36` 的“永久 / 单次 / 本任务 / 段落 / 拒绝”授予、`plugin-cloud/permission` 存储和 Web 权限面板。
 - Android 不再实现 `DevicePermissionScreen`、`GatewayOwnerApi` 的 permissions 调用、`GatewaySession.scopes` 或单独的 API 权限 UI。
 - Gateway 服务端已有的 alpha.5 scopes（docs/58）是既有 API 授权实现；Phase 1 不新增第二套权限模型，也不把 raw scopes 暴露为选择项。Web UI 现有权限设计与 Gateway scopes 的映射仍待确认；当前配对码固定使用配置的默认 scopes。
 
