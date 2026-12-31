@@ -1493,6 +1493,64 @@ async function callWithOwnerApproval(host, name, args, exec, answer) {
 	return host.tools[name].execute(args, exec);
 }
 
+test("cloud file reads and file searches outside the session workspace ask the owner", async () => {
+	const host = await createHost({ now: 10_000 });
+	const session = makeSession("read-guard-actor", {
+		createdAt: 20_000,
+		cwd: "/workspace",
+	});
+	const agent = attachSession(host, session);
+	const preExecute = host.listeners.get("tools/pre-execute")?.[0];
+	assert.equal(typeof preExecute, "function", "tools/pre-execute hook is missing");
+	const next = async () => ({ kind: "allow" });
+
+	const inside = await preExecute(
+		{ name: "read", arguments: { file_path: "/workspace/notes.md" }, agent },
+		next,
+	);
+	assert.equal(inside.kind, "allow");
+	const relative = await preExecute(
+		{ name: "read", arguments: { file_path: "notes.md" }, agent },
+		next,
+	);
+	assert.equal(relative.kind, "allow");
+	const temporary = await preExecute(
+		{ name: "read_image", arguments: { file_path: join(tmpdir(), "shot.png") }, agent },
+		next,
+	);
+	assert.equal(temporary.kind, "allow");
+	const searchDefault = await preExecute(
+		{ name: "glob", arguments: { pattern: "**/*.ts" }, agent },
+		next,
+	);
+	assert.equal(searchDefault.kind, "allow");
+	const searchInside = await preExecute(
+		{ name: "grep", arguments: { pattern: "secret", path: "/workspace/src" }, agent },
+		next,
+	);
+	assert.equal(searchInside.kind, "allow");
+
+	const outside = await preExecute(
+		{ name: "read", arguments: { file_path: "/etc/passwd" }, agent },
+		next,
+	);
+	assert.equal(outside.kind, "ask");
+	assert.match(outside.reason, /\/etc\/passwd/);
+	assert.match(outside.displayReason.en, /\/etc\/passwd/);
+	assert.match(outside.displayReason.zh, /\/etc\/passwd/);
+	const searchOutside = await preExecute(
+		{ name: "grep", arguments: { pattern: "secret", path: "/etc" }, agent },
+		next,
+	);
+	assert.equal(searchOutside.kind, "ask");
+	assert.match(searchOutside.reason, /\/etc/);
+	const write = await preExecute(
+		{ name: "write", arguments: { file_path: "/etc/passwd" }, agent },
+		next,
+	);
+	assert.equal(write.kind, "allow");
+});
+
 test("identity registers domain_list, domain_session_create and domain_resolve", async () => {
 	const host = await createHost({
 		now: 10_000,

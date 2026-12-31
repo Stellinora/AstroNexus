@@ -10,10 +10,11 @@
  *   - anything outside those areas is request-only and is not decided here
  *     (DSH sandbox escalation / the AstroNexus permission channel own that).
  *
- * The helper below only answers the question the mode guard needs: may this
- * single-file write tool call target a cloud output or temporary location
- * while the session is in chat or plan? Build-mode path checks stay with DSH's
- * sandbox and the future permission channel.
+ * The helpers below answer two path questions: may this single-file write tool
+ * call target a cloud output or temporary location while the session is in chat
+ * or plan, and which file reads/search paths fall outside the cloud session
+ * workspace and temporary areas. Build-mode writes stay with DSH's sandbox and
+ * the future permission channel.
  */
 import { tmpdir } from "node:os";
 import { posix, win32 } from "node:path";
@@ -165,6 +166,9 @@ export function validateOutsideRequest(input: unknown): OutsideRequestValidation
 /** Tools that write one UTF-8 file through a `file_path` argument. */
 const WRITE_TOOLS = Object.freeze(["write", "edit"]);
 
+/** Read/search tools whose file targets are exercised by the cloud read guard. */
+const READ_TOOLS = Object.freeze(["read", "read_image", "glob", "grep"]);
+
 const PATCH_FILE_HEADER = /^\*\*\* (?:Add File|Update File|Delete File): (.*)$/;
 const PATCH_MOVE_HEADER = /^\*\*\* Move to: (.*)$/;
 
@@ -230,6 +234,22 @@ export function fileWriteTargets(toolName: string, args: unknown): readonly stri
   return undefined;
 }
 
+/**
+ * Raw target paths for the file read/search tools. `read`/`read_image` name a
+ * file in `file_path`; `glob`/`grep` name an optional directory or file in
+ * `path`, and an omitted value means the session workspace (no outside target).
+ * Shell, code, plugin tools and other read surfaces are not classified here.
+ */
+export function fileReadTargets(toolName: string, args: unknown): readonly string[] | undefined {
+  const record = typeof args === "object" && args !== null && !Array.isArray(args)
+    ? (args as Record<string, unknown>)
+    : undefined;
+  if (!READ_TOOLS.includes(toolName)) return undefined;
+  const target = toolName === "glob" || toolName === "grep" ? record?.path : record?.file_path;
+  if (typeof target !== "string" || target.trim() === "") return undefined;
+  return [target];
+}
+
 function resolveTarget(value: string, cwd: string | undefined): string | undefined {
   if (workspacePathStyle(value) !== undefined) return value;
   if (typeof cwd !== "string" || cwd === "" || workspacePathStyle(cwd) === undefined) return undefined;
@@ -246,24 +266,7 @@ function canonicalRoots(roots: readonly string[]): string[] {
   return [...new Set(canonical)];
 }
 
-function temporaryRoots(context: ModeWriteContext): string[] {
-  const roots = [];
-  for (const root of context.tempRoots ?? []) roots.push(root);
-  const platformTemp = context.platformTemp ?? tmpdir();
-  roots.push(platformTemp);
-  if (workspacePathStyle(platformTemp) === "posix") roots.push("/tmp");
-  return roots;
-}
-
-function outputRoots(context: ModeWriteContext): string[] {
-  const roots = [];
-  if (typeof context.cwd === "string" && context.cwd !== "") roots.push(context.cwd);
-  for (const root of context.outputRoots ?? []) roots.push(root);
-  return roots;
-}
-
-export interface ModeWriteContext {
-  readonly mode: FileMode;
+export interface FileAccessRoots {
   /** Session working directory: the cloud output/deliverable area. */
   readonly cwd?: string;
   /** Extra cloud output directories (configured by the deployment). */
@@ -272,6 +275,26 @@ export interface ModeWriteContext {
   readonly tempRoots?: readonly string[];
   /** Platform temporary root; defaults to os.tmpdir(). */
   readonly platformTemp?: string;
+}
+
+function temporaryRoots(context: FileAccessRoots): string[] {
+  const roots = [];
+  for (const root of context.tempRoots ?? []) roots.push(root);
+  const platformTemp = context.platformTemp ?? tmpdir();
+  roots.push(platformTemp);
+  if (workspacePathStyle(platformTemp) === "posix") roots.push("/tmp");
+  return roots;
+}
+
+function outputRoots(context: FileAccessRoots): string[] {
+  const roots = [];
+  if (typeof context.cwd === "string" && context.cwd !== "") roots.push(context.cwd);
+  for (const root of context.outputRoots ?? []) roots.push(root);
+  return roots;
+}
+
+export interface ModeWriteContext extends FileAccessRoots {
+  readonly mode: FileMode;
 }
 
 /**
@@ -302,4 +325,38 @@ export function modeAllowsFileWrite(toolName: string, args: unknown, context: Mo
     if (!allowed) return false;
   }
   return true;
+}
+
+/**
+ * Which read/search targets resolve outside the cloud session workspace (cwd)
+ * and temporary areas. Paths are canonicalized (including symlinked ancestors);
+ * a target that cannot be resolved fails closed by being returned as outside.
+ * The cloud DSH guard turns this list into an owner approval request.
+ */
+export function fileReadPathsOutside(
+  targets: readonly string[],
+  context: FileAccessRoots,
+): readonly string[] {
+  if (!Array.isArray(targets) || targets.length === 0) return [];
+  const outputs = canonicalRoots(outputRoots(context));
+  const temps = canonicalRoots(temporaryRoots(context));
+  const outside: string[] = [];
+  for (const target of targets) {
+    if (typeof target !== "string" || target.trim() === "") continue;
+    const raw = target.trim();
+    const resolved = resolveTarget(raw, context.cwd);
+    if (resolved === undefined) {
+      outside.push(raw);
+      continue;
+    }
+    const canonical = canonicalizeWorkspacePathSync(resolved);
+    if (canonical === undefined) {
+      outside.push(resolved);
+      continue;
+    }
+    const allowed = outputs.some((root) => workspacePathWithin(root, canonical))
+      || temps.some((root) => workspacePathWithin(root, canonical));
+    if (!allowed) outside.push(canonical);
+  }
+  return outside;
 }

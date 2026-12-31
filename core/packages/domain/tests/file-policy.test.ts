@@ -12,6 +12,8 @@ import {
   PROJECT_PERMISSIONS,
   PROJECT_PERMISSION_NAMES,
   filePolicyForMode,
+  fileReadPathsOutside,
+  fileReadTargets,
   fileWriteTargets,
   isProjectPermissionName,
   modeAllowsFileWrite,
@@ -182,4 +184,51 @@ test("the project permission catalog is the small agreed set", () => {
 	assert.equal(PROJECT_PERMISSIONS["remote.write"].defaultPolicy, "ask");
 	for (const name of PROJECT_PERMISSION_NAMES) assert.equal(isProjectPermissionName(name), true);
 	assert.equal(isProjectPermissionName("secret.use"), false);
+});
+
+test("fileReadTargets classifies built-in read and file-search tools only", () => {
+	assert.deepEqual(fileReadTargets("read", { file_path: "/workspace/a.md" }), ["/workspace/a.md"]);
+	assert.deepEqual(fileReadTargets("read_image", { file_path: "shot.png" }), ["shot.png"]);
+	assert.deepEqual(fileReadTargets("glob", { pattern: "**/*.ts", path: "/etc" }), ["/etc"]);
+	assert.deepEqual(fileReadTargets("grep", { pattern: "secret", path: "/workspace" }), ["/workspace"]);
+	assert.equal(fileReadTargets("glob", { pattern: "**/*.ts" }), undefined);
+	assert.equal(fileReadTargets("grep", { pattern: "secret", path: "  " }), undefined);
+	assert.equal(fileReadTargets("write", { file_path: "/workspace/a.md" }), undefined);
+	assert.equal(fileReadTargets("bash", { command: "cat /etc/passwd" }), undefined);
+	assert.equal(fileReadTargets("read", { file_path: " " }), undefined);
+	assert.equal(fileReadTargets("read", null), undefined);
+});
+
+test("fileReadPathsOutside checks the session workspace and temporary areas", () => {
+	const context = { cwd: "/workspace", platformTemp: "/tmp" };
+	assert.deepEqual(fileReadPathsOutside(["/workspace/report.md"], context), []);
+	assert.deepEqual(fileReadPathsOutside(["report.md"], context), []);
+	assert.deepEqual(fileReadPathsOutside(["/tmp/scratch.txt"], context), []);
+	assert.deepEqual(fileReadPathsOutside(["/etc/passwd"], context), ["/etc/passwd"]);
+	assert.deepEqual(fileReadPathsOutside(["/workspace/../etc/passwd"], context), ["/etc/passwd"]);
+	assert.deepEqual(fileReadPathsOutside(["/workspace2/report.md"], context), ["/workspace2/report.md"]);
+	assert.deepEqual(fileReadPathsOutside(["relative.md"], { platformTemp: "/tmp" }), ["relative.md"]);
+	assert.deepEqual(fileReadPathsOutside([], context), []);
+});
+
+test("fileReadPathsOutside refuses a read through a symlink that leaves the workspace", () => {
+	if (process.platform === "win32") return;
+	const root = mkdtempSync(join(process.cwd(), ".astronexus-read-policy-"));
+	try {
+		const workspace = join(root, "workspace");
+		const outside = join(root, "outside");
+		const scratch = join(root, "tmp");
+		mkdirSync(workspace);
+		mkdirSync(outside);
+		mkdirSync(scratch);
+		symlinkSync(outside, join(workspace, "link"), "dir");
+		const outsidePaths = fileReadPathsOutside(
+			[join(workspace, "link", "secret.txt")],
+			{ cwd: workspace, platformTemp: scratch },
+		);
+		assert.equal(outsidePaths.length, 1);
+		assert.match(outsidePaths[0] ?? "", /secret\.txt$/);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

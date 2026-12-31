@@ -23,7 +23,11 @@ import {
   workspaceRootsUsable,
 } from "@astronexus/dsh-domain/identity/workspace-roots.ts";
 
-import { modeAllowsFileWrite } from "@astronexus/dsh-domain/permission/file-policy.ts";
+import {
+  fileReadPathsOutside,
+  fileReadTargets,
+  modeAllowsFileWrite,
+} from "@astronexus/dsh-domain/permission/file-policy.ts";
 
 import {
   createDomainRuntime,
@@ -105,8 +109,8 @@ const DENY_TOOLS = new Set([
   "client_update_cancel",
 ]);
 
-const PLAN_POLICY = `AstroNexus mode plan: file writes are allowed only inside the session working directory (deliverables) and temporary areas. Shell, workspace mutations, memory writes, and delegation tools are blocked. Follow the plan-mode guidance above; do not instead attempt blocked tool calls.`;
-const CHAT_POLICY = `AstroNexus mode chat: answer and discuss using read, search, web, memory-read, skill, and deliverable-write tools. File writes are limited to the session working directory (deliverables) and temporary areas; shell, workspace mutations, memory writes, and delegation tools are blocked. Ask the user to switch to build mode for other changes.`;
+const PLAN_POLICY = `AstroNexus mode plan: file writes are allowed only inside the session working directory (deliverables) and temporary areas. File reads outside the session working directory and temporary areas require owner approval. Shell, workspace mutations, memory writes, and delegation tools are blocked. Follow the plan-mode guidance above; do not instead attempt blocked tool calls.`;
+const CHAT_POLICY = `AstroNexus mode chat: answer and discuss using read, search, web, memory-read, skill, and deliverable-write tools. File reads outside the session working directory and temporary areas require owner approval. File writes are limited to the session working directory (deliverables) and temporary areas; shell, workspace mutations, memory writes, and delegation tools are blocked. Ask the user to switch to build mode for other changes.`;
 
 function modeUnavailable(message = "Session mode state is unavailable.") {
   const error = new Error(message);
@@ -340,6 +344,32 @@ function sessionWorkingDirectory(ctx, agent) {
   }
   const header = session.header && typeof session.header === "object" ? session.header : undefined;
   return header && typeof header.cwd === "string" && header.cwd !== "" ? header.cwd : undefined;
+}
+
+/**
+ * Reads (and path-based searches) outside the cloud session workspace or the
+ * platform temporary area go through the owner approval box. The session cwd is
+ * the cloud output/workspace area; an unknown or unreadable boundary fails
+ * closed by asking. This is the cloud mirror of the device file-read guard; DSH
+ * sandbox escalation still owns writes. Shell/code/plugin tools are not covered.
+ */
+function outsideReadApproval(ctx, exec) {
+  const agent = exec && exec.agent;
+  if (!agent) return undefined;
+  const targets = fileReadTargets(exec.name, exec.arguments);
+  if (targets === undefined || targets.length === 0) return undefined;
+  const cwd = sessionWorkingDirectory(ctx, agent);
+  const outside = fileReadPathsOutside(targets, { cwd });
+  if (outside.length === 0) return undefined;
+  const paths = outside.join(", ");
+  return {
+    kind: "ask",
+    reason: `approve reading files outside the session workspace: ${paths}`,
+    displayReason: {
+      en: `Allow reading files outside the session workspace? ${paths}`,
+      zh: `允许读取会话工作区外的文件吗？${paths}`,
+    },
+  };
 }
 
 function sessionIdentity(session, config, domainId) {
@@ -781,14 +811,18 @@ export async function apply(ctx, rawConfig = {}) {
     }));
   }
 
-  // Owner approval for the two mutating identity-domain tools. Returning `ask` hands the
-  // decision to the DSH approval box; without an answerer (headless) the call fails closed.
-  // domain_list is read-only and is not gated.
+  // Owner approval for the two mutating identity-domain tools and for cloud
+  // file reads/search paths outside the session workspace or temporary area.
+  // Returning `ask` hands the decision to the DSH approval box; without an
+  // answerer (headless) the call fails closed. domain_list is read-only and is
+  // not gated.
   if (typeof ctx.on === "function") {
     const registerApproval = () =>
       ctx.on("tools/pre-execute", async (exec, next) => {
         const decision = domainToolApproval(exec);
-        return decision === undefined ? next() : decision;
+        if (decision !== undefined) return decision;
+        const readDecision = outsideReadApproval(ctx, exec);
+        return readDecision === undefined ? next() : readDecision;
       });
     if (typeof ctx.effect === "function") ctx.effect(registerApproval);
     else registerApproval();
