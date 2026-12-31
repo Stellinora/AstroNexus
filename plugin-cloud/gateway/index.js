@@ -886,6 +886,15 @@ function apply(ctx, config = {}) {
     tasks.reapExpired(now).then(
       (reaped) => {
         if (reaped.length > 0) log("reaped", reaped.length);
+        for (const task of reaped) {
+          if (task.state !== "done" && task.state !== "failed" && task.state !== "cancelled") continue;
+          try {
+            temporaryKeys.revoke(`task:${task.taskId}`, "task-terminal");
+          } catch (error) {
+            log("temporary key task-terminal revocation failed:", error?.code ?? "error");
+          }
+          closeTaskPermissions(task.taskId);
+        }
       },
       (error) => log("reap error", error && error.message ? error.message : error),
     );
@@ -910,6 +919,27 @@ function apply(ctx, config = {}) {
    * before the web server existed, read `undefined`, and never registered the route. The queue
    * looked healthy while every device got 405 on `hello` (2026-12-11).
    */
+  /**
+   * Task grants and undelivered requests have no meaning after the task ends. Called for a
+   * terminal report, an owner cancel and tasks reaped as failed; the permission plugin is
+   * optional so profiles without it keep working.
+   */
+  const closeTaskPermissions = (taskId) => {
+    const permissions = optionalService(ctx, "astronexusPermissions");
+    if (
+      permissions === undefined
+      || permissions === null
+      || typeof permissions.closeTask !== "function"
+    ) {
+      return;
+    }
+    try {
+      permissions.closeTask(taskId, "task-terminal");
+    } catch (error) {
+      log("permission task-terminal cleanup failed:", error?.message ?? "error");
+    }
+  };
+
   const registerInbound = (host) => {
     const webServer = host.webServer;
     if (!webServer || typeof webServer.register !== "function") return;
@@ -946,6 +976,7 @@ function apply(ctx, config = {}) {
           temporaryKeys,
           upstreamApiKeyFor,
           projectKeyIssuePolicy,
+          onTaskTerminal: closeTaskPermissions,
           onDeviceActivity: publishRouteChanges,
           onDeviceEnrolled: (device) => {
             syncDeviceToRegistry(device, false);
@@ -989,6 +1020,7 @@ function apply(ctx, config = {}) {
           clock,
           log,
           temporaryKeys,
+          onTaskTerminal: closeTaskPermissions,
           streamPollMs: taskStreamPollMs,
           streamHeartbeatMs: taskStreamHeartbeatMs,
         }),
@@ -1025,6 +1057,7 @@ function inbound(options) {
     temporaryKeys,
     upstreamApiKeyFor,
     projectKeyIssuePolicy,
+    onTaskTerminal,
     onDeviceActivity,
     onDeviceEnrolled,
   } = options;
@@ -1152,6 +1185,7 @@ function inbound(options) {
               } catch (error) {
                 log("temporary key task-terminal revocation failed:", error?.code ?? "error");
               }
+              onTaskTerminal?.(task.taskId);
             }
             result = { accepted: true, state: task.state };
             break;
@@ -2359,7 +2393,7 @@ function parseUpdateAuditQuery(url) {
  * task when no session scope is supplied. Tasks without an origin session (pre-field legacy
  * tasks) are owner-cancellable. Unknown and already-terminal tasks fail explicitly.
  */
-function ownerTasks({ tasks, clock, log, temporaryKeys, streamPollMs, streamHeartbeatMs }) {
+function ownerTasks({ tasks, clock, log, temporaryKeys, onTaskTerminal, streamPollMs, streamHeartbeatMs }) {
   const terminal = new Set(["done", "failed", "cancelled"]);
   // Both the list and the stream expose the same safe projection: no task-scoped grant,
   // workspace target, cwd, dedupe key, or attempt bookkeeping leaves the gateway.
@@ -2438,6 +2472,7 @@ function ownerTasks({ tasks, clock, log, temporaryKeys, streamPollMs, streamHear
       } catch (error) {
         log("temporary key task-terminal revocation failed:", error?.code ?? "error");
       }
+      onTaskTerminal?.(taskId);
       send(res, 200, { ok: true, task: cancelled });
     } catch (error) {
       if (error instanceof OwnerHttpError) {

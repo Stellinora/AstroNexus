@@ -247,6 +247,7 @@ function apply(ctx, config = {}) {
       return store.usage(sessionId, next);
     },
     closeSession: (sessionId) => store.closeSession(sessionId),
+    closeTask: (taskId, reason, now) => store.closeTask(taskId, reason, now),
     revokeDevice: (agentId, reason, now) => store.revokeDevice(agentId, reason, now),
     onUserMessage: (sessionId) => store.onUserMessage(sessionId),
     getRequest: (requestId) => store.getRequest(requestId),

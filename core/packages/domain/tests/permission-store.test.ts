@@ -2176,3 +2176,68 @@ test("ownerCancel withdraws a pending request with audit fields but leaves answe
     store.close();
   }
 });
+
+test("closeTask revokes task grants and undelivered requests while keeping delivered wider grants", () => {
+  const { store } = memoryStore();
+  try {
+    const taskRequest = authorize(store, {
+      taskId: "task-close",
+      leaseId: "lease-close",
+      clientRequestId: "close-task",
+      capability: "cap.task",
+      requested: "task",
+    });
+    const taskGrant = answer(store, taskRequest.requestId!, { kind: "task" })!;
+    assert.equal(wait(store, taskRequest.requestId!, "task-close", "lease-close").status, "granted");
+
+    const permanentRequest = authorize(store, {
+      taskId: "task-close",
+      leaseId: "lease-close",
+      clientRequestId: "close-permanent",
+      capability: "cap.permanent",
+      requested: "permanent",
+    });
+    const permanentGrant = answer(store, permanentRequest.requestId!, { kind: "permanent" })!;
+    assert.equal(
+      wait(store, permanentRequest.requestId!, "task-close", "lease-close").status,
+      "granted",
+    );
+
+    const pending = authorize(store, {
+      taskId: "task-close",
+      leaseId: "lease-close",
+      clientRequestId: "close-pending",
+      capability: "cap.pending",
+    });
+    const answeredOnly = authorize(store, {
+      taskId: "task-close",
+      leaseId: "lease-close",
+      clientRequestId: "close-answered",
+      capability: "cap.answered",
+    });
+    const answeredGrant = answer(store, answeredOnly.requestId!, { kind: "permanent" })!;
+
+    const result = store.closeTask("task-close", "task ended");
+    assert.deepEqual(result, { revokedGrants: 2, cancelledRequests: 2 });
+
+    // The delivered task grant is revoked even though its request was already delivered.
+    assert.equal(store.getGrant(taskGrant.grantId)!.revokedBy, "task");
+    assert.equal(store.getGrant(taskGrant.grantId)!.revokeReason, "task ended");
+    assert.equal(store.getRequest(taskRequest.requestId!)!.status, "delivered");
+    // A wider grant the owner explicitly delivered for the same task survives.
+    assert.equal(store.getGrant(permanentGrant.grantId)!.revokedAt, null);
+    assert.equal(store.getGrant(permanentGrant.grantId)!.revokeReason, null);
+    // Undelivered requests are cancelled and their not-yet-delivered grants revoked.
+    assert.equal(store.getRequest(pending.requestId!)!.status, "cancelled");
+    assert.equal(store.getRequest(pending.requestId!)!.cancelledBy, "task");
+    assert.equal(store.getRequest(answeredOnly.requestId!)!.status, "cancelled");
+    assert.equal(store.getGrant(answeredGrant.grantId)!.revokedBy, "task");
+
+    assert.deepEqual(store.closeTask("task-close", "task ended"), {
+      revokedGrants: 0,
+      cancelledRequests: 0,
+    });
+  } finally {
+    store.close();
+  }
+});

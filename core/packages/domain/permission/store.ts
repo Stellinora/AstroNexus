@@ -405,6 +405,12 @@ export interface RevokeDeviceResult {
   readonly cancelledRequests: number;
 }
 
+/** What ending one device task touched. Both counts only include rows changed now. */
+export interface CloseTaskResult {
+  readonly revokedGrants: number;
+  readonly cancelledRequests: number;
+}
+
 const DEFAULTS = {
   /** How long an unanswered request stays pending. */
   requestTtlMs: 10 * 60 * 1000,
@@ -1138,6 +1144,40 @@ export class SqlitePermissionStore {
         throw new Error(`permission request is already answered: ${requestId}`);
       }
       return this.#request(requestId) as PermissionRequest;
+    });
+  }
+
+  /**
+   * The device task ended (reported terminal, cancelled by the owner, or reaped). Undelivered
+   * requests for that task are cancelled and their grants revoked; task-scoped grants already
+   * delivered for that task are revoked too. Wider grants the owner chose explicitly (permanent,
+   * paragraph, single) survive unless they were never delivered.
+   */
+  closeTask(taskId: string, reason?: string, now?: number): CloseTaskResult {
+    const task = requireId(taskId, "taskId");
+    const why = reason === undefined ? "task ended" : requireText(reason, "reason");
+    const at = now ?? this.#now();
+    return this.#transaction(() => {
+      this.#sweep(at);
+      const requests = this.#db
+        .prepare(
+          `UPDATE permission_request
+           SET status = 'cancelled', cancelled_at = ?, cancelled_by = 'task', cancel_reason = ?
+           WHERE task_id = ? AND status IN ('pending', 'answered')`,
+        )
+        .run(at, why, task);
+      const grants = this.#db
+        .prepare(
+          `UPDATE permission_grant
+           SET revoked_at = ?, revoked_by = 'task', revoke_reason = ?
+           WHERE revoked_at IS NULL AND used_at IS NULL
+             AND (kind = 'task' OR request_id IN (
+               SELECT request_id FROM permission_request
+               WHERE task_id = ? AND status = 'cancelled' AND cancelled_by = 'task'
+             ))`,
+        )
+        .run(at, why, task);
+      return { revokedGrants: Number(grants.changes), cancelledRequests: Number(requests.changes) };
     });
   }
 

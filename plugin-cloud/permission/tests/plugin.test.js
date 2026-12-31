@@ -431,6 +431,7 @@ test("one read-only usage model tool, new service shape, device methods and requ
       "grants",
       "usage",
       "closeSession",
+      "closeTask",
       "onUserMessage",
       "getRequest",
       "getGrant",

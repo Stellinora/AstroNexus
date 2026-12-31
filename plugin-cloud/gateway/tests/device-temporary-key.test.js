@@ -315,6 +315,40 @@ test("claim key is revoked when the device reports a terminal outcome", async ()
   }
 });
 
+test("task terminal transitions ask the permission plugin to release task grants", async () => {
+  const closed = [];
+  const h = await harness({
+    permissions: {
+      projectPermissionPolicy: () => "automatic",
+      closeTask: (taskId, reason) => {
+        closed.push({ taskId, reason });
+      },
+    },
+  });
+  try {
+    const reported = await h.submit({ objective: "report terminal" });
+    const reportedEnvelope = await h.claim();
+    const report = await h.device("report", {
+      taskId: reported.taskId,
+      leaseId: reportedEnvelope.lease.leaseId,
+      outcome: { kind: "done", summary: "finished" },
+    });
+    assert.equal(report.status, 200, JSON.stringify(report.body));
+
+    const cancelled = await h.submit({ objective: "owner cancel" });
+    await h.claim();
+    const cancellation = await h.ownerCancel(cancelled.taskId);
+    assert.equal(cancellation.status, 200, JSON.stringify(cancellation.body));
+
+    assert.deepEqual(closed, [
+      { taskId: reported.taskId, reason: "task-terminal" },
+      { taskId: cancelled.taskId, reason: "task-terminal" },
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+
 test("claim key is revoked when the owner cancels the task", async () => {
   const h = await harness();
   try {
