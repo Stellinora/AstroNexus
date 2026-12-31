@@ -8,7 +8,7 @@ cloud 与 client-agent 两条已发布发行线独立发布，分别使用 `clou
 |---|---|---|---|---|---|
 | cloud | 0.3.1 | [`cloud-v0.3.1`](https://github.com/Stellinora/AstroNexus/releases/tag/cloud-v0.3.1) | `ghcr.io/stellinora/astronexus-dsh:cloud-v0.3.1@sha256:6098716fce877897381b5cc4e253662c70fce71368d4c1ff9215feb358a32648` | 基座 `0.3.0-rc.4` | `24.22.3` |
 | client-agent | 0.2.0 | [`client-v0.2.0`](https://github.com/Stellinora/AstroNexus/releases/tag/client-v0.2.0) | `@astronexus/dsh-client-agent`（GitHub Release tarball） | 兼容 `^0.3.0-rc.2`，已验证 `0.3.0-rc.4` | `>=24` |
-| android | 0.1.1 | [`android-v0.1.1`](https://github.com/Stellinora/AstroNexus/releases/tag/android-v0.1.1) | `AstroNexus-0.1.1.apk`（GitHub Release 资产） | — | — |
+| android | 0.1.2 | [`android-v0.1.2`](https://github.com/Stellinora/AstroNexus/releases/tag/android-v0.1.2) | `AstroNexus-0.1.2.apk`（GitHub Release 资产） | — | — |
 
 cloud 不生成 `latest` 镜像标签，发布包固定到 `tag@digest`。
 
@@ -22,7 +22,7 @@ Release 资产：
 
 ## 手机端发布（Android）
 
-Android 客户端当前在 `mobile/`（AstroNexus fork of `sorsama/deepseek-harness-mobile`，尚未并入 AN git）；只保留 `astronexus` flavor，包名 `com.astronexus.mobile`，应用名 `AstroNexus`。当前 release 为 `android-v0.1.1`；release keystore 由 release owner 本机保管，不入库，后续 Android 版本必须沿用同一 keystore。
+Android 客户端当前在 `mobile/`（AstroNexus fork of `sorsama/deepseek-harness-mobile`，尚未并入 AN git）；只保留 `astronexus` flavor，包名 `com.astronexus.mobile`，应用名 `AstroNexus`。当前 release 为 `android-v0.1.2`；release keystore 由 release owner 本机保管，不入库，后续 Android 版本必须沿用同一 keystore。
 
 - **Android**：官方发布签名 APK，走 GitHub Releases，标签 `android-v*`。release keystore、密码、alias 只放 GitHub Secrets，不进仓库；`mobile/.github/workflows/release.yml` 构建、签名、校验并上传 `AstroNexus-<版本>.apk` 与 `SHA256SUMS.txt`。不强制上 Google Play；上架 Google Play 另行决策。
 - 需要的 secrets：`ANDROID_RELEASE_KEYSTORE_BASE64`、`ANDROID_RELEASE_KEYSTORE_PASSWORD`、`ANDROID_RELEASE_KEY_ALIAS`、`ANDROID_RELEASE_KEY_PASSWORD`。
