@@ -2340,6 +2340,24 @@ function parseTaskListQuery(url) {
   return query;
 }
 
+function parseTaskGetQuery(url) {
+  let params;
+  try {
+    params = new URL(url, "http://astronexus.local").searchParams;
+  } catch {
+    throw new OwnerHttpError(400, "invalid query string");
+  }
+  for (const key of params.keys()) {
+    if (key !== "taskId") throw new OwnerHttpError(400, `unknown query parameter: ${key}`);
+    if (params.getAll(key).length > 1) throw new OwnerHttpError(400, `duplicate query parameter: ${key}`);
+  }
+  const taskId = params.get("taskId");
+  if (taskId === null || taskId.trim() === "") {
+    throw new OwnerHttpError(400, "taskId must be a non-empty string");
+  }
+  return taskId.trim();
+}
+
 function readUpdateQuery(url, allowed) {
   let params;
   try {
@@ -2425,11 +2443,19 @@ function ownerTasks({ tasks, clock, log, temporaryKeys, onTaskTerminal, streamPo
         return;
       }
       const route = methodOf(req.url, OWNER_TASKS_PATH);
-      if (route === undefined || !["list", "stream", "cancel"].includes(route)) {
+      if (route === undefined || !["list", "stream", "cancel", "get"].includes(route)) {
         send(res, 404, { ok: false, error: { message: "unknown route" } });
         return;
       }
       const verb = String(req.method ?? "GET").toUpperCase();
+      if (route === "get") {
+        if (verb !== "GET") return methodNotAllowed(res, "GET");
+        const taskId = parseTaskGetQuery(req.url);
+        const task = await tasks.get(taskId);
+        if (task === undefined) throw new OwnerHttpError(404, `task not found: ${taskId}`);
+        send(res, 200, { ok: true, task: projectTask(task) });
+        return;
+      }
       if (route === "list" || route === "stream") {
         if (verb !== "GET") return methodNotAllowed(res, "GET");
         const query = parseTaskListQuery(req.url);

@@ -397,7 +397,7 @@ const OWNER_ROUTE_SCOPE_RULES = compileRules([
   },
   {
     scopes: ["devices:read"],
-    patterns: ["devices/list", "devices/stream", "devices/routes", "tasks/list", "tasks/stream"],
+    patterns: ["devices/list", "devices/stream", "devices/routes", "tasks/list", "tasks/stream", "tasks/get"],
   },
   {
     scopes: ["devices:write"],
@@ -448,7 +448,7 @@ const OWNER_ROUTE_SCOPE_RULES = compileRules([
   },
   {
     scopes: ["permissions:write"],
-    patterns: ["permissions/answer", "permissions/revoke"],
+    patterns: ["permissions/answer", "permissions/cancel", "permissions/revoke"],
   },
   {
     scopes: ["admin"],

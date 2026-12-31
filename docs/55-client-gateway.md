@@ -178,7 +178,7 @@ Gateway 将 owner token 映射到 owner 身份；以下路由 owner-only：
 | 前缀 | 端点 |
 |---|---|
 | `/_astronexus/devices` | `GET /list`、`GET /stream`（SSE）、`GET /routes`、`POST /route`、`POST /pair`、`POST /rename`、`POST /revoke`、`POST /rotate`、`GET /client-releases`、`POST /client-releases-refresh`、`POST /update`、`POST /update-cancel`、`GET /update-status`、`GET /update-audit` |
-| `/_astronexus/tasks` | `GET /list`、`GET /stream`（SSE）、`POST /cancel` |
+| `/_astronexus/tasks` | `GET /list`、`GET /stream`（SSE）、`GET /get?taskId=`、`POST /cancel` |
 | `/_astronexus/domains` | `GET /`（或 `/list`）、`POST /sessions`、`POST /resolve` |
 | `/_astronexus/memory` | `GET /export`、`GET /experience/export`、`GET /episode/export`、`GET /episode/list`；`POST /forget`、`POST /experience/forget`、`POST /episode/forget`、`POST /backfill` |
 | `/_astronexus/permissions` | `GET /pending`、`GET /requests`、`GET /grants`、`GET /usage`、`GET /stream`（SSE）；`POST /answer`、`POST /cancel`、`POST /revoke` |

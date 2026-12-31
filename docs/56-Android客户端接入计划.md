@@ -91,6 +91,7 @@
   - 推送长连接（App 自有 SSE）：新增 Android `PushStreamClient` / `PushStreamRunner`（`GET /client/push/stream`，Gateway bearer + 401 refresh、断线退避重连、多行 `data:` / `: keepalive` 解析，流式调用无读超时）；`PushRepository` 在 Gateway 已连接且推送启用时启动，禁用 / 分发器注销 / 移除 host / 断连时停止，回调复用 `onMessage`；同一 host 不重复建流、切换 host 会重连。App 进程存活时 AN owner attention events 走该长连接，UnifiedPush 保留为进程被杀后的兜底。
   - Owner 控制台：Gateway 连接时 Settings 显示 “Gateway” 卡片，进入后可查看 devices / tasks / sessions / domains（分别调用 `/_astronexus/devices/list`、`tasks/list`、`sessions/list`、`domains`）；非终态任务可在确认后取消（`POST /_astronexus/tasks/cancel`），设备可改名（`POST /_astronexus/devices/rename`）、在确认后轮换令牌（`POST /_astronexus/devices/rotate`）或撤销（`POST /_astronexus/devices/revoke`），并显示设备列表里安全投影的客户端更新状态/目标版本，会话可导出 JSON 并经系统分享（`GET /_astronexus/sessions/export`，写入 app cache 后经 FileProvider 分享）；非活动会话可确认后归档、已归档会话可确认后取消归档（`POST /_astronexus/sessions/archive|unarchive`，请求带 `confirm=sessionId`），也可确认后永久删除（`POST /_astronexus/sessions/delete`，同样带 `confirm=sessionId`；活跃会话不提供删除按钮）。其他写操作与权限管理仍归 Web UI。
   - 设备更新结果：Settings 的 Gateway 卡片增加只读入口；`astronexus://devices/updates` 深链在 Gateway 连接后打开同一屏（`GET /_astronexus/devices/update-status`，最多显示 100 条，无更新/取消操作）；`client.update.*` 推送点击也指向该深链。
+  - 任务详情：`astronexus://job/<jobId>` 深链在 Gateway 连接后打开只读任务详情屏，调用新增的 owner 路由 `GET /_astronexus/tasks/get?taskId=`；`job.completed` / `job.failed` 推送在带 jobId 时指向该深链（不再同时带会话深链）。
   - 通知设置：Settings 增加“通知设置”入口（`NotificationSettingsScreen` / `NotificationSettingsViewModel`）：系统通知总开关状态与跳转、按分类跳转系统通知设置、应用内提醒开关、后台长连接开关、UnifiedPush 推送入口和状态；从系统设置返回时自动刷新状态。
   - Android：新增 `astronexus` flavor：`applicationId = com.astronexus.mobile`、应用名 AstroNexus、AN 轨道图标；不包含内置 harness / updater / Play Billing / tips。
   - 删除上游 `github` / `play` flavor，只保留 `astronexus`；`src/github` / `src/play` 源码目录保留但不再参与编译。
@@ -103,7 +104,8 @@
   - Android 推送长连接：`PushStreamProtocolTest`（9）与 `PushStreamClientTest`（8）通过（SSE 多行 data / 心跳注释 / 断线、401 refresh、重连与 stop）；`./gradlew :app:compileAstronexusDebugKotlin`、`:app:testAstronexusDebugUnitTest`、`:app:lintAstronexusDebug` 均通过。
   - `./gradlew :app:lintAstronexusDebug` 通过。
   - Owner 控制台（只读 + 设备更新摘要显示 + 任务取消 + 设备改名/轮换/撤销 + 会话导出/归档/取消归档/删除）：`./gradlew :app:testAstronexusDebugUnitTest --tests 'com.labteto.dshmobile.ui.screens.owner.*'` 与 `:app:compileAstronexusDebugKotlin` 通过。
-  - 设备更新结果屏与深链：`AppDeepLinkTest`（scheme/host/path 路由）与 `PushPayloadTest`（`client.update.*` 通知深链）通过；`./gradlew :app:testAstronexusDebugUnitTest` 与 `:app:assembleAstronexusDebug` 通过。
+  - 设备更新结果屏与深链：`AppDeepLinkTest`（scheme/host/path 路由）与 `PushPayloadTest`（`client.update.*` / `job.*` 通知深链）通过；`./gradlew :app:testAstronexusDebugUnitTest` 与 `:app:assembleAstronexusDebug` 通过。
+  - 任务详情：`OwnerConsoleModelsTest` 覆盖 `tasks/get` 响应解析；`AppDeepLinkTest` 覆盖 job 深链的单个合法 ID；`./gradlew :app:testAstronexusDebugUnitTest` 通过。
   - `./gradlew :app:assembleAstronexusRelease` 通过（本地因 WSL 资源限制用 `--no-daemon` 并跳过 lintVital）；用临时测试 keystore 签名后 `apksigner verify` 通过，包名 `com.astronexus.mobile`、label AstroNexus。正式签名仍需项目自己的 release keystore。
   - `mobile/.github/workflows/ci.yml` 改为 AN 的 Android tests/lint/debug APK；`release.yml` 改为 `android-v*` 标签触发、secrets 签名、`apksigner` 校验和 draft GitHub Release。`release/README.md` 已记录 Android secrets 与构建命令。
   - 首个 Android 正式发布：`android-v0.1.0`（`AstroNexus-0.1.0.apk`、`AstroNexus-Android-0.1.0-source.tar.gz`、`SHA256SUMS.txt`）；APK 版本 `0.1.0`、包名 `com.astronexus.mobile`、正式 release keystore 签名。
@@ -111,12 +113,12 @@
   - 修复发布 `android-v0.1.2`（2027-01-01）：Android 模拟器（Windows AVD + mock harness + 本地 Gateway）实测发现 Gateway unary RPC 的 `Authorization` 漏了 `Bearer ` 前缀，导致登录成功后所有 `/api/*` 都 401；`3fbf66d` 修复。模拟器已验证：owner 配对码登录、session/list、workspace/follow、聊天发送、Settings、通知设置。
   - Gateway：`node --test plugin-cloud/client-gateway/tests/push.test.js plugin-cloud/client-gateway/tests/push-outbox.test.js plugin-cloud/client-gateway/tests/push-unifiedpush.test.js plugin-cloud/client-gateway/tests/config.test.js` 通过（39/39）；全量 client-gateway 测试 142/142。
 - 未完成：
-  - devices / tasks / sessions / domains 目前有 owner 控制台（查看 + 任务取消 + 设备改名/轮换/撤销 + 会话导出/归档/取消归档/删除）及只读设备更新结果屏；其余写操作（设备路由配置、域管理等）与完整管理 UI 尚未接入（push stream 已覆盖这些源的 attention 通知）；权限管理归 Web UI，Android 不提供权限面板/API 权限设置。
+  - devices / tasks / sessions / domains 目前有 owner 控制台（查看 + 任务取消 + 设备改名/轮换/撤销 + 会话导出/归档/取消归档/删除）、只读设备更新结果屏与任务详情屏；其余写操作（设备路由配置、域管理等）与完整管理 UI 尚未接入（push stream 已覆盖这些源的 attention 通知）；权限管理归 Web UI，Android 不提供权限面板/API 权限设置。
   - iOS targets、旧 harness / relay / Termux 源码仍在仓库（AN flavor 不打包它们）。
   - 正式 release keystore 已生成并由 release owner 本机保管，不入库；`android-v0.1.2` 已发布，但 `mobile/.github/workflows/release.yml` 尚未在 GitHub Actions 实际跑过（本次由本机构建/上传）。
   - 当前 AN Android 版本为 `0.1.2`；本地构建 fallback 仍是上游 `0.27.1`，release 通过 `DSH_VERSION_NAME` 设置版本。
   - 真实 Gateway + DSH 联调（当前只到编译、单测和 JVM 单测）。
   - UnifiedPush 真机 / distributor / ntfy 联调尚未做；VAPID_REQUIRED 的分发器暂不支持（ntfy 不需要 VAPID）；Gateway 部署必须设置 `CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS`，否则发送 fail closed。
   - AN owner attention events 已改走 App 长连接（`/client/push/stream`，进程存活时）；UnifiedPush 仍作为进程被杀后的兜底，真实 Gateway / 设备联调尚未完成。
-  - docs/57 的 `astronexus://job/<jobId>` 导航尚未实现；`astronexus://devices/updates` 已打开设备更新结果屏，session 链接继续按原路径处理。
+  - `astronexus://job/<jobId>`（owner 任务详情）与 `astronexus://devices/updates`（设备更新结果）已接入；session 链接继续按原路径处理。
   - 手机设备 agent：按用户决定后置，本轮未实现；`mobile/` 仍是嵌套 clone，vendoring / 裁剪后再并入 AN git。

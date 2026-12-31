@@ -28,7 +28,7 @@ Android 与 client-ui 一旦拿到 token，就同时能调用：
 
 - `POST /client/auth/pairing`：给自己或攻击者再签发 owner token，这是最直接的持久化提权路径；
 - `POST /client/auth/sessions/revoke {all:true}`、`POST /client/auth/logout {all:true}`：把 owner 的所有会话踢掉；
-- `/_astronexus/devices/pair`、`revoke`、`rotate`；`/_astronexus/permissions/answer`、`revoke`；`/_astronexus/memory/forget`；`/_astronexus/sessions/archive`、`delete`（删除需 `confirm`，活跃会话 409）；
+- `/_astronexus/devices/pair`、`revoke`、`rotate`；`/_astronexus/permissions/answer`、`cancel`、`revoke`；`/_astronexus/memory/forget`；`/_astronexus/sessions/archive`、`delete`（删除需 `confirm`，活跃会话 409）；
 - `/api/terminal/*`、`/api/settings/*`、`/api/pluginManager/*`、`/api/credentials/*`，以及 `remote.mux` 上所有 allowlist 内的流。
 
 Android 是易丢失、可被推送唤醒的客户端；client-ui 是独立 Web origin，XSS 或第三方脚本的爆炸半径不应等于 owner。当前只有一个全局 allowlist，无法同时做到“Android 只聊天/审批”和“管理端能管理设备/设置”。把 allowlist 收窄会伤及管理端，不收窄则 Android 拥有全部能力。scope 解决的是这个“同一 Gateway、不同客户端能力”的问题。
@@ -59,7 +59,7 @@ Android 是易丢失、可被推送唤醒的客户端；client-ui 是独立 Web 
 | `memory:read` | memory/experience/episode 导出与列表。 | 中 |
 | `memory:write` | memory/experience/episode forget、backfill。 | 高 |
 | `permissions:read` | 设备权限 pending/requests/grants/usage/stream。 | 中 |
-| `permissions:write` | 设备权限 answer/revoke。 | 高 |
+| `permissions:write` | 设备权限 answer/cancel/revoke。 | 高 |
 | `settings:read` | settings 读取、插件/市场/inventory/事件、MCP、connectors、skills 列表。 | 中 |
 | `settings:write` | settings 更新、插件安装/卸载/启停/升级、市场索引、MCP 重启、connector 保存。插件安装等价于宿主机代码执行。 | 高 |
 | `terminal` | `terminal/*` 终端创建、attach、watch、关闭等。 | 高 |
@@ -98,14 +98,14 @@ Android 是易丢失、可被推送唤醒的客户端；client-ui 是独立 Web 
 | `chat` | `brand`、`brand/asset/*` |
 | `sessions:read` | `sessions/list`、`sessions/audit`、`sessions/export` |
 | `sessions:write` | `sessions/archive`、`sessions/unarchive`、`sessions/delete` |
-| `devices:read` | `devices/list`、`devices/stream`、`devices/routes`、`tasks/list`、`tasks/stream` |
+| `devices:read` | `devices/list`、`devices/stream`、`devices/routes`、`tasks/list`、`tasks/stream`、`tasks/get` |
 | `devices:write` | `devices/route`、`devices/pair`、`devices/rename`、`devices/revoke`、`devices/rotate`、`tasks/cancel` |
 | `updates:read` | `devices/client-releases`、`devices/update-status`、`devices/update-audit` |
 | `updates:write` | `devices/client-releases-refresh`、`devices/update`、`devices/update-cancel` |
 | `memory:read` | `memory/export`、`memory/experience/export`、`memory/episode/export`、`memory/episode/list` |
 | `memory:write` | `memory/forget`、`memory/experience/forget`、`memory/episode/forget`、`memory/backfill` |
 | `permissions:read` | `permissions/pending`、`permissions/requests`、`permissions/grants`、`permissions/usage`、`permissions/stream` |
-| `permissions:write` | `permissions/answer`、`permissions/revoke` |
+| `permissions:write` | `permissions/answer`、`permissions/cancel`、`permissions/revoke` |
 | `admin` | `domains`、`domains/list`、`domains/sessions`、`domains/resolve` |
 | `owner` only | 所有未映射 owner routes |
 

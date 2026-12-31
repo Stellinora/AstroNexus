@@ -1387,6 +1387,51 @@ test("owner task cancel stops a running delegation, enforces session scope, and 
   }
 });
 
+test("owner task get projects one safe task and validates the request", async () => {
+  const h = await harness({
+    tokens: { "client1-token": "client1" },
+    agents: [staticDevice("client1")],
+  });
+  const get = async (query = "", peer = OWNER) => {
+    h.setPeer(peer);
+    const response = await fetch(`${h.origin}/_astronexus/tasks/get${query}`);
+    const text = await response.text();
+    return { status: response.status, body: text === "" ? undefined : JSON.parse(text) };
+  };
+  try {
+    const task = await h.gateway.tasks.submit({
+      agentId: "client1",
+      objective: "show details",
+      origin: "agent",
+      originSessionId: "session-a",
+      projectId: "project-a",
+    });
+    const ok = await get(`?taskId=${encodeURIComponent(task.taskId)}`);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.ok, true);
+    assert.equal(ok.body.task.taskId, task.taskId);
+    assert.equal(ok.body.task.objective, "show details");
+    assert.equal(ok.body.task.originSessionId, "session-a");
+    assert.equal("workspaceTarget" in ok.body.task, false);
+    assert.equal("cwd" in ok.body.task, false);
+
+    assert.equal((await get(``, { principal: { kind: "guest" } })).status, 403);
+    assert.equal((await get("")).status, 400);
+    assert.equal((await get("?taskId=")).status, 400);
+    assert.equal(
+      (await get(`?taskId=${encodeURIComponent(task.taskId)}&extra=1`)).status,
+      400,
+    );
+    assert.equal(
+      (await get(`?taskId=${encodeURIComponent(task.taskId)}&taskId=other`)).status,
+      400,
+    );
+    assert.equal((await get("?taskId=missing")).status, 404);
+  } finally {
+    await h.close();
+  }
+});
+
 test("owner task list filters, paginates and projects safe fields only", async () => {
   const h = await harness({
     tokens: { "client1-token": "client1", "client2-token": "client2" },
