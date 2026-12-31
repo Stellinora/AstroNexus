@@ -116,5 +116,5 @@
   - 真实 Gateway + DSH 联调（当前只到编译、单测和 JVM 单测）。
   - UnifiedPush 真机 / distributor / ntfy 联调尚未做；VAPID_REQUIRED 的分发器暂不支持（ntfy 不需要 VAPID）；Gateway 部署必须设置 `CLIENT_GATEWAY_UNIFIEDPUSH_ALLOWED_HOSTS`，否则发送 fail closed。
   - AN owner attention events 已改走 App 长连接（`/client/push/stream`，进程存活时）；UnifiedPush 仍作为进程被杀后的兜底，真实 Gateway / 设备联调尚未完成。
-  - docs/57 的 `astronexus://job/...`、`astronexus://devices/updates` 导航尚未实现；当前只处理 session 链接。
+  - docs/57 的 `astronexus://job/<jobId>` 导航尚未实现；`astronexus://devices/updates` 已打开设备更新结果屏，session 链接继续按原路径处理。
   - 手机设备 agent：按用户决定后置，本轮未实现；`mobile/` 仍是嵌套 clone，vendoring / 裁剪后再并入 AN git。
