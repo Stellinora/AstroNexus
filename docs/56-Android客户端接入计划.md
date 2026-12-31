@@ -57,7 +57,7 @@
 
 ## 7. 待定 / 风险
 
-- 配对/客户端管理 UI 由 Web UI 永久页先做、client-ui 后续；Android 只输入配对码（见 [59](59-client-gateway-pairing-ui.md)）。
+- 配对/客户端管理 UI 由 Web UI 永久页先做、client-ui 后续；Android 只输入配对码（见 [59](59-client-gateway-pairing-ui.md)）。当前 Web UI 配对页只创建默认 `chat` 码，而 App 的 `workspace/follow` 需要 `workspace:read`，会导致 mux 被关/大量报错；这是 Android 目前不可用的首要原因。
 - Gateway allowlist 最终范围；owner routes 是否全部可用；Android RPC / mux 的实现成本（sorsama core 已覆盖大部分）。
 - 手机 agent runtime：原生最小 agent vs 嵌入式 DSH worker；sorsama harness 需要协议 / 沙箱适配。
 - 手机 agent 的低权限/报告目录/后台策略后置；不在此处另定义手机权限或 API 权限设置。
@@ -74,7 +74,7 @@
 
 ## 9. 实现进展（2026-12-29）
 
-- 源码：`sorsama/deepseek-harness-mobile` 已拉到 `mobile/`（upstream `289b9e4`），当前开发分支 `astronexus/android-gateway`，最新提交 `3dd0184`（首轮 `ebfb879`）。
+- 源码：`sorsama/deepseek-harness-mobile` 已拉到 `mobile/`（upstream `289b9e4`），当前开发分支 `astronexus/android-gateway`，最新提交 `8d35d45`（首轮 `ebfb879`）。
 - 已完成并通过测试：
   - `core/.../wire/GatewayAuth.kt`：`/client/auth/login|refresh|logout|me`、token 解析与 Gateway 错误信封。
   - Gateway `alpha.3` 配对码：`login` 支持 `{pairingCode}`，Android 登录页增加 Pairing code 模式。

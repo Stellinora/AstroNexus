@@ -81,3 +81,10 @@ Web UI 使用 DSH Web 同源管理接口（Phase 1 已实现，cloud 0.3.1）：
 2. 已定：“永久态”指永久页面/客户端列表；配对码仍 300 秒、一次性。
 3. 未定：Web UI 现有权限设计如何映射到 Gateway 的 API scopes；Phase 1 不暴露 scope 选择，配对码用配置默认 scopes。
 4. 未定：二维码图片渲染与扫码；Phase 1 展示 `qrPayload` 文本，Android 扫码后置 Phase 3。
+
+## 7. 已知问题（2026-12-31，Android 0.1.0 实测反馈）
+
+- Web UI 配对页当前创建的是配置默认的 `chat` 配对码；Android App 连接时会打开 `workspace/follow`，需要 `workspace:read`；Gateway 会关闭 mux，App 表现为大量报错/连不上。
+- `chat` 也不含 `sessions:read`、`settings:read`、`terminal`、`admin` 等，App 的 Settings / Workspace / Terminal / Account 页面会继续 403。
+- 0.1.0 还包含旧的手机权限面板/API 权限字段（main 已删除，尚未发布 0.1.1）。
+- 修复前提：Web UI 配对页必须给手机默认“完整手机客户端”权限（至少 `workspace:read`，完整功能通常需要 owner）或定义 phone scope preset；不能继续只发 `chat`。
