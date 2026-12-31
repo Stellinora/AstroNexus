@@ -97,7 +97,7 @@ docker compose -f compose.prod.yml exec -T dsh \
 
 `doctor` 比较设备路由表与托管 overlay，列出未启用的活跃设备、缺失/过期/冲突，冲突或过期时非 0 退出；`deploy.sh`/`upgrade.sh` 启动后自动运行。`sync` 重写托管 overlay；`render` 只供旧手工/独立宿主使用。
 
-owner 登录后，Web **Settings →「设备管理」** 提供设备列表、一次性配对、重命名、吊销/轮换（owner-only，非 owner 403；无新增 HTTP 端点或模型工具）。会话运维 API 为 owner-only 的 `/_astronexus/sessions/{list,export,audit,archive,unarchive,delete}`，设备 token 不能访问；`delete` 返回 409 `SESSION_DELETE_UNSUPPORTED`。
+owner 登录后，Web **Settings →「设备管理」** 提供设备列表、一次性配对、重命名、吊销/轮换（owner-only，非 owner 403；无新增 HTTP 端点或模型工具）。会话运维 API 为 owner-only 的 `/_astronexus/sessions/{list,export,audit,archive,unarchive,delete}`，设备 token 不能访问；`delete` 需要 `confirm === sessionId`，活跃会话返回 409 `SESSION_LIVE`，未知会话 404，删除经补丁 0003 的 Session Controller。
 
 ## 备份与恢复
 

@@ -28,7 +28,7 @@ Android 与 client-ui 一旦拿到 token，就同时能调用：
 
 - `POST /client/auth/pairing`：给自己或攻击者再签发 owner token，这是最直接的持久化提权路径；
 - `POST /client/auth/sessions/revoke {all:true}`、`POST /client/auth/logout {all:true}`：把 owner 的所有会话踢掉；
-- `/_astronexus/devices/pair`、`revoke`、`rotate`；`/_astronexus/permissions/answer`、`revoke`；`/_astronexus/memory/forget`；`/_astronexus/sessions/archive`、`delete`（delete 当前 fail-closed）；
+- `/_astronexus/devices/pair`、`revoke`、`rotate`；`/_astronexus/permissions/answer`、`revoke`；`/_astronexus/memory/forget`；`/_astronexus/sessions/archive`、`delete`（删除需 `confirm`，活跃会话 409）；
 - `/api/terminal/*`、`/api/settings/*`、`/api/pluginManager/*`、`/api/credentials/*`，以及 `remote.mux` 上所有 allowlist 内的流。
 
 Android 是易丢失、可被推送唤醒的客户端；client-ui 是独立 Web origin，XSS 或第三方脚本的爆炸半径不应等于 owner。当前只有一个全局 allowlist，无法同时做到“Android 只聊天/审批”和“管理端能管理设备/设置”。把 allowlist 收窄会伤及管理端，不收窄则 Android 拥有全部能力。scope 解决的是这个“同一 Gateway、不同客户端能力”的问题。
