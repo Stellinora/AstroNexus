@@ -74,6 +74,7 @@ async function harness(options = {}) {
     leaseTtlMs: 60_000,
     pullTimeoutMs: 50,
     pollMs: 10,
+    ...(options.reapIntervalMs === undefined ? {} : { reapIntervalMs: options.reapIntervalMs }),
     debug: false,
     now: () => now,
     temporaryApiKey: providerConfig,
@@ -287,6 +288,38 @@ test("the device temporary-key protocol method has been removed", async () => {
     const res = await h.device("temporary-key", { taskId: task.taskId });
     assert.equal(res.status, 404);
     assert.equal(res.body.error.message, "unknown method");
+  } finally {
+    await h.close();
+  }
+});
+
+test("a reaped terminal task also releases its permission grants and temporary key", async () => {
+  const closed = [];
+  const h = await harness({
+    reapIntervalMs: 20,
+    permissions: {
+      projectPermissionPolicy: () => "automatic",
+      closeTask: (taskId, reason) => {
+        closed.push({ taskId, reason });
+      },
+    },
+  });
+  try {
+    const task = await h.submit({ maxAttempts: 1 });
+    const envelope = await h.claim();
+    h.setNow(START_NOW + 60_001);
+
+    const deadline = Date.now() + 3000;
+    while (closed.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.deepEqual(closed, [{ taskId: task.taskId, reason: "task-terminal" }]);
+    const keys = h.gateway.temporaryKeys.listKeys(`task:${task.taskId}`);
+    assert.equal(keys[0].revokedAt !== null, true);
+    assert.equal(keys[0].revokeReason, "task-terminal");
+    const reaped = await h.gateway.tasks.get(task.taskId);
+    assert.equal(reaped.state, "failed");
+    assert.equal(envelope.taskId, task.taskId);
   } finally {
     await h.close();
   }
