@@ -332,6 +332,13 @@ export interface CancelInput {
   readonly leaseId: string;
 }
 
+/** An owner withdraws a still-pending request (distinct from granting or denying it). */
+export interface OwnerCancelInput {
+  readonly requestId: string;
+  readonly actor: string;
+  readonly reason: string;
+}
+
 /** A person revokes a grant through the owner-authenticated API. */
 export interface RevokeInput {
   readonly grantId: string;
@@ -1098,6 +1105,37 @@ export class SqlitePermissionStore {
              WHERE request_id = ? AND revoked_at IS NULL AND used_at IS NULL`,
           )
           .run(now, requestId);
+      }
+      return this.#request(requestId) as PermissionRequest;
+    });
+  }
+
+  /**
+   * An owner withdraws one pending request. Already answered/delivered/expired/cancelled rows are
+   * not rewritten: answered requests stay under the grant/revoke lifecycle instead.
+   */
+  ownerCancel(input: OwnerCancelInput): PermissionRequest {
+    const requestId = requireId(input.requestId, "requestId");
+    const actor = requireText(input.actor, "actor");
+    const reason = requireText(input.reason, "reason");
+
+    return this.#transaction(() => {
+      const now = this.#now();
+      this.#sweep(now);
+      const request = this.#request(requestId);
+      if (request === undefined) throw new Error(`permission request not found: ${requestId}`);
+      if (request.status !== "pending") {
+        throw new Error(`permission request is already ${request.status}: ${requestId}`);
+      }
+      const changed = this.#db
+        .prepare(
+          `UPDATE permission_request
+           SET status = 'cancelled', cancelled_at = ?, cancelled_by = ?, cancel_reason = ?
+           WHERE request_id = ? AND status = 'pending'`,
+        )
+        .run(now, actor, reason, requestId);
+      if (Number(changed.changes) !== 1) {
+        throw new Error(`permission request is already answered: ${requestId}`);
       }
       return this.#request(requestId) as PermissionRequest;
     });

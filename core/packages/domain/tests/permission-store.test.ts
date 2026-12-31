@@ -2112,3 +2112,67 @@ test("project-level permission policies default to the catalog and store owner o
     store.close();
   }
 });
+
+test("ownerCancel withdraws a pending request with audit fields but leaves answered requests alone", () => {
+  const { store } = memoryStore();
+  try {
+    const request = authorize(store, {
+      taskId: "task-owner-cancel",
+      leaseId: "lease-owner-cancel",
+      sessionId: "s1",
+      deviceId: "example-pc",
+      capability: "shell",
+      scope: { cwd: "/srv/acme-api" },
+      clientRequestId: "owner-cancel-1",
+    });
+    assert.equal(request.status, "pending");
+    const cancelled = store.ownerCancel({
+      requestId: request.requestId!,
+      actor: "owner",
+      reason: "stale request",
+    });
+    assert.equal(cancelled.status, "cancelled");
+    assert.equal(cancelled.cancelledBy, "owner");
+    assert.equal(cancelled.cancelReason, "stale request");
+    assert.equal(typeof cancelled.cancelledAt, "number");
+    assert.equal(authorize(store, {
+      taskId: "task-owner-cancel",
+      leaseId: "lease-owner-cancel",
+      sessionId: "s1",
+      deviceId: "example-pc",
+      capability: "shell",
+      scope: { cwd: "/srv/acme-api" },
+      clientRequestId: "owner-cancel-1",
+    }).status, "cancelled");
+    assert.throws(
+      () => store.ownerCancel({ requestId: request.requestId!, actor: "owner", reason: "again" }),
+      /already cancelled/,
+    );
+
+    const answered = authorize(store, {
+      taskId: "task-owner-cancel-2",
+      leaseId: "lease-owner-cancel-2",
+      sessionId: "s1",
+      deviceId: "example-pc",
+      capability: "shell",
+      scope: { cwd: "/srv/acme-api" },
+      clientRequestId: "owner-cancel-2",
+    });
+    store.answer({
+      requestId: answered.requestId!,
+      decision: "grant",
+      kind: "single",
+      ...HUMAN,
+    });
+    assert.throws(
+      () => store.ownerCancel({ requestId: answered.requestId!, actor: "owner", reason: "too late" }),
+      /already answered/,
+    );
+    assert.throws(
+      () => store.ownerCancel({ requestId: "missing", actor: "owner", reason: "x" }),
+      /permission request not found/,
+    );
+  } finally {
+    store.close();
+  }
+});

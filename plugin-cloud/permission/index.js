@@ -879,6 +879,33 @@ function createOwnerHandler({
           }
           return methodNotAllowed(res, "GET, POST");
         }
+        case "cancel": {
+          if (method !== "POST") return methodNotAllowed(res, "POST");
+          let requestId;
+          let reason = "owner cancelled request";
+          try {
+            const input = recordOf(await readJson(req, maxBodyBytes));
+            requestId = textField(input, "requestId");
+            if (input.reason !== undefined && input.reason !== null) {
+              if (typeof input.reason !== "string") throw new Error("reason must be a string");
+              if (input.reason.trim() !== "") reason = input.reason.trim();
+              if (reason.length > 500) throw new Error("reason is too long (max 500 characters)");
+            }
+          } catch (error) {
+            if (error instanceof HttpError) throw error;
+            throw new HttpError(400, error instanceof Error ? error.message : "invalid request");
+          }
+          let cancelled;
+          try {
+            cancelled = store.ownerCancel({ requestId, actor: OWNER_ACTOR, reason });
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (/not found/.test(message)) throw new HttpError(404, message);
+            throw new HttpError(409, message);
+          }
+          sendJson(res, 200, { ok: true, request: requestHistoryView(cancelled) });
+          return;
+        }
         case "pending": {
           if (method !== "GET") return methodNotAllowed(res, "GET");
           const sessionId = queryField(route.query, "sessionId");

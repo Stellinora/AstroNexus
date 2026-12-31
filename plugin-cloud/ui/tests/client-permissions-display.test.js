@@ -701,6 +701,42 @@ test("pending request cards offer adding a file request to a workspace when one 
 	);
 });
 
+test("pending request cards offer cancelling the request when the panel provides it", async () => {
+	const { PendingRequestCard, __i18nTest } = await loadClientModule();
+	const request = {
+		requestId: "req-cancel",
+		taskId: "task-1",
+		deviceId: "client1",
+		capability: "fs.read",
+		requested: "single",
+		scope: { paths: ["/srv/outside/report.md"] },
+		intent: { what: "Read the report", why: "check it" },
+		createdAt: 1766000000000,
+		expiresAt: 1766000600000,
+	};
+	const render = (onCancel) => PendingRequestCard({
+		request,
+		onAnswer: async () => {},
+		onCancel,
+		t: __i18nTest.translateFor("en"),
+	});
+	const withCancel = flattenElementNodes(render(async () => {}));
+	assert.ok(
+		withCancel.some((node) => node.type === "button" && node.props?.children === "Cancel request"),
+		"the cancel action must be offered when the panel provides it",
+	);
+	const withoutCancel = flattenElementNodes(render(undefined));
+	assert.equal(
+		withoutCancel.some((node) => node.type === "button" && node.props?.children === "Cancel request"),
+		false,
+		"the cancel action must be hidden when no handler is provided",
+	);
+	// The cancel button must not remove the existing approve/deny actions.
+	for (const label of ["Once", "Deny"]) {
+		assert.ok(withCancel.some((node) => node.type === "button" && node.props?.children === label), label);
+	}
+});
+
 test("pending request cards can create a first workspace when none exists", async () => {
 	const { PendingRequestCard, __i18nTest } = await loadClientModule();
 	const request = {

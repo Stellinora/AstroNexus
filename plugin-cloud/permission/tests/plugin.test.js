@@ -1411,6 +1411,46 @@ test("owner can create an empty workspace before adding a requested path", async
   }
 });
 
+test("owner can cancel a pending request and the device observes cancelled", async () => {
+  const h = await harness();
+  try {
+    const { task, lease } = await h.startTask();
+    const pending = await h.callDevice("permission.authorize", "example-pc", authorizeBody(task.taskId, lease.leaseId, {
+      capability: "fs.read",
+      scope: { paths: ["/srv/outside/report.md"] },
+      requested: "single",
+      clientRequestId: "owner-cancel-request",
+    }));
+    assert.equal(pending.status, "pending");
+
+    const cancelled = await h.owner("POST", "/cancel", {
+      body: { requestId: pending.requestId, reason: "user withdrew" },
+    });
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.body.request.status, "cancelled");
+    assert.equal(cancelled.body.request.cancelledBy, "owner");
+    assert.equal(cancelled.body.request.cancelReason, "user withdrew");
+
+    const decision = await h.callDevice("permission.wait", "example-pc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
+    });
+    assert.equal(decision.status, "cancelled");
+
+    const again = await h.owner("POST", "/cancel", { body: { requestId: pending.requestId } });
+    assert.equal(again.status, 409);
+    const missing = await h.owner("POST", "/cancel", { body: { requestId: "missing-request" } });
+    assert.equal(missing.status, 404);
+    const noBody = await h.owner("POST", "/cancel", { body: {} });
+    assert.equal(noBody.status, 400);
+    const listed = await h.owner("GET", "/pending?sessionId=session-1");
+    assert.deepEqual(listed.body.requests, []);
+  } finally {
+    await h.close();
+  }
+});
+
 test("owner can inspect and set project-level permission policies", async () => {
   const h = await harness();
   try {

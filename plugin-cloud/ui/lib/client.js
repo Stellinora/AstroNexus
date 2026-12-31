@@ -98,6 +98,7 @@ window.__ModuleLoader__.load({
 				"permission.action.task": "本任务",
 				"permission.action.deny": "不予",
 				"permission.action.workspace": "加入工作区",
+				"permission.action.cancelRequest": "取消请求",
 				"permission.workspace.title": "加入工作区",
 				"permission.workspace.workspaceLabel": "目标工作区",
 				"permission.workspace.pathLabel": "目录路径",
@@ -123,6 +124,7 @@ window.__ModuleLoader__.load({
 				"permission.error.load": "暂时无法读取设备权限状态，正在重试。",
 				"permission.error.history": "暂时无法刷新权限请求历史，正在重试。",
 				"permission.error.submit": "提交失败：{message}",
+				"permission.error.cancel": "取消失败：{message}",
 				"permission.error.revoke": "撤销失败：{message}",
 				"device.title": "设备管理",
 				"device.aria": "设备管理",
@@ -587,6 +589,7 @@ window.__ModuleLoader__.load({
 				"permission.action.task": "This task",
 				"permission.action.deny": "Deny",
 				"permission.action.workspace": "Add to workspace",
+				"permission.action.cancelRequest": "Cancel request",
 				"permission.workspace.title": "Add to workspace",
 				"permission.workspace.workspaceLabel": "Target workspace",
 				"permission.workspace.pathLabel": "Directory path",
@@ -612,6 +615,7 @@ window.__ModuleLoader__.load({
 				"permission.error.load": "Cannot read device permission status. Retrying.",
 				"permission.error.history": "Cannot refresh permission request history. Retrying.",
 				"permission.error.submit": "Submission failed: {message}",
+				"permission.error.cancel": "Cancellation failed: {message}",
 				"permission.error.revoke": "Revocation failed: {message}",
 				"device.title": "Devices",
 				"device.aria": "Device management",
@@ -3746,7 +3750,7 @@ window.__ModuleLoader__.load({
 			return options;
 		}
 
-		function PendingRequestCard({ request, onAnswer, t: providedT, workspaces = [], onCreateWorkspace }) {
+		function PendingRequestCard({ request, onAnswer, onCancel, t: providedT, workspaces = [], onCreateWorkspace }) {
 			const t = componentTranslator(providedT);
 			const [busy, setBusy] = useState(false);
 			const [paragraphOpen, setParagraphOpen] = useState(false);
@@ -3849,6 +3853,20 @@ window.__ModuleLoader__.load({
 				}
 			};
 
+			const cancelRequest = async () => {
+				if (busy || !canSubmit || typeof onCancel !== "function") return;
+				setBusy(true);
+				try {
+					await onCancel(requestId);
+					setParagraphOpen(false);
+					setWorkspaceOpen(false);
+				} catch {
+					// 取消失败原因由外层权限面板统一显示。
+				} finally {
+					setBusy(false);
+				}
+			};
+
 			const onStopWhenKeyDown = (event) => {
 				if (event.key !== "Enter" || (event.nativeEvent && event.nativeEvent.isComposing)) return;
 				event.preventDefault();
@@ -3945,6 +3963,15 @@ window.__ModuleLoader__.load({
 								onClick: () => { void submit("deny"); },
 								children: t("permission.action.deny"),
 							}),
+							typeof onCancel === "function"
+								? jsx("button", {
+									type: "button",
+									className: "astronexus-perm-btn",
+									disabled: busy || !canSubmit,
+									onClick: () => { void cancelRequest(); },
+									children: t("permission.action.cancelRequest"),
+								})
+								: null,
 						],
 					}),
 					paragraphOpen
@@ -4522,6 +4549,24 @@ window.__ModuleLoader__.load({
 				}
 			}, [t]);
 
+			const cancelRequest = useCallback(async (requestId) => {
+				setActionError("");
+				try {
+					await permissionRequestJson(PERMISSION_API + "/cancel", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({ requestId, reason: "owner cancelled request" }),
+					}, t);
+				} catch (failure) {
+					setActionError(t("permission.error.cancel", {
+						message: permissionErrorMessage(failure, t("common.pleaseRetry")),
+					}));
+					throw failure;
+				} finally {
+					reload();
+				}
+			}, [reload]);
+
 			const revoke = useCallback(async (grantId, reason) => {
 				const trimmed = permissionText(reason).trim();
 				const body = {
@@ -4611,6 +4656,7 @@ window.__ModuleLoader__.load({
 										key: permissionText(request.requestId, t) || "pending-" + String(index),
 										request,
 										onAnswer: answer,
+										onCancel: cancelRequest,
 										onCreateWorkspace: createWorkspace,
 										workspaces,
 										t,
