@@ -181,7 +181,7 @@ Gateway 将 owner token 映射到 owner 身份；以下路由 owner-only：
 | `/_astronexus/tasks` | `GET /list`、`GET /stream`（SSE）、`POST /cancel` |
 | `/_astronexus/domains` | `GET /`（或 `/list`）、`POST /sessions`、`POST /resolve` |
 | `/_astronexus/memory` | `GET /export`、`GET /experience/export`、`GET /episode/export`、`GET /episode/list`；`POST /forget`、`POST /experience/forget`、`POST /episode/forget`、`POST /backfill` |
-| `/_astronexus/permissions` | `GET /pending`、`GET /requests`、`GET /grants`、`GET /usage`、`GET /stream`（SSE）；`POST /answer`、`POST /revoke` |
+| `/_astronexus/permissions` | `GET /pending`、`GET /requests`、`GET /grants`、`GET /usage`、`GET /stream`（SSE）；`POST /answer`、`POST /cancel`、`POST /revoke` |
 | `/_astronexus/sessions` | `GET /list`、`GET /audit`、`GET /export`；`POST /archive`、`POST /unarchive`、`POST /delete` |
 
 所有 owner 路由由 Gateway 转发；响应/请求格式保持现有 owner API 形状。`/_astronexus/executor/*` 明确禁止。

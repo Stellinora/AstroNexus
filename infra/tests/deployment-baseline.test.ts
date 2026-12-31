@@ -98,6 +98,8 @@ test("the frozen permission-preset lock closes the user switch entry points", ()
   assert.match(patch, /setPreset\(_request: PermissionPresetSetRequest\)/);
   assert.match(patch, /b\/node_modules\/@deepseek-ai\/dsh-permission-presets\/lib\/index\.js/);
   assert.match(patch, /throw new RemoteError\('gateway\/bad-request', 'permission presets are managed by this deployment', \{\}\)/);
+  assert.match(patch, /-\s+ctx\.inject\(\['commands'\], \(commandCtx\) => \{/);
+  assert.match(patch, /-\s+commandCtx\.commands\.register\(\{/);
 });
 
 test("the frozen permission-preset switch leaves approval policy untouched", () => {
@@ -356,11 +358,31 @@ test("the frozen permission-preset lock applies after 0005 to a DSH 0.3.0-rc.4 t
   if (spawnSync("patch", ["--version"], { stdio: "ignore" }).status !== 0) return;
   const tmp = mkdtempSync(join(tmpdir(), "astro-dsh-preset-lock-"));
   try {
+    const patchRoot = frozenRc4Tree as string;
     for (const name of ["0005-decouple-approval-from-preset.patch", "0010-lock-permission-presets.patch"]) {
       const patchPath = fileURLToPath(new URL(`../../core/patches/${name}`, import.meta.url));
+      const patch = readFileSync(patchPath, "utf8");
+      for (const match of patch.matchAll(/^--- a\/(.+)$/gm)) {
+        const relative = match[1];
+        if (relative === undefined) continue;
+        const source = join(patchRoot, relative);
+        assert.ok(existsSync(source), `${relative} must exist in the frozen tree`);
+        const target = join(tmp, relative);
+        // The second patch edits the same files the first patch already changed; never
+        // overwrite an earlier patch's result with the pristine frozen copy.
+        if (existsSync(target)) continue;
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, readFileSync(source));
+      }
       const result = spawnSync("patch", ["-p1", "-i", patchPath], { cwd: tmp, encoding: "utf8" });
       assert.equal(result.status, 0, `${name} must apply cleanly: ${result.stdout}${result.stderr}`);
     }
+    const lib = readFileSync(
+      join(tmp, "node_modules/@deepseek-ai/dsh-permission-presets/lib/index.js"),
+      "utf8",
+    );
+    assert.equal(lib.includes("commandCtx.commands.register"), false, "/permission must not be registered");
+    assert.match(lib, /permission presets are managed by this deployment/);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

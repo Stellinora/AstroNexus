@@ -1,16 +1,79 @@
 --- a/node_modules/@deepseek-ai/dsh-permission-presets/src/index.ts
 +++ b/node_modules/@deepseek-ai/dsh-permission-presets/src/index.ts
-@@ -286,6 +286,9 @@
-         // otherwise read `permission · Permission preset: workspace-write.`
-         handler: ({ agent, rawInput }) => {
-           const name = rawInput.trim()
-+          if (name !== '') {
-+            return { kind: 'error', text: 'permission presets are managed by this deployment' }
-+          }
-           if (name === '') {
-             return { kind: 'success', text: `current preset ${this.current(agent.session)} (available: ${this.names.join(', ')})` }
-           }
-@@ -346,8 +349,8 @@
+@@ -7,8 +7,8 @@
+  * publish one fixed, current-session-only preset with a synchronous admission
+  * check; settings defaults remain limited to the configured table. The read
+  * side exposes a process catalog plus the current-value-only `permissions`
+- * Session projection; the write side ships as the `/permission` command and
+- * the `set` Remote, whose Session resource the session controller's resolver
++ * Session projection; the write side ships only as the `set` Remote, whose Session
++ * resource the session controller's resolver
+  * names from `request.sessionId`.
+  *
+  * @module dsh-permission-presets
+@@ -19,8 +19,6 @@
+ import type { Volatile } from '@deepseek-ai/cordis'
+ 
+ import { Context, Service } from '@deepseek-ai/cordis'
+-import { brandString } from '@deepseek-ai/dsh-brand'
+-import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands/types'
+ import z from '@deepseek-ai/schemastery'
+ import { z as zod } from 'zod'
+ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+@@ -32,9 +30,8 @@
+ import type {} from '@deepseek-ai/dsh-shell'
+ import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
+ import { APPROVAL_POLICIES, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
+-// Type-only: resolves the required projection service and optional settings/command children.
++// Type-only: resolves the required projection service and optional settings children.
+ import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+-import type {} from '@deepseek-ai/dsh-commands'
+ import type {
+   PermissionCatalog,
+   PermissionPresetSetRequest,
+@@ -272,38 +269,9 @@
+       this.pinInitialPermission(agent.session)
+     }
+ 
+-    // The /permission command: the one write path a web client uses (the
+-    // popup contribution submits the picked preset as this line). The child
+-    // activates only when a command registry is composed.
+-    ctx.inject(['commands'], (commandCtx) => {
+-      commandCtx.commands.register({
+-        definitionId: brandString<CommandDefinitionId>('@deepseek-ai/dsh-permission-presets'),
+-        name: 'permission',
+-        description: 'Switch the permission preset (sandbox mode; approval policy unchanged)',
+-        input: { hint: '<preset>' },
+-        // No settlement text labels its value with this command's own name: a
+-        // surface that renders `name · text` (the web command row) would
+-        // otherwise read `permission · Permission preset: workspace-write.`
+-        handler: ({ agent, rawInput }) => {
+-          const name = rawInput.trim()
+-          if (name === '') {
+-            return { kind: 'success', text: `current preset ${this.current(agent.session)} (available: ${this.names.join(', ')})` }
+-          }
+-          if (!this.names.includes(name)) {
+-            return { kind: 'error', text: `unknown preset "${name}" (available: ${this.names.join(', ')})` }
+-          }
+-          try {
+-            this.apply(agent.session, name)
+-            return { kind: 'success', text: `preset ${name}` }
+-          } catch (error: unknown) {
+-            // The write path is a dispatch (`sandbox/mode`, `approval/policy`),
+-            // so a listener veto arrives as an AggregateError; surface the
+-            // veto reason instead of the aggregate message.
+-            return { kind: 'error', text: failureMessage(error) }
+-          }
+-        },
+-      })
+-    })
++    // The /permission command is not registered: permission presets are managed by the
++    // deployment, and clients must not switch them from the composer. Internal set()/apply()
++    // remains available to the product's own mode and domain paths.
+   }
+ 
+   /**
+@@ -346,8 +314,8 @@
     * Session this process does not hold live; neither call writes.
     */
    @Remote({ name: 'set' })
@@ -23,22 +86,59 @@
    /**
 --- a/node_modules/@deepseek-ai/dsh-permission-presets/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-permission-presets/lib/index.js
-@@ -244,6 +244,10 @@
- 					input: { hint: "<preset>" },
- 					handler: ({ agent, rawInput }) => {
- 						const name = rawInput.trim();
-+						if (name !== "") return {
-+							kind: "error",
-+							text: "permission presets are managed by this deployment"
-+						};
- 						if (name === "") return {
- 							kind: "success",
- 							text: `current preset ${this.current(agent.session)} (available: ${this.names.join(", ")})`
-@@ -305,7 +309,7 @@
+@@ -1,5 +1,4 @@
+ import { Service } from "@deepseek-ai/cordis";
+-import { brandString } from "@deepseek-ai/dsh-brand";
+ import z from "@deepseek-ai/schemastery";
+ import { z as z$1 } from "zod";
+ import { Remote, RemoteError, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
+@@ -236,37 +235,8 @@
+ 				}
+ 			});
+ 			for (const agent of ctx.agents.list()) this.pinInitialPermission(agent.session);
+-			ctx.inject(["commands"], (commandCtx) => {
+-				commandCtx.commands.register({
+-					definitionId: brandString("@deepseek-ai/dsh-permission-presets"),
+-					name: "permission",
+-					description: "Switch the permission preset (sandbox mode; approval policy unchanged)",
+-					input: { hint: "<preset>" },
+-					handler: ({ agent, rawInput }) => {
+-						const name = rawInput.trim();
+-						if (name === "") return {
+-							kind: "success",
+-							text: `current preset ${this.current(agent.session)} (available: ${this.names.join(", ")})`
+-						};
+-						if (!this.names.includes(name)) return {
+-							kind: "error",
+-							text: `unknown preset "${name}" (available: ${this.names.join(", ")})`
+-						};
+-						try {
+-							this.apply(agent.session, name);
+-							return {
+-								kind: "success",
+-								text: `preset ${name}`
+-							};
+-						} catch (error) {
+-							return {
+-								kind: "error",
+-								text: failureMessage(error)
+-							};
+-						}
+-					}
+-				});
+-			});
++			// The /permission command is not registered: permission presets are managed by the
++			// deployment, and clients must not switch them from the composer.
+ 		}
+ 		/**
+ 		* The advertised preset names: configured entries in declaration order,
+@@ -304,8 +274,8 @@
+ 		* @throws {RemoteError} `gateway/bad-request` for an unknown preset name or a
  		* Session this process does not hold live; neither call writes.
  		*/
- 		setPreset(request) {
+-		setPreset(request) {
 -			return this.switchPreset(request);
++		setPreset(_request) {
 +			throw new RemoteError("gateway/bad-request", "permission presets are managed by this deployment", {});
  		}
  		/**

@@ -37,7 +37,7 @@
 - id: ui-message-feedback
   disabled: true
 # 权限预设由产品按模式与权限表统一设定；DSH Web 不再向用户暴露预设选择器。
-# core/patches/0010 同时禁用 /permission 切换与 permissionPresets/set 的用户入口。
+# core/patches/0010 不再注册 /permission 命令，并拒绝 permissionPresets/set。
 - id: ui-permission
   disabled: true
 
