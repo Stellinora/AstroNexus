@@ -1326,6 +1326,60 @@ test("task path: the owner can grant for this task only and the device receives 
   }
 });
 
+test("outside file requests enforce the rw reason bound and workspace-root rw uses the request reason", async () => {
+  const added = [];
+  const workspaceService = {
+    ownerAddRoot: async (input) => {
+      added.push(input);
+      return { workspaceId: "ws-1", workspaceName: "acme", changed: true, rootCount: 1 };
+    },
+  };
+  const h = await harness({ extraServices: { astronexusWorkspaces: workspaceService } });
+  try {
+    const { task, lease } = await h.startTask();
+    await assert.rejects(
+      () => h.callDevice("permission.authorize", "example-pc", authorizeBody(task.taskId, lease.leaseId, {
+        capability: "fs.write",
+        scope: { paths: ["/srv/outside/report.md"] },
+        intent: { ...INTENT, why: "x".repeat(600) },
+        requested: "single",
+        clientRequestId: "outside-long-reason",
+      })),
+      /at most 500 characters/,
+    );
+    assert.equal(added.length, 0);
+
+    // A request stored before the reason bound still reaches the owner; choosing an rw
+    // workspace root then re-validates the reason it would rely on.
+    const service = h.services.get("astronexusPermissions");
+    const legacy = service.authorize({
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      clientRequestId: "outside-legacy-long-reason",
+      sessionId: "session-1",
+      deviceId: "example-pc",
+      capability: "fs.write",
+      scope: { paths: ["/srv/outside/report.md"] },
+      intent: { ...INTENT, why: "y".repeat(600) },
+      requested: "single",
+    });
+    assert.equal(legacy.status, "pending");
+    const refused = await h.owner("POST", "/answer", {
+      body: {
+        requestId: legacy.requestId,
+        decision: "grant",
+        kind: "task",
+        workspaceRoot: { workspace: "acme", path: "/srv/outside", mode: "rw" },
+      },
+    });
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error.message, /at most 500 characters/);
+    assert.equal(added.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
 test("owner can create an empty workspace before adding a requested path", async () => {
   const names = [];
   const workspaceService = {

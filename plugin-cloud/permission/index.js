@@ -39,6 +39,7 @@ import {
   isAbsoluteWorkspacePath,
   workspacePathWithin,
 } from "@astronexus/dsh-domain/identity/workspace-roots.ts";
+import { validateOutsideRequest } from "@astronexus/dsh-domain/permission/file-policy.ts";
 import { DEFAULT_DOMAIN_ID, QUARANTINE_DOMAIN_ID, normalizeDomainId } from "@astronexus/dsh-domain/scope.ts";
 
 import { HttpError, readJson, sendJson, splitRoute } from "./http.js";
@@ -440,6 +441,13 @@ function buildDeviceHandlers({
     // Validate the untrusted HTTP intent strictly here too; the store repeats the validation so
     // another caller cannot bypass it.
     const intent = normalizeIntent(input.intent);
+    // File requests carry their access mode in the capability: fs.read is read-only, fs.write is
+    // read-write. A read-write request must explain itself; the DSH justification fills intent.why.
+    const outsideMode = capability === "fs.write" ? "rw" : capability === "fs.read" ? "ro" : undefined;
+    if (outsideMode !== undefined) {
+      const checked = validateOutsideRequest({ mode: outsideMode, reason: intent.why });
+      if (!checked.ok) throw new Error(checked.message);
+    }
 
     const active = await requireActiveTask(agentId, taskId, leaseId);
     await assertOriginSessionUsable(active.sessionId);
@@ -1043,6 +1051,10 @@ async function answerHandler(
       400,
       "the workspace root must be a parent directory of at least one requested path for fs.read or fs.write",
     );
+  }
+  if (workspaceRoot !== undefined) {
+    const checked = validateOutsideRequest({ mode: workspaceRoot.mode, reason: request.intent.why });
+    if (!checked.ok) throw new HttpError(400, checked.message);
   }
 
   let workspaceService;
