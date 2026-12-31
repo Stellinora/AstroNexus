@@ -27,7 +27,12 @@
  *                       above 1 is clamped to 1 (see CAPACITY below)
  *   ASTRO_ROOTS         directories this device serves (separated by ":" on POSIX, ";" on
  *                       Windows); a task-supplied cwd outside them is denied. Defaults to
- *                       ASTRO_CWD.
+ *                       ASTRO_CWD. An owner-approved workspaceTarget or unexpired taskGrant
+ *                       replaces this local-root check (the path must exist as a directory).
+ *   ASTRO_TASK_READ_ONLY_ROOT
+ *                       injected into the worker child only; the local real directory when the
+ *                       task's workspaceTarget/taskGrant is ro. The worker asks the cloud before
+ *                       writes inside this root.
  *   ASTRO_DSH_COMMAND   dsh executable, default "dsh". When its basename is "node" or "node.exe"
  *                       (case-insensitive), the first ASTRO_DSH_ARGS element is treated as the JS
  *                       entry script and moved before `--profile` (see ASTRO_DSH_ARGS).
@@ -78,8 +83,8 @@
  * Conventions:
  *   - The objective is passed to `dsh` as a single argv element (never through a shell), and
  *     stdout carries the answer.
- *   - A task-supplied cwd is accepted only inside ASTRO_ROOTS; the cloud cannot grant itself a
- *     path this device did not publish.
+ *   - A task-supplied cwd is accepted only inside ASTRO_ROOTS unless the envelope carries an
+ *     owner-approved workspaceTarget/taskGrant (then the target path must match the cwd).
  *   - Credential priority is state file > pairing code > static ASTRO_TOKEN/ASTRO_AGENT_ID.
  *     An existing state file is never replaced by a re-enrollment: remove it deliberately to pair
  *     again. A successful gateway response may rotate the token; the new token is persisted
@@ -109,7 +114,7 @@ import {
   writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 const url = required("ASTRO_EXECUTOR_URL").replace(/\/+$/, "");
 /** This implementation's own version, not the DSH version. Packaging may override it. */
@@ -703,6 +708,88 @@ async function helloWithRetry() {
 }
 
 /**
+ * Resolve one owner-approved cloud directory authorization (workspace target or task grant).
+ * Mirrors client-agent: the path must be an existing absolute directory, and a task cwd, when
+ * present, must name that same real directory. A read-only authorization is returned as such so
+ * the worker can ask before writing inside it.
+ */
+function cloudTargetDirectory(requestedCwd, target, label) {
+  if (target === null || typeof target !== "object" || Array.isArray(target)) {
+    return { error: `${label} is invalid` };
+  }
+  if (target.mode !== "rw" && target.mode !== "ro") return { error: `${label} mode must be ro or rw` };
+  const raw = typeof target.path === "string" ? target.path.trim() : "";
+  if (raw === "" || !isAbsolute(raw)) return { error: `${label} path must be an absolute path` };
+  let real;
+  try {
+    real = realpathSync(raw);
+  } catch {
+    return { error: `${label} does not exist` };
+  }
+  let directory = false;
+  try {
+    directory = statSync(real).isDirectory();
+  } catch {
+    directory = false;
+  }
+  if (!directory) return { error: `${label} is not a directory` };
+  const requested =
+    typeof requestedCwd === "string" && requestedCwd.trim() !== "" ? resolve(requestedCwd.trim()) : undefined;
+  if (requested !== undefined) {
+    let requestedReal;
+    try {
+      requestedReal = realpathSync(requested);
+    } catch {
+      return { error: "task cwd does not exist" };
+    }
+    if (requestedReal !== real) return { error: `task cwd does not match the cloud ${label}` };
+  }
+  return { cwd: real, ...(target.mode === "ro" ? { readOnly: true } : {}) };
+}
+
+/**
+ * Decide the worker cwd: owner-approved cloud directory authorizations replace the local
+ * ASTRO_ROOTS requirement (matching client-agent); otherwise the old inside-roots rule applies.
+ * Any read-only authorization makes the whole task root read-only.
+ */
+function resolveTaskAuthorization(envelope) {
+  let authorized;
+  let readOnly = false;
+  if (envelope.workspaceTarget !== undefined && envelope.workspaceTarget !== null) {
+    const result = cloudTargetDirectory(envelope.cwd, envelope.workspaceTarget, "workspace target");
+    if (result.error !== undefined) return result;
+    authorized = result;
+    readOnly = result.readOnly === true;
+  }
+  if (envelope.taskGrant !== undefined && envelope.taskGrant !== null) {
+    const grant = envelope.taskGrant;
+    if (grant === null || typeof grant !== "object" || Array.isArray(grant)) {
+      return { error: "task grant is invalid" };
+    }
+    if (grant.kind !== "task-scoped" || grant.authorization !== "user-explicit") {
+      return { error: "task grant is not an accepted authorization" };
+    }
+    if (typeof grant.expiresAt !== "number" || !Number.isFinite(grant.expiresAt) || grant.expiresAt <= Date.now()) {
+      return { error: "task grant has expired" };
+    }
+    const result = cloudTargetDirectory(envelope.cwd, grant, "task grant");
+    if (result.error !== undefined) return result;
+    if (authorized !== undefined && authorized.cwd !== result.cwd) {
+      return { error: "task cwd does not match both the cloud workspace target and task grant" };
+    }
+    authorized = result;
+    readOnly = readOnly || result.readOnly === true;
+  }
+  if (authorized !== undefined) {
+    return { cwd: authorized.cwd, ...(readOnly ? { readOnly: true } : {}) };
+  }
+  const requested = typeof envelope.cwd === "string" && envelope.cwd !== "" ? resolve(envelope.cwd) : undefined;
+  const cwd = requested === undefined ? dshCwd : insideRoot(requested);
+  if (cwd === undefined) return { error: `denied: cwd ${requested} is outside this device's roots` };
+  return { cwd };
+}
+
+/**
  * Run one objective as a local harness session and report its answer.
  *
  * `dsh --profile <p> <objective>` (or `node <entry> --profile <p> ... <objective>`) is the
@@ -713,18 +800,19 @@ async function helloWithRetry() {
 async function runDshTask(envelope) {
   const { taskId, lease } = envelope;
   const started = Date.now();
-  const requested = typeof envelope.cwd === "string" && envelope.cwd !== "" ? resolve(envelope.cwd) : undefined;
-  const cwd = requested === undefined ? dshCwd : insideRoot(requested);
-  if (cwd === undefined) {
-    // The cloud cannot grant itself a directory this device did not publish.
+  const authorization = resolveTaskAuthorization(envelope);
+  if (authorization.error !== undefined) {
     await report(lease.leaseId, taskId, {
       kind: "failed",
-      error: `denied: cwd ${requested} is outside this device's roots`,
+      error: authorization.error,
       retryable: false,
     });
     return;
   }
-  log(`task ${taskId} (attempt ${envelope.attempt}) -> dsh --profile ${dshProfile} (cwd ${cwd})`);
+  const cwd = authorization.cwd;
+  log(
+    `task ${taskId} (attempt ${envelope.attempt}) -> dsh --profile ${dshProfile} (cwd ${cwd}${authorization.readOnly === true ? ", read-only" : ""})`,
+  );
   activeTask = { taskId, startedAt: started };
   const beat = startHeartbeat(lease);
   let workerSecret = "";
@@ -737,7 +825,7 @@ async function runDshTask(envelope) {
         dshCommand,
         dshLaunchArgv(envelope.objective),
         cwd,
-        workerEnvironment(bridge, envelope),
+        workerEnvironment(bridge, envelope, authorization.readOnly === true ? cwd : ""),
       );
     } finally {
       // The bridge and its secret live exactly as long as this worker process. Close before
@@ -834,7 +922,7 @@ function taskTemporaryKey(envelope) {
   return { apiKey };
 }
 
-function workerEnvironment(bridge, envelope = {}) {
+function workerEnvironment(bridge, envelope = {}, readOnlyRoot = "") {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
@@ -856,6 +944,7 @@ function workerEnvironment(bridge, envelope = {}) {
     env.ASTRO_TASK_API_KEY = temporaryKey.apiKey;
     if (taskApiKeyEnv !== "") env[taskApiKeyEnv] = temporaryKey.apiKey;
   }
+  if (readOnlyRoot !== "") env.ASTRO_TASK_READ_ONLY_ROOT = readOnlyRoot;
   env[BRIDGE_URL_ENV] = bridge.url;
   env[BRIDGE_SECRET_ENV] = bridge.secret;
   return env;

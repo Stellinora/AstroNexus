@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1391,6 +1392,168 @@ test("a cloud-supplied cwd outside the device roots is denied, not run", async (
     child.kill("SIGTERM");
     await cloud.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an owner-approved workspace target allows its cwd outside local roots and passes ro mode to the worker", async () => {
+  const root = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
+  const target = realpathSync(mkdtempSync(join(tmpdir(), "astronexus-runner-target-")));
+  const resultFile = join(root, "worker-env.txt");
+  const fake = fakeDsh(
+    root,
+    `printf '%s|%s' "$PWD" "$ASTRO_TASK_READ_ONLY_ROOT" > "$WORKER_ENV_FILE"\nprintf 'ok\n'\n`,
+  );
+  const task = {
+    ...envelope({ taskId: "t-workspace-target", objective: "work in a cloud target", requires: ["shell"], cwd: target }),
+    workspaceTarget: {
+      workspaceId: "ws-1",
+      workspaceName: "acme",
+      device: "laptop",
+      path: target,
+      role: "primary",
+      mode: "ro",
+      name: "api",
+    },
+  };
+  const cloud = await fakeCloud({ queue: [task] });
+  const { child, stderr } = cloud.spawnRunner({
+    ASTRO_DSH_COMMAND: fake,
+    ASTRO_ROOTS: root,
+    WORKER_ENV_FILE: resultFile,
+  });
+
+  try {
+    const reported = await waitFor(async () =>
+      cloud.reports.find((entry) => entry.taskId === "t-workspace-target"),
+    );
+    assert.ok(reported, `no report; runner stderr:\n${stderr()}`);
+    assert.equal(reported.outcome.kind, "done");
+    assert.equal(readFileSync(resultFile, "utf8"), `${target}|${target}`);
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test("an unexpired task grant allows its cwd outside local roots and marks it read-only", async () => {
+  const root = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
+  const target = realpathSync(mkdtempSync(join(tmpdir(), "astronexus-runner-grant-")));
+  const resultFile = join(root, "worker-grant-env.txt");
+  const fake = fakeDsh(
+    root,
+    `printf '%s|%s' "$PWD" "$ASTRO_TASK_READ_ONLY_ROOT" > "$WORKER_ENV_FILE"\nprintf 'ok\n'\n`,
+  );
+  const now = Date.now();
+  const task = {
+    ...envelope({ taskId: "t-task-grant", objective: "work in a task grant", requires: ["shell"], cwd: target }),
+    taskGrant: {
+      kind: "task-scoped",
+      grantId: "grant-1",
+      authorization: "user-explicit",
+      device: "laptop",
+      path: target,
+      role: "scratch",
+      mode: "ro",
+      issuedAt: now,
+      expiresAt: now + 60_000,
+      issuedForSessionId: "session-1",
+    },
+  };
+  const cloud = await fakeCloud({ queue: [task] });
+  const { child, stderr } = cloud.spawnRunner({
+    ASTRO_DSH_COMMAND: fake,
+    ASTRO_ROOTS: root,
+    WORKER_ENV_FILE: resultFile,
+  });
+
+  try {
+    const reported = await waitFor(async () =>
+      cloud.reports.find((entry) => entry.taskId === "t-task-grant"),
+    );
+    assert.ok(reported, `no report; runner stderr:\n${stderr()}`);
+    assert.equal(reported.outcome.kind, "done");
+    assert.equal(readFileSync(resultFile, "utf8"), `${target}|${target}`);
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test("an expired task grant is rejected before the worker runs", async () => {
+  const root = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
+  const target = realpathSync(mkdtempSync(join(tmpdir(), "astronexus-runner-grant-")));
+  const now = Date.now();
+  const task = {
+    ...envelope({ taskId: "t-expired-grant", objective: "expired", requires: ["shell"], cwd: target }),
+    taskGrant: {
+      kind: "task-scoped",
+      grantId: "grant-expired",
+      authorization: "user-explicit",
+      device: "laptop",
+      path: target,
+      role: "scratch",
+      mode: "rw",
+      issuedAt: now - 120_000,
+      expiresAt: now - 60_000,
+      issuedForSessionId: "session-1",
+    },
+  };
+  const cloud = await fakeCloud({ queue: [task] });
+  const { child, stderr } = cloud.spawnRunner({
+    ASTRO_DSH_COMMAND: fakeDsh(root),
+    ASTRO_ROOTS: root,
+  });
+  try {
+    const reported = await waitFor(async () =>
+      cloud.reports.find((entry) => entry.taskId === "t-expired-grant"),
+    );
+    assert.ok(reported, `no report; runner stderr:\n${stderr()}`);
+    assert.equal(reported.outcome.kind, "failed");
+    assert.match(reported.outcome.error, /task grant has expired/);
+    assert.equal(reported.outcome.retryable, false);
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test("a workspace target whose path does not match the task cwd is rejected before running", async () => {
+  const root = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
+  const target = realpathSync(mkdtempSync(join(tmpdir(), "astronexus-runner-target-")));
+  const task = {
+    ...envelope({ taskId: "t-workspace-mismatch", objective: "wrong target", requires: ["shell"], cwd: root }),
+    workspaceTarget: {
+      workspaceId: "ws-1",
+      device: "laptop",
+      path: target,
+      role: "primary",
+      mode: "rw",
+    },
+  };
+  const cloud = await fakeCloud({ queue: [task] });
+  const { child, stderr } = cloud.spawnRunner({
+    ASTRO_DSH_COMMAND: fakeDsh(root),
+    ASTRO_ROOTS: root,
+  });
+  try {
+    const reported = await waitFor(async () =>
+      cloud.reports.find((entry) => entry.taskId === "t-workspace-mismatch"),
+    );
+    assert.ok(reported, `no report; runner stderr:\n${stderr()}`);
+    assert.equal(reported.outcome.kind, "failed");
+    assert.match(reported.outcome.error, /task cwd does not match the cloud workspace target/);
+    assert.equal(reported.outcome.retryable, false);
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true });
   }
 });
 

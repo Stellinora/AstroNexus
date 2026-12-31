@@ -22,6 +22,8 @@
  * @module @astronexus/dsh-plugin-device-permission
  */
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
 
 import { fileAccessForTool, readRootsForTask, targetsOutsideRoots } from "./file-access.js";
 
@@ -36,6 +38,7 @@ const inject = ["tools"];
 
 const BRIDGE_URL_ENV = "ASTRO_PERMISSION_BRIDGE_URL";
 const BRIDGE_SECRET_ENV = "ASTRO_PERMISSION_BRIDGE_SECRET";
+const READ_ONLY_ROOT_ENV = "ASTRO_TASK_READ_ONLY_ROOT";
 const ACTIONS = new Set([
   "permission.authorize",
   "permission.wait",
@@ -66,6 +69,17 @@ const DEFAULT_CONTEXT_TIMEOUT_MS = 5_000;
 // escalations carry their target paths in the permission request.
 const FILE_READ_ROOTS = readRootsForTask(process.cwd(), []);
 
+function normalizedReadOnlyRoot(value) {
+  if (typeof value !== "string" || value.trim() === "") return "";
+  const raw = value.trim();
+  if (!isAbsolute(raw)) return "";
+  try {
+    return realpathSync(raw);
+  } catch {
+    return resolve(raw);
+  }
+}
+
 function executionCwd(ctx, exec, fallback) {
   try {
     const service = typeof ctx?.get === "function" ? ctx.get("workingDirectory") : undefined;
@@ -85,6 +99,7 @@ function executionCwd(ctx, exec, fallback) {
  *   injects; the config overrides exist for embedding and tests.
  */
 function apply(ctx, config = {}) {
+  const readOnlyRoot = normalizedReadOnlyRoot(config.readOnlyRoot ?? process.env[READ_ONLY_ROOT_ENV]);
   const bridge = createBridgeClient({
     url: config.bridgeUrl ?? process.env[BRIDGE_URL_ENV],
     secret: config.bridgeSecret ?? process.env[BRIDGE_SECRET_ENV],
@@ -128,6 +143,17 @@ function apply(ctx, config = {}) {
         return {
           kind: "ask",
           reason: `Read outside the task workspace requires cloud approval: ${outside.join(", ")}`,
+        };
+      }
+    }
+    if (access?.mode === "write" && readOnlyRoot !== "") {
+      const outside = targetsOutsideRoots(access.targets, [readOnlyRoot]);
+      const inside = access.targets.filter((target) => !outside.includes(target));
+      if (inside.length > 0) {
+        access.readOnlyRoot = true;
+        return {
+          kind: "ask",
+          reason: `Write inside a read-only workspace root requires cloud approval: ${inside.join(", ")}`,
         };
       }
     }
@@ -518,7 +544,9 @@ async function answerApprovalRequest(bridge, request, options) {
       : options.scope(),
     intent: {
       what: access !== undefined
-        ? `${access.mode === "read" ? "Read" : "Write"} outside the task workspace: ${access.targets.join(", ")}`
+        ? access.readOnlyRoot === true
+          ? `Write inside a read-only workspace root: ${access.targets.join(", ")}`
+          : `${access.mode === "read" ? "Read" : "Write"} outside the task workspace: ${access.targets.join(", ")}`
         : `Use the built-in tool "${toolName}" with extra permission.`,
       why: reason || `The built-in tool "${toolName}" requested approval before running.`,
       how: [`Run the "${toolName}" tool call through the tool approval channel.`],

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -450,6 +451,53 @@ test("the DSH tool approval answerer turns a built-in-tool approval into a cloud
     assert.equal(bridge.calls[1].body.requestId, "req-approval");
   } finally {
     await bridge.close();
+  }
+});
+
+test("writes inside a read-only task root ask for cloud approval with fs.write", async () => {
+  const tree = mkdtempSync(join(tmpdir(), "astronexus-device-readonly-"));
+  const target = realpathSync(tree);
+  const bridge = await fakeBridge((action) => {
+    if (action === "permission.authorize") {
+      return { status: "granted", kind: "single", grantId: "grant-readonly-write" };
+    }
+    return {};
+  });
+  try {
+    const { listeners } = mountPlugin({
+      url: bridge.url,
+      secret: SECRET,
+      config: { readOnlyRoot: target },
+    });
+    const preExecute = listeners.get("tools/pre-execute");
+    const writePath = join(target, "report.md");
+    const inside = await preExecute(
+      { callId: "write-ro-inside", name: "write", arguments: { file_path: writePath } },
+      async () => ({ kind: "allow" }),
+    );
+    assert.equal(inside.kind, "ask");
+    assert.match(inside.reason, /read-only workspace root requires cloud approval/);
+
+    const outcome = await requestApproval(listeners, {
+      toolName: "write",
+      callId: "write-ro-inside",
+      reason: inside.reason,
+      signal: new AbortController().signal,
+    });
+    assert.equal(outcome, "allowed-once");
+    const authorize = bridge.calls.find((call) => call.action === "permission.authorize").body;
+    assert.equal(authorize.capability, "fs.write");
+    assert.deepEqual(authorize.scope, { paths: [writePath] });
+    assert.match(authorize.intent.what, /read-only workspace root/);
+
+    const outside = await preExecute(
+      { callId: "write-ro-outside", name: "write", arguments: { file_path: join(target, "..", "elsewhere.md") } },
+      async () => ({ kind: "allow" }),
+    );
+    assert.deepEqual(outside, { kind: "allow" });
+  } finally {
+    await bridge.close();
+    rmSync(tree, { recursive: true, force: true });
   }
 });
 
