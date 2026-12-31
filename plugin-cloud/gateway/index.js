@@ -914,6 +914,17 @@ function apply(ctx, config = {}) {
     const webServer = host.webServer;
     if (!webServer || typeof webServer.register !== "function") return;
     service.inbound = true;
+    const projectKeyIssuePolicy = (projectId) => {
+      const permissions = optionalService(ctx, "astronexusPermissions");
+      if (
+        permissions === undefined
+        || permissions === null
+        || typeof permissions.projectPermissionPolicy !== "function"
+      ) {
+        return "automatic";
+      }
+      return permissions.projectPermissionPolicy(projectId, "key.issue");
+    };
     host.effect(() =>
       webServer.register({
         kind: "prefix",
@@ -934,6 +945,7 @@ function apply(ctx, config = {}) {
           deviceHealth,
           temporaryKeys,
           upstreamApiKeyFor,
+          projectKeyIssuePolicy,
           onDeviceActivity: publishRouteChanges,
           onDeviceEnrolled: (device) => {
             syncDeviceToRegistry(device, false);
@@ -1012,6 +1024,7 @@ function inbound(options) {
     deviceHealth,
     temporaryKeys,
     upstreamApiKeyFor,
+    projectKeyIssuePolicy,
     onDeviceActivity,
     onDeviceEnrolled,
   } = options;
@@ -1713,6 +1726,20 @@ function inbound(options) {
     };
     if (model === "") return deny("task-model-missing");
     if (provider === "") return deny("task-provider-missing");
+    // Project-level `key.issue` policy. `ask` has no approval path for this runtime trigger, so it
+    // fails closed like deny; the device's own local key still works without the temporary key.
+    const projectId = typeof task.projectId === "string" ? task.projectId.trim() : "";
+    if (projectId !== "" && typeof projectKeyIssuePolicy === "function") {
+      let policy = "deny";
+      try {
+        policy = projectKeyIssuePolicy(projectId);
+      } catch {
+        policy = "deny";
+      }
+      if (policy === "deny" || policy === "ask") {
+        return deny(policy === "deny" ? "project-policy-denied" : "project-policy-ask");
+      }
+    }
     if (!temporaryKeys.allowedModels().includes(model)) return deny("model-not-allowed");
     const apiKey = upstreamApiKeyFor(provider);
     if (apiKey === undefined) return deny("upstream-key-unavailable");

@@ -386,6 +386,7 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 		"View permission usage records and memory episodes in one place. Owner only.",
 		"Permission usage",
 		"Memory episodes",
+		"Project permissions",
 	]) {
 		assert.ok(enStrings.includes(expected), "英文工作区应包含 " + expected);
 	}
@@ -396,7 +397,7 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 		enElements.find((element) => element.props["aria-current"] === "page").props.children,
 		"Permission usage",
 	);
-	for (const chinese of ["权限使用", "记忆片段", "工作区导航", "AstroNexus 工作区"]) {
+	for (const chinese of ["权限使用", "记忆片段", "项目权限", "工作区导航", "AstroNexus 工作区"]) {
 		assert.equal(enStrings.includes(chinese), false, "英文界面不应出现 " + chinese);
 	}
 
@@ -405,6 +406,7 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 	assert.ok(zhStrings.includes("AstroNexus 工作区"));
 	assert.ok(zhStrings.includes("权限使用"));
 	assert.ok(zhStrings.includes("记忆片段"));
+	assert.ok(zhStrings.includes("项目权限"));
 
 	// 即使宿主提供的 t 只会回显 key，也不能把 "workspace.title" 之类的原始 key 渲染出来。
 	const rawTree = __workspaceTest.WorkspaceSection({ t: (key) => key });
@@ -412,6 +414,20 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 	assert.ok(rawStrings.includes("AstroNexus 工作区"));
 	assert.equal(rawStrings.some((text) => text === "workspace.title"), false);
 	assert.equal(rawStrings.some((text) => text === "workspace.subtitle"), false);
+});
+
+test("项目级权限 helper 在 en/zh 字典下输出标签、说明和策略选项", async () => {
+	const { __workspaceTest, __i18nTest } = await loadClientModule();
+	const en = __i18nTest.translateFor("en");
+	assert.equal(__workspaceTest.projectPermissionLabel("key.issue", en), "Temporary model credential (key.issue)");
+	assert.match(__workspaceTest.projectPermissionDescription("network", en), /Outbound network/);
+	assert.deepEqual(
+		__workspaceTest.projectPolicyOptions("key.issue", en).map((option) => [option.value, option.label]),
+		[["default", "Default"], ["allow", "Allow"], ["deny", "Deny"], ["ask", "Ask"]],
+	);
+	const zh = __i18nTest.translateFor("zh");
+	assert.equal(__workspaceTest.projectPermissionLabel("remote.write", zh), "外部持久写入（remote.write）");
+	assert.match(__workspaceTest.projectPermissionDescription("remote.write", zh), /git push/);
 });
 
 test("工作区 helper 使用 en 字典时输出英文标签并保留用户数据原文", async () => {

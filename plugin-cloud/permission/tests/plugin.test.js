@@ -1411,6 +1411,70 @@ test("owner can create an empty workspace before adding a requested path", async
   }
 });
 
+test("owner can inspect and set project-level permission policies", async () => {
+  const h = await harness();
+  try {
+    await h.tasks.submit({
+      agentId: "example-pc",
+      objective: "list projects",
+      projectId: "proj-a",
+      originSessionId: "session-1",
+    });
+
+    const ids = await h.owner("GET", "/project-ids");
+    assert.equal(ids.status, 200);
+    assert.deepEqual(ids.body, { ok: true, projectIds: ["proj-a"] });
+
+    const defaults = await h.owner("GET", "/project-policy?projectId=proj-a");
+    assert.equal(defaults.status, 200);
+    assert.deepEqual(
+      defaults.body.permissions.map((row) => [row.permission, row.policy, row.override]),
+      [
+        ["key.issue", "automatic", false],
+        ["network", "allow", false],
+        ["remote.write", "ask", false],
+      ],
+    );
+
+    const denied = await h.owner("POST", "/project-policy", {
+      body: { projectId: "proj-a", permission: "key.issue", policy: "deny" },
+    });
+    assert.equal(denied.status, 200);
+    assert.equal(denied.body.policy.policy, "deny");
+    assert.equal(denied.body.policy.override, true);
+    assert.equal(
+      h.services.get("astronexusPermissions").projectPermissionPolicy("proj-a", "key.issue"),
+      "deny",
+    );
+
+    const listed = await h.owner("GET", "/project-policy?projectId=proj-a");
+    assert.equal(
+      listed.body.permissions.find((row) => row.permission === "key.issue").policy,
+      "deny",
+    );
+
+    const reset = await h.owner("POST", "/project-policy", {
+      body: { projectId: "proj-a", permission: "key.issue", policy: "default" },
+    });
+    assert.equal(reset.status, 200);
+    assert.equal(reset.body.policy.policy, "automatic");
+    assert.equal(reset.body.policy.override, false);
+
+    const invalid = await h.owner("POST", "/project-policy", {
+      body: { projectId: "proj-a", permission: "secret.use", policy: "deny" },
+    });
+    assert.equal(invalid.status, 400);
+    const invalidPolicy = await h.owner("POST", "/project-policy", {
+      body: { projectId: "proj-a", permission: "network", policy: "sometimes" },
+    });
+    assert.equal(invalidPolicy.status, 400);
+    const missing = await h.owner("GET", "/project-policy");
+    assert.equal(missing.status, 400);
+  } finally {
+    await h.close();
+  }
+});
+
 test("owner can add a file request's parent to a workspace and grant it for this task", async () => {
   const added = [];
   const removed = [];

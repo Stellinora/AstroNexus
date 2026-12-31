@@ -251,6 +251,8 @@ function apply(ctx, config = {}) {
     onUserMessage: (sessionId) => store.onUserMessage(sessionId),
     getRequest: (requestId) => store.getRequest(requestId),
     getGrant: (grantId) => store.getGrant(grantId),
+    projectPermissionPolicy: (projectId, permission) =>
+      store.projectPermissionPolicy(projectId, permission),
   };
 
   if (typeof ctx.provide === "function") {
@@ -333,6 +335,25 @@ function apply(ctx, config = {}) {
     });
   };
 
+  const resolveProjectIds = async () => {
+    const ids = new Set(store.projectPermissionProjectIds());
+    const gateway = gatewayService ?? readService(ctx, GATEWAY_SERVICE);
+    const tasks = gateway && gateway.tasks;
+    if (tasks && typeof tasks.list === "function") {
+      try {
+        const rows = await tasks.list({ limit: 200, allDomains: true });
+        for (const task of Array.isArray(rows) ? rows : []) {
+          if (typeof task?.projectId === "string" && task.projectId.trim() !== "") {
+            ids.add(task.projectId.trim());
+          }
+        }
+      } catch {
+        // A task store that cannot be listed must not hide stored policies.
+      }
+    }
+    return [...ids].sort();
+  };
+
   const installOwnerRoutes = (host) => {
     const webServer = host?.webServer ?? readService(ctx, "webServer");
     if (!webServer || typeof webServer.register !== "function") return;
@@ -346,6 +367,7 @@ function apply(ctx, config = {}) {
       assertOriginSessionUsable,
       defaultDomainId: currentDefaultDomainId,
       resolveWorkspaceService: () => readService(ctx, WORKSPACE_SERVICE),
+      resolveProjectIds,
     });
     const dispose = webServer.register({
       kind: "prefix",
@@ -743,6 +765,7 @@ function createOwnerHandler({
   assertOriginSessionUsable,
   defaultDomainId,
   resolveWorkspaceService,
+  resolveProjectIds,
 }) {
   return async (req, res, peer) => {
     try {
@@ -800,6 +823,58 @@ function createOwnerHandler({
                 rootCount: Number.isInteger(created.rootCount) ? created.rootCount : 0,
               },
             });
+            return;
+          }
+          return methodNotAllowed(res, "GET, POST");
+        }
+        case "project-ids": {
+          if (method !== "GET") return methodNotAllowed(res, "GET");
+          const projectIds = await resolveProjectIds();
+          sendJson(res, 200, { ok: true, projectIds });
+          return;
+        }
+        case "project-policy": {
+          if (method === "GET") {
+            const projectId = queryField(route.query, "projectId");
+            sendJson(res, 200, {
+              ok: true,
+              projectId,
+              permissions: store.projectPermissionPolicies(projectId),
+            });
+            return;
+          }
+          if (method === "POST") {
+            let projectId;
+            let permission;
+            let policy;
+            try {
+              const input = recordOf(await readJson(req, maxBodyBytes));
+              projectId = textField(input, "projectId");
+              permission = textField(input, "permission");
+              const raw = textField(input, "policy");
+              if (raw === "default") {
+                policy = null;
+              } else if (raw === "allow" || raw === "ask" || raw === "deny") {
+                policy = raw;
+              } else {
+                throw new Error("policy must be allow, ask, deny, or default");
+              }
+            } catch (error) {
+              if (error instanceof HttpError) throw error;
+              throw new HttpError(400, error instanceof Error ? error.message : "invalid request");
+            }
+            let view;
+            try {
+              view = store.setProjectPermissionPolicy({
+                projectId,
+                permission,
+                policy,
+                actor: OWNER_ACTOR,
+              });
+            } catch (error) {
+              throw new HttpError(400, error instanceof Error ? error.message : "invalid project policy");
+            }
+            sendJson(res, 200, { ok: true, policy: view });
             return;
           }
           return methodNotAllowed(res, "GET, POST");

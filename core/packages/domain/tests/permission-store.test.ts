@@ -2027,3 +2027,88 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("project-level permission policies default to the catalog and store owner overrides", () => {
+  const { store } = memoryStore();
+  try {
+    assert.equal(store.projectPermissionPolicy("p1", "key.issue"), "automatic");
+    assert.equal(store.projectPermissionPolicy("p1", "network"), "allow");
+    assert.equal(store.projectPermissionPolicy("p1", "remote.write"), "ask");
+    assert.deepEqual(store.projectPermissionPolicies("p1").map((row) => [row.permission, row.policy, row.override]), [
+      ["key.issue", "automatic", false],
+      ["network", "allow", false],
+      ["remote.write", "ask", false],
+    ]);
+    assert.deepEqual(store.projectPermissionProjectIds(), []);
+
+    const set = store.setProjectPermissionPolicy({
+      projectId: "p1",
+      permission: "key.issue",
+      policy: "deny",
+      actor: "owner@example",
+    });
+    assert.equal(set.policy, "deny");
+    assert.equal(set.override, true);
+    assert.equal(set.defaultPolicy, "automatic");
+    assert.equal(store.projectPermissionPolicy("p1", "key.issue"), "deny");
+    assert.deepEqual(store.projectPermissionProjectIds(), ["p1"]);
+    assert.equal(store.projectPermissionPolicy("p2", "key.issue"), "automatic");
+
+    store.setProjectPermissionPolicy({
+      projectId: "p1",
+      permission: "network",
+      policy: "deny",
+      actor: "owner@example",
+    });
+    const cleared = store.setProjectPermissionPolicy({
+      projectId: "p1",
+      permission: "key.issue",
+      policy: null,
+      actor: "owner@example",
+    });
+    assert.equal(cleared.policy, "automatic");
+    assert.equal(cleared.override, false);
+    assert.equal(cleared.defaultPolicy, "automatic");
+    assert.equal(store.projectPermissionPolicy("p1", "key.issue"), "automatic");
+    assert.deepEqual(store.projectPermissionProjectIds(), ["p1"]);
+
+    assert.throws(
+      () => store.setProjectPermissionPolicy({
+        projectId: "p1",
+        permission: "secret.use" as never,
+        policy: "deny",
+        actor: "owner@example",
+      }),
+      /unknown project permission/,
+    );
+    assert.throws(
+      () => store.setProjectPermissionPolicy({
+        projectId: "p1",
+        permission: "network",
+        policy: "automatic" as never,
+        actor: "owner@example",
+      }),
+      /must be allow, ask, or deny/,
+    );
+    assert.throws(
+      () => store.setProjectPermissionPolicy({
+        projectId: " ",
+        permission: "network",
+        policy: "deny",
+        actor: "owner@example",
+      }),
+      /projectId is required/,
+    );
+    assert.throws(
+      () => store.setProjectPermissionPolicy({
+        projectId: "p1",
+        permission: "network",
+        policy: "deny",
+        actor: " ",
+      }),
+      /actor is required/,
+    );
+  } finally {
+    store.close();
+  }
+});

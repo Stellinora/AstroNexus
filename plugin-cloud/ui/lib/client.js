@@ -261,6 +261,31 @@ window.__ModuleLoader__.load({
 				"workspace.tab.usage": "权限使用",
 				"workspace.tab.episodes": "记忆片段",
 				"workspace.tab.domains": "身份域",
+				"workspace.tab.projects": "项目权限",
+				"workspace.projects.hint": "按项目 ID 配置项目级权限；未设置时使用默认值，可手动输入项目 ID。",
+				"workspace.projects.enforcementHint": "当前只有 key.issue 在设备任务签发临时模型凭据时生效（ask 按拒绝处理）；network 与 remote.write 目前只保存策略，尚未执行。",
+				"workspace.projects.projectLabel": "项目 ID",
+				"workspace.projects.projectPlaceholder": "例如 acme-web",
+				"workspace.projects.load": "读取策略",
+				"workspace.projects.loading": "正在读取项目权限…",
+				"workspace.projects.error.load": "暂时无法读取项目权限，请稍后重试。",
+				"workspace.projects.forbidden": "当前账号无权访问项目权限（仅 owner 可用）。",
+				"workspace.projects.empty.title": "还没有可配置的项目。",
+				"workspace.projects.empty.hint": "项目 ID 来自任务与记忆作用域；也可以在上方手动输入。",
+				"workspace.projects.save": "保存",
+				"workspace.projects.saving": "正在保存…",
+				"workspace.projects.saved": "策略已保存。",
+				"workspace.projects.error.save": "保存策略失败，请稍后重试。",
+				"permission.project.keyIssue.label": "临时模型凭据（key.issue）",
+				"permission.project.keyIssue.description": "无本地可用模型 key 时，允许运行时签发临时模型凭据。",
+				"permission.project.network.label": "出站网络（network）",
+				"permission.project.network.description": "下载依赖、调用外部 API 等出站网络访问。",
+				"permission.project.remoteWrite.label": "外部持久写入（remote.write）",
+				"permission.project.remoteWrite.description": "git push、创建 PR、发布包、发消息等对外部产生持久副作用的操作。",
+				"permission.project.policy.default": "默认",
+				"permission.project.policy.allow": "允许",
+				"permission.project.policy.ask": "询问",
+				"permission.project.policy.deny": "拒绝",
 				"workspace.error.403": "当前账号无权执行此操作（仅 owner 可用）。",
 				"workspace.error.404": "目标不存在或已被清理。",
 				"workspace.usage.source.authorize": "授权校验",
@@ -725,6 +750,31 @@ window.__ModuleLoader__.load({
 				"workspace.tab.usage": "Permission usage",
 				"workspace.tab.episodes": "Memory episodes",
 				"workspace.tab.domains": "Domains",
+				"workspace.tab.projects": "Project permissions",
+				"workspace.projects.hint": "Configure project-level permissions by project ID; unset uses defaults. A project ID can be entered manually.",
+				"workspace.projects.enforcementHint": "Only key.issue is enforced when a device task is issued a temporary model credential (ask fails closed); network and remote.write currently store policy only and are not enforced.",
+				"workspace.projects.projectLabel": "Project ID",
+				"workspace.projects.projectPlaceholder": "e.g. acme-web",
+				"workspace.projects.load": "Load policies",
+				"workspace.projects.loading": "Loading project permissions…",
+				"workspace.projects.error.load": "Cannot read project permissions. Please retry.",
+				"workspace.projects.forbidden": "This account cannot access project permissions (owner only).",
+				"workspace.projects.empty.title": "No projects to configure yet.",
+				"workspace.projects.empty.hint": "Project IDs come from tasks and memory scopes; you can also enter one above.",
+				"workspace.projects.save": "Save",
+				"workspace.projects.saving": "Saving…",
+				"workspace.projects.saved": "Policy saved.",
+				"workspace.projects.error.save": "Cannot save the policy. Please retry.",
+				"permission.project.keyIssue.label": "Temporary model credential (key.issue)",
+				"permission.project.keyIssue.description": "Allow the runtime to issue a temporary model credential when no usable local model key exists.",
+				"permission.project.network.label": "Outbound network (network)",
+				"permission.project.network.description": "Outbound network access for downloading dependencies and calling external APIs.",
+				"permission.project.remoteWrite.label": "External persistent writes (remote.write)",
+				"permission.project.remoteWrite.description": "Git push, pull requests, package releases and messages with persistent external effects.",
+				"permission.project.policy.default": "Default",
+				"permission.project.policy.allow": "Allow",
+				"permission.project.policy.ask": "Ask",
+				"permission.project.policy.deny": "Deny",
 				"workspace.error.403": "This account cannot perform this action (owner only).",
 				"workspace.error.404": "The target does not exist or was removed.",
 				"workspace.usage.source.authorize": "Authorization check",
@@ -6447,6 +6497,299 @@ window.__ModuleLoader__.load({
 			});
 		}
 
+		const PROJECT_PERMISSION_KEYS = ["key.issue", "network", "remote.write"];
+		const PROJECT_PERMISSION_LABELS = {
+			"key.issue": "permission.project.keyIssue.label",
+			network: "permission.project.network.label",
+			"remote.write": "permission.project.remoteWrite.label",
+		};
+		const PROJECT_PERMISSION_DESCRIPTIONS = {
+			"key.issue": "permission.project.keyIssue.description",
+			network: "permission.project.network.description",
+			"remote.write": "permission.project.remoteWrite.description",
+		};
+
+		function projectPermissionLabel(permission, t = defaultTranslate) {
+			return permissionLabel(permission, PROJECT_PERMISSION_LABELS, t);
+		}
+
+		function projectPermissionDescription(permission, t = defaultTranslate) {
+			const key = PROJECT_PERMISSION_DESCRIPTIONS[permission];
+			return key === undefined ? "" : t(key);
+		}
+
+		function projectPolicyOptions(permission, t = defaultTranslate) {
+			const values = permission === "key.issue"
+				? ["default", "allow", "deny", "ask"]
+				: ["default", "allow", "ask", "deny"];
+			return values.map((value) => ({
+				value,
+				label: t("permission.project.policy." + value),
+			}));
+		}
+
+		function ProjectPermissionsPanel(props) {
+			const t = componentTranslator(props && props.t);
+			const [projectIds, setProjectIds] = useState([]);
+			const [projectId, setProjectId] = useState("");
+			const [permissions, setPermissions] = useState([]);
+			const [drafts, setDrafts] = useState({});
+			const [loaded, setLoaded] = useState(false);
+			const [loading, setLoading] = useState(true);
+			const [saving, setSaving] = useState("");
+			const [error, setError] = useState("");
+			const [forbidden, setForbidden] = useState(false);
+			const [notice, setNotice] = useState("");
+			const [reloadToken, setReloadToken] = useState(0);
+
+			const adopt = (payload) => {
+				const rows = permissionObjects(payload && payload.permissions);
+				setPermissions(rows);
+				const nextDrafts = {};
+				for (const row of rows) {
+					const permission = permissionText(row.permission, t).trim();
+					if (permission === "") continue;
+					nextDrafts[permission] = row.override === true ? permissionText(row.policy, t).trim() : "default";
+				}
+				setDrafts(nextDrafts);
+				setLoaded(true);
+				setError("");
+				setForbidden(false);
+				setNotice("");
+			};
+
+			const reportFailure = (failure) => {
+				const status = failure && typeof failure.status === "number" ? failure.status : 0;
+				if (status === 403) {
+					setForbidden(true);
+					setError("");
+				} else if (status === 401) {
+					setError(t("common.sessionExpired"));
+				} else {
+					setError(t("workspace.projects.error.load"));
+				}
+			};
+
+			const fetchPolicy = async (wanted, signal) => {
+				const payload = await permissionRequestJson(
+					PERMISSION_API + "/project-policy?projectId=" + encodeURIComponent(wanted),
+					signal === undefined ? {} : { signal },
+					t,
+				);
+				adopt(payload);
+			};
+
+			useEffect(() => {
+				let alive = true;
+				const controller = new AbortController();
+				setLoading(true);
+				(async () => {
+					try {
+						const payload = await permissionRequestJson(
+							PERMISSION_API + "/project-ids",
+							{ signal: controller.signal },
+							t,
+						);
+						if (!alive) return;
+						const ids = (Array.isArray(payload && payload.projectIds) ? payload.projectIds : [])
+							.map((value) => permissionText(value, t).trim())
+							.filter((value) => value !== "");
+						setProjectIds(ids);
+						const wanted = projectId.trim() !== "" ? projectId.trim() : (ids[0] || "");
+						setProjectId(wanted);
+						if (wanted === "") {
+							setPermissions([]);
+							setDrafts({});
+							setLoaded(true);
+							setError("");
+							setForbidden(false);
+							return;
+						}
+						await fetchPolicy(wanted, controller.signal);
+					} catch (failure) {
+						if (!alive || (failure && failure.name === "AbortError")) return;
+						reportFailure(failure);
+					} finally {
+						if (alive) setLoading(false);
+					}
+				})();
+				return () => {
+					alive = false;
+					controller.abort();
+				};
+			}, [reloadToken]);
+
+			const loadProject = async () => {
+				const wanted = projectId.trim();
+				if (wanted === "" || loading) return;
+				setLoading(true);
+				setNotice("");
+				try {
+					await fetchPolicy(wanted);
+				} catch (failure) {
+					reportFailure(failure);
+				} finally {
+					setLoading(false);
+				}
+			};
+
+			const savePolicy = async (permission) => {
+				const wanted = projectId.trim();
+				if (wanted === "" || saving !== "") return;
+				setSaving(permission);
+				setNotice("");
+				setError("");
+				try {
+					const payload = await permissionRequestJson(PERMISSION_API + "/project-policy", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							projectId: wanted,
+							permission,
+							policy: drafts[permission] || "default",
+						}),
+					}, t);
+					const view = permissionObject(payload && payload.policy);
+					setPermissions((rows) => rows.map((row) =>
+						permissionText(row.permission, t) === permissionText(view.permission, t) ? view : row));
+					setDrafts((values) => ({
+						...values,
+						[permission]: view.override === true ? permissionText(view.policy, t).trim() : "default",
+					}));
+					setLoaded(true);
+					setNotice(t("workspace.projects.saved"));
+				} catch (failure) {
+					const status = failure && typeof failure.status === "number" ? failure.status : 0;
+					if (status === 403) setForbidden(true);
+					else setError(t("workspace.projects.error.save"));
+				} finally {
+					setSaving("");
+				}
+			};
+
+			const hasProject = projectId.trim() !== "";
+			const showEmpty = loaded && permissions.length === 0 && !hasProject;
+
+			return jsx("div", {
+				className: "astronexus-ws-panel",
+				children: [
+					jsx("div", {
+						className: "astronexus-ws-toolbar",
+						children: [
+							jsx("p", { className: "astronexus-ws-hint", children: t("workspace.projects.hint") }),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn",
+								disabled: loading,
+								onClick: () => setReloadToken((value) => value + 1),
+								children: loading ? t("common.refreshing") : t("common.refresh"),
+							}),
+						],
+					}),
+					jsx("div", {
+						className: "astronexus-ws-toolbar",
+						children: [
+							jsx("label", {
+								className: "astronexus-perm-field",
+								children: [
+									jsx("span", { className: "astronexus-perm-label", children: t("workspace.projects.projectLabel") }),
+									jsx("input", {
+										type: "text",
+										className: "astronexus-perm-input",
+										list: "astronexus-project-ids",
+										value: projectId,
+										placeholder: t("workspace.projects.projectPlaceholder"),
+										autoComplete: "off",
+										spellCheck: false,
+										disabled: loading,
+										onChange: (event) => setProjectId(event.target.value),
+									}),
+									jsx("datalist", {
+										id: "astronexus-project-ids",
+										children: projectIds.map((id) => jsx("option", { key: id, value: id })),
+									}),
+								],
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn",
+								disabled: loading || projectId.trim() === "",
+								onClick: () => { void loadProject(); },
+								children: loading ? t("common.refreshing") : t("workspace.projects.load"),
+							}),
+						],
+					}),
+					forbidden
+						? jsx("p", { className: "astronexus-ws-error", role: "alert", children: t("workspace.projects.forbidden") })
+						: null,
+					error !== ""
+						? jsx("p", { className: "astronexus-ws-error", role: "status", children: error })
+						: null,
+					notice !== ""
+						? jsx("p", { className: "astronexus-ws-hint", role: "status", children: notice })
+						: null,
+					loading && permissions.length === 0 && !forbidden
+						? jsx("p", { className: "astronexus-ws-hint", role: "status", children: t("workspace.projects.loading") })
+						: null,
+					showEmpty
+						? jsx("div", {
+							className: "astronexus-ws-empty",
+							children: [
+								jsx("p", { children: t("workspace.projects.empty.title") }),
+								jsx("p", { children: t("workspace.projects.empty.hint") }),
+							],
+						})
+						: permissions.length > 0
+							? jsx("ul", {
+								className: "astronexus-ws-list",
+								children: permissions.map((row) => {
+									const permission = permissionText(row.permission, t).trim();
+									const value = drafts[permission] || "default";
+									return jsx("li", {
+										key: permission,
+										className: "astronexus-ws-project-row",
+										children: [
+											jsx("div", {
+												className: "astronexus-perm-meta-item",
+												children: [
+													jsx("span", { className: "astronexus-perm-meta-key", children: projectPermissionLabel(permission, t) }),
+													jsx("span", { className: "astronexus-perm-meta-value", children: projectPermissionDescription(permission, t) }),
+												],
+											}),
+											jsx("label", {
+												className: "astronexus-perm-field",
+												children: [
+													jsx("span", { className: "astronexus-perm-label", children: t("workspace.projects.projectLabel") }),
+													jsx("select", {
+														className: "astronexus-perm-input",
+														value,
+														disabled: saving !== "",
+														onChange: (event) => {
+															const next = event.target.value;
+															setDrafts((values) => ({ ...values, [permission]: next }));
+														},
+														children: projectPolicyOptions(permission, t).map((option) =>
+															jsx("option", { key: option.value, value: option.value, children: option.label })),
+													}),
+												],
+											}),
+											jsx("button", {
+												type: "button",
+												className: "astronexus-ws-btn",
+												disabled: saving !== "" || loading,
+												onClick: () => { void savePolicy(permission); },
+												children: saving === permission ? t("workspace.projects.saving") : t("workspace.projects.save"),
+											}),
+										],
+									});
+								}),
+							})
+							: null,
+					jsx("p", { className: "astronexus-ws-hint", children: t("workspace.projects.enforcementHint") }),
+				],
+			});
+		}
+
 		function WorkspaceUsageCard({ usage, t: providedT }) {
 			const t = componentTranslator(providedT);
 			return jsx("li", {
@@ -7249,6 +7592,7 @@ window.__ModuleLoader__.load({
 				{ id: "usage", label: t("workspace.tab.usage") },
 				{ id: "episodes", label: t("workspace.tab.episodes") },
 				{ id: "domains", label: t("workspace.tab.domains") },
+				{ id: "projects", label: t("workspace.tab.projects") },
 			];
 			return jsx("section", {
 				className: "astronexus-ws-root",
@@ -7285,7 +7629,9 @@ window.__ModuleLoader__.load({
 									? jsx(WorkspaceUsagePanel, { key: "usage", t })
 									: tab === "episodes"
 										? jsx(WorkspaceEpisodePanel, { key: "episodes", t })
-										: jsx(WorkspaceDomainsPanel, { key: "domains", t }),
+										: tab === "domains"
+											? jsx(WorkspaceDomainsPanel, { key: "domains", t })
+											: jsx(ProjectPermissionsPanel, { key: "projects", t }),
 							}),
 						],
 					}),
@@ -8047,6 +8393,9 @@ window.__ModuleLoader__.load({
 			permissionHistoryRow,
 			permissionWorkspaceTarget,
 			permissionWorkspaceOptions,
+			projectPermissionLabel,
+			projectPermissionDescription,
+			projectPolicyOptions,
 			permissionNotificationPermission,
 			permissionNotificationDecision,
 			permissionNewPending,
@@ -8108,6 +8457,10 @@ window.__ModuleLoader__.load({
 			WorkspaceDomainCard,
 			WorkspaceDomainList,
 			WorkspaceDomainsPanel,
+			ProjectPermissionsPanel,
+			projectPermissionLabel,
+			projectPermissionDescription,
+			projectPolicyOptions,
 			WorkspaceUsageCard,
 			WorkspaceEpisodeCard,
 			WorkspaceSection,

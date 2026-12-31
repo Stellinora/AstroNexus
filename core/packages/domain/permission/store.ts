@@ -35,9 +35,38 @@ import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_DOMAIN_ID, normalizeDomainId, resolveDomainQuery } from "../scope.ts";
 import type { DomainQuery } from "../scope.ts";
 import { ensureDomainColumn } from "../identity/schema.ts";
+import {
+  PROJECT_PERMISSIONS,
+  isProjectPermissionName,
+  type ProjectPermissionName,
+} from "./file-policy.ts";
 
 /** The grant kinds a requester may ask for; `deny` is an answer, not a grant. */
 export type GrantKind = "permanent" | "single" | "paragraph" | "task";
+
+/** Owner-overridable project-level permission policy. Unset uses the catalog default. */
+export type ProjectPermissionPolicy = "allow" | "ask" | "deny";
+
+/** Effective policy for a project: an override or the catalog default (which may be automatic). */
+export type EffectiveProjectPermissionPolicy = ProjectPermissionPolicy | "automatic";
+
+export interface ProjectPermissionPolicyInput {
+  readonly projectId: string;
+  readonly permission: ProjectPermissionName;
+  /** `null` removes the override and returns the project to the catalog default. */
+  readonly policy: ProjectPermissionPolicy | null;
+  readonly actor: string;
+}
+
+export interface ProjectPermissionPolicyView {
+  readonly projectId: string;
+  readonly permission: ProjectPermissionName;
+  readonly policy: EffectiveProjectPermissionPolicy;
+  readonly defaultPolicy: EffectiveProjectPermissionPolicy;
+  readonly override: boolean;
+  readonly updatedAt: number | null;
+  readonly updatedBy: string | null;
+}
 
 /** Lifecycle of a permission request. */
 export type RequestStatus = "pending" | "answered" | "delivered" | "expired" | "cancelled";
@@ -384,6 +413,17 @@ export const REQUEST_HISTORY_DEFAULTS = {
 
 const KINDS: readonly GrantKind[] = ["permanent", "single", "paragraph", "task"];
 
+const PROJECT_POLICY_SCHEMA = `
+CREATE TABLE IF NOT EXISTS permission_project_policy (
+  project_id TEXT NOT NULL,
+  permission TEXT NOT NULL,
+  policy TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL,
+  PRIMARY KEY (project_id, permission)
+);
+`;
+
 const TABLES = `
 CREATE TABLE IF NOT EXISTS permission_request (
   request_id TEXT PRIMARY KEY,
@@ -564,6 +604,7 @@ export class SqlitePermissionStore {
     this.#db.exec(INDEXES);
     this.#db.exec(USAGE_SCHEMA);
     this.#migrateUsage();
+    this.#db.exec(PROJECT_POLICY_SCHEMA);
     this.#now = options.now ?? (() => Date.now());
     const requestTtlMs = options.requestTtlMs ?? DEFAULTS.requestTtlMs;
     const singleMaxAgeMs = options.singleMaxAgeMs ?? DEFAULTS.singleMaxAgeMs;
@@ -1347,6 +1388,84 @@ export class SqlitePermissionStore {
     return this.#grant(requireId(grantId, "grantId"));
   }
 
+  /** Effective project-level policy: an owner override, otherwise the catalog default. */
+  projectPermissionPolicy(
+    projectId: string,
+    permission: ProjectPermissionName,
+  ): EffectiveProjectPermissionPolicy {
+    const id = projectPermissionId(projectId);
+    const name = projectPermissionName(permission);
+    const row = this.#db
+      .prepare("SELECT policy FROM permission_project_policy WHERE project_id = ? AND permission = ?")
+      .get(id, name) as unknown as { readonly policy: string } | undefined;
+    return row === undefined ? PROJECT_PERMISSIONS[name].defaultPolicy : row.policy as ProjectPermissionPolicy;
+  }
+
+  /** Every project-level permission for one project, with defaults and override metadata. */
+  projectPermissionPolicies(projectId: string): readonly ProjectPermissionPolicyView[] {
+    const id = projectPermissionId(projectId);
+    const rows = this.#db
+      .prepare("SELECT permission, policy, updated_at, updated_by FROM permission_project_policy WHERE project_id = ?")
+      .all(id) as unknown as {
+        readonly permission: string;
+        readonly policy: string;
+        readonly updated_at: number;
+        readonly updated_by: string;
+      }[];
+    const byPermission = new Map(rows.map((row) => [row.permission, row]));
+    return (Object.keys(PROJECT_PERMISSIONS) as ProjectPermissionName[]).map((permission) => {
+      const row = byPermission.get(permission);
+      const defaultPolicy = PROJECT_PERMISSIONS[permission].defaultPolicy;
+      return {
+        projectId: id,
+        permission,
+        policy: row === undefined ? defaultPolicy : row.policy as ProjectPermissionPolicy,
+        defaultPolicy,
+        override: row !== undefined,
+        updatedAt: row === undefined ? null : Number(row.updated_at),
+        updatedBy: row === undefined ? null : row.updated_by,
+      };
+    });
+  }
+
+  /** Project ids that have at least one stored policy override. */
+  projectPermissionProjectIds(): readonly string[] {
+    const rows = this.#db
+      .prepare("SELECT DISTINCT project_id FROM permission_project_policy ORDER BY project_id")
+      .all() as unknown as { readonly project_id: string }[];
+    return rows.map((row) => row.project_id);
+  }
+
+  /** Set or clear one project-level permission override. Only an owner-authenticated caller. */
+  setProjectPermissionPolicy(input: ProjectPermissionPolicyInput): ProjectPermissionPolicyView {
+    const projectId = projectPermissionId(input.projectId);
+    const permission = projectPermissionName(input.permission);
+    const actor = requireText(input.actor, "actor");
+    if (input.policy === null) {
+      return this.#transaction(() => {
+        this.#db
+          .prepare("DELETE FROM permission_project_policy WHERE project_id = ? AND permission = ?")
+          .run(projectId, permission);
+        return this.projectPermissionPolicies(projectId).find((row) => row.permission === permission)!;
+      });
+    }
+    if (input.policy !== "allow" && input.policy !== "ask" && input.policy !== "deny") {
+      throw new Error("project permission policy must be allow, ask, or deny");
+    }
+    const now = this.#now();
+    return this.#transaction(() => {
+      this.#db
+        .prepare(
+          `INSERT INTO permission_project_policy (project_id, permission, policy, updated_at, updated_by)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(project_id, permission) DO UPDATE SET
+             policy = excluded.policy, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+        )
+        .run(projectId, permission, input.policy, now, actor);
+      return this.projectPermissionPolicies(projectId).find((row) => row.permission === permission)!;
+    });
+  }
+
   close(): void {
     if (this.#db.isOpen === false) return;
     this.#db.close();
@@ -1800,6 +1919,17 @@ function requireId(value: unknown, label: string): string {
 function requireText(value: unknown, label: string): string {
   if (typeof value !== "string" || value.trim() === "") throw new Error(`${label} is required`);
   return value.trim();
+}
+
+function projectPermissionId(value: unknown): string {
+  const id = requireText(value, "projectId");
+  if (id.length > 200) throw new Error("projectId is too long (max 200 characters)");
+  return id;
+}
+
+function projectPermissionName(value: unknown): ProjectPermissionName {
+  if (!isProjectPermissionName(value)) throw new Error("unknown project permission name");
+  return value;
 }
 
 /**

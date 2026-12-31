@@ -33,7 +33,7 @@ function staticDevice(agentId) {
   };
 }
 
-async function harness() {
+async function harness(options = {}) {
   const dir = mkdtempSync(join(tmpdir(), "astronexus-device-temp-key-"));
   const routes = [];
   const disposers = [];
@@ -43,6 +43,7 @@ async function harness() {
   let gateway;
   let now = START_NOW;
   const ctx = {
+    ...(options.permissions === undefined ? {} : { astronexusPermissions: options.permissions }),
     webServer: {
       register(registration) {
         routes.push(registration);
@@ -185,6 +186,44 @@ test("claim delivers the real upstream key in the envelope and records an audite
     assert.equal(JSON.stringify(keys).includes(SECRET), false);
     assert.equal(JSON.stringify(audit).includes(SECRET), false);
     assert.equal(JSON.stringify(await h.gateway.tasks.get(task.taskId)).includes(SECRET), false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("project key.issue policy can deny or fail closed before a temporary key is issued", async () => {
+  const policies = { "p-deny": "deny", "p-ask": "ask", "p-allow": "allow" };
+  const h = await harness({
+    permissions: {
+      projectPermissionPolicy: (projectId, permission) => {
+        assert.equal(permission, "key.issue");
+        return policies[projectId] ?? "automatic";
+      },
+    },
+  });
+  try {
+    const denied = await h.submit({ projectId: "p-deny" });
+    const deniedEnvelope = await h.claim();
+    assert.equal(deniedEnvelope.taskId, denied.taskId);
+    assert.equal("temporaryKey" in deniedEnvelope, false);
+    assert.equal(h.gateway.temporaryKeys.listKeys(`task:${denied.taskId}`).length, 0);
+    const denyAudit = h.gateway.temporaryKeys.listAudit(`task:${denied.taskId}`);
+    assert.equal(denyAudit.at(-1)?.decision, "deny");
+    assert.equal(denyAudit.at(-1)?.reason, "project-policy-denied");
+
+    const ask = await h.submit({ projectId: "p-ask" });
+    const askEnvelope = await h.claim();
+    assert.equal(askEnvelope.taskId, ask.taskId);
+    assert.equal("temporaryKey" in askEnvelope, false);
+    assert.equal(
+      h.gateway.temporaryKeys.listAudit(`task:${ask.taskId}`).at(-1)?.reason,
+      "project-policy-ask",
+    );
+
+    const allowed = await h.submit({ projectId: "p-allow" });
+    const allowedEnvelope = await h.claim();
+    assert.equal(allowedEnvelope.taskId, allowed.taskId);
+    assert.equal(allowedEnvelope.temporaryKey.apiKey, SECRET);
   } finally {
     await h.close();
   }
