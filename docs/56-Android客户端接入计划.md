@@ -89,7 +89,7 @@
   - 通知深链：新增 `astronexus://session/<sessionId>`，同时兼容旧 `dshmobile://host/current/session/<sessionId>`；`MainActivity` 等 Gateway 连接后调用 `SessionStore.openSession`。
   - 长连接优先：`NotificationObserver` 与 `PushRepository` 共享 `LongConnectionNotifications`；App 连接存活时，DSH 原生审批/提问/会话完成由长连接通知显示，UnifiedPush 同 session/channel 在 30 秒内不重复；通知 ID 对齐，后到的通知覆盖先到的。
   - 推送长连接（App 自有 SSE）：新增 Android `PushStreamClient` / `PushStreamRunner`（`GET /client/push/stream`，Gateway bearer + 401 refresh、断线退避重连、多行 `data:` / `: keepalive` 解析，流式调用无读超时）；`PushRepository` 在 Gateway 已连接且推送启用时启动，禁用 / 分发器注销 / 移除 host / 断连时停止，回调复用 `onMessage`；同一 host 不重复建流、切换 host 会重连。App 进程存活时 AN owner attention events 走该长连接，UnifiedPush 保留为进程被杀后的兜底。
-  - Owner 控制台：Gateway 连接时 Settings 显示 “Gateway” 卡片，进入后可查看 devices / tasks / sessions / domains（分别调用 `/_astronexus/devices/list`、`tasks/list`、`sessions/list`、`domains`）；非终态任务可在确认后取消（`POST /_astronexus/tasks/cancel`）。其他写操作与权限管理仍归 Web UI。
+  - Owner 控制台：Gateway 连接时 Settings 显示 “Gateway” 卡片，进入后可查看 devices / tasks / sessions / domains（分别调用 `/_astronexus/devices/list`、`tasks/list`、`sessions/list`、`domains`）；非终态任务可在确认后取消（`POST /_astronexus/tasks/cancel`），设备可在确认后撤销（`POST /_astronexus/devices/revoke`）。其他写操作与权限管理仍归 Web UI。
   - 通知设置：Settings 增加“通知设置”入口（`NotificationSettingsScreen` / `NotificationSettingsViewModel`）：系统通知总开关状态与跳转、按分类跳转系统通知设置、应用内提醒开关、后台长连接开关、UnifiedPush 推送入口和状态；从系统设置返回时自动刷新状态。
   - Android：新增 `astronexus` flavor：`applicationId = com.astronexus.mobile`、应用名 AstroNexus、AN 轨道图标；不包含内置 harness / updater / Play Billing / tips。
   - 删除上游 `github` / `play` flavor，只保留 `astronexus`；`src/github` / `src/play` 源码目录保留但不再参与编译。
@@ -109,7 +109,7 @@
   - 修复发布 `android-v0.1.2`（2027-01-01）：Android 模拟器（Windows AVD + mock harness + 本地 Gateway）实测发现 Gateway unary RPC 的 `Authorization` 漏了 `Bearer ` 前缀，导致登录成功后所有 `/api/*` 都 401；`3fbf66d` 修复。模拟器已验证：owner 配对码登录、session/list、workspace/follow、聊天发送、Settings、通知设置。
   - Gateway：`node --test plugin-cloud/client-gateway/tests/push.test.js plugin-cloud/client-gateway/tests/push-outbox.test.js plugin-cloud/client-gateway/tests/push-unifiedpush.test.js plugin-cloud/client-gateway/tests/config.test.js` 通过（39/39）；全量 client-gateway 测试 142/142。
 - 未完成：
-  - devices / tasks / sessions / domains 目前有 owner 控制台（查看 + 任务取消）；其余写操作（设备改名/撤销/路由配置、会话归档/删除/导出等）与完整管理 UI 尚未接入（push stream 已覆盖这些源的 attention 通知）；权限管理归 Web UI，Android 不提供权限面板/API 权限设置。
+  - devices / tasks / sessions / domains 目前有 owner 控制台（查看 + 任务取消 + 设备撤销）；其余写操作（设备改名/路由配置、会话归档/删除/导出、域管理等）与完整管理 UI 尚未接入（push stream 已覆盖这些源的 attention 通知）；权限管理归 Web UI，Android 不提供权限面板/API 权限设置。
   - iOS targets、旧 harness / relay / Termux 源码仍在仓库（AN flavor 不打包它们）。
   - 正式 release keystore 已生成并由 release owner 本机保管，不入库；`android-v0.1.2` 已发布，但 `mobile/.github/workflows/release.yml` 尚未在 GitHub Actions 实际跑过（本次由本机构建/上传）。
   - 当前 AN Android 版本为 `0.1.2`；本地构建 fallback 仍是上游 `0.27.1`，release 通过 `DSH_VERSION_NAME` 设置版本。
