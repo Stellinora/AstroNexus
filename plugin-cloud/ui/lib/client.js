@@ -111,7 +111,8 @@ window.__ModuleLoader__.load({
 				"permission.workspace.submit": "加入并授权",
 				"permission.workspace.createSubmit": "创建并加入",
 				"permission.workspace.newWorkspaceLabel": "新工作区名称",
-				"permission.workspace.createHint": "没有工作区时，将新建一个空工作区并把该目录加入。",
+				"permission.workspace.createHint": "将新建一个空工作区并把该目录加入。",
+				"permission.workspace.newOption": "＋ 新建工作区",
 				"permission.paragraph.stopWhenLabel": "段落权限的停止条件（必填）",
 				"permission.paragraph.placeholder": "例如：完成本次迁移后",
 				"permission.paragraph.requiredHint": "为空不能提交段落授予；请填写停止条件。",
@@ -574,7 +575,8 @@ window.__ModuleLoader__.load({
 				"permission.workspace.submit": "Add and grant",
 				"permission.workspace.createSubmit": "Create and add",
 				"permission.workspace.newWorkspaceLabel": "New workspace name",
-				"permission.workspace.createHint": "With no workspace yet, a new empty workspace is created and this directory is added to it.",
+				"permission.workspace.createHint": "Creates a new empty workspace and adds this directory to it.",
+				"permission.workspace.newOption": "＋ New workspace",
 				"permission.paragraph.stopWhenLabel": "Stop condition for paragraph permission (required)",
 				"permission.paragraph.placeholder": "For example: after this migration finishes",
 				"permission.paragraph.requiredHint": "A paragraph grant needs a stop condition.",
@@ -3675,6 +3677,25 @@ window.__ModuleLoader__.load({
 			};
 		}
 
+		const NEW_WORKSPACE_CHOICE = "__new_workspace__";
+
+		function permissionWorkspaceOptions(workspaces, canCreate, t = defaultTranslate) {
+			const options = permissionObjects(workspaces).map((workspace) => {
+				const id = permissionText(workspace.workspaceId, t).trim();
+				return {
+					id,
+					label: permissionText(workspace.name, t).trim() || id,
+				};
+			}).filter((option) => option.id !== "");
+			if (canCreate) {
+				options.push({
+					id: NEW_WORKSPACE_CHOICE,
+					label: t("permission.workspace.newOption"),
+				});
+			}
+			return options;
+		}
+
 		function PendingRequestCard({ request, onAnswer, t: providedT, workspaces = [], onCreateWorkspace }) {
 			const t = componentTranslator(providedT);
 			const [busy, setBusy] = useState(false);
@@ -3694,7 +3715,8 @@ window.__ModuleLoader__.load({
 			const workspaceChoices = Array.isArray(workspaces) ? workspaces : [];
 			const workspaceAvailable = workspaceTarget !== null
 				&& (workspaceChoices.length > 0 || typeof onCreateWorkspace === "function");
-			const workspaceReady = workspaceChoices.length > 0
+			const workspaceCreating = workspaceId === NEW_WORKSPACE_CHOICE;
+			const workspaceReady = workspaceChoices.length > 0 && !workspaceCreating
 				? workspaceId.trim() !== ""
 				: workspaceNewName.trim() !== "" && typeof onCreateWorkspace === "function";
 
@@ -3752,7 +3774,7 @@ window.__ModuleLoader__.load({
 				if (busy || !workspaceReady) return;
 				const path = workspacePath.trim();
 				if (path === "") return;
-				if (workspaceChoices.length > 0) {
+				if (workspaceChoices.length > 0 && !workspaceCreating) {
 					const workspace = workspaceId.trim();
 					if (workspace === "") return;
 					await submit("grant", "task", undefined, { workspaceRoot: buildWorkspaceRoot(workspace) });
@@ -3926,7 +3948,7 @@ window.__ModuleLoader__.load({
 						? jsx("div", {
 							className: "astronexus-perm-editor",
 							children: [
-								workspaceChoices.length > 0
+								workspaceChoices.length > 0 && !workspaceCreating
 									? jsx("label", {
 										className: "astronexus-perm-field",
 										children: [
@@ -3935,12 +3957,19 @@ window.__ModuleLoader__.load({
 												className: "astronexus-perm-input",
 												value: workspaceId,
 												disabled: busy,
-												onChange: (event) => setWorkspaceId(event.target.value),
-												children: workspaceChoices.map((workspace) => {
-													const id = permissionText(workspace.workspaceId, t).trim();
-													const label = permissionText(workspace.name, t).trim() || id;
-													return jsx("option", { key: id, value: id, children: label });
-												}),
+												onChange: (event) => {
+													setWorkspaceId(event.target.value);
+													if (event.target.value !== NEW_WORKSPACE_CHOICE) setWorkspaceNewName("");
+												},
+												children: permissionWorkspaceOptions(
+													workspaceChoices,
+													typeof onCreateWorkspace === "function",
+													t,
+												).map((option) => jsx("option", {
+													key: option.id,
+													value: option.id,
+													children: option.label,
+												})),
 											}),
 										],
 									})
@@ -3959,7 +3988,7 @@ window.__ModuleLoader__.load({
 											}),
 										],
 									}),
-								workspaceChoices.length === 0
+								workspaceChoices.length === 0 || workspaceCreating
 									? jsx("span", { className: "astronexus-perm-hint", children: t("permission.workspace.createHint") })
 									: null,
 								jsx("label", {
@@ -4020,7 +4049,7 @@ window.__ModuleLoader__.load({
 											className: "astronexus-perm-btn astronexus-perm-btn--primary",
 											disabled: busy || !canSubmit || !workspaceReady || workspacePath.trim() === "",
 											onClick: submitWorkspace,
-											children: workspaceChoices.length > 0
+											children: workspaceChoices.length > 0 && !workspaceCreating
 												? t("permission.workspace.submit")
 												: t("permission.workspace.createSubmit"),
 										}),
@@ -8017,6 +8046,7 @@ window.__ModuleLoader__.load({
 			permissionHistoryView,
 			permissionHistoryRow,
 			permissionWorkspaceTarget,
+			permissionWorkspaceOptions,
 			permissionNotificationPermission,
 			permissionNotificationDecision,
 			permissionNewPending,

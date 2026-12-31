@@ -682,6 +682,23 @@ test("pending request cards offer adding a file request to a workspace when one 
 		false,
 		"the workspace action must not be offered when there is no workspace",
 	);
+
+	const { permissionWorkspaceOptions, __i18nTest: i18n } = await loadClientModule();
+	assert.deepEqual(
+		permissionWorkspaceOptions([
+			{ workspaceId: "ws-1", name: "acme" },
+			{ workspaceId: "ws-2", name: "beta" },
+		], true, i18n.translateFor("en")),
+		[
+			{ id: "ws-1", label: "acme" },
+			{ id: "ws-2", label: "beta" },
+			{ id: "__new_workspace__", label: "＋ New workspace" },
+		],
+	);
+	assert.deepEqual(
+		permissionWorkspaceOptions([{ workspaceId: "ws-1", name: "acme" }], false, i18n.translateFor("en")),
+		[{ id: "ws-1", label: "acme" }],
+	);
 });
 
 test("pending request cards can create a first workspace when none exists", async () => {
