@@ -408,16 +408,21 @@ async function applyTaskTemporaryKey(ctx, provider, temporaryKey, log, taskId) {
     return noop;
   }
   if (typeof credentials.describe === "function") {
+    let info;
     try {
-      const info = await credentials.describe(apiKeyEnv);
-      if (info?.configured === true) {
-        // BYOK: the device already has a usable provider credential; the cloud task key is
-        // the fallback only when no local key exists.
-        return noop;
-      }
-    } catch {
-      // A describe failure must not silently discard a local credential: fall back to the
-      // old apply/restore path, which removes only the value it wrote anyway.
+      info = await credentials.describe(apiKeyEnv);
+    } catch (error) {
+      // Unknown local credential state is not evidence that the credential is absent. Writing
+      // the task key here could overwrite a local BYOK value and then clear it after the task.
+      log.warn(
+        `task ${taskId}: temporary key not applied because the local credential state for ${apiKeyEnv} could not be checked: ${messageOf(error)}`,
+      );
+      return noop;
+    }
+    if (info?.configured === true) {
+      // BYOK: the device already has a usable provider credential; the cloud task key is
+      // the fallback only when no local key exists.
+      return noop;
     }
   }
   try {

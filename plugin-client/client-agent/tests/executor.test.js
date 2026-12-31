@@ -1636,6 +1636,48 @@ test("a task temporaryKey does not override a usable local provider credential",
   }
 });
 
+test("a temporaryKey is not applied when the local credential state cannot be checked", async () => {
+  const tree = makeTempTree();
+  const ref = "ASTRO_TEST_UNREADABLE_PROVIDER_KEY";
+  try {
+    const store = makeWritableCredentialStore("sk-local-file");
+    store.describe = async (source) => {
+      store.calls.push({ op: "describe", ref: source });
+      throw new Error("credential store unavailable");
+    };
+    let seenDuringAgent;
+    const host = createFakeHost({
+      configEditor: makePiAiConfigEditor("task-provider", ref),
+      credentials: store,
+    });
+    const executor = createLocalAgentExecutor(host.ctx, {
+      hooks: {
+        prepareAgent: () => {
+          seenDuringAgent = store.stored;
+        },
+      },
+    });
+    const outcome = await executor.execute(
+      {
+        taskId: "task-describe-failure",
+        objective: "say hello",
+        cwd: null,
+        model: "task-model",
+        provider: "task-provider",
+        temporaryKey: { apiKey: "sk-temporary-123456", keyId: "key-1", expiresAt: Date.now() + 60_000 },
+      },
+      { settings: settingsFor(tree.root) },
+    );
+
+    assert.equal(outcome.kind, "done");
+    assert.equal(seenDuringAgent, "sk-local-file");
+    assert.equal(store.stored, "sk-local-file");
+    assert.equal(store.calls.some((call) => call.op === "set" || call.op === "unset"), false);
+  } finally {
+    rmSync(tree.temp, { recursive: true, force: true });
+  }
+});
+
 test("a task temporaryKey is cleared after a failed or cancelled task", async () => {
   const tree = makeTempTree();
   const ref = "ASTRO_TEST_FAIL_PROVIDER_KEY";
