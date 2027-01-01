@@ -25,6 +25,8 @@ window.__ModuleLoader__.load({
 				identityError: "无法读取身份域，请稍后重试。",
 				identityEmpty: "没有可用的身份域。",
 				identityDefault: "默认",
+				identitySearch: "搜索身份域",
+				identityNoResults: "没有匹配的身份域。",
 				identityCreateError: "创建身份域会话失败：{message}",
 			}),
 			en: Object.freeze({
@@ -43,6 +45,8 @@ window.__ModuleLoader__.load({
 				identityError: "Could not read identity domains. Try again later.",
 				identityEmpty: "No identity domains available.",
 				identityDefault: "Default",
+				identitySearch: "Search identity domains",
+				identityNoResults: "No matching identity domains.",
 				identityCreateError: "Could not create the identity session: {message}",
 			}),
 		});
@@ -97,6 +101,10 @@ window.__ModuleLoader__.load({
 		const IDENTITY_ICON_PATHS = Object.freeze([
 			["circle", Object.freeze({ cx: "8", cy: "5.5", r: "2.5" })],
 			["path", Object.freeze({ d: "M3 13.5c0-2.2 2.2-3.8 5-3.8s5 1.6 5 3.8" })],
+		]);
+		const SEARCH_ICON_PATHS = Object.freeze([
+			["circle", Object.freeze({ cx: "7", cy: "7", r: "4" })],
+			["path", Object.freeze({ d: "M10 10l3.5 3.5" })],
 		]);
 
 		function svgGlyph(paths, className) {
@@ -417,58 +425,128 @@ window.__ModuleLoader__.load({
 }
 
 .astronexus-identity-menu {
+  box-sizing: border-box;
   position: absolute;
   left: 0;
-  bottom: calc(100% + 6px);
-  z-index: 1000;
-  min-width: 220px;
-  max-width: 320px;
+  bottom: calc(100% + 4px);
+  z-index: 1100;
+  min-width: min(216px, calc(100vw - 24px));
+  max-width: min(360px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
   padding: 4px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-md, 10px);
-  background: var(--dsw-alias-bg-overlay);
-  box-shadow: var(--dsw-shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.12));
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-overlay));
+  -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter, blur(16px));
+  backdrop-filter: var(--dsw-menu-backdrop-filter, blur(16px));
+  box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.12));
+  overflow-y: auto;
+  --dsh-menu-row-height: 34px;
 }
 
-.astronexus-identity-menu-item {
+.astronexus-identity-search {
+  flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
   width: 100%;
-  min-width: 0;
-  padding: 7px 8px;
-  border: 0;
-  border-radius: var(--dsw-radius-sm);
+  height: calc(var(--dsh-menu-row-height) + 3px + 0.5px);
+  margin: 0;
+  margin-block-end: 3px;
+  padding: 0 8px 3px;
+  box-sizing: border-box;
+  border-block-end: 0.5px solid var(--dsw-alias-border-l2);
   background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 18px;
-  text-align: left;
-  cursor: pointer;
+  color: var(--dsw-alias-label-tertiary);
+  overflow: hidden;
 }
 
-.astronexus-identity-menu-item:hover,
-.astronexus-identity-menu-item:focus-visible {
+.astronexus-identity-search-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  color: var(--dsw-alias-menu-icon);
+}
+
+.astronexus-identity-search-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.astronexus-identity-search-input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.astronexus-identity-search-input::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.astronexus-identity-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: var(--dsh-menu-row-height);
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .astronexus-identity-menu-row:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.astronexus-identity-menu-row:focus-visible:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
   outline: none;
 }
 
-.astronexus-identity-menu-item[aria-checked="true"] {
-  color: var(--dsw-alias-state-business-primary);
+.astronexus-identity-menu-row:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
-.astronexus-identity-menu-item:disabled {
-  color: var(--dsw-alias-label-dimmed);
-  cursor: default;
+.astronexus-identity-menu-icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-menu-icon);
+}
+
+.astronexus-identity-menu-icon svg {
+  width: 14px;
+  height: 14px;
 }
 
 .astronexus-identity-menu-label {
-  flex: 1 1 auto;
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -476,25 +554,30 @@ window.__ModuleLoader__.load({
 }
 
 .astronexus-identity-menu-check {
+  flex: none;
   display: inline-flex;
-  flex: 0 0 auto;
-  color: currentColor;
+  width: 14px;
+  height: 14px;
+  color: var(--dsw-alias-label-primary);
 }
 
 .astronexus-identity-menu-check svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
 }
 
-.astronexus-identity-menu-empty,
-.astronexus-identity-menu-error {
-  padding: 8px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
+.astronexus-identity-menu-status {
+  box-sizing: border-box;
+  min-block-size: var(--dsh-menu-row-height);
+  display: flex;
+  align-items: center;
+  padding: 6px 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
 }
 
-.astronexus-identity-menu-error {
+.astronexus-identity-menu-status--error {
   color: var(--dsw-alias-state-error-primary);
 }
 
@@ -765,6 +848,7 @@ div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"][aria-exp
 			const [error, setError] = useState("");
 			const [actionError, setActionError] = useState("");
 			const [busy, setBusy] = useState(false);
+			const [query, setQuery] = useState("");
 			const [position, setPosition] = useState(null);
 			const rootRef = useRef(null);
 			const triggerRef = useRef(null);
@@ -840,13 +924,17 @@ div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"][aria-exp
 				? identityDomainLabel(selectedDomain, defaultDomainId, translate)
 				: translate("identityLabel");
 
+			useEffect(() => {
+				if (!open) setQuery("");
+			}, [open]);
+
 			const placeMenu = () => {
 				if (typeof window === "undefined" || !triggerRef.current) return;
 				const rect = triggerRef.current.getBoundingClientRect();
-				const width = 240;
+				const width = 280;
 				setPosition({
-					left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
-					bottom: Math.max(8, window.innerHeight - rect.top + 6),
+					left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
+					bottom: Math.max(12, window.innerHeight - rect.top + 4),
 				});
 			};
 
@@ -899,6 +987,13 @@ div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"][aria-exp
 				}
 			};
 
+			const normalizedQuery = query.trim().toLowerCase();
+			const filteredDomains = normalizedQuery === ""
+				? domains
+				: domains.filter((domain) => (
+					identityDomainLabel(domain, defaultDomainId, translate).toLowerCase().includes(normalizedQuery)
+				));
+			const showSearch = domains.length > 1 && !loading && error === "";
 			const menu = open ? jsx("div", {
 				ref: menuRef,
 				className: "astronexus-identity-menu",
@@ -908,21 +1003,57 @@ div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"][aria-exp
 				role: "menu",
 				"aria-label": translate("identityMenuAria"),
 				children: [
+					showSearch
+						? jsx("div", {
+							key: "search",
+							className: "astronexus-identity-search",
+							children: [
+								jsx("span", {
+									key: "icon",
+									className: "astronexus-identity-search-icon",
+									"aria-hidden": true,
+									children: svgGlyph(SEARCH_ICON_PATHS, "astronexus-identity-glyph"),
+								}),
+								jsx("input", {
+									key: "input",
+									type: "text",
+									className: "astronexus-identity-search-input",
+									value: query,
+									placeholder: translate("identitySearch"),
+									"aria-label": translate("identitySearch"),
+									autoComplete: "off",
+									spellCheck: false,
+									onChange: (event) => setQuery(event.target.value),
+								}),
+							],
+						})
+						: null,
 					loading
-						? jsx("div", { key: "loading", className: "astronexus-identity-menu-empty", children: translate("identityLoading") })
+						? jsx("div", { key: "loading", className: "astronexus-identity-menu-status", role: "status", children: translate("identityLoading") })
 						: error !== ""
-							? jsx("div", { key: "error", className: "astronexus-identity-menu-error", role: "alert", children: error })
-							: domains.length === 0
-								? jsx("div", { key: "empty", className: "astronexus-identity-menu-empty", children: translate("identityEmpty") })
-								: domains.map((domain) => jsx("button", {
+							? jsx("div", { key: "error", className: "astronexus-identity-menu-status astronexus-identity-menu-status--error", role: "alert", children: error })
+							: filteredDomains.length === 0
+								? jsx("div", {
+									key: "empty",
+									className: "astronexus-identity-menu-status",
+									role: "status",
+									children: normalizedQuery !== "" ? translate("identityNoResults") : translate("identityEmpty"),
+								})
+								: filteredDomains.map((domain) => jsx("button", {
 									key: domain.id,
 									type: "button",
 									role: "menuitemradio",
 									"aria-checked": effectiveId === domain.id,
 									disabled: busy || domain.archived === true,
-									className: "astronexus-identity-menu-item",
+									className: "astronexus-identity-menu-row",
 									onClick: () => { void choose(domain.id); },
 									children: [
+										jsx("span", {
+											key: "icon",
+											className: "astronexus-identity-menu-icon",
+											"aria-hidden": true,
+											children: svgGlyph(IDENTITY_ICON_PATHS, "astronexus-identity-glyph"),
+										}),
 										jsx("span", {
 											key: "label",
 											className: "astronexus-identity-menu-label",
@@ -939,7 +1070,12 @@ div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"][aria-exp
 									],
 								})),
 					actionError !== ""
-						? jsx("div", { key: "action-error", className: "astronexus-identity-menu-error", role: "alert", children: actionError })
+						? jsx("div", {
+							key: "action-error",
+							className: "astronexus-identity-menu-status astronexus-identity-menu-status--error",
+							role: "alert",
+							children: actionError,
+						})
 						: null,
 				],
 			}) : null;
@@ -956,7 +1092,7 @@ div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"][aria-exp
 						"aria-label": translate("identityMenuAria"),
 						"aria-haspopup": "menu",
 						"aria-expanded": open,
-						title: label,
+						title: actionError !== "" ? actionError : (error !== "" ? error : label),
 						disabled: busy,
 						onClick: () => {
 							if (open) setOpen(false);

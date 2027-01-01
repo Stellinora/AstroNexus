@@ -49,6 +49,26 @@ function loadClientModule() {
 						},
 					};
 				}
+				if (id === "@deepseek-ai/dsh-client-ui-primitives/client") {
+					return {
+						Menu(props) {
+							return {
+								type: "div",
+								props: {
+									"data-identity-menu": "",
+									open: props.open,
+									items: props.items,
+									selectedId: props.selectedId,
+									onSelect: props.onSelect,
+									onClose: props.onClose,
+									side: props.side,
+									portal: props.portal,
+									search: props.search,
+								},
+							};
+						},
+					};
+				}
 				throw new Error("unexpected require from client.js: " + id);
 			});
 			assert.ok(module.__modeTest, "identity client.js did not export __modeTest");
@@ -144,6 +164,8 @@ function englishTranslate(key, params) {
 		identityError: "Could not read identity domains. Try again later.",
 		identityEmpty: "No identity domains available.",
 		identityDefault: "Default",
+		identitySearch: "Search identity domains",
+		identityNoResults: "No matching identity domains.",
 		identityCreateError: "Could not create the identity session: {message}",
 	};
 	return applyParams(Object.prototype.hasOwnProperty.call(en, key) ? en[key] : key, params);
@@ -317,7 +339,7 @@ test("identity selector renders a hero trigger and its loading menu", async () =
 	assert.ok(menu, "identity selector menu did not open");
 	assert.equal(menu.props["aria-label"], "Choose identity domain");
 	assert.match(
-		findByClass(menu, "astronexus-identity-menu-empty").props.children,
+		findByClass(menu, "astronexus-identity-menu-status").props.children,
 		/Loading identity domains/,
 	);
 });
