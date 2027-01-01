@@ -16,10 +16,9 @@ window.__ModuleLoader__.load({
 				modePlanDescription: "计划：只读探索与设计",
 				modeChatDescription: "对话：只读问答",
 				modeBuildDescription: "构建：正常执行",
-				planModeOnAria: "计划模式已开启，点击关闭",
 				modeMenuAria: "会话模式：{mode}",
+				modeMenuLabel: "会话模式",
 				unknownModeCommand: "未知命令：/mode {mode}",
-				unknownPlanOffCommand: "未知命令：/plan off",
 			}),
 			en: Object.freeze({
 				modePlan: "Plan",
@@ -28,10 +27,9 @@ window.__ModuleLoader__.load({
 				modePlanDescription: "Plan: read-only exploration and design",
 				modeChatDescription: "Chat: read-only Q&A",
 				modeBuildDescription: "Build: normal execution",
-				planModeOnAria: "Plan mode is on; click to turn it off",
 				modeMenuAria: "Session mode: {mode}",
+				modeMenuLabel: "Session mode",
 				unknownModeCommand: "unknown command: /mode {mode}",
-				unknownPlanOffCommand: "unknown command: /plan off",
 			}),
 		});
 		const MODE_LABEL_KEYS = Object.freeze({
@@ -62,21 +60,145 @@ window.__ModuleLoader__.load({
 			));
 		}
 
+		// The mode artwork follows currentColor, so the trigger and menu rows
+		// tint the glyphs with their own text color.
+		const MODE_ICON_PATHS = Object.freeze({
+			plan: Object.freeze([
+				["rect", Object.freeze({ x: "3", y: "2.5", width: "10", height: "11", rx: "2" })],
+				["path", Object.freeze({ d: "M5.5 5.5h5M5.5 8h5M5.5 10.5h3" })],
+			]),
+			chat: Object.freeze([
+				["path", Object.freeze({ d: "M2.5 3.5h11a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1H7.5L4.5 13v-2H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" })],
+				["path", Object.freeze({ d: "M5 6h6M5 8.5h4" })],
+			]),
+			build: Object.freeze([
+				["path", Object.freeze({ d: "M5.5 4.5 2.5 8l3 3.5" })],
+				["path", Object.freeze({ d: "M10.5 4.5 13.5 8l-3 3.5" })],
+				["path", Object.freeze({ d: "M9.5 3 6.5 13" })],
+			]),
+		});
+		const CHEVRON_PATHS = Object.freeze([
+			["path", Object.freeze({ d: "m4 6 4 4 4-4" })],
+		]);
+		const CHECK_PATHS = Object.freeze([
+			["path", Object.freeze({ d: "m3.5 8.5 3 3 6-7" })],
+		]);
+
+		function svgGlyph(paths, className) {
+			return jsx("svg", {
+				className,
+				viewBox: "0 0 16 16",
+				width: 16,
+				height: 16,
+				fill: "none",
+				stroke: "currentColor",
+				strokeWidth: 1.3,
+				strokeLinecap: "round",
+				strokeLinejoin: "round",
+				"aria-hidden": true,
+				focusable: "false",
+				children: paths.map(([tag, attributes], index) => jsx(tag, {
+					key: `glyph-${index}`,
+					...attributes,
+				})),
+			});
+		}
+
+		function modeIcon(mode, className) {
+			return svgGlyph(MODE_ICON_PATHS[mode] || MODE_ICON_PATHS.build, className);
+		}
+
+		function describeModes(translate) {
+			return MODE_ORDER.map((id) => ({
+				id,
+				label: translate(MODE_LABEL_KEYS[id]),
+				description: translate(MODE_DESCRIPTION_KEYS[id]),
+			}));
+		}
+
 		const css = `
 .astronexus-mode-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   min-width: 0;
+}
+
+.astronexus-mode-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 220px;
+  height: 28px;
+  padding: 0 4px 0 12px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .astronexus-mode-trigger:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.astronexus-mode-trigger:focus-visible {
+  box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+}
+
+.astronexus-mode-trigger:disabled {
+  color: var(--dsw-alias-label-dimmed);
+  cursor: default;
+}
+
+.astronexus-mode-trigger-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.astronexus-mode-trigger-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.astronexus-mode-trigger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.astronexus-mode-chevron {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--dsw-alias-label-caption);
+  transition: transform 120ms ease;
+}
+
+.astronexus-mode-chevron svg {
+  width: 16px;
+  height: 16px;
+}
+
+.astronexus-mode-chevron--open {
+  transform: rotate(180deg);
 }
 
 .astronexus-mode-menu {
   position: absolute;
   left: 0;
   bottom: calc(100% + 6px);
-  z-index: 40;
-  min-width: 120px;
+  z-index: 1000;
+  min-width: 248px;
+  max-width: 320px;
   padding: 4px;
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-md, 10px);
@@ -90,17 +212,17 @@ window.__ModuleLoader__.load({
 .astronexus-mode-menu-item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  height: 30px;
-  padding: 0 10px;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
   border: 0;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 13px;
-  line-height: 20px;
+  line-height: 18px;
   text-align: left;
   cursor: pointer;
 }
@@ -113,76 +235,55 @@ window.__ModuleLoader__.load({
 
 .astronexus-mode-menu-item--selected {
   color: var(--dsw-alias-state-business-primary);
+}
+
+.astronexus-mode-menu-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.astronexus-mode-menu-item--selected .astronexus-mode-menu-icon {
+  color: currentColor;
+}
+
+.astronexus-mode-menu-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.astronexus-mode-menu-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.astronexus-mode-menu-label {
+  font-size: 13px;
+  line-height: 18px;
   font-weight: 500;
+}
+
+.astronexus-mode-menu-description {
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .astronexus-mode-check {
-  font-size: 12px;
-  line-height: 1;
-}
-
-.astronexus-mode-chip {
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  min-width: 34px;
-  padding: 0 8px;
-  border: none;
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-bg-module-platform);
-  color: var(--dsw-alias-label-secondary);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 20px;
-  cursor: pointer;
+  flex: 0 0 auto;
+  color: currentColor;
 }
 
-.astronexus-mode-chip--plan {
-  background: var(--dsw-alias-state-business-tertiary);
-  color: var(--dsw-alias-state-business-primary);
-}
-
-.astronexus-mode-chip--chat {
-  color: var(--dsw-alias-label-secondary);
-}
-
-@media (hover: hover) {
-  .astronexus-mode-chip:hover:not(:disabled) {
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-  .astronexus-mode-chip--plan:hover:not(:disabled) {
-    background: color-mix(
-      in srgb,
-      var(--dsw-alias-state-business-tertiary),
-      var(--dsw-alias-state-business-primary) 6%
-    );
-  }
-}
-
-.astronexus-mode-chip:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
-}
-
-.astronexus-mode-chip:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.astronexus-mode-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.75;
-}
-
-.astronexus-mode-caret {
-  font-size: 10px;
-  line-height: 1;
-  opacity: 0.65;
+.astronexus-mode-check svg {
+  width: 16px;
+  height: 16px;
 }
 
 .astronexus-mode-error {
@@ -190,9 +291,24 @@ window.__ModuleLoader__.load({
   font-size: 12px;
   line-height: 18px;
 }
+
+/* Narrow composer: the mode text collapses while the icon stays visible. */
+@container (max-width: 460px) {
+  .astronexus-mode-trigger-icon ~ .astronexus-mode-trigger-label {
+    display: none;
+  }
+}
 `;
 
-		function ModeChip({ sessionId, useProjection, useAccess, locked, setMode, exitPlan, t }) {
+		function ModeSelector({
+			sessionId,
+			useProjection,
+			useAccess,
+			useDocumentPortal,
+			locked,
+			setMode,
+			t,
+		}) {
 			const translate = typeof t === "function" ? t : fallbackTranslate;
 			const stored = useProjection("astronexusMode");
 			const plan = useProjection("plan");
@@ -200,33 +316,66 @@ window.__ModuleLoader__.load({
 			const [open, setOpen] = useState(false);
 			const [busy, setBusy] = useState(false);
 			const [error, setError] = useState(null);
+			const [position, setPosition] = useState(null);
 			const rootRef = useRef(null);
+			const triggerRef = useRef(null);
+			const menuRef = useRef(null);
+			const itemRefs = useRef([]);
+			const Portal = typeof useDocumentPortal === "function" ? useDocumentPortal() : null;
 
 			const storedMode = stored && (stored.mode === "chat" || stored.mode === "build") ? stored.mode : null;
 			const planActive = plan !== undefined && plan !== null && (plan.active === true || plan.pending === true);
 			const mode = planActive ? "plan" : (storedMode ?? "build");
 			const available = storedMode !== null || planActive;
+			const triggerDisabled = locked === true || busy || !canExecute;
+			const items = describeModes(translate);
 
 			useEffect(() => {
 				setOpen(false);
 				setError(null);
 			}, [sessionId, locked]);
 
+			const placeMenu = () => {
+				if (typeof window === "undefined" || !triggerRef.current) return;
+				const rect = triggerRef.current.getBoundingClientRect();
+				const width = 280;
+				const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+				setPosition({ left, bottom: Math.max(8, window.innerHeight - rect.top + 6) });
+			};
+			const openMenu = () => {
+				if (triggerDisabled) return;
+				placeMenu();
+				setOpen(true);
+			};
+
 			useEffect(() => {
 				if (!open) return undefined;
+				const selected = MODE_ORDER.indexOf(mode);
+				const node = itemRefs.current[selected >= 0 ? selected : 0];
+				if (node && typeof node.focus === "function") node.focus();
 				const onPointerDown = (event) => {
-					if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false);
+					const insideRoot = rootRef.current && rootRef.current.contains(event.target);
+					const insideMenu = menuRef.current && menuRef.current.contains(event.target);
+					if (!insideRoot && !insideMenu) setOpen(false);
 				};
 				const onKeyDown = (event) => {
-					if (event.key === "Escape") setOpen(false);
+					if (event.key !== "Escape") return;
+					setOpen(false);
+					if (triggerRef.current && typeof triggerRef.current.focus === "function") {
+						triggerRef.current.focus();
+					}
 				};
 				document.addEventListener("mousedown", onPointerDown);
 				document.addEventListener("keydown", onKeyDown);
+				window.addEventListener("resize", placeMenu);
+				window.addEventListener("scroll", placeMenu, true);
 				return () => {
 					document.removeEventListener("mousedown", onPointerDown);
 					document.removeEventListener("keydown", onKeyDown);
+					window.removeEventListener("resize", placeMenu);
+					window.removeEventListener("scroll", placeMenu, true);
 				};
-			}, [open]);
+			}, [open, mode]);
 
 			const change = async (next) => {
 				if (busy || next === mode) return;
@@ -242,94 +391,138 @@ window.__ModuleLoader__.load({
 				}
 			};
 
-			if (!available) {
-				// If our host projection is unavailable while DSH plan mode is active,
-				// keep a minimal exit affordance instead of hiding the native plan chip.
-				if (!planActive) return null;
-				const exit = async () => {
-					if (busy) return;
-					setBusy(true);
-					setError(null);
-					try {
-						const failure = await exitPlan();
-						if (failure) setError(failure);
-					} catch (failure) {
-						setError(failure instanceof Error ? failure.message : String(failure));
-					} finally {
-						setBusy(false);
-					}
-				};
-				return jsx("span", {
-					className: "astronexus-mode-wrap",
+			const choose = (next) => {
+				setOpen(false);
+				if (next === mode) return;
+				void change(next);
+			};
+
+			const moveFocus = (event) => {
+				const current = itemRefs.current.findIndex((node) => node === document.activeElement);
+				const from = current >= 0 ? current : Math.max(MODE_ORDER.indexOf(mode), 0);
+				let next = from;
+				switch (event.key) {
+					case "ArrowDown":
+						next = (from + 1) % items.length;
+						break;
+					case "ArrowUp":
+						next = (from - 1 + items.length) % items.length;
+						break;
+					case "Home":
+						next = 0;
+						break;
+					case "End":
+						next = items.length - 1;
+						break;
+					default:
+						return;
+				}
+				event.preventDefault();
+				const node = itemRefs.current[next];
+				if (node && typeof node.focus === "function") node.focus();
+			};
+
+			if (!available) return null;
+
+			const menu = open ? jsx("div", {
+				ref: menuRef,
+				className: "astronexus-mode-menu",
+				style: position
+					? { position: "fixed", left: position.left, bottom: position.bottom }
+					: undefined,
+				role: "menu",
+				"aria-label": translate("modeMenuLabel"),
+				onKeyDown: moveFocus,
+				children: items.map((item, index) => jsx("button", {
+					key: item.id,
+					ref: (node) => { itemRefs.current[index] = node; },
+					type: "button",
+					role: "menuitemradio",
+					"aria-checked": mode === item.id,
+					tabIndex: -1,
+					className: "astronexus-mode-menu-item"
+						+ (mode === item.id ? " astronexus-mode-menu-item--selected" : ""),
+					onClick: () => { choose(item.id); },
 					children: [
-						jsx("button", {
-							key: "chip",
-							type: "button",
-							className: "astronexus-mode-chip astronexus-mode-chip--plan",
-							"aria-label": translate("planModeOnAria"),
-							disabled: locked === true || busy || !canExecute,
-							onClick: () => { void exit(); },
-							children: translate(MODE_LABEL_KEYS.plan),
+						jsx("span", {
+							key: "icon",
+							className: "astronexus-mode-menu-icon",
+							"aria-hidden": true,
+							children: modeIcon(item.id, "astronexus-mode-glyph"),
 						}),
-						error !== null ? jsx("span", {
-							key: "error",
-							className: "astronexus-mode-error",
-							role: "status",
-							title: error,
-							children: error,
+						jsx("span", {
+							key: "text",
+							className: "astronexus-mode-menu-text",
+							children: [
+								jsx("span", {
+									key: "label",
+									className: "astronexus-mode-menu-label",
+									children: item.label,
+								}),
+								jsx("span", {
+									key: "description",
+									className: "astronexus-mode-menu-description",
+									children: item.description,
+								}),
+							],
+						}),
+						mode === item.id ? jsx("span", {
+							key: "check",
+							className: "astronexus-mode-check",
+							"aria-hidden": true,
+							children: svgGlyph(CHECK_PATHS, "astronexus-mode-glyph"),
 						}) : null,
 					],
-				});
-			}
+				})),
+			}) : null;
 
-			const items = MODE_ORDER.map((id) => ({
-				id,
-				label: translate(MODE_LABEL_KEYS[id]),
-			}));
 			return jsx("span", {
 				ref: rootRef,
 				className: "astronexus-mode-wrap",
 				children: [
 					jsx("button", {
-						key: "chip",
+						key: "trigger",
+						ref: triggerRef,
 						type: "button",
-						className: "astronexus-mode-chip"
-							+ (mode === "plan" ? " astronexus-mode-chip--plan" : "")
-							+ (mode === "chat" ? " astronexus-mode-chip--chat" : ""),
+						className: "astronexus-mode-trigger",
 						"aria-label": translate("modeMenuAria", { mode: translate(MODE_LABEL_KEYS[mode]) }),
 						"aria-haspopup": "menu",
 						"aria-expanded": open,
-						disabled: locked === true || busy || !canExecute,
+						disabled: triggerDisabled,
 						title: translate(MODE_DESCRIPTION_KEYS[mode]),
-						onClick: () => setOpen((value) => !value),
+						onClick: () => {
+							if (open) setOpen(false);
+							else openMenu();
+						},
+						onKeyDown: (event) => {
+							if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+							event.preventDefault();
+							if (!open) openMenu();
+						},
 						children: [
-							jsx("span", { key: "dot", className: "astronexus-mode-dot", "aria-hidden": true }),
-							jsx("span", { key: "label", children: translate(MODE_LABEL_KEYS[mode]) }),
-							jsx("span", { key: "caret", className: "astronexus-mode-caret", "aria-hidden": true, children: "▾" }),
+							jsx("span", {
+								key: "icon",
+								className: "astronexus-mode-trigger-icon",
+								"aria-hidden": true,
+								children: modeIcon(mode, "astronexus-mode-glyph"),
+							}),
+							jsx("span", {
+								key: "label",
+								className: "astronexus-mode-trigger-label",
+								children: translate(MODE_LABEL_KEYS[mode]),
+							}),
+							jsx("span", {
+								key: "chevron",
+								className: "astronexus-mode-chevron"
+									+ (open ? " astronexus-mode-chevron--open" : ""),
+								"aria-hidden": true,
+								children: svgGlyph(CHEVRON_PATHS, "astronexus-mode-glyph"),
+							}),
 						],
 					}),
-					open ? jsx("div", {
-						key: "menu",
-						className: "astronexus-mode-menu",
-						role: "menu",
-						children: items.map((item) => jsx("button", {
-							key: item.id,
-							type: "button",
-							role: "menuitemradio",
-							"aria-checked": mode === item.id,
-							className: "astronexus-mode-menu-item" + (mode === item.id ? " astronexus-mode-menu-item--selected" : ""),
-							onClick: () => {
-								setOpen(false);
-								void change(item.id);
-							},
-							children: [
-								jsx("span", { key: "label", children: item.label }),
-								mode === item.id
-									? jsx("span", { key: "check", className: "astronexus-mode-check", "aria-hidden": true, children: "✓" })
-									: null,
-							],
-						})),
-					}) : null,
+					Portal && menu
+						? jsx(Portal, { key: "menu-portal", children: menu })
+						: menu,
 					error !== null ? jsx("span", {
 						key: "error",
 						className: "astronexus-mode-error",
@@ -339,6 +532,14 @@ window.__ModuleLoader__.load({
 					}) : null,
 				],
 			});
+		}
+
+		// The native DSH plan chip shares its single seat with this plugin. AN's
+		// mode selector is the only visible mode/plan control, so this nullable
+		// shadow entry occupies the seat at a lower priority; plan state itself
+		// stays in DSH plan mode and is still switched through /mode.
+		function PlanSeatSuppressor() {
+			return null;
 		}
 
 		function apply(ctx) {
@@ -361,8 +562,8 @@ window.__ModuleLoader__.load({
 				? ctx.locale.bind(NS)
 				: fallbackTranslate;
 			if (!ctx || !ctx.slots || typeof ctx.slots.inject !== "function") return;
-			ctx.slots.inject("conversation.input.plan", () => ctx.slots.register({
-				name: "conversation.input.plan",
+			ctx.slots.inject("conversation.input.permission", () => ctx.slots.register({
+				name: "conversation.input.permission",
 				priority: -1,
 				locale: NS,
 				inject: (sessionId) => ({
@@ -372,14 +573,12 @@ window.__ModuleLoader__.load({
 						if (result.value === undefined) return translate("unknownModeCommand", { mode });
 						return null;
 					},
-					exitPlan: async () => {
-						const result = await ctx.remote.commands.execute(sessionId, "/plan off", []);
-						if (!result.ok) return `${result.error.message} (${result.error.code})`;
-						if (result.value === undefined) return translate("unknownPlanOffCommand");
-						return null;
-					},
 				}),
-			}, ModeChip));
+			}, ModeSelector));
+			ctx.slots.inject("conversation.input.plan", () => ctx.slots.register({
+				name: "conversation.input.plan",
+				priority: -1,
+			}, PlanSeatSuppressor));
 		}
 
 		exports.__modeTest = Object.freeze({
@@ -387,6 +586,7 @@ window.__ModuleLoader__.load({
 			MODE_LABELS,
 			dictionaries,
 			modeLabel: (id) => MODE_LABELS[id] || id,
+			describeModes,
 		});
 		exports.apply = apply;
 		exports.inject = ["slots", "remote", "remote.commands", "locale"];

@@ -40,6 +40,17 @@
 # core/patches/0010 不再注册 /permission 命令，并拒绝 permissionPresets/set。
 - id: ui-permission
   disabled: true
+# Chat/Plan/Build 是唯一的可变模式选择；DSH Agent 预设对所有用户不可变，不暴露新建会话
+# 选择器、composer 选择器、头部标签或设置 section。host 的 agent-preset-registry 仍是
+# 会话创建来源（默认 standard），preset 声明和会话默认 pin 都不受影响。
+- id: ui-agent-preset
+  disabled: true
+# 侧栏“更多”菜单里的 DSH “浏览更多插件”和“创建你的插件”在本部署不需要；固定“插件”面板
+# 已承担插件管理入口。DSH 没有单独隐藏这两个动作的开关，禁用 entry-customization 会同时
+# 移除左侧栏“更多”、会话视图“更多”和右侧栏引导“更多”（以及未固定面板入口）。固定“插件”
+# 面板、AstroNexus 工作区、自动化任务等 sidebar.panellist 条目仍由各自注册直接渲染。
+- id: entry-customization
+  disabled: true
 
 # ---- AstroNexus web-only plugins: split out of the common bundle assembly layer ----
 # 主题/品牌（host 品牌路由 + client 品牌槽位）和剩余 UI（权限/设备/任务/会话删除）
