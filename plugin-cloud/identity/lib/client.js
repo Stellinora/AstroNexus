@@ -5,6 +5,7 @@ window.__ModuleLoader__.load({
 		const exports = module.exports;
 		const { jsx } = require("react/jsx-runtime");
 		const { useEffect, useRef, useState } = require("react");
+		const { Menu } = require("@deepseek-ai/dsh-client-ui-primitives/client");
 
 		const NS = "astronexusIdentity";
 		const MODE_ORDER = ["plan", "chat", "build"];
@@ -101,10 +102,6 @@ window.__ModuleLoader__.load({
 		const IDENTITY_ICON_PATHS = Object.freeze([
 			["circle", Object.freeze({ cx: "8", cy: "5.5", r: "2.5" })],
 			["path", Object.freeze({ d: "M3 13.5c0-2.2 2.2-3.8 5-3.8s5 1.6 5 3.8" })],
-		]);
-		const SEARCH_ICON_PATHS = Object.freeze([
-			["circle", Object.freeze({ cx: "7", cy: "7", r: "4" })],
-			["path", Object.freeze({ d: "M10 10l3.5 3.5" })],
 		]);
 
 		function svgGlyph(paths, className) {
@@ -838,7 +835,6 @@ div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"][aria-expanded="tru
 
 		function IdentityDomainSelector(props) {
 			const translate = typeof props?.t === "function" ? props.t : fallbackTranslate;
-			const Portal = typeof props?.useDocumentPortal === "function" ? props.useDocumentPortal() : null;
 			const [domains, setDomains] = useState([]);
 			const [defaultDomainId, setDefaultDomainId] = useState("");
 			const [selectedId, setSelectedId] = useState(() => getPendingIdentityDomain());
@@ -849,10 +845,8 @@ div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"][aria-expanded="tru
 			const [actionError, setActionError] = useState("");
 			const [busy, setBusy] = useState(false);
 			const [query, setQuery] = useState("");
-			const [position, setPosition] = useState(null);
 			const rootRef = useRef(null);
 			const triggerRef = useRef(null);
-			const menuRef = useRef(null);
 
 			useEffect(() => {
 				let alive = true;
@@ -928,42 +922,6 @@ div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"][aria-expanded="tru
 				if (!open) setQuery("");
 			}, [open]);
 
-			const placeMenu = () => {
-				if (typeof window === "undefined" || !triggerRef.current) return;
-				const rect = triggerRef.current.getBoundingClientRect();
-				const width = 280;
-				setPosition({
-					left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
-					bottom: Math.max(12, window.innerHeight - rect.top + 4),
-				});
-			};
-
-			useEffect(() => {
-				if (!open) return undefined;
-				const onPointerDown = (event) => {
-					const insideRoot = rootRef.current && rootRef.current.contains(event.target);
-					const insideMenu = menuRef.current && menuRef.current.contains(event.target);
-					if (!insideRoot && !insideMenu) setOpen(false);
-				};
-				const onKeyDown = (event) => {
-					if (event.key !== "Escape") return;
-					setOpen(false);
-					if (triggerRef.current && typeof triggerRef.current.focus === "function") {
-						triggerRef.current.focus();
-					}
-				};
-				document.addEventListener("mousedown", onPointerDown);
-				document.addEventListener("keydown", onKeyDown);
-				window.addEventListener("resize", placeMenu);
-				window.addEventListener("scroll", placeMenu, true);
-				return () => {
-					document.removeEventListener("mousedown", onPointerDown);
-					document.removeEventListener("keydown", onKeyDown);
-					window.removeEventListener("resize", placeMenu);
-					window.removeEventListener("scroll", placeMenu, true);
-				};
-			}, [open]);
-
 			const choose = async (domainId) => {
 				if (busy) return;
 				setBusy(true);
@@ -993,92 +951,33 @@ div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"][aria-expanded="tru
 				: domains.filter((domain) => (
 					identityDomainLabel(domain, defaultDomainId, translate).toLowerCase().includes(normalizedQuery)
 				));
-			const showSearch = domains.length > 1 && !loading && error === "";
-			const menu = open ? jsx("div", {
-				ref: menuRef,
-				className: "astronexus-identity-menu",
-				style: position
-					? { position: "fixed", left: position.left, bottom: position.bottom }
-					: undefined,
-				role: "menu",
-				"aria-label": translate("identityMenuAria"),
-				children: [
-					showSearch
-						? jsx("div", {
-							key: "search",
-							className: "astronexus-identity-search",
-							children: [
-								jsx("span", {
-									key: "icon",
-									className: "astronexus-identity-search-icon",
-									"aria-hidden": true,
-									children: svgGlyph(SEARCH_ICON_PATHS, "astronexus-identity-glyph"),
-								}),
-								jsx("input", {
-									key: "input",
-									type: "text",
-									className: "astronexus-identity-search-input",
-									value: query,
-									placeholder: translate("identitySearch"),
-									"aria-label": translate("identitySearch"),
-									autoComplete: "off",
-									spellCheck: false,
-									onChange: (event) => setQuery(event.target.value),
-								}),
-							],
-						})
-						: null,
-					loading
-						? jsx("div", { key: "loading", className: "astronexus-identity-menu-status", role: "status", children: translate("identityLoading") })
-						: error !== ""
-							? jsx("div", { key: "error", className: "astronexus-identity-menu-status astronexus-identity-menu-status--error", role: "alert", children: error })
-							: filteredDomains.length === 0
-								? jsx("div", {
-									key: "empty",
-									className: "astronexus-identity-menu-status",
-									role: "status",
-									children: normalizedQuery !== "" ? translate("identityNoResults") : translate("identityEmpty"),
-								})
-								: filteredDomains.map((domain) => jsx("button", {
-									key: domain.id,
-									type: "button",
-									role: "menuitemradio",
-									"aria-checked": effectiveId === domain.id,
-									disabled: busy || domain.archived === true,
-									className: "astronexus-identity-menu-row",
-									onClick: () => { void choose(domain.id); },
-									children: [
-										jsx("span", {
-											key: "icon",
-											className: "astronexus-identity-menu-icon",
-											"aria-hidden": true,
-											children: svgGlyph(IDENTITY_ICON_PATHS, "astronexus-identity-glyph"),
-										}),
-										jsx("span", {
-											key: "label",
-											className: "astronexus-identity-menu-label",
-											children: identityDomainLabel(domain, defaultDomainId, translate),
-										}),
-										effectiveId === domain.id
-											? jsx("span", {
-												key: "check",
-												className: "astronexus-identity-menu-check",
-												"aria-hidden": true,
-												children: svgGlyph(CHECK_PATHS, "astronexus-mode-glyph"),
-											})
-											: null,
-									],
-								})),
-					actionError !== ""
-						? jsx("div", {
-							key: "action-error",
-							className: "astronexus-identity-menu-status astronexus-identity-menu-status--error",
-							role: "alert",
-							children: actionError,
-						})
-						: null,
-				],
-			}) : null;
+			const menuItems = filteredDomains.map((domain) => ({
+				id: domain.id,
+				label: identityDomainLabel(domain, defaultDomainId, translate),
+				icon: svgGlyph(IDENTITY_ICON_PATHS, "astronexus-identity-glyph"),
+				disabled: busy || domain.archived === true,
+			}));
+			const menuOpen = open && !loading && error === "" && domains.length > 0;
+			const menu = jsx(Menu, {
+				key: "menu",
+				open: menuOpen,
+				anchor: null,
+				anchorRef: triggerRef,
+				items: menuItems,
+				selectedId: effectiveId,
+				onSelect: (id) => { void choose(id); },
+				onClose: () => setOpen(false),
+				side: "bottom",
+				portal: true,
+				maxVisibleRows: 6,
+				search: domains.length > 1 ? {
+					label: translate("identitySearch"),
+					value: query,
+					onChange: setQuery,
+					emptyMessage: translate("identityNoResults"),
+					skipAutoFocusOnTouch: true,
+				} : undefined,
+			});
 
 			return jsx("span", {
 				ref: rootRef,
@@ -1093,12 +992,11 @@ div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"][aria-expanded="tru
 						"aria-haspopup": "menu",
 						"aria-expanded": open,
 						title: actionError !== "" ? actionError : (error !== "" ? error : label),
-						disabled: busy,
+						disabled: busy || loading || error !== "" || domains.length === 0,
 						onClick: () => {
 							if (open) setOpen(false);
 							else {
 								setActionError("");
-								placeMenu();
 								setOpen(true);
 							}
 						},
@@ -1116,9 +1014,7 @@ div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"][aria-expanded="tru
 							}),
 						],
 					}),
-					Portal && menu
-						? jsx(Portal, { key: "menu-portal", children: menu })
-						: menu,
+					menu,
 				],
 			});
 		}

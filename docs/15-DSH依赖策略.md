@@ -14,9 +14,10 @@ DSH 是冻结平台，不是可替换运行时。当前冻结 `@deepseek-ai/dsh@
 | `core/packages/domain`、`protocol`、`schema` | 禁止 |
 | `plugin-cloud/*`、`plugin-client/*` | 禁止 |
 | `plugin-client/client-agent/` | 允许（host-only 例外，须声明 `engines.dsh`） |
+| `plugin-cloud/identity/lib/client.js` | 仅允许 `@deepseek-ai/dsh-client-ui-primitives/client`（复用工作区选择器的 UI Menu primitive） |
 | `infra/mcp/` | 禁止 |
 
-守卫：`pnpm run guard`（`.dependency-cruiser.cjs` 的 `no-dsh-outside-dsh-host`）。
+守卫：`pnpm run guard`（`.dependency-cruiser.cjs` 的 `no-dsh-outside-dsh-host` 与 `no-dsh-outside-dsh-host-identity`）。
 
 补丁：`core/patches/0001`–`0007`，登记在 `core/patches/README.md`，镜像构建时应用；先提上游，不接再 patch，满足内核语义/无 seam/上游拒绝/连续两版冲突才 fork。
 

@@ -326,7 +326,7 @@ test("identity client registers the mode selector in the permission seat and sup
 	}
 });
 
-test("identity selector renders a hero trigger and its loading menu", async () => {
+test("identity selector renders a hero trigger and uses the shared Menu", async () => {
 	const module = await loadClientModule();
 	const component = module.__identitySelectorTest.IdentityDomainSelector;
 	const renderer = createRenderer(component, { t: englishTranslate });
@@ -334,14 +334,15 @@ test("identity selector renders a hero trigger and its loading menu", async () =
 	assert.ok(trigger, "identity selector trigger missing");
 	assert.equal(trigger.props["aria-haspopup"], "menu");
 	assert.equal(findByClass(trigger, "astronexus-identity-trigger-label").props.children, "Identity domain");
-	trigger.props.onClick();
-	const menu = findAll(renderer.tree, (node) => node.props && node.props.role === "menu")[0];
-	assert.ok(menu, "identity selector menu did not open");
-	assert.equal(menu.props["aria-label"], "Choose identity domain");
-	assert.match(
-		findByClass(menu, "astronexus-identity-menu-status").props.children,
-		/Loading identity domains/,
-	);
+	assert.equal(trigger.props.disabled, true, "the trigger waits for the domain list");
+	const menu = findAll(
+		renderer.tree,
+		(node) => node.props && Array.isArray(node.props.items) && typeof node.props.onSelect === "function",
+	)[0];
+	assert.ok(menu, "identity selector must delegate its list to the shared Menu");
+	assert.equal(menu.props.open, false);
+	assert.equal(menu.props.side, "bottom");
+	assert.equal(menu.props.portal, true);
 });
 
 test("identity selector sets a pending domain for the next session creation", async () => {
