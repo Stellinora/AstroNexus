@@ -14,7 +14,7 @@
 
 ### Web UI（先做）
 
-位置：DSH Web UI 设置/连接区域的永久“Gateway 客户端与配对”页。
+位置：DSH Web UI 侧栏“AstroNexus 工作区”全局面板的“Gateway 配对”页签（永久页面；2027-01-01 起从 Settings 移入工作区）。
 
 - 生成配对码：标签、用途、过期时间；Web UI 配对页固定创建 `owner` 权限的配对码（手机 App 完整/最高权限），不暴露 `owner`/`chat` scope 选择。Gateway 自己的 `/client/auth/pairing` 仍保留配置默认（默认 `chat`），供独立客户端使用。
 - 展示 code 与 `qrPayload`（仅创建时一次）；复制；过期提示。
@@ -60,7 +60,7 @@ Web UI 使用 DSH Web 同源管理接口（Phase 1 已实现，cloud 0.3.1）：
 - `qrPayload` 的 `gateway` 取 `pairing.gatewayUrl`；未配置时取 Gateway 监听地址（bind host + port）；bind 为通配地址时优先取第一个 `allowedHosts`，再退回 DSH Web 请求主机名。反向代理/端口映射场景应设置 `CLIENT_GATEWAY_PAIRING_GATEWAY_URL`。
 - `client-ui` 之后使用 Gateway owner cookie/bearer；cookie 写操作继续要求 allowed Origin + CSRF。同源管理接口也可经 Gateway 的 owner-route allowlist 转发（需要 owner scope）。
 
-实现位置：`plugin-cloud/client-gateway/lib/management.js`（同源路由）、`plugin-cloud/ui/lib/client.js`（设置页）、对应测试。
+实现位置：`plugin-cloud/client-gateway/lib/management.js`（同源路由）、`plugin-cloud/ui/lib/client.js`（工作区 Gateway 配对分区）、对应测试。
 
 ## 4. 权限设计
 

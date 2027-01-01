@@ -91,18 +91,20 @@ function collectStrings(root) {
 	return output;
 }
 
-test("工作区页面包含标题、副标题、左侧导航和内容区", async () => {
+test("工作区页面包含标题、副标题、页签导航和内容区", async () => {
 	const { __workspaceTest } = await loadClientModule();
 	const tree = __workspaceTest.WorkspaceSection();
 	const strings = collectStrings(tree);
 	assert.ok(strings.includes("AstroNexus 工作区"));
-	assert.ok(strings.includes("集中查看权限使用记录与记忆片段。仅 owner 可访问。"));
+	assert.ok(strings.includes("集中查看权限使用、记忆片段、身份域、项目权限、设备与 Gateway 配对。仅 owner 可访问。"));
 	assert.ok(strings.includes("权限使用"));
 	assert.ok(strings.includes("记忆片段"));
+	assert.ok(strings.includes("设备管理"));
+	assert.ok(strings.includes("Gateway 配对"));
 
 	const elements = collectElements(tree);
 	const nav = elements.find((element) => element.props.className === "astronexus-ws-nav");
-	assert.ok(nav, "工作区缺少左侧导航");
+	assert.ok(nav, "工作区缺少页签导航");
 	assert.equal(nav.type, "nav");
 	assert.equal(nav.props["aria-label"], "工作区导航");
 	const current = elements.find((element) => element.props["aria-current"] === "page");
@@ -263,7 +265,7 @@ test("workspace episode helpers render tombstones without transcript content", a
 	assert.equal(workspaceErrorMessage(null, "fallback"), "fallback");
 });
 
-test("客户端插件把工作区注册到标准 settings.section 并保留既有注册", async () => {
+test("客户端插件把工作区注册为侧栏全局面板并保留权限面板", async () => {
 	const module = await loadClientModule();
 	const previousDocument = globalThis.document;
 	const previousMutationObserver = globalThis.MutationObserver;
@@ -308,7 +310,11 @@ test("客户端插件把工作区注册到标准 settings.section 并保留既�
 			slots: {
 				inject(key, callback) {
 					injected.push(key);
-					if (key === "conversation.session.panel.section" || key === "settings.section") return callback();
+					if (
+						key === "conversation.session.panel.section"
+						|| key === "sidebar.panellist"
+						|| key === "main"
+					) return callback();
 					return undefined;
 				},
 				register(options, component) {
@@ -318,28 +324,66 @@ test("客户端插件把工作区注册到标准 settings.section 并保留既�
 			},
 		});
 
-		assert.deepEqual(injected, ["conversation.session.panel.section", "settings.section"]);
+		assert.deepEqual(injected, ["conversation.session.panel.section", "sidebar.panellist", "main"]);
+		assert.equal(injected.includes("settings.section"), false, "Settings 不再注入 AstroNexus 分区");
 		assert.ok(module.inject.includes("locale"), "插件应注入 locale 服务");
 		assert.equal(localeRegistrations.length, 1, "应注册 zh/en 字典");
 		assert.equal(localeRegistrations[0].namespace, module.__i18nTest.NS);
 		assert.ok(localeRegistrations[0].dictionaries.zh, "应包含中文字典");
 		assert.ok(localeRegistrations[0].dictionaries.en, "应包含英文字典");
-		const workspace = registrations.find((entry) => entry.options.id === "astronexus-workspace");
-		assert.ok(workspace, "工作区注册缺失");
-		assert.equal(workspace.options.name, "settings.section");
-		assert.equal(typeof workspace.options.label, "function");
-		assert.equal(workspace.options.label(), "AstroNexus 工作区");
-		assert.equal(workspace.options.locale, module.__i18nTest.NS);
-		assert.equal(workspace.options.order, 29);
-		assert.equal(typeof workspace.component, "function");
-		assert.ok(registrations.some((entry) => entry.options.id === "astronexus-devices"), "设备管理注册应保留");
-		assert.ok(registrations.some((entry) => entry.options.id === "astronexus-tasks"), "任务注册应保留");
+
+		const panelId = module.__workspaceTest.WORKSPACE_PANEL_ID;
+		const sidebar = registrations.find((entry) => entry.options.name === "sidebar.panellist");
+		assert.ok(sidebar, "工作区侧栏入口注册缺失");
+		assert.equal(sidebar.options.id, panelId);
+		assert.equal(sidebar.options.order, 20);
+		assert.equal(typeof sidebar.options.label, "function");
+		assert.equal(sidebar.options.label(), "AstroNexus 工作区");
+		assert.equal(sidebar.options.locale, module.__i18nTest.NS);
+		assert.equal(sidebar.component, module.__workspaceTest.WorkspacePanelIcon);
+
+		const main = registrations.find((entry) => entry.options.name === "main");
+		assert.ok(main, "工作区主面板注册缺失");
+		assert.equal(main.options.key, panelId);
+		assert.equal(main.options.locale, module.__i18nTest.NS);
+		assert.equal(main.component, module.__workspaceTest.WorkspaceSection);
+
+		assert.equal(
+			registrations.some((entry) => entry.options.name === "settings.section"),
+			false,
+			"Settings 中不应再注册 AstroNexus 设置分区",
+		);
+		for (const removed of [
+			"astronexus-workspace",
+			"astronexus-tasks",
+			"astronexus-devices",
+			"astronexus-client-gateway",
+		]) {
+			assert.equal(
+				registrations.some((entry) => entry.options.id === removed && entry.options.name === "settings.section"),
+				false,
+				"旧设置分区应移除: " + removed,
+			);
+		}
 		assert.ok(registrations.some((entry) => entry.options.id === "astronexus-permissions"), "权限面板注册应保留");
+		const permissions = registrations.find((entry) => entry.options.id === "astronexus-permissions");
+		assert.equal(permissions.options.name, "conversation.session.panel.section");
+		assert.equal(typeof permissions.options.label, "function");
+		assert.equal(permissions.options.label(), "权限");
+		assert.equal(permissions.options.order, 300);
+
+		const icon = module.__workspaceTest.WorkspacePanelIcon({ size: 18 });
+		assert.equal(icon.type, "svg");
+		assert.equal(icon.props.width, 18);
+		assert.equal(icon.props.height, 18);
+		assert.equal(icon.props["aria-hidden"], "true");
 
 		const style = created.find((element) => element.dataset.plugin === "@astronexus/dsh-plugin-ui");
 		assert.ok(style, "应注入客户端样式");
 		assert.match(style.textContent, /\.astronexus-ws-root/);
+		assert.match(style.textContent, /\.astronexus-ws-scroll/);
 		assert.match(style.textContent, /\.astronexus-ws-nav/);
+		assert.doesNotMatch(style.textContent, /\.astronexus-task-root/);
 
 		assert.deepEqual(module.__workspaceTest.workspaceSessionOptions(), [
 			{ id: "s1", title: "当前会话" },
@@ -350,6 +394,17 @@ test("客户端插件把工作区注册到标准 settings.section 并保留既�
 		if (previousMutationObserver === undefined) delete globalThis.MutationObserver;
 		else globalThis.MutationObserver = previousMutationObserver;
 	}
+});
+
+test("工作区页签可切换到设备管理与 Gateway 配对面板", async () => {
+	const module = await loadClientModule();
+	const zh = module.__i18nTest.translateFor("zh");
+	const devices = module.__workspaceTest.workspaceTabContent("devices", zh);
+	assert.equal(devices.type, module.__devicesTest.DeviceManagementSection);
+	assert.equal(devices.props.t, zh);
+	const gateway = module.__workspaceTest.workspaceTabContent("gateway", zh);
+	assert.equal(gateway.type, module.__gatewayPairingTest.GatewayPairingSection);
+	assert.equal(gateway.props.t, zh);
 });
 
 test("i18n 字典键集合一致、只读，并在缺键时不回退为原始 key", async () => {
@@ -383,10 +438,12 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 	const enStrings = collectStrings(enTree);
 	for (const expected of [
 		"AstroNexus workspace",
-		"View permission usage records and memory episodes in one place. Owner only.",
+		"View permission usage, memory episodes, domains, project permissions, devices and Gateway pairing in one place. Owner only.",
 		"Permission usage",
 		"Memory episodes",
 		"Project permissions",
+		"Devices",
+		"Gateway pairing",
 	]) {
 		assert.ok(enStrings.includes(expected), "英文工作区应包含 " + expected);
 	}
@@ -397,7 +454,7 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 		enElements.find((element) => element.props["aria-current"] === "page").props.children,
 		"Permission usage",
 	);
-	for (const chinese of ["权限使用", "记忆片段", "项目权限", "工作区导航", "AstroNexus 工作区"]) {
+	for (const chinese of ["权限使用", "记忆片段", "项目权限", "设备管理", "Gateway 配对", "工作区导航", "AstroNexus 工作区"]) {
 		assert.equal(enStrings.includes(chinese), false, "英文界面不应出现 " + chinese);
 	}
 
@@ -407,6 +464,8 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 	assert.ok(zhStrings.includes("权限使用"));
 	assert.ok(zhStrings.includes("记忆片段"));
 	assert.ok(zhStrings.includes("项目权限"));
+	assert.ok(zhStrings.includes("设备管理"));
+	assert.ok(zhStrings.includes("Gateway 配对"));
 
 	// 即使宿主提供的 t 只会回显 key，也不能把 "workspace.title" 之类的原始 key 渲染出来。
 	const rawTree = __workspaceTest.WorkspaceSection({ t: (key) => key });
@@ -693,7 +752,7 @@ test("工作区导航包含身份域标签，域面板渲染加载态与只读�
 	const tree = module.__workspaceTest.WorkspaceSection({ t: zh });
 	const elements = collectElements(tree);
 	const nav = elements.find((element) => element.props.className === "astronexus-ws-nav");
-	assert.ok(nav, "工作区缺少左侧导航");
+	assert.ok(nav, "工作区缺少页签导航");
 	assert.ok(
 		nav.props.children.some((item) => item.props.children === "身份域"),
 		"工作区导航应包含身份域标签",

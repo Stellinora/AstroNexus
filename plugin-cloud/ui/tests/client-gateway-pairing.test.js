@@ -159,3 +159,13 @@ test("gateway pairing strings exist in both Web UI dictionaries", async () => {
 	assert.ok(zh.includes("gateway.pair.onceHint"));
 	assert.ok(zh.includes("gateway.sessions.revokeAll"));
 });
+
+test("Gateway pairing remains available as an AstroNexus workspace tab", async () => {
+	const module = await loadClientModule();
+	const zh = module.__i18nTest.translateFor("zh");
+	const gateway = module.__workspaceTest.workspaceTabContent("gateway", zh);
+	assert.equal(gateway.type, module.__gatewayPairingTest.GatewayPairingSection);
+	assert.equal(gateway.props.t, zh);
+	assert.equal(module.__i18nTest.translateFor("zh")("workspace.tab.gateway"), "Gateway 配对");
+	assert.equal(module.__i18nTest.translateFor("en")("workspace.tab.gateway"), "Gateway pairing");
+});

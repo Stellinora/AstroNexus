@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
 		const { useCallback, useEffect, useRef, useState } = require("react");
 
 		const NS = "astronexusUi";
+		const WORKSPACE_PANEL_ID = "astronexus-workspace";
 		const dictionaries = {
 			zh: {
 				"common.unknown": "未知",
@@ -227,43 +228,16 @@ window.__ModuleLoader__.load({
 				"device.pair.remove": "移除显示的配对码",
 				"device.pair.error.checkName": "请检查设备名称。",
 				"device.pair.error.generate": "生成配对码失败：{message}",
-				"task.title": "任务",
-				"task.aria": "任务",
-				"task.subtitle": "设备委托任务的只读列表；可停止待处理或运行中的任务。仅 owner 可操作。",
-				"task.status.pending": "待处理",
-				"task.status.running": "运行中",
-				"task.status.done": "已完成",
-				"task.status.failed": "失败",
-				"task.status.cancelled": "已取消",
-				"task.status.canceled": "已取消",
-				"task.status.unknown": "未知",
-				"task.objective.empty": "（无目标描述）",
-				"task.load.error": "暂时无法读取任务列表，请稍后重试。",
-				"task.load.refreshing": "正在刷新任务列表…",
-				"task.load.loading": "正在加载任务列表…",
-				"task.forbidden": "当前账号无权访问任务列表（仅 owner 可用）。",
-				"task.empty.title": "还没有任务。",
-				"task.empty.hint": "设备被委派任务后会出现在这里，列表通过 SSE 实时更新。",
-				"task.stop.confirm": "确定要停止任务「{objective}」吗？",
-				"task.stop.busy": "正在停止…",
-				"task.stop.button": "停止",
-				"task.meta.device": "设备 {value}",
-				"task.meta.model": "模型 {value}",
-				"task.meta.created": "创建 {value}",
-				"task.meta.ended": "结束 {value}",
-				"task.error.cancelFallback": "停止任务失败，请稍后重试。",
-				"task.error.cancel.403": "无权停止该任务（仅 owner 或任务所属会话可操作）。",
-				"task.error.cancel.404": "任务不存在或已被清理。",
-				"task.error.cancel.409": "任务已结束，无法停止。",
-				"task.error.missingId": "缺少任务 ID。",
 				"workspace.title": "AstroNexus 工作区",
 				"workspace.aria": "AstroNexus 工作区",
-				"workspace.subtitle": "集中查看权限使用记录与记忆片段。仅 owner 可访问。",
+				"workspace.subtitle": "集中查看权限使用、记忆片段、身份域、项目权限、设备与 Gateway 配对。仅 owner 可访问。",
 				"workspace.nav.aria": "工作区导航",
 				"workspace.tab.usage": "权限使用",
 				"workspace.tab.episodes": "记忆片段",
 				"workspace.tab.domains": "身份域",
 				"workspace.tab.projects": "项目权限",
+				"workspace.tab.devices": "设备管理",
+				"workspace.tab.gateway": "Gateway 配对",
 				"workspace.projects.hint": "按项目 ID 配置项目级权限；未设置时使用默认值，可手动输入项目 ID。",
 				"workspace.projects.enforcementHint": "当前只有 key.issue 在设备任务签发临时模型凭据时生效（ask 按拒绝处理）；network 与 remote.write 目前只保存策略，尚未执行。",
 				"workspace.projects.projectLabel": "项目 ID",
@@ -426,12 +400,8 @@ window.__ModuleLoader__.load({
 				"sessionDelete.active": "会话仍在运行，请先停止会话中的任务后再删除。",
 				"sessionDelete.notConfirmed": "服务器未确认会话删除。",
 				"section.permissions": "权限",
-				"section.devices": "设备管理",
-				"section.tasks": "任务",
-				"section.workspace": "AstroNexus 工作区",
-				"section.clientGateway": "Gateway 配对",
 				"gateway.title": "Gateway 客户端与配对",
-				"gateway.subtitle": "生成一次性配对码，管理已配对的独立客户端。权限、设备和任务仍由现有页面管理。",
+				"gateway.subtitle": "生成一次性配对码，管理已配对的独立客户端。设备与权限由 AstroNexus 工作区的其他分区管理。",
 				"gateway.loading": "加载 Gateway 配对信息…",
 				"gateway.load.error": "无法读取 Gateway 配对信息，请稍后重试。",
 				"gateway.forbidden": "只有 owner 可以管理 Gateway 配对。",
@@ -449,7 +419,7 @@ window.__ModuleLoader__.load({
 				"gateway.auth.owner": "owner",
 				"gateway.refresh": "刷新",
 				"gateway.refreshing": "刷新中…",
-				"gateway.note": "设备权限、设备列表和任务请在设置中的「设备管理」「任务」页面管理；本页不另建权限模型。",
+				"gateway.note": "设备与权限请在 AstroNexus 工作区的对应分区管理；本页不另建权限模型。",
 				"gateway.pair.title": "生成配对码",
 				"gateway.pair.hint": "配对码默认 300 秒内有效、仅可使用一次。请通过可信渠道交给客户端，不要写入日志。",
 				"gateway.pair.label": "客户端名称（可选）",
@@ -718,43 +688,16 @@ window.__ModuleLoader__.load({
 				"device.pair.remove": "Remove displayed pairing code",
 				"device.pair.error.checkName": "Check the device name.",
 				"device.pair.error.generate": "Failed to generate the pairing code: {message}",
-				"task.title": "Tasks",
-				"task.aria": "Task board",
-				"task.subtitle": "Read-only list of tasks delegated by devices; pending or running tasks can be stopped. Owner only.",
-				"task.status.pending": "Pending",
-				"task.status.running": "Running",
-				"task.status.done": "Done",
-				"task.status.failed": "Failed",
-				"task.status.cancelled": "Cancelled",
-				"task.status.canceled": "Cancelled",
-				"task.status.unknown": "Unknown",
-				"task.objective.empty": "(no objective)",
-				"task.load.error": "Cannot read the task list. Try again later.",
-				"task.load.refreshing": "Refreshing the task list…",
-				"task.load.loading": "Loading the task list…",
-				"task.forbidden": "This account cannot access the task list (owner only).",
-				"task.empty.title": "No tasks yet.",
-				"task.empty.hint": "Tasks delegated to devices appear here; the list updates in real time over SSE.",
-				"task.stop.confirm": "Stop task “{objective}”?",
-				"task.stop.busy": "Stopping…",
-				"task.stop.button": "Stop",
-				"task.meta.device": "Device {value}",
-				"task.meta.model": "Model {value}",
-				"task.meta.created": "Created {value}",
-				"task.meta.ended": "Ended {value}",
-				"task.error.cancelFallback": "Failed to stop the task. Try again later.",
-				"task.error.cancel.403": "You cannot stop this task (owner or the task's session only).",
-				"task.error.cancel.404": "The task does not exist or was removed.",
-				"task.error.cancel.409": "The task has ended and cannot be stopped.",
-				"task.error.missingId": "Task ID is missing.",
 				"workspace.title": "AstroNexus workspace",
 				"workspace.aria": "AstroNexus workspace",
-				"workspace.subtitle": "View permission usage records and memory episodes in one place. Owner only.",
+				"workspace.subtitle": "View permission usage, memory episodes, domains, project permissions, devices and Gateway pairing in one place. Owner only.",
 				"workspace.nav.aria": "Workspace navigation",
 				"workspace.tab.usage": "Permission usage",
 				"workspace.tab.episodes": "Memory episodes",
 				"workspace.tab.domains": "Domains",
 				"workspace.tab.projects": "Project permissions",
+				"workspace.tab.devices": "Devices",
+				"workspace.tab.gateway": "Gateway pairing",
 				"workspace.projects.hint": "Configure project-level permissions by project ID; unset uses defaults. A project ID can be entered manually.",
 				"workspace.projects.enforcementHint": "Only key.issue is enforced when a device task is issued a temporary model credential (ask fails closed); network and remote.write currently store policy only and are not enforced.",
 				"workspace.projects.projectLabel": "Project ID",
@@ -917,12 +860,8 @@ window.__ModuleLoader__.load({
 				"sessionDelete.active": "The session is still running. Stop its work before deleting.",
 				"sessionDelete.notConfirmed": "The server did not confirm the deletion.",
 				"section.permissions": "Permissions",
-				"section.devices": "Devices",
-				"section.tasks": "Tasks",
-				"section.workspace": "AstroNexus workspace",
-				"section.clientGateway": "Gateway pairing",
 				"gateway.title": "Gateway clients and pairing",
-				"gateway.subtitle": "Create one-time pairing codes and manage paired independent clients. Permissions, devices and tasks stay on their existing pages.",
+				"gateway.subtitle": "Create one-time pairing codes and manage paired independent clients. Devices and permissions live in the other AstroNexus workspace tabs.",
 				"gateway.loading": "Loading Gateway pairing…",
 				"gateway.load.error": "Cannot read Gateway pairing data. Try again later.",
 				"gateway.forbidden": "Only the owner can manage Gateway pairing.",
@@ -940,7 +879,7 @@ window.__ModuleLoader__.load({
 				"gateway.auth.owner": "owner",
 				"gateway.refresh": "Refresh",
 				"gateway.refreshing": "Refreshing…",
-				"gateway.note": "Manage device permissions, devices and tasks on the Devices and Tasks pages; this page does not add a second permission model.",
+				"gateway.note": "Manage devices and permissions in the matching AstroNexus workspace tabs; this page does not add a second permission model.",
 				"gateway.pair.title": "Create a pairing code",
 				"gateway.pair.hint": "Pairing codes expire in 300 seconds by default and work once. Hand them to the client over a trusted channel; do not write them to logs.",
 				"gateway.pair.label": "Client name (optional)",
@@ -1931,205 +1870,43 @@ window.__ModuleLoader__.load({
 }
 `;
 
-		const tasksCss = `
-.astronexus-task-root {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  width: 100%;
-  min-width: 0;
-  padding: 8px 0;
-  color: var(--dsw-alias-label-primary);
-  font-size: 13px;
-  line-height: 20px;
-  text-align: left;
-}
-
-.astronexus-task-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-width: 0;
-}
-
-.astronexus-task-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.astronexus-task-title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.astronexus-task-subtitle {
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-}
-
-.astronexus-task-error {
-  margin: 0;
-  color: var(--dsw-alias-label-danger);
-  font-size: 12px;
-}
-
-.astronexus-task-hint {
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-}
-
-.astronexus-task-empty {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  padding: 14px;
-  border: 0.5px dashed var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-lg);
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-}
-
-.astronexus-task-empty p {
-  margin: 0;
-}
-
-.astronexus-task-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.astronexus-task-row {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px 12px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-layer-1);
-}
-
-.astronexus-task-row-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-}
-
-.astronexus-task-objective {
-  min-width: 0;
-  color: var(--dsw-alias-label-primary);
-  font-size: 13px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.astronexus-task-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  min-width: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-}
-
-.astronexus-task-meta-item {
-  display: inline-flex;
-  gap: 4px;
-  min-width: 0;
-}
-
-.astronexus-task-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  font-size: 11px;
-  line-height: 18px;
-  white-space: nowrap;
-}
-
-.astronexus-task-chip--pending,
-.astronexus-task-chip--running {
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-3);
-}
-
-.astronexus-task-chip--done {
-  color: var(--dsw-alias-label-secondary);
-  background: var(--dsw-alias-bg-layer-2);
-}
-
-.astronexus-task-chip--failed {
-  color: var(--dsw-alias-label-danger);
-  background: var(--dsw-alias-bg-layer-2);
-}
-
-.astronexus-task-chip--cancelled,
-.astronexus-task-chip--canceled {
-  color: var(--dsw-alias-label-secondary);
-  background: var(--dsw-alias-bg-layer-2);
-}
-
-.astronexus-task-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px 10px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-primary);
-  font-size: 12px;
-  line-height: 18px;
-  cursor: pointer;
-}
-
-.astronexus-task-btn:hover:not(:disabled) {
-  background: var(--dsw-alias-bg-layer-2);
-}
-
-.astronexus-task-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.astronexus-task-btn--danger {
-  border-color: var(--dsw-alias-label-danger);
-  color: var(--dsw-alias-label-danger);
-}
-`;
-
 		const workspaceCss = `
 .astronexus-ws-root {
   box-sizing: border-box;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 18px;
   width: 100%;
+  height: 100%;
   min-width: 0;
-  padding: 8px 0;
+  min-height: 0;
+  overflow: hidden;
   color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
   font-size: 13px;
   line-height: 20px;
   text-align: left;
+}
+
+.astronexus-ws-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  --dsh-scrollbar-width: 9px;
+  --dsh-scrollbar-thumb-border: 2px;
+}
+
+.astronexus-ws-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  max-width: calc(960px + 2 * clamp(24px, 4vw, 48px));
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 0 clamp(24px, 4vw, 48px) 48px;
 }
 
 .astronexus-ws-header {
@@ -2137,13 +1914,18 @@ window.__ModuleLoader__.load({
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  padding-top: 28px;
+}
+
+html[data-platform="darwin"] .astronexus-ws-header {
+  padding-top: calc(28px + var(--dsh-frame-top-clearance, 0px));
 }
 
 .astronexus-ws-title {
   margin: 0;
   font-size: 20px;
   line-height: 28px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .astronexus-ws-subtitle {
@@ -2153,36 +1935,34 @@ window.__ModuleLoader__.load({
   line-height: 18px;
 }
 
-.astronexus-ws-body {
-  display: grid;
-  grid-template-columns: minmax(132px, 180px) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-  min-width: 0;
-}
-
 .astronexus-ws-nav {
-  position: sticky;
-  top: 8px;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  overflow-x: auto;
   border: 0.5px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-bg-layer-1);
+  scrollbar-width: none;
+}
+
+.astronexus-ws-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .astronexus-ws-nav-item {
   appearance: none;
-  padding: 7px 9px;
+  flex: none;
+  padding: 7px 12px;
   border: 0;
-  border-radius: var(--dsw-radius-sm);
+  border-radius: var(--dsw-radius-md);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 13px;
+  line-height: 20px;
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
@@ -2194,11 +1974,23 @@ window.__ModuleLoader__.load({
 }
 
 .astronexus-ws-nav-item[aria-current="page"] {
-  background: var(--dsw-alias-bg-layer-2);
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
-  font-weight: 600;
+  font-weight: 500;
+  box-shadow: 0 0 0 0.5px var(--dsw-alias-border-l2);
 }
 
+.astronexus-ws-content > .astronexus-device-root,
+.astronexus-ws-content > .astronexus-gw-root {
+  padding: 0;
+}
+
+.astronexus-ws-content > .astronexus-device-root .astronexus-device-title,
+.astronexus-ws-content > .astronexus-gw-root .astronexus-gw-title {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+}
 .astronexus-ws-content,
 .astronexus-ws-panel {
   display: flex;
@@ -2458,15 +2250,14 @@ window.__ModuleLoader__.load({
   gap: 6px;
 }
 
-@media (max-width: 720px) {
-  .astronexus-ws-body {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 767px) {
+  .astronexus-ws-page {
+    padding-inline: 20px;
+    padding-bottom: 32px;
   }
 
-  .astronexus-ws-nav {
-    position: static;
-    flex-direction: row;
-    overflow-x: auto;
+  .astronexus-ws-header {
+    padding-top: 20px;
   }
 }
 `;
@@ -2849,17 +2640,6 @@ window.__ModuleLoader__.load({
 			enabled: "device.enablement.enabled",
 			disabled: "device.enablement.disabled",
 			unconfigured: "device.enablement.unconfigured",
-		};
-		const TASK_API = "/_astronexus/tasks";
-		const TASK_OBJECTIVE_MAX = 120;
-		const TASK_STATUS_LABELS = {
-			pending: "task.status.pending",
-			running: "task.status.running",
-			done: "task.status.done",
-			failed: "task.status.failed",
-			cancelled: "task.status.cancelled",
-			canceled: "task.status.canceled",
-			unknown: "task.status.unknown",
 		};
 		const WORKSPACE_MEMORY_API = "/_astronexus/memory";
 		const WORKSPACE_PERMISSIONS_API = "/_astronexus/permissions";
@@ -3601,94 +3381,6 @@ window.__ModuleLoader__.load({
 				kindLabel: permissionLabel(kind, DEVICE_KIND_LABELS, t),
 				agentId: permissionText(value.agentId, t).trim(),
 			};
-		}
-
-		function taskTruncateObjective(text) {
-			if (text.length <= TASK_OBJECTIVE_MAX) return text;
-			return text.slice(0, TASK_OBJECTIVE_MAX) + "…";
-		}
-
-		function taskCreatedSortKey(task) {
-			const value = task && task.createdAt;
-			if (typeof value === "number" && Number.isFinite(value)) return value;
-			const raw = permissionText(value).trim();
-			if (raw === "") return 0;
-			if (/^[0-9]+(?:\.[0-9]+)?$/.test(raw)) {
-				const numeric = Number(raw);
-				return Number.isFinite(numeric) ? numeric : 0;
-			}
-			const parsed = Date.parse(raw);
-			return Number.isNaN(parsed) ? 0 : parsed;
-		}
-
-		// 任务投影的展示模型：全部字段在这里转为只读文本，组件不拼接原始对象。
-		function taskView(task, t = defaultTranslate) {
-			t = asTranslator(t);
-			const value = permissionObject(task);
-			const state = permissionText(value.state, t).trim().toLowerCase() || "unknown";
-			const provider = permissionText(value.provider, t).trim();
-			const model = permissionText(value.model, t).trim();
-			const objective = permissionText(value.objective, t).trim();
-			return {
-				taskId: permissionText(value.taskId, t).trim(),
-				agentId: permissionText(value.agentId, t).trim() || "—",
-				state,
-				stateLabel: permissionLabel(state, TASK_STATUS_LABELS, t),
-				stateClass: "astronexus-task-chip--" + state,
-				objective: objective === "" ? t("task.objective.empty") : taskTruncateObjective(objective),
-				objectiveFull: objective,
-				modelLabel: provider !== "" && model !== "" ? provider + "/" + model : model || provider || "—",
-				createdAt: formatPermissionTime(value.createdAt, t),
-				endedAt: formatPermissionTime(value.endedAt, t),
-				canStop: state === "pending" || state === "running",
-			};
-		}
-
-		// 只保留带 taskId 的有效投影，按创建时间倒序；非法条目直接丢弃。
-		function taskViews(tasks, t = defaultTranslate) {
-			const items = permissionObjects(tasks)
-				.map((task) => ({ task, sortKey: taskCreatedSortKey(task) }))
-				.filter((entry) => permissionText(entry.task.taskId, t).trim() !== "")
-				.sort((left, right) => right.sortKey - left.sortKey);
-			return items.map((entry) => taskView(entry.task, t));
-		}
-
-		function taskListState(input, t = defaultTranslate) {
-			const value = permissionObject(input);
-			const tasks = permissionObjects(value.tasks);
-			const loaded = value.loaded === true;
-			const loading = value.loading === true;
-			const forbidden = value.forbidden === true;
-			const error = permissionText(value.error);
-			if (forbidden) return { mode: "forbidden", tasks: [] };
-			if (!loaded && (loading || error === "")) return { mode: "loading", tasks: [] };
-			if (!loaded && error !== "") return { mode: "error", tasks: [] };
-			if (taskViews(tasks, t).length === 0) return { mode: "empty", tasks: [] };
-			return { mode: "list", tasks };
-		}
-
-		// SSE 推送的任务快照：只接受成功且带数组的载荷，其余忽略并保留当前列表。
-		function taskStreamUpdate(payload) {
-			const value = permissionObject(payload);
-			if (value.ok === false) return null;
-			if (!Array.isArray(value.tasks)) return null;
-			return { tasks: permissionObjects(value.tasks) };
-		}
-
-		function taskCancelRequest(input, t = defaultTranslate) {
-			const value = permissionObject(input);
-			const taskId = permissionText(value.taskId, t).trim();
-			if (taskId === "") throw new Error(t("task.error.missingId"));
-			return { taskId };
-		}
-
-		function taskCancelErrorMessage(error, fallback, t = defaultTranslate) {
-			const status = error && typeof error.status === "number" ? error.status : 0;
-			if (status === 401) return t("common.sessionExpired");
-			if (status === 403) return t("task.error.cancel.403");
-			if (status === 404) return t("task.error.cancel.404");
-			if (status === 409) return t("task.error.cancel.409");
-			return permissionErrorMessage(error, fallback);
 		}
 
 		function PermissionMeta({ label, value }) {
@@ -5487,325 +5179,6 @@ window.__ModuleLoader__.load({
 										})),
 									}),
 					canPair ? jsx(DevicePairingCard, { t }) : null,
-				],
-			});
-		}
-
-		function TaskRow({ task, onStop, t: providedT }) {
-			const t = componentTranslator(providedT);
-			const [busy, setBusy] = useState(false);
-			const stop = async () => {
-				if (busy || !task.canStop) return;
-				if (!confirm(t("task.stop.confirm", { objective: task.objectiveFull || task.objective }))) return;
-				setBusy(true);
-				try {
-					await onStop(task.taskId);
-				} finally {
-					setBusy(false);
-				}
-			};
-			return jsx("li", {
-				className: "astronexus-task-row",
-				children: [
-					jsx("div", {
-						className: "astronexus-task-row-head",
-						children: [
-							jsx("span", {
-								className: "astronexus-task-objective",
-								title: task.objectiveFull || task.objective,
-								children: task.objective,
-							}),
-							task.canStop
-								? jsx("button", {
-									type: "button",
-									className: "astronexus-task-btn astronexus-task-btn--danger",
-									disabled: busy,
-									onClick: () => { void stop(); },
-									children: busy ? t("task.stop.busy") : t("task.stop.button"),
-								})
-								: null,
-						],
-					}),
-					jsx("div", {
-						className: "astronexus-task-meta",
-						children: [
-							jsx("span", {
-								className: "astronexus-task-chip " + task.stateClass,
-								children: task.stateLabel,
-							}),
-							jsx("span", { className: "astronexus-task-meta-item", children: t("task.meta.device", { value: task.agentId }) }),
-							jsx("span", { className: "astronexus-task-meta-item", children: t("task.meta.model", { value: task.modelLabel }) }),
-							jsx("span", { className: "astronexus-task-meta-item", children: t("task.meta.created", { value: task.createdAt }) }),
-							jsx("span", { className: "astronexus-task-meta-item", children: t("task.meta.ended", { value: task.endedAt }) }),
-						],
-					}),
-				],
-			});
-		}
-
-		function TaskBoardSection(props) {
-			const t = componentTranslator(props && props.t);
-			const [tasks, setTasks] = useState([]);
-			const [loaded, setLoaded] = useState(false);
-			const [loading, setLoading] = useState(true);
-			const [error, setError] = useState("");
-			const [forbidden, setForbidden] = useState(false);
-			const [actionError, setActionError] = useState("");
-			const [reloadToken, setReloadToken] = useState(0);
-
-			useEffect(() => {
-				let alive = true;
-				const controller = new AbortController();
-				setLoading(true);
-				(async () => {
-					try {
-						const payload = await permissionRequestJson(TASK_API + "/list?limit=100", { signal: controller.signal }, t);
-						if (!alive) return;
-						setTasks(permissionObjects(payload.tasks));
-						setLoaded(true);
-						setError("");
-						setForbidden(false);
-					} catch (failure) {
-						if (!alive || (failure && failure.name === "AbortError")) return;
-						const status = failure && typeof failure.status === "number" ? failure.status : 0;
-						if (status === 403) {
-							setForbidden(true);
-							setError("");
-						} else if (status === 401) {
-							setError(t("common.sessionExpired"));
-						} else {
-							setError(t("task.load.error"));
-						}
-					} finally {
-						if (alive) setLoading(false);
-					}
-				})();
-				return () => {
-					alive = false;
-					controller.abort();
-				};
-			}, [reloadToken]);
-
-			const refresh = useCallback(() => setReloadToken((value) => value + 1), []);
-			const stopTask = useCallback(async (taskId) => {
-				setActionError("");
-				try {
-					const body = taskCancelRequest({ taskId }, t);
-					await permissionRequestJson(TASK_API + "/cancel", {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify(body),
-					}, t);
-					setReloadToken((value) => value + 1);
-					return true;
-				} catch (failure) {
-					setActionError(taskCancelErrorMessage(failure, t("task.error.cancelFallback"), t));
-					return false;
-				}
-			}, []);
-
-			useEffect(() => {
-				if (forbidden) return;
-				let alive = true;
-				let source = null;
-				let pollTimer = null;
-				let pollController = null;
-				let pollBusy = false;
-
-				const apply = (payload) => {
-					const update = taskStreamUpdate(payload);
-					if (!alive || update === null) return false;
-					setTasks(update.tasks);
-					setLoaded(true);
-					setForbidden(false);
-					setError("");
-					return true;
-				};
-
-				const pollOnce = async () => {
-					if (!alive || pollBusy || document.hidden) return;
-					pollBusy = true;
-					const controller = new AbortController();
-					pollController = controller;
-					try {
-						const payload = await permissionRequestJson(TASK_API + "/list?limit=100", {
-							signal: controller.signal,
-						}, t);
-						apply(payload);
-					} catch (failure) {
-						if (failure && failure.name === "AbortError") return;
-					} finally {
-						if (pollController === controller) pollController = null;
-						pollBusy = false;
-					}
-				};
-				const stopPolling = () => {
-					if (pollTimer !== null) {
-						clearInterval(pollTimer);
-						pollTimer = null;
-					}
-					if (pollController) {
-						pollController.abort();
-						pollController = null;
-					}
-				};
-				const startPolling = () => {
-					if (!alive || document.hidden || pollTimer !== null) return;
-					pollTimer = setInterval(() => { void pollOnce(); }, 5000);
-					pollTimer.unref?.();
-				};
-
-				const onMessage = (event) => {
-					if (!alive || source === null) return;
-					let payload;
-					try {
-						payload = JSON.parse(event.data);
-					} catch {
-						return;
-					}
-					apply(payload);
-				};
-				const stopSource = () => {
-					if (source === null) return;
-					source.removeEventListener("tasks", onMessage);
-					source.onopen = null;
-					source.onerror = null;
-					source.close();
-					source = null;
-				};
-				// 优先 SSE；不可用或断开时回退到 5 秒轮询，手动刷新始终保留。
-				const connect = () => {
-					if (!alive || typeof EventSource !== "function") {
-						startPolling();
-						return;
-					}
-					stopSource();
-					let created;
-					try {
-						created = new EventSource(TASK_API + "/stream");
-					} catch {
-						startPolling();
-						return;
-					}
-					source = created;
-					created.addEventListener("tasks", onMessage);
-					created.onopen = () => {
-						if (source !== created) return;
-						stopPolling();
-					};
-					created.onerror = () => {
-						if (source !== created) return;
-						if (!document.hidden) startPolling();
-					};
-				};
-
-				const onVisibilityChange = () => {
-					if (document.hidden) {
-						stopPolling();
-						stopSource();
-						return;
-					}
-					stopPolling();
-					connect();
-					void pollOnce();
-				};
-
-				if (!document.hidden) connect();
-				document.addEventListener("visibilitychange", onVisibilityChange);
-				return () => {
-					alive = false;
-					stopPolling();
-					stopSource();
-					document.removeEventListener("visibilitychange", onVisibilityChange);
-				};
-			}, [forbidden, reloadToken]);
-
-			const state = taskListState({
-				tasks,
-				loaded,
-				loading: loading && !loaded,
-				error,
-				forbidden,
-			});
-			const views = state.mode === "list" ? taskViews(state.tasks, t) : [];
-
-			return jsx("section", {
-				className: "astronexus-task-root",
-				"aria-label": t("task.aria"),
-				children: [
-					jsx("div", {
-						className: "astronexus-task-header",
-						children: [
-							jsx("div", {
-								className: "astronexus-task-heading",
-								children: [
-									jsx("h2", { className: "astronexus-task-title", children: t("task.title") }),
-									jsx("p", {
-										className: "astronexus-task-subtitle",
-										children: t("task.subtitle"),
-									}),
-								],
-							}),
-							jsx("button", {
-								type: "button",
-								className: "astronexus-task-btn",
-								disabled: loading,
-								onClick: refresh,
-								children: loading ? t("common.refreshing") : t("common.refresh"),
-							}),
-						],
-					}),
-					error !== "" && state.mode === "list"
-						? jsx("p", { className: "astronexus-task-error", role: "status", children: error })
-						: null,
-					actionError !== ""
-						? jsx("p", { className: "astronexus-task-error", role: "alert", children: actionError })
-						: null,
-					loading && loaded
-						? jsx("p", { className: "astronexus-task-hint", role: "status", children: t("task.load.refreshing") })
-						: null,
-					state.mode === "forbidden"
-						? jsx("p", {
-							className: "astronexus-task-error",
-							role: "alert",
-							children: t("task.forbidden"),
-						})
-						: state.mode === "loading"
-							? jsx("p", { className: "astronexus-task-hint", role: "status", children: t("task.load.loading") })
-							: state.mode === "error"
-								? jsx("div", {
-									className: "astronexus-task-empty",
-									children: [
-										jsx("p", { children: error || t("task.load.error") }),
-										jsx("div", {
-											children: jsx("button", {
-												type: "button",
-												className: "astronexus-task-btn",
-												onClick: refresh,
-												children: t("common.retry"),
-											}),
-										}),
-									],
-								})
-								: state.mode === "empty"
-									? jsx("div", {
-										className: "astronexus-task-empty",
-										children: [
-											jsx("p", { children: t("task.empty.title") }),
-											jsx("p", {
-												children: t("task.empty.hint"),
-											}),
-										],
-									})
-									: jsx("ul", {
-										className: "astronexus-task-list",
-										children: views.map((task, index) => jsx(TaskRow, {
-											key: task.taskId || "task-" + String(index),
-											task,
-											onStop: stopTask,
-											t,
-										})),
-									}),
 				],
 			});
 		}
@@ -7631,6 +7004,38 @@ window.__ModuleLoader__.load({
 			});
 		}
 
+
+		function WorkspacePanelIcon(props) {
+			const size = props && typeof props.size === "number" && props.size > 0 ? props.size : 16;
+			return jsx("svg", {
+				width: size,
+				height: size,
+				viewBox: "0 0 24 24",
+				fill: "none",
+				stroke: "currentColor",
+				strokeWidth: 1.5,
+				strokeLinecap: "round",
+				strokeLinejoin: "round",
+				"aria-hidden": "true",
+				focusable: "false",
+				children: [
+					jsx("rect", { key: "a", x: 3.5, y: 3.5, width: 7, height: 7, rx: 1.5 }),
+					jsx("rect", { key: "b", x: 13.5, y: 3.5, width: 7, height: 7, rx: 1.5 }),
+					jsx("rect", { key: "c", x: 3.5, y: 13.5, width: 7, height: 7, rx: 1.5 }),
+					jsx("path", { key: "d", d: "M17 13.5v8M13 17.5h8" }),
+				],
+			});
+		}
+
+		function workspaceTabContent(tab, t) {
+			if (tab === "episodes") return jsx(WorkspaceEpisodePanel, { key: "episodes", t });
+			if (tab === "domains") return jsx(WorkspaceDomainsPanel, { key: "domains", t });
+			if (tab === "projects") return jsx(ProjectPermissionsPanel, { key: "projects", t });
+			if (tab === "devices") return jsx(DeviceManagementSection, { key: "devices", t });
+			if (tab === "gateway") return jsx(GatewayPairingSection, { key: "gateway", t });
+			return jsx(WorkspaceUsagePanel, { key: "usage", t });
+		}
+
 		function WorkspaceSection(props) {
 			const t = componentTranslator(props && props.t);
 			const [tab, setTab] = useState("usage");
@@ -7639,24 +7044,27 @@ window.__ModuleLoader__.load({
 				{ id: "episodes", label: t("workspace.tab.episodes") },
 				{ id: "domains", label: t("workspace.tab.domains") },
 				{ id: "projects", label: t("workspace.tab.projects") },
+				{ id: "devices", label: t("workspace.tab.devices") },
+				{ id: "gateway", label: t("workspace.tab.gateway") },
 			];
 			return jsx("section", {
 				className: "astronexus-ws-root",
 				"aria-label": t("workspace.aria"),
-				children: [
-					jsx("header", {
-						className: "astronexus-ws-header",
+				children: jsx("div", {
+					className: "astronexus-ws-scroll",
+					children: jsx("div", {
+						className: "astronexus-ws-page",
 						children: [
-							jsx("h2", { className: "astronexus-ws-title", children: t("workspace.title") }),
-							jsx("p", {
-								className: "astronexus-ws-subtitle",
-								children: t("workspace.subtitle"),
+							jsx("header", {
+								className: "astronexus-ws-header",
+								children: [
+									jsx("h1", { className: "astronexus-ws-title", children: t("workspace.title") }),
+									jsx("p", {
+										className: "astronexus-ws-subtitle",
+										children: t("workspace.subtitle"),
+									}),
+								],
 							}),
-						],
-					}),
-					jsx("div", {
-						className: "astronexus-ws-body",
-						children: [
 							jsx("nav", {
 								className: "astronexus-ws-nav",
 								"aria-label": t("workspace.nav.aria"),
@@ -7671,17 +7079,11 @@ window.__ModuleLoader__.load({
 							}),
 							jsx("div", {
 								className: "astronexus-ws-content",
-								children: tab === "usage"
-									? jsx(WorkspaceUsagePanel, { key: "usage", t })
-									: tab === "episodes"
-										? jsx(WorkspaceEpisodePanel, { key: "episodes", t })
-										: tab === "domains"
-											? jsx(WorkspaceDomainsPanel, { key: "domains", t })
-											: jsx(ProjectPermissionsPanel, { key: "projects", t }),
+								children: workspaceTabContent(tab, t),
 							}),
 						],
 					}),
-				],
+				}),
 			});
 		}
 
@@ -8338,7 +7740,7 @@ window.__ModuleLoader__.load({
 			localeRuntime = ctx && ctx.locale ? ctx.locale : null;
 			const tag = document.createElement("style");
 			tag.dataset.plugin = "@astronexus/dsh-plugin-ui";
-			tag.textContent = permissionsCss + devicesCss + tasksCss + workspaceCss + gatewayCss;
+			tag.textContent = permissionsCss + devicesCss + workspaceCss + gatewayCss;
 			document.head.appendChild(tag);
 			workspaceSessionService = ctx && ctx.sessions ? ctx.sessions : null;
 			if (ctx && typeof ctx.effect === "function") {
@@ -8378,42 +7780,18 @@ window.__ModuleLoader__.load({
 						label: () => t("section.permissions"),
 						locale: NS,
 					}, DevicePermissionsSection));
-				ctx.slots.inject("settings.section", () => {
-					const disposeDevices = ctx.slots.register({
-						name: "settings.section",
-						id: "astronexus-devices",
-						order: 30,
-						label: () => t("section.devices"),
-						locale: NS,
-					}, DeviceManagementSection);
-					const disposeTasks = ctx.slots.register({
-						name: "settings.section",
-						id: "astronexus-tasks",
-						order: 31,
-						label: () => t("section.tasks"),
-						locale: NS,
-					}, TaskBoardSection);
-					const disposeWorkspace = ctx.slots.register({
-						name: "settings.section",
-						id: "astronexus-workspace",
-						order: 29,
-						label: () => t("section.workspace"),
-						locale: NS,
-					}, WorkspaceSection);
-					const disposeClientGateway = ctx.slots.register({
-						name: "settings.section",
-						id: "astronexus-client-gateway",
-						order: 32,
-						label: () => t("section.clientGateway"),
-						locale: NS,
-					}, GatewayPairingSection);
-					return () => {
-						if (typeof disposeTasks === "function") disposeTasks();
-						if (typeof disposeDevices === "function") disposeDevices();
-						if (typeof disposeWorkspace === "function") disposeWorkspace();
-						if (typeof disposeClientGateway === "function") disposeClientGateway();
-					};
-				});
+				ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
+					name: "sidebar.panellist",
+					id: WORKSPACE_PANEL_ID,
+					order: 20,
+					label: () => t("workspace.title"),
+					locale: NS,
+				}, WorkspacePanelIcon));
+				ctx.slots.inject("main", () => ctx.slots.register({
+					name: "main",
+					key: WORKSPACE_PANEL_ID,
+					locale: NS,
+				}, WorkspaceSection));
 			}
 		}
 
@@ -8469,18 +7847,8 @@ window.__ModuleLoader__.load({
 			deviceRouteErrorMessage,
 			DeviceManagementSection,
 		});
-		exports.__tasksTest = Object.freeze({
-			TASK_OBJECTIVE_MAX,
-			TASK_STATUS_LABELS,
-			taskView,
-			taskViews,
-			taskListState,
-			taskStreamUpdate,
-			taskCancelRequest,
-			taskCancelErrorMessage,
-			TaskBoardSection,
-		});
 		exports.__workspaceTest = Object.freeze({
+			WORKSPACE_PANEL_ID,
 			workspaceErrorMessage,
 			workspaceSessionOptions,
 			workspaceUsageStreamSnapshot,
@@ -8509,7 +7877,9 @@ window.__ModuleLoader__.load({
 			projectPolicyOptions,
 			WorkspaceUsageCard,
 			WorkspaceEpisodeCard,
+			WorkspacePanelIcon,
 			WorkspaceSection,
+			workspaceTabContent,
 		});
 		exports.__gatewayPairingTest = Object.freeze({
 			GATEWAY_PAIRING_LABEL_MAX,
