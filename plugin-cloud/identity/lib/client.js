@@ -77,9 +77,6 @@ window.__ModuleLoader__.load({
 				["path", Object.freeze({ d: "M9.5 3 6.5 13" })],
 			]),
 		});
-		const CHEVRON_PATHS = Object.freeze([
-			["path", Object.freeze({ d: "m4 6 4 4 4-4" })],
-		]);
 		const CHECK_PATHS = Object.freeze([
 			["path", Object.freeze({ d: "m3.5 8.5 3 3 6-7" })],
 		]);
@@ -174,22 +171,6 @@ window.__ModuleLoader__.load({
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.astronexus-mode-chevron {
-  display: inline-flex;
-  flex: 0 0 auto;
-  color: var(--dsw-alias-label-caption);
-  transition: transform 120ms ease;
-}
-
-.astronexus-mode-chevron svg {
-  width: 16px;
-  height: 16px;
-}
-
-.astronexus-mode-chevron--open {
-  transform: rotate(180deg);
 }
 
 .astronexus-mode-menu {
@@ -510,13 +491,6 @@ window.__ModuleLoader__.load({
 								key: "label",
 								className: "astronexus-mode-trigger-label",
 								children: translate(MODE_LABEL_KEYS[mode]),
-							}),
-							jsx("span", {
-								key: "chevron",
-								className: "astronexus-mode-chevron"
-									+ (open ? " astronexus-mode-chevron--open" : ""),
-								"aria-hidden": true,
-								children: svgGlyph(CHEVRON_PATHS, "astronexus-mode-glyph"),
 							}),
 						],
 					}),

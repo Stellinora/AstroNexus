@@ -332,7 +332,7 @@ test("mode selector renders the three modes with icons, descriptions and an expl
 		assert.equal(trigger.props.title, "Chat: read-only Q&A");
 		assert.equal(findByClass(trigger, "astronexus-mode-trigger-label").props.children, "Chat");
 		assert.ok(findByClass(trigger, "astronexus-mode-trigger-icon").props.children, "trigger must carry a mode icon");
-		assert.ok(findByClass(trigger, "astronexus-mode-chevron").props.children, "trigger must carry a chevron");
+		assert.equal(findAll(trigger, (node) => node.props && node.props.className === "astronexus-mode-chevron").length, 0);
 		assert.equal(findAll(renderer.tree, (node) => node.props && node.props.role === "menu").length, 0);
 
 		trigger.props.onClick();
