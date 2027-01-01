@@ -207,7 +207,7 @@ test("loadConfig validates pairing lifetime and the optional QR gateway origin",
   );
   assert.equal(config.pairing.ttlSeconds, 120);
   assert.equal(config.pairing.gatewayUrl, "https://gateway.example.com");
-  assert.deepEqual(config.pairing.defaultScopes, ["owner"]);
+  assert.equal(config.pairing.defaultScopes, undefined);
   const fromEnv = loadConfig(base(), {
     CLIENT_GATEWAY_PAIRING_TTL_SECONDS: "45",
     CLIENT_GATEWAY_PAIRING_GATEWAY_URL: "https://pair.example.com",
@@ -221,13 +221,10 @@ test("loadConfig validates pairing lifetime and the optional QR gateway origin",
   );
 });
 
-test("loadConfig forces owner pairing defaults and permanently disables elevation", () => {
+test("loadConfig ignores retired pairing.defaultScopes and elevation settings", () => {
   const defaults = loadConfig(base(), {});
-  assert.deepEqual(defaults.pairing.defaultScopes, ["owner"]);
-  assert.equal(defaults.elevation.enabled, false);
-  assert.equal(defaults.elevation.requestTtlSeconds, 600);
-  assert.equal(defaults.elevation.grantTtlSeconds, 900);
-  assert.equal(defaults.elevation.maxGrantTtlSeconds, 3600);
+  assert.equal(defaults.pairing.defaultScopes, undefined);
+  assert.equal(defaults.elevation, undefined);
   const configured = loadConfig(
     base({
       pairing: { defaultScopes: ["chat", "workspace:read"] },
@@ -243,9 +240,6 @@ test("loadConfig forces owner pairing defaults and permanently disables elevatio
       CLIENT_GATEWAY_PAIRING_DEFAULT_SCOPES: "chat",
     },
   );
-  assert.deepEqual(configured.pairing.defaultScopes, ["owner"]);
-  assert.equal(configured.elevation.enabled, false);
-  assert.equal(configured.elevation.requestTtlSeconds, 600);
-  assert.equal(configured.elevation.grantTtlSeconds, 900);
-  assert.equal(configured.elevation.maxGrantTtlSeconds, 3600);
+  assert.equal(configured.pairing.defaultScopes, undefined);
+  assert.equal(configured.elevation, undefined);
 });

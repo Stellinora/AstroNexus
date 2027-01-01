@@ -16,7 +16,6 @@ import { dirname } from "node:path";
 import { generatePairingCode, hashPairingCode, normalizePairingCode } from "./pairing.js";
 import {
   MAX_LABEL_LENGTH,
-  allowsScopes,
   legacyScopes,
   normalizeLabel,
   parseScopes,
@@ -29,12 +28,8 @@ const REFRESH_PREFIX = "agw_rt_";
 const STATE_VERSION = 1;
 const SESSION_PREFIX = "ags_";
 const PAIRING_PREFIX = "agp_";
-const ELEVATION_REQUEST_PREFIX = "age_";
-const ELEVATION_GRANT_PREFIX = "agg_";
 const SESSION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const PAIRING_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-const ELEVATION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-const ELEVATION_REQUEST_STATUSES = new Set(["pending", "approved", "denied", "expired", "revoked"]);
 
 /** Names fixed by the public contract. */
 export const COOKIE = Object.freeze({
@@ -108,10 +103,6 @@ function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function positiveInteger(value, fallback) {
-  return Number.isSafeInteger(value) && value > 0 ? value : fallback;
-}
-
 function normalizeCreator(creator) {
   const kind = creator?.kind === "pairing" ? "pairing" : "owner";
   const auth = typeof creator?.auth === "string" && creator.auth !== "" ? creator.auth.slice(0, 64) : "owner";
@@ -125,53 +116,6 @@ function normalizeCreator(creator) {
   return normalized;
 }
 
-function elevationScopes(value, label) {
-  let scopes;
-  try {
-    scopes = parseScopes(value);
-  } catch {
-    throw new Error(`client-gateway: token state ${label} has invalid scopes`);
-  }
-  if (scopes.includes("owner")) {
-    throw new Error(`client-gateway: token state ${label} must not contain the owner scope`);
-  }
-  return scopes;
-}
-
-function validateElevationRequestRecord(record, id) {
-  if (
-    !isRecord(record) ||
-    typeof record.sessionId !== "string" ||
-    record.sessionId === "" ||
-    typeof record.expiresAt !== "number" ||
-    !Number.isFinite(record.expiresAt) ||
-    !ELEVATION_REQUEST_STATUSES.has(record.status)
-  ) {
-    throw new Error(`client-gateway: token state elevation request ${id} has an unsupported format`);
-  }
-  elevationScopes(record.scopes, `elevation request ${id}`);
-  if (record.reason !== undefined && record.reason !== null && typeof record.reason !== "string") {
-    throw new Error(`client-gateway: token state elevation request ${id} has an invalid reason`);
-  }
-}
-
-function validateElevationGrantRecord(record, id) {
-  if (
-    !isRecord(record) ||
-    typeof record.sessionId !== "string" ||
-    record.sessionId === "" ||
-    typeof record.requestId !== "string" ||
-    record.requestId === "" ||
-    typeof record.approvedBySessionId !== "string" ||
-    record.approvedBySessionId === "" ||
-    typeof record.expiresAt !== "number" ||
-    !Number.isFinite(record.expiresAt)
-  ) {
-    throw new Error(`client-gateway: token state elevation grant ${id} has an unsupported format`);
-  }
-  elevationScopes(record.scopes, `elevation grant ${id}`);
-}
-
 /** Access and refresh token lifecycle, with revocation persisted for restarts. */
 export class TokenStore {
   /**
@@ -183,10 +127,6 @@ export class TokenStore {
     refreshTtlSeconds,
     statePath,
     pairingTtlSeconds = 300,
-    elevationRequestTtlSeconds = 600,
-    elevationGrantTtlSeconds = 900,
-    elevationMaxGrantTtlSeconds = 3600,
-    onElevationAudit = () => {},
     onLegacyRevoke = () => {},
     now = Date.now,
     log = () => {},
@@ -198,15 +138,6 @@ export class TokenStore {
     this.pairingTtlSeconds =
       Number.isSafeInteger(pairingTtlSeconds) && pairingTtlSeconds > 0 ? pairingTtlSeconds : 300;
     this.defaultPairingScopes = ["owner"];
-    // Client scopes and elevation are retired for the single-tenant model.
-    this.elevationEnabled = false;
-    this.elevationRequestTtlSeconds = positiveInteger(elevationRequestTtlSeconds, 600);
-    this.elevationGrantTtlSeconds = positiveInteger(elevationGrantTtlSeconds, 900);
-    this.elevationMaxGrantTtlSeconds = positiveInteger(
-      elevationMaxGrantTtlSeconds,
-      Math.max(this.elevationGrantTtlSeconds, 3600),
-    );
-    this.onElevationAudit = typeof onElevationAudit === "function" ? onElevationAudit : () => {};
     this.onLegacyRevoke = typeof onLegacyRevoke === "function" ? onLegacyRevoke : () => {};
     this.now = now;
     this.log = log;
@@ -217,12 +148,11 @@ export class TokenStore {
       this.save();
     }
     if (
-      !this.elevationEnabled &&
-      (Object.keys(this.state.elevationRequests).length > 0 ||
-        Object.keys(this.state.elevationGrants).length > 0)
+      Object.keys(this.state.elevationRequests).length > 0 ||
+      Object.keys(this.state.elevationGrants).length > 0
     ) {
-      // Disabling elevation must not leave previously issued grants effective.
-      this.clearAllElevation("elevation-disabled");
+      // Elevation is retired; never leave previously issued grants in state.
+      this.clearAllElevation();
       this.save();
     }
     this.prune();
@@ -236,7 +166,7 @@ export class TokenStore {
       this.state.sessions = {};
       this.state.pairingCodes = {};
       this.state.pushSubscriptions = {};
-      this.clearAllElevation("signing-key-rotation");
+      this.clearAllElevation();
       this.state.signingKeyFingerprint = this.signingKeyFingerprint;
       this.save();
     }
@@ -298,12 +228,6 @@ export class TokenStore {
         throw new Error(`client-gateway: token state pairing code ${id} has an invalid label`);
       }
     }
-    for (const [id, record] of Object.entries(isRecord(parsed.elevationRequests) ? parsed.elevationRequests : {})) {
-      validateElevationRequestRecord(record, id);
-    }
-    for (const [id, record] of Object.entries(isRecord(parsed.elevationGrants) ? parsed.elevationGrants : {})) {
-      validateElevationGrantRecord(record, id);
-    }
     return {
       ...parsed,
       sessions: isRecord(parsed.sessions) ? parsed.sessions : {},
@@ -324,7 +248,6 @@ export class TokenStore {
   }
 
   prune() {
-    this.expireElevation();
     const current = this.now();
     for (const [hash, record] of Object.entries(this.state.refreshTokens)) {
       if (!isRecord(record) || typeof record.expiresAt !== "number" || record.expiresAt <= current) {
@@ -361,24 +284,6 @@ export class TokenStore {
       ) {
         delete this.state.pushSubscriptions[id];
       }
-    }
-    for (const [id, request] of Object.entries(this.state.elevationRequests)) {
-      if (!isRecord(request) || typeof request.expiresAt !== "number") {
-        delete this.state.elevationRequests[id];
-        continue;
-      }
-      if (request.expiresAt + ELEVATION_RETENTION_MS <= current) delete this.state.elevationRequests[id];
-    }
-    for (const [id, grant] of Object.entries(this.state.elevationGrants)) {
-      if (!isRecord(grant)) delete this.state.elevationGrants[id];
-    }
-  }
-
-  emitElevation(entry) {
-    try {
-      this.onElevationAudit(entry);
-    } catch {
-      // Audit failure must never change an authorization decision.
     }
   }
 
@@ -449,418 +354,20 @@ export class TokenStore {
     return { sessions, pairingCodes };
   }
 
-  elevationRequestMetadata(record) {
-    return {
-      id: record.id,
-      sessionId: record.sessionId,
-      scopes: legacyScopes(record.scopes),
-      reason: typeof record.reason === "string" ? record.reason : null,
-      status: record.status,
-      createdAt: record.createdAt ?? null,
-      expiresAt: record.expiresAt,
-      decidedAt: record.decidedAt ?? null,
-      decidedBySessionId: record.decidedBySessionId ?? null,
-      approvedScopes: record.approvedScopes === undefined ? null : legacyScopes(record.approvedScopes),
-      grantId: record.grantId ?? null,
-    };
-  }
-
-  elevationGrantMetadata(record) {
-    return {
-      id: record.id,
-      requestId: record.requestId,
-      sessionId: record.sessionId,
-      scopes: legacyScopes(record.scopes),
-      createdAt: record.createdAt ?? null,
-      expiresAt: record.expiresAt,
-      approvedBySessionId: record.approvedBySessionId,
-      status: "active",
-    };
-  }
-
-  clearAllElevation(reason) {
-    const requests = isRecord(this.state.elevationRequests) ? this.state.elevationRequests : {};
-    const grants = isRecord(this.state.elevationGrants) ? this.state.elevationGrants : {};
-    let changed = Object.keys(requests).length > 0 || Object.keys(grants).length > 0;
-    for (const [id, grant] of Object.entries(grants)) {
-      changed = true;
-      if (!isRecord(grant)) continue;
-      this.emitElevation({
-        event: "elevation.revoke",
-        outcome: "ok",
-        reason,
-        kind: "grant",
-        elevationGrantId: grant.id ?? id,
-        elevationRequestId: grant.requestId,
-        sessionId: grant.sessionId,
-        approverSessionId: grant.approvedBySessionId,
-        scopes: legacyScopes(grant.scopes),
-      });
-    }
-    for (const [id, request] of Object.entries(requests)) {
-      if (!isRecord(request) || request.status !== "pending") continue;
-      this.emitElevation({
-        event: "elevation.revoke",
-        outcome: "ok",
-        reason,
-        kind: "request",
-        elevationRequestId: request.id ?? id,
-        sessionId: request.sessionId,
-        scopes: legacyScopes(request.scopes),
-      });
-    }
+  clearAllElevation() {
     this.state.elevationRequests = {};
     this.state.elevationGrants = {};
-    return changed;
   }
 
-  clearElevationForSession(id, reason) {
-    let changed = false;
+  clearElevationForSession(id) {
     for (const [grantId, grant] of Object.entries(this.state.elevationGrants)) {
-      if (!isRecord(grant)) {
-        delete this.state.elevationGrants[grantId];
-        changed = true;
-        continue;
-      }
-      if (grant.sessionId !== id && grant.approvedBySessionId !== id) continue;
-      const why = grant.sessionId === id ? reason : "approver-session-revoked";
+      if (!isRecord(grant) || (grant.sessionId !== id && grant.approvedBySessionId !== id)) continue;
       delete this.state.elevationGrants[grantId];
-      this.markElevationRequestRevoked(grant.requestId, id);
-      changed = true;
-      this.emitElevation({
-        event: "elevation.revoke",
-        outcome: "ok",
-        reason: why,
-        kind: "grant",
-        elevationGrantId: grant.id ?? grantId,
-        elevationRequestId: grant.requestId,
-        sessionId: grant.sessionId,
-        approverSessionId: grant.approvedBySessionId,
-        scopes: legacyScopes(grant.scopes),
-      });
     }
     for (const [requestId, request] of Object.entries(this.state.elevationRequests)) {
-      if (!isRecord(request)) {
-        delete this.state.elevationRequests[requestId];
-        changed = true;
-        continue;
-      }
-      if (request.sessionId !== id) continue;
-      const wasPending = request.status === "pending";
+      if (!isRecord(request) || request.sessionId !== id) continue;
       delete this.state.elevationRequests[requestId];
-      changed = true;
-      if (wasPending) {
-        this.emitElevation({
-          event: "elevation.revoke",
-          outcome: "ok",
-          reason: "session-revoked",
-          kind: "request",
-          elevationRequestId: request.id ?? requestId,
-          sessionId: request.sessionId,
-          scopes: legacyScopes(request.scopes),
-        });
-      }
     }
-    return changed;
-  }
-
-  markElevationRequestRevoked(requestId, actorSessionId) {
-    const request = this.state.elevationRequests[requestId];
-    if (!isRecord(request) || request.status !== "approved") return;
-    request.status = "revoked";
-    request.decidedAt = this.now();
-    if (typeof actorSessionId === "string" && actorSessionId !== "") {
-      request.decidedBySessionId = actorSessionId;
-    }
-  }
-
-  /**
-   * Expire requests/grants and drop grants whose approver or beneficiary is no
-   * longer valid. Called by prune and by every authorization read, so a stale
-   * record can never outlive its TTL or its approver.
-   */
-  expireElevation() {
-    if (!isRecord(this.state.elevationRequests)) this.state.elevationRequests = {};
-    if (!isRecord(this.state.elevationGrants)) this.state.elevationGrants = {};
-    const current = this.now();
-    let changed = false;
-    for (const [id, request] of Object.entries(this.state.elevationRequests)) {
-      if (!isRecord(request)) {
-        delete this.state.elevationRequests[id];
-        changed = true;
-        continue;
-      }
-      if (request.status !== "pending") continue;
-      let reason;
-      if (typeof request.expiresAt !== "number" || request.expiresAt <= current) {
-        reason = "ttl";
-      } else {
-        const session = this.state.sessions[request.sessionId];
-        if (
-          !isRecord(session) ||
-          (session.revokedAt !== null && session.revokedAt !== undefined) ||
-          (typeof session.expiresAt === "number" && session.expiresAt <= current)
-        ) {
-          reason = "session-invalid";
-        }
-      }
-      if (reason === undefined) continue;
-      changed = true;
-      if (reason === "ttl") {
-        request.status = "expired";
-        request.decidedAt = current;
-        this.emitElevation({
-          event: "elevation.expire",
-          outcome: "expired",
-          reason: "ttl",
-          kind: "request",
-          elevationRequestId: request.id ?? id,
-          sessionId: request.sessionId,
-          scopes: legacyScopes(request.scopes),
-          expiresAt: request.expiresAt,
-        });
-      } else {
-        request.status = "revoked";
-        request.decidedAt = current;
-        this.emitElevation({
-          event: "elevation.revoke",
-          outcome: "ok",
-          reason: "session-invalid",
-          kind: "request",
-          elevationRequestId: request.id ?? id,
-          sessionId: request.sessionId,
-          scopes: legacyScopes(request.scopes),
-        });
-      }
-    }
-    for (const [id, grant] of Object.entries(this.state.elevationGrants)) {
-      if (!isRecord(grant)) {
-        delete this.state.elevationGrants[id];
-        changed = true;
-        continue;
-      }
-      let reason;
-      if (typeof grant.expiresAt !== "number" || grant.expiresAt <= current) {
-        reason = "ttl";
-      } else {
-        const beneficiary = this.state.sessions[grant.sessionId];
-        if (
-          !isRecord(beneficiary) ||
-          (beneficiary.revokedAt !== null && beneficiary.revokedAt !== undefined) ||
-          (typeof beneficiary.expiresAt === "number" && beneficiary.expiresAt <= current)
-        ) {
-          reason = "session-invalid";
-        } else {
-          const approver = this.state.sessions[grant.approvedBySessionId];
-          if (
-            !isRecord(approver) ||
-            (approver.revokedAt !== null && approver.revokedAt !== undefined) ||
-            (typeof approver.expiresAt === "number" && approver.expiresAt <= current)
-          ) {
-            reason = "approver-invalid";
-          } else if (!allowsScopes(legacyScopes(approver.scopes), legacyScopes(grant.scopes))) {
-            reason = "approver-scope-removed";
-          }
-        }
-      }
-      if (reason === undefined) continue;
-      delete this.state.elevationGrants[id];
-      changed = true;
-      if (reason === "ttl") {
-        this.emitElevation({
-          event: "elevation.expire",
-          outcome: "expired",
-          reason: "ttl",
-          kind: "grant",
-          elevationGrantId: grant.id ?? id,
-          elevationRequestId: grant.requestId,
-          sessionId: grant.sessionId,
-          approverSessionId: grant.approvedBySessionId,
-          scopes: legacyScopes(grant.scopes),
-          expiresAt: grant.expiresAt,
-        });
-      } else {
-        this.markElevationRequestRevoked(grant.requestId, grant.approvedBySessionId);
-        this.emitElevation({
-          event: "elevation.revoke",
-          outcome: "ok",
-          reason,
-          kind: "grant",
-          elevationGrantId: grant.id ?? id,
-          elevationRequestId: grant.requestId,
-          sessionId: grant.sessionId,
-          approverSessionId: grant.approvedBySessionId,
-          scopes: legacyScopes(grant.scopes),
-        });
-      }
-    }
-    return changed;
-  }
-
-  findElevationRequest(id) {
-    this.expireElevation();
-    const record = this.state.elevationRequests[id];
-    return isRecord(record) ? this.elevationRequestMetadata(record) : undefined;
-  }
-
-  findElevationGrant(id) {
-    this.expireElevation();
-    const record = this.state.elevationGrants[id];
-    return isRecord(record) ? this.elevationGrantMetadata(record) : undefined;
-  }
-
-  findElevationGrantByRequest(requestId) {
-    this.expireElevation();
-    for (const record of Object.values(this.state.elevationGrants)) {
-      if (isRecord(record) && record.requestId === requestId) return this.elevationGrantMetadata(record);
-    }
-    return undefined;
-  }
-
-  listElevationRequests({ sessionId, status } = {}) {
-    this.expireElevation();
-    return Object.values(this.state.elevationRequests)
-      .filter(isRecord)
-      .filter((record) => sessionId === undefined || record.sessionId === sessionId)
-      .filter((record) => status === undefined || record.status === status)
-      .map((record) => this.elevationRequestMetadata(record))
-      .sort((left, right) => (right.createdAt ?? 0) - (left.createdAt ?? 0));
-  }
-
-  listElevationGrants({ sessionId } = {}) {
-    this.expireElevation();
-    return Object.values(this.state.elevationGrants)
-      .filter(isRecord)
-      .filter((record) => sessionId === undefined || record.sessionId === sessionId)
-      .map((record) => this.elevationGrantMetadata(record))
-      .sort((left, right) => (right.createdAt ?? 0) - (left.createdAt ?? 0));
-  }
-
-  createElevationRequest({ sessionId, scopes, reason } = {}) {
-    const id = `${ELEVATION_REQUEST_PREFIX}${base64url(randomBytes(16))}`;
-    const current = this.now();
-    const record = {
-      id,
-      sessionId,
-      scopes: parseScopes(scopes),
-      status: "pending",
-      createdAt: current,
-      expiresAt: current + this.elevationRequestTtlSeconds * 1000,
-      decidedAt: null,
-      decidedBySessionId: null,
-      approvedScopes: null,
-      grantId: null,
-    };
-    if (typeof reason === "string" && reason !== "") record.reason = reason;
-    this.state.elevationRequests[id] = record;
-    this.save();
-    return this.elevationRequestMetadata(record);
-  }
-
-  approveElevationRequest({ requestId, approverSessionId, scopes, durationMs } = {}) {
-    const request = this.state.elevationRequests[requestId];
-    if (!isRecord(request) || request.status !== "pending") return undefined;
-    const current = this.now();
-    const grantId = `${ELEVATION_GRANT_PREFIX}${base64url(randomBytes(16))}`;
-    const grant = {
-      id: grantId,
-      requestId,
-      sessionId: request.sessionId,
-      scopes: parseScopes(scopes),
-      createdAt: current,
-      expiresAt: current + durationMs,
-      approvedBySessionId: approverSessionId,
-    };
-    this.state.elevationGrants[grantId] = grant;
-    request.status = "approved";
-    request.decidedAt = current;
-    request.decidedBySessionId = approverSessionId;
-    request.approvedScopes = [...grant.scopes];
-    request.grantId = grantId;
-    this.save();
-    return {
-      request: this.elevationRequestMetadata(request),
-      grant: this.elevationGrantMetadata(grant),
-    };
-  }
-
-  denyElevationRequest({ requestId, approverSessionId } = {}) {
-    const request = this.state.elevationRequests[requestId];
-    if (!isRecord(request) || request.status !== "pending") return undefined;
-    request.status = "denied";
-    request.decidedAt = this.now();
-    if (typeof approverSessionId === "string" && approverSessionId !== "") {
-      request.decidedBySessionId = approverSessionId;
-    }
-    this.save();
-    return this.elevationRequestMetadata(request);
-  }
-
-  revokeElevationGrant({ grantId, actorSessionId } = {}) {
-    const grant = this.state.elevationGrants[grantId];
-    if (!isRecord(grant)) return undefined;
-    const metadata = this.elevationGrantMetadata(grant);
-    delete this.state.elevationGrants[grantId];
-    this.markElevationRequestRevoked(grant.requestId, actorSessionId);
-    this.save();
-    return { grant: metadata };
-  }
-
-  revokeElevationRequest({ requestId, actorSessionId } = {}) {
-    const request = this.state.elevationRequests[requestId];
-    if (!isRecord(request)) return undefined;
-    let grant;
-    if (request.status === "approved") {
-      const active = this.findElevationGrantByRequest(requestId);
-      if (active !== undefined) {
-        const raw = this.state.elevationGrants[active.id];
-        if (isRecord(raw)) {
-          grant = this.elevationGrantMetadata(raw);
-          delete this.state.elevationGrants[active.id];
-        }
-      }
-    }
-    request.status = "revoked";
-    request.decidedAt = this.now();
-    if (typeof actorSessionId === "string" && actorSessionId !== "") {
-      request.decidedBySessionId = actorSessionId;
-    }
-    this.save();
-    return {
-      request: this.elevationRequestMetadata(request),
-      ...(grant === undefined ? {} : { grant }),
-    };
-  }
-
-  activeGrantScopes(sessionId) {
-    if (!this.elevationEnabled) return [];
-    this.expireElevation();
-    const scopes = new Set();
-    for (const grant of Object.values(this.state.elevationGrants)) {
-      if (!isRecord(grant) || grant.sessionId !== sessionId) continue;
-      for (const scope of legacyScopes(grant.scopes)) scopes.add(scope);
-    }
-    return [...scopes].sort();
-  }
-
-  sessionEffectiveScopes(sessionId) {
-    const session = this.state.sessions[sessionId];
-    if (!isRecord(session)) return undefined;
-    return ["owner"];
-  }
-
-  elevationsForSession(sessionId) {
-    if (!this.elevationEnabled || typeof sessionId !== "string" || sessionId === "") return [];
-    this.expireElevation();
-    return Object.values(this.state.elevationGrants)
-      .filter(isRecord)
-      .filter((grant) => grant.sessionId === sessionId)
-      .map((grant) => ({
-        id: grant.id,
-        scopes: legacyScopes(grant.scopes),
-        expiresAt: grant.expiresAt,
-      }))
-      .sort((left, right) => left.expiresAt - right.expiresAt);
   }
 
   createSession(creator, { scopes, label } = {}) {
@@ -1209,7 +716,7 @@ export class TokenStore {
       }
     }
     this.state.pushSubscriptions = {};
-    this.clearAllElevation("all-sessions");
+    this.clearAllElevation();
     this.save();
   }
 
@@ -1232,7 +739,7 @@ export class TokenStore {
         delete this.state.pushSubscriptions[subscriptionId];
       }
     }
-    this.clearElevationForSession(id, "session-revoked");
+    this.clearElevationForSession(id);
     this.save();
     return true;
   }

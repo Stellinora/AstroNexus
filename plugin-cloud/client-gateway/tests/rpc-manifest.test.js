@@ -9,13 +9,6 @@ import {
   deniedDeviceEndpoint,
 } from "../lib/allowlist.js";
 import { derive, loadSources, paths } from "../scripts/rpc-manifest.mjs";
-import {
-  HIGH_RISK_SCOPES,
-  SCOPE_NAMES,
-  requiredScopesForOwnerRoute,
-  requiredScopesForRpc,
-  validatePairingDefaultScopes,
-} from "../lib/scopes.js";
 
 const SPECIAL_CATEGORIES = new Set([
   "mux-stream",
@@ -63,12 +56,6 @@ test("manifest declares the 0.3.1 / DSH rc.4 surface and its derived sections ma
   assert.deepEqual(derived.gateway.dshInventory, manifest.gateway.dshInventory);
   assert.deepEqual(derived.rpc.allowlist.patterns, manifest.rpc.allowlist.patterns);
   assert.deepEqual(derived.rpc.allowlist.methods, manifest.rpc.allowlist.methods);
-  assert.deepEqual(derived.rpc.scopes, manifest.rpc.scopes);
-  assert.deepEqual(derived.rpc.ownerOnly, manifest.rpc.ownerOnly);
-  assert.deepEqual(derived.rpc.ownerOnlyPatterns, manifest.rpc.ownerOnlyPatterns);
-  assert.deepEqual(derived.ownerRoutes.scopes, manifest.ownerRoutes.scopes);
-  assert.deepEqual(derived.ownerRoutes.ownerOnlyPatterns, manifest.ownerRoutes.ownerOnlyPatterns);
-  assert.deepEqual(derived.scopes, manifest.scopes);
   assert.deepEqual(derived.ownerRoutes.patterns, manifest.ownerRoutes.patterns);
 });
 
@@ -247,7 +234,7 @@ test("blocked executor/device paths are denied by the same matchers the gateway 
   assert.equal(manifest.rpc.allowlist.methods.some((method) => deniedDeviceEndpoint(method)), false);
 });
 
-test("auth endpoints and login modes cover the alpha.6 pairing/client-management/elevation contract", () => {
+test("auth endpoints and login modes cover pairing/client management and retired elevation endpoints", () => {
   const manifest = readManifest();
   const endpoints = manifest.auth.endpoints;
   const keys = endpoints.map((entry) => `${entry.method} ${entry.path}`);
@@ -309,121 +296,28 @@ test("manifest contains no obvious secret values or operator environment names",
   assert.doesNotMatch(text, /owner-secret-[A-Za-z0-9_-]+/u);
 });
 
-test("manifest scope map covers every allowed RPC endpoint and owner route", () => {
+test("manifest omits retired scope maps and keeps allowlist/methods listing", () => {
   const manifest = readManifest();
-  const endpoints = [
-    ...new Set([
-      ...manifest.rpc.allowlist.methods,
-      ...manifest.rpc.allowlist.specialEndpoints.map((entry) => entry.endpoint),
-    ]),
-  ].sort();
-  const ownerOnly = new Set(manifest.rpc.ownerOnly);
-  assert.equal(ownerOnly.size, manifest.rpc.ownerOnly.length);
-
-  for (const endpoint of endpoints) {
-    const mapped = manifest.rpc.scopes[endpoint];
-    const inOwnerOnly = ownerOnly.has(endpoint);
-    assert.equal(mapped !== undefined || inOwnerOnly, true, `${endpoint} has no scope mapping or owner-only entry`);
-    assert.equal(mapped !== undefined && inOwnerOnly, false, `${endpoint} is both mapped and owner-only`);
-    assert.deepEqual(mapped, requiredScopesForRpc(endpoint), `${endpoint} scope map drifted from code`);
-    if (mapped !== undefined) {
-      assert.equal(mapped.length > 0, true);
-      assert.equal(mapped.includes("owner"), false, `${endpoint} must not be elevated to owner by the scope map`);
-      for (const scope of mapped) assert.ok(SCOPE_NAMES.includes(scope), `${endpoint} maps unknown scope ${scope}`);
-    }
-  }
-  assert.deepEqual(
-    [...ownerOnly].sort(),
-    endpoints.filter((endpoint) => requiredScopesForRpc(endpoint) === undefined),
-  );
-  assert.equal(manifest.rpc.scopes["session/list"].includes("chat"), true);
-  assert.equal(manifest.rpc.scopes["$events"].includes("chat"), true);
-  assert.equal(manifest.rpc.scopes["session.export"].includes("sessions:read"), true);
-  assert.equal(manifest.rpc.scopes["file"].includes("workspace:read"), true);
-  assert.equal(manifest.rpc.scopes["cuaAccess/applications"], undefined);
-  assert.equal(ownerOnly.has("cuaAccess/applications"), true);
-  for (const pattern of manifest.rpc.ownerOnlyPatterns) {
-    assert.equal(typeof pattern, "string");
-    assert.equal(manifest.rpc.ownerOnlyPatterns.includes(pattern), true);
-  }
-
-  const documentedOwnerRoutes = [
-    "brand",
-    "brand/asset/logo",
-    "sessions/list",
-    "sessions/audit",
-    "sessions/export",
-    "sessions/archive",
-    "sessions/unarchive",
-    "sessions/delete",
-    "devices/list",
-    "devices/stream",
-    "devices/routes",
-    "devices/route",
-    "devices/pair",
-    "devices/rename",
-    "devices/revoke",
-    "devices/rotate",
-    "devices/client-releases",
-    "devices/client-releases-refresh",
-    "devices/update",
-    "devices/update-cancel",
-    "devices/update-status",
-    "devices/update-audit",
-    "tasks/list",
-    "tasks/stream",
-    "tasks/get",
-    "tasks/cancel",
-    "memory/export",
-    "memory/experience/export",
-    "memory/episode/export",
-    "memory/episode/list",
-    "memory/forget",
-    "memory/experience/forget",
-    "memory/episode/forget",
-    "memory/backfill",
-    "permissions/pending",
-    "permissions/requests",
-    "permissions/grants",
-    "permissions/usage",
-    "permissions/stream",
-    "permissions/answer",
-    "permissions/cancel",
-    "permissions/revoke",
-    "domains",
-    "domains/list",
-    "domains/sessions",
-    "domains/resolve",
-  ];
-  for (const route of documentedOwnerRoutes) {
-    const mapped = requiredScopesForOwnerRoute(route);
-    assert.ok(Array.isArray(mapped) && mapped.length > 0, `${route} is not mapped`);
-    assert.equal(mapped.includes("owner"), false, `${route} must not map to owner`);
-    for (const scope of mapped) assert.ok(SCOPE_NAMES.includes(scope), `${route} maps unknown scope ${scope}`);
-  }
-  assert.deepEqual(requiredScopesForOwnerRoute("brand"), ["chat"]);
-  assert.deepEqual(requiredScopesForOwnerRoute("permissions/answer"), ["permissions:write"]);
-  assert.deepEqual(requiredScopesForOwnerRoute("sessions/export"), ["sessions:read"]);
-  assert.equal(requiredScopesForOwnerRoute("unknown/route"), undefined);
-  for (const [route, scopes] of Object.entries(manifest.ownerRoutes.scopes)) {
-    assert.deepEqual(scopes, requiredScopesForOwnerRoute(route), `${route} owner-route scope map drifted`);
-  }
-  assert.equal(manifest.ownerRoutes.unmapped, "owner-only");
-  assert.equal(manifest.rpc.unmapped, "owner-only");
-});
-
-test("manifest scope catalog and pairing defaults stay fail-closed", () => {
-  const manifest = readManifest();
-  assert.deepEqual(
-    manifest.scopes.catalog.map((entry) => entry.name).sort(),
-    [...SCOPE_NAMES].sort(),
-  );
-  assert.deepEqual(manifest.scopes.highRisk, [...HIGH_RISK_SCOPES]);
-  assert.deepEqual(manifest.scopes.defaultPairing, ["chat"]);
-  assert.equal(manifest.scopes.ownerScope, "owner");
-  assert.equal(manifest.scopes.catalog.some((entry) => entry.name === "owner" && entry.risk === "highest"), true);
-  assert.deepEqual(validatePairingDefaultScopes(manifest.scopes.defaultPairing), ["chat"]);
-  assert.throws(() => validatePairingDefaultScopes(["owner"]), /high-risk|owner/u);
-  assert.throws(() => validatePairingDefaultScopes(["terminal"]), /high-risk|owner/u);
-  assert.throws(() => validatePairingDefaultScopes([]), /non-empty/u);
+  assert.equal(manifest.rpc.scopes, undefined);
+  assert.equal(manifest.rpc.ownerOnly, undefined);
+  assert.equal(manifest.rpc.ownerOnlyPatterns, undefined);
+  assert.equal(manifest.rpc.scopeRule, undefined);
+  assert.equal(manifest.rpc.unmapped, undefined);
+  assert.equal(manifest.ownerRoutes.scopes, undefined);
+  assert.equal(manifest.ownerRoutes.ownerOnlyPatterns, undefined);
+  assert.equal(manifest.ownerRoutes.scopeRule, undefined);
+  assert.equal(manifest.ownerRoutes.unmapped, undefined);
+  assert.equal(manifest.scopes, undefined);
+  assert.equal(Array.isArray(manifest.rpc.allowlist.methods), true);
+  assert.equal(manifest.rpc.allowlist.methods.length > 0, true);
+  assert.equal(Array.isArray(manifest.rpc.allowlist.patterns), true);
+  assert.equal(manifest.rpc.allowlist.patterns.length > 0, true);
+  assert.equal(Array.isArray(manifest.ownerRoutes.patterns), true);
+  assert.equal(manifest.ownerRoutes.patterns.length > 0, true);
+  assert.deepEqual(manifest.provenance.generated, [
+    "gateway.dshInventory",
+    "rpc.allowlist.patterns",
+    "rpc.allowlist.methods",
+    "ownerRoutes.patterns",
+  ]);
 });

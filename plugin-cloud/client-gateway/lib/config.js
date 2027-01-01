@@ -259,8 +259,6 @@ export function loadConfig(raw = {}, env = process.env) {
     "pairing.ttlSeconds",
     { min: 1, max: 86_400, fallback: 300 },
   );
-  // Pairing always issues a user/owner token; client scopes are retired.
-  const pairingDefaultScopes = ["owner"];
   const pairingGatewayUrlRaw = optionalString(
     pairingConfig.gatewayUrl ?? env.CLIENT_GATEWAY_PAIRING_GATEWAY_URL,
     "pairing.gatewayUrl",
@@ -398,13 +396,6 @@ export function loadConfig(raw = {}, env = process.env) {
   );
   const upstreamCaFile = optionalString(raw.upstream?.caFile, "upstream.caFile");
 
-  // Elevation is permanently disabled for the single-tenant model.
-  const elevation = {
-    enabled: false,
-    requestTtlSeconds: 600,
-    grantTtlSeconds: 900,
-    maxGrantTtlSeconds: 3600,
-  };
   return {
     bind: { host: bindHost, port: bindPort },
     upstream: {
@@ -435,7 +426,6 @@ export function loadConfig(raw = {}, env = process.env) {
     pairing: {
       ttlSeconds: pairingTtlSeconds,
       gatewayUrl: pairingGatewayUrl,
-      defaultScopes: pairingDefaultScopes,
     },
     cookies: {
       secure: cookieSecure,
@@ -467,7 +457,6 @@ export function loadConfig(raw = {}, env = process.env) {
     },
     audit: { path: auditPath },
     state: { path: statePath },
-    elevation,
     debug: raw.debug === true,
   };
 }

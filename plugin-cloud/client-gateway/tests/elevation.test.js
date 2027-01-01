@@ -91,7 +91,6 @@ test("legacy elevation grants are cleared on startup", () => {
     const after = JSON.parse(readFileSync(statePath, "utf8"));
     assert.deepEqual(after.elevationRequests, {});
     assert.deepEqual(after.elevationGrants, {});
-    assert.deepEqual(second.elevationsForSession(pair.payload.sid), []);
     assert.deepEqual(second.accessScopes(pair.payload), ["owner"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
