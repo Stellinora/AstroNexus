@@ -842,7 +842,19 @@ function createOwnerHandler({
             }
             let created;
             try {
-              created = await workspaces.ownerCreateWorkspace({ name });
+              const createInput = { name };
+              // A workspace created from the permission panel must be usable for
+              // cloud sessions too. The workspace service exposes the DSH default
+              // cloud directory; older/compatibility services may not, so keep the
+              // legacy {name} path only for them.
+              if (typeof workspaces.defaultCloudRoot === "function") {
+                const cloudRoot = String(workspaces.defaultCloudRoot() ?? "").trim();
+                if (cloudRoot !== "") {
+                  createInput.version = 2;
+                  createInput.cloudRoots = [cloudRoot];
+                }
+              }
+              created = await workspaces.ownerCreateWorkspace(createInput);
             } catch (error) {
               throw new HttpError(400, error instanceof Error ? error.message : "the workspace was not created");
             }

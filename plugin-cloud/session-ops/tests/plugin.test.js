@@ -98,6 +98,9 @@ async function harness(options = {}) {
   const query = {
     async listSessions() {
       state.listCalls += 1;
+      if (options.queryListFails === true) {
+        throw new Error("simulated session query listing failure");
+      }
       return [...SESSIONS.entries()].map(([id, snapshot]) => ({
         header: structuredClone(snapshot.header),
         live: state.live.has(id),
@@ -138,6 +141,9 @@ async function harness(options = {}) {
       return state.live.has(id) ? { id } : undefined;
     },
     list() {
+      if (options.liveListFails === true) {
+        throw new Error("simulated live session listing failure");
+      }
       return [...state.live].map((id) => ({ id, header: SESSIONS.get(id)?.header }));
     },
     async flush(session) {
@@ -696,6 +702,34 @@ test("session list exposes big workspace ids, filters both axes, and audits bind
     assert.equal(entry.detail.workspaceId, "ws-a");
     assert.equal(entry.detail.domainId, "oss");
     assert.equal(typeof entry.detail.sha256, "string");
+  } finally {
+    await h.close();
+  }
+});
+
+test("session list falls back to persistence when sessionQuery listing fails", async () => {
+  const h = await harness({ queryListFails: true });
+  try {
+    const all = await h.call("GET", "/list");
+    assert.equal(all.status, 200);
+    assert.deepEqual(
+      all.body.sessions.map((item) => item.sessionId).sort(),
+      ["session-a", "session-b", "session-live"],
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("session list tolerates a live session listing failure", async () => {
+  const h = await harness({ query: false, liveListFails: true });
+  try {
+    const all = await h.call("GET", "/list");
+    assert.equal(all.status, 200);
+    assert.deepEqual(
+      all.body.sessions.map((item) => item.sessionId).sort(),
+      ["session-a", "session-b", "session-live"],
+    );
   } finally {
     await h.close();
   }

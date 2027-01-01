@@ -348,6 +348,15 @@ function apply(ctx, rawConfig) {
     config: workspaceConfig,
     now: clock,
   });
+  if (typeof ctx.inject === "function") {
+    // Best-effort migration for schedules created before big workspaces existed.
+    // Schedules already bound by 0009 are untouched; old rows are bound once.
+    ctx.inject(["schedule"], (scope) => {
+      const scheduleService = (scope && scope.schedule) || readService(scope, "schedule");
+      if (!scheduleService) return;
+      void runtime.migrateLegacySchedules(scheduleService).catch(() => {});
+    });
+  }
   if (typeof ctx.effect === "function") {
     ctx.effect(() => () => {
       try {

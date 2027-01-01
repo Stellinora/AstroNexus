@@ -618,6 +618,88 @@ export function createWorkspaceRuntime({ ctx, config, now = () => Date.now(), lo
     });
   }
 
+  /**
+   * One-time best-effort migration for schedules created before the big-workspace
+   * feature. Schedules without a workspace row would otherwise fail closed in
+   * inheritSchedule. Only schedules older than workspace_enabled_at are touched;
+   * their identity domain is bound to the configured default when it is missing,
+   * and their workspace uses the domain's legacy mapping or the default workspace.
+   */
+  async function migrateLegacySchedules(scheduleService) {
+    if (!scheduleService || typeof scheduleService.list !== "function") return 0;
+    let migrated = 0;
+    let offset = 0;
+    for (let page = 0; page < 20; page += 1) {
+      let result;
+      try {
+        result = await scheduleService.list({ limit: 500, offset });
+      } catch (error) {
+        log(`legacy schedule listing failed: ${error instanceof Error ? error.message : String(error)}`);
+        break;
+      }
+      const items = Array.isArray(result?.items) ? result.items : [];
+      for (const item of items) {
+        const scheduleId = typeof item?.id === "string" ? item.id.trim() : "";
+        if (scheduleId === "" || store.getSchedule(scheduleId) !== undefined) continue;
+        const createdAt = Date.parse(item?.createdAt ?? "");
+        if (!Number.isFinite(createdAt) || createdAt >= enabledAt) continue;
+        let domainId;
+        const domains = domainService();
+        if (domains && typeof domains.scheduleDomain === "function") {
+          try {
+            const binding = domains.scheduleDomain(scheduleId);
+            if (binding && typeof binding.domainId === "string") domainId = binding.domainId;
+          } catch {
+            // The identity service is optional; workspace migration can still use the default.
+          }
+        }
+        if (
+          domainId === undefined
+          && domains
+          && typeof domains.bindSchedule === "function"
+          && typeof domains.defaultDomainId === "string"
+        ) {
+          try {
+            domains.bindSchedule({
+              scheduleId,
+              domainId: domains.defaultDomainId,
+              actorSessionId: null,
+            });
+            domainId = domains.defaultDomainId;
+          } catch (error) {
+            log(
+              `legacy schedule domain binding failed for ${scheduleId}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            continue;
+          }
+        }
+        let workspaceId = domainId === undefined ? undefined : store.getLegacyWorkspace(domainId);
+        if (workspaceId === undefined) {
+          try {
+            workspaceId = resolveDefaultWorkspaceId();
+          } catch {
+            continue;
+          }
+        }
+        const definition = workspaceDefinition(workspaceId);
+        if (definition === undefined || definition.archived) continue;
+        try {
+          store.bindSchedule({ scheduleId, workspaceId, actorSessionId: null });
+          migrated += 1;
+        } catch (error) {
+          log(
+            `legacy schedule workspace binding failed for ${scheduleId}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+      const total = Number.isFinite(result?.total) ? result.total : undefined;
+      if (items.length < 500 || (total !== undefined && offset + items.length >= total)) break;
+      offset += items.length;
+    }
+    if (migrated > 0) log(`migrated ${migrated} legacy schedule workspace binding(s)`);
+    return migrated;
+  }
+
   function inheritFork(childSessionId, sourceSessionId) {
     if (store.getSession(sourceSessionId) === undefined) {
       const live = liveSession(sourceSessionId);
@@ -941,6 +1023,7 @@ export function createWorkspaceRuntime({ ctx, config, now = () => Date.now(), lo
     inheritFork,
     bindSchedule,
     inheritSchedule,
+    migrateLegacySchedules,
     scheduleWorkspace: (scheduleId) => store.getSchedule(scheduleId),
     ownerBindSession,
     ownerCreateWorkspace,
@@ -976,6 +1059,7 @@ export function createWorkspaceRuntime({ ctx, config, now = () => Date.now(), lo
     inheritFork,
     bindSchedule,
     inheritSchedule,
+    migrateLegacySchedules,
     scheduleWorkspace: (scheduleId) => store.getSchedule(scheduleId),
     getSession: (sessionId) => store.getSession(sessionId),
     close: () => store.close(),

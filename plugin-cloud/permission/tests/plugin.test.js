@@ -1385,9 +1385,13 @@ test("outside file requests enforce the rw reason bound and workspace-root rw us
 
 test("owner can create an empty workspace before adding a requested path", async () => {
   const names = [];
+  const inputs = [];
   const workspaceService = {
     list: async () => [{ workspaceId: "ws-fresh", name: "fresh", rootCount: 0 }],
-    ownerCreateWorkspace: async ({ name }) => {
+    defaultCloudRoot: () => "/workspace",
+    ownerCreateWorkspace: async (input) => {
+      const { name } = input;
+      inputs.push(input);
       names.push(name);
       return { workspaceId: "ws-fresh", name, created: true, rootCount: 0 };
     },
@@ -1409,6 +1413,7 @@ test("owner can create an empty workspace before adding a requested path", async
     const missing = await h.owner("POST", "/workspaces", { body: {} });
     assert.equal(missing.status, 400);
     assert.deepEqual(names, ["fresh"]);
+    assert.deepEqual(inputs[0], { name: "fresh", version: 2, cloudRoots: ["/workspace"] });
   } finally {
     await h.close();
   }

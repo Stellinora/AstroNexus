@@ -485,3 +485,38 @@ test("agent/created applies the workspace permission preset and approval policy"
   assert.deepEqual(presetCalls, [{ sessionId: "s-agent", preset: "workspace-write" }]);
   assert.deepEqual(approvalCalls, [{ sessionId: "s-agent", policy: "ask" }]);
 });
+
+test("legacy schedules without a workspace binding are migrated once", async (t) => {
+  const host = createHost({ defaultWorkspaceId: "ws-test" });
+  t.after(() => host.dispose());
+  host.putWorkspace(baseWorkspace(host, "ws-test", "Test", "/srv/app"));
+  const domainBindings = new Map();
+  const domains = {
+    defaultDomainId: "default",
+    scheduleDomain(scheduleId) {
+      return domainBindings.get(scheduleId);
+    },
+    bindSchedule(input) {
+      domainBindings.set(input.scheduleId, { scheduleId: input.scheduleId, domainId: input.domainId });
+      return domainBindings.get(input.scheduleId);
+    },
+  };
+  host.ctx.astronexusDomains = domains;
+  apply(host.ctx, host.config);
+  const service = host.provided.get("astronexusWorkspaces");
+  const scheduleService = {
+    async list() {
+      return {
+        items: [{ id: "sched-legacy", createdAt: "1970-01-01T00:00:00.000Z" }],
+        total: 1,
+        shown: 1,
+        limit: 500,
+        offset: 0,
+      };
+    },
+  };
+  assert.equal(await service.migrateLegacySchedules(scheduleService), 1);
+  assert.equal(domainBindings.get("sched-legacy").domainId, "default");
+  assert.equal(service.scheduleWorkspace("sched-legacy").workspaceId, "ws-test");
+  assert.equal(await service.migrateLegacySchedules(scheduleService), 0);
+});

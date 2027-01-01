@@ -115,6 +115,7 @@ function apply(ctx, config = {}) {
       maxBodyBytes,
       listAudit: (options) => audit().list(options),
       recordAudit,
+      log,
     });
     const dispose = webServer.register({
       kind: "prefix",
@@ -139,7 +140,7 @@ function apply(ctx, config = {}) {
 }
 
 /** The owner-authenticated HTTP route. */
-function createOwnerHandler({ ctx, clock, maxBodyBytes, listAudit, recordAudit }) {
+function createOwnerHandler({ ctx, clock, maxBodyBytes, listAudit, recordAudit, log }) {
   async function exportRoute(res, route) {
     const sessionId = queryField(route.query, "sessionId");
     let text;
@@ -320,7 +321,7 @@ function createOwnerHandler({ ctx, clock, maxBodyBytes, listAudit, recordAudit }
           if (method !== "GET") return methodNotAllowed(res, "GET");
           const domainId = optionalQueryField(route.query, "domainId");
           const workspaceId = optionalQueryField(route.query, "workspaceId");
-          const sessions = await listSessions(ctx, { domainId, workspaceId });
+          const sessions = await listSessions(ctx, { domainId, workspaceId, log });
           sendJson(res, 200, { ok: true, sessions });
           return;
         }
@@ -508,6 +509,7 @@ function mapDeleteError(error, sessionId) {
 async function listSessions(ctx, options = {}) {
   const domainIdFilter = optionalTextValue(options.domainId);
   const workspaceIdFilter = optionalTextValue(options.workspaceId);
+  const log = typeof options.log === "function" ? options.log : () => {};
   const domainService = readService(ctx, "astronexusDomains");
   const identityService =
     domainService === undefined ? readService(ctx, "astronexusIdentity") : undefined;
@@ -521,13 +523,24 @@ async function listSessions(ctx, options = {}) {
   const archived = archivedSessionIds(registry);
   let records;
   if (query !== undefined && typeof query.listSessions === "function") {
-    records = await query.listSessions();
-  } else {
+    try {
+      records = await query.listSessions();
+    } catch (error) {
+      log("session query list failed:", error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (!Array.isArray(records)) {
     const persistence = readService(ctx, SESSION_PERSISTENCE_SERVICE);
     if (persistence === undefined || typeof persistence.list !== "function") {
       throw new HttpError(503, "session store is unavailable", "SESSION_OPS_UNAVAILABLE");
     }
-    const snapshots = await persistence.list();
+    let snapshots;
+    try {
+      snapshots = await persistence.list();
+    } catch (error) {
+      log("session persistence list failed:", error instanceof Error ? error.message : String(error));
+      throw new HttpError(503, "session store listing failed", "SESSION_OPS_UNAVAILABLE");
+    }
     records = (Array.isArray(snapshots) ? snapshots : []).map((snapshot) => ({
       header: snapshot?.header,
       live: false,
@@ -535,7 +548,12 @@ async function listSessions(ctx, options = {}) {
       formatStatus: snapshot?.formatStatus,
     }));
     const sessions = readService(ctx, SESSIONS_SERVICE);
-    const live = typeof sessions?.list === "function" ? sessions.list() : [];
+    let live = [];
+    try {
+      live = typeof sessions?.list === "function" ? sessions.list() : [];
+    } catch (error) {
+      log("live session list failed:", error instanceof Error ? error.message : String(error));
+    }
     for (const session of Array.isArray(live) ? live : []) {
       const header = session?.header;
       const id = typeof header?.id === "string" ? header.id : session?.id;
