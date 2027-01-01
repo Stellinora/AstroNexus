@@ -254,19 +254,22 @@ body[data-ds-dark-theme] {
 }
 
 .astronexus-brand-mark img {
-  display: block;
   object-fit: contain;
 }
 
-.astronexus-brand-mark__dark {
+.astronexus-brand-mark .astronexus-brand-mark__light {
+  display: block;
+}
+
+.astronexus-brand-mark .astronexus-brand-mark__dark {
   display: none;
 }
 
-body[data-ds-dark-theme] .astronexus-brand-mark__light {
+body[data-ds-dark-theme] .astronexus-brand-mark .astronexus-brand-mark__light {
   display: none;
 }
 
-body[data-ds-dark-theme] .astronexus-brand-mark__dark {
+body[data-ds-dark-theme] .astronexus-brand-mark .astronexus-brand-mark__dark {
   display: block;
 }
 `;

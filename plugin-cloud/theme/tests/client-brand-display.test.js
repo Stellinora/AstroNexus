@@ -125,6 +125,19 @@ test("theme client exposes brand helpers and registers the sidebar brand slot", 
 		const style = created.find((element) => element.dataset.plugin === "@astronexus/dsh-plugin-theme");
 		assert.ok(style, "theme client should inject its own style");
 		assert.match(style.textContent, /\.astronexus-brand-mark/);
+		assert.doesNotMatch(
+			style.textContent,
+			/\.astronexus-brand-mark img\s*\{[^}]*\bdisplay\s*:\s*block/,
+			"the generic img rule must not override the dark-mark visibility rule",
+		);
+		assert.match(
+			style.textContent,
+			/\.astronexus-brand-mark \.astronexus-brand-mark__dark\s*\{[^}]*display:\s*none/,
+		);
+		assert.match(
+			style.textContent,
+			/body\[data-ds-dark-theme\] \.astronexus-brand-mark \.astronexus-brand-mark__light\s*\{[^}]*display:\s*none/,
+		);
 		assert.ok(effects.length > 0, "theme style should register its effect lifecycle");
 	} finally {
 		if (previousDocument === undefined) delete globalThis.document;
