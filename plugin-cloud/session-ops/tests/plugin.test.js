@@ -210,7 +210,7 @@ async function harness(options = {}) {
     },
   };
 
-  const ctx = {
+  const ctxBase = {
     get(name) {
       return services.get(name);
     },
@@ -229,6 +229,16 @@ async function harness(options = {}) {
       },
     },
   };
+  const ctx = options.forbidDirectServiceAccess === true
+    ? new Proxy(ctxBase, {
+      get(target, property, receiver) {
+        if (property === "defaultDomainId") {
+          throw new Error('cannot get property "defaultDomainId" without inject');
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    })
+    : ctxBase;
 
   services.set("webServer", webServer);
   if (options.query !== false) services.set("sessionQuery", query);
@@ -730,6 +740,17 @@ test("session list tolerates a live session listing failure", async () => {
       all.body.sessions.map((item) => item.sessionId).sort(),
       ["session-a", "session-b", "session-live"],
     );
+  } finally {
+    await h.close();
+  }
+});
+
+test("session list does not read ctx services without inject", async () => {
+  const h = await harness({ forbidDirectServiceAccess: true });
+  try {
+    const all = await h.call("GET", "/list");
+    assert.equal(all.status, 200);
+    assert.equal(all.body.sessions.length, 3);
   } finally {
     await h.close();
   }

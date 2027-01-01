@@ -517,8 +517,10 @@ async function listSessions(ctx, options = {}) {
   const identityService =
     domainService === undefined ? readService(ctx, "astronexusIdentity") : undefined;
   const fallbackDomainId =
-    typeof ctx?.defaultDomainId === "string" && ctx.defaultDomainId.trim() !== ""
-      ? ctx.defaultDomainId.trim()
+    domainService !== undefined
+      && typeof domainService.defaultDomainId === "string"
+      && domainService.defaultDomainId.trim() !== ""
+      ? domainService.defaultDomainId.trim()
       : "default";
   const query = readService(ctx, SESSION_QUERY_SERVICE);
   const registry = readService(ctx, WORKSPACE_REGISTRY_SERVICE);
