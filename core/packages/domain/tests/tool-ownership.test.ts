@@ -25,6 +25,8 @@ test("tool ownership separates workspace, identity, both and shared tools", () =
   assert.equal(toolOwnership("plan"), "shared");
   assert.equal(toolOwnership("cua_run_code"), "workspace");
   assert.equal(toolOwnership("enter_worktree"), "workspace");
+  assert.equal(toolOwnership("device_delegate_wsl"), "workspace");
+  assert.equal(toolOwnership("device_delegate_device_10638a58_57fa_4e7c_979d_614f37ff3bc5"), "workspace");
 });
 
 test("unknown, empty and non-string tools are unclassified and fail closed", () => {

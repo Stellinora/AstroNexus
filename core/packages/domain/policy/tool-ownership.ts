@@ -172,6 +172,10 @@ export function toolOwnership(name: unknown): ToolOwnership | undefined {
   if (typeof name !== "string") return undefined;
   const trimmed = name.trim();
   if (trimmed === "") return undefined;
+  // Device delegation tools are named per device/provider (`device_delegate_wsl`,
+  // `device_delegate_<agentId>`), so classify the family rather than enumerating
+  // every configured device. They are local/device capabilities, never identity tools.
+  if (trimmed === "device_delegate" || trimmed.startsWith("device_delegate_")) return "workspace";
   return OWNERSHIP.get(trimmed);
 }
 
