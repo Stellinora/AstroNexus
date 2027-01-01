@@ -582,21 +582,21 @@ window.__ModuleLoader__.load({
 }
 
 /* The new-session workspace row: two centered floating chips above the input. */
-div:has(> .astronexus-identity-selector) {
+div[class*="heroWorkspaceRow"] {
   justify-content: center;
   gap: 8px;
-  padding-left: 0;
+  padding: 0 16px;
 }
 
-div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"] {
+div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"] {
   border: 0.5px solid var(--dsw-alias-border-l2);
   background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 60%, transparent);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
 
-div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"]:hover,
-div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"][aria-expanded="true"] {
+div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"]:hover,
+div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"][aria-expanded="true"] {
   background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 80%, transparent);
 }
 `;
