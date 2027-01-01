@@ -43,10 +43,133 @@ function loadClientModule() {
 	return modulePromise;
 }
 
+function createTestStyle() {
+	const values = new Map();
+	return {
+		values,
+		setProperty(name, value) {
+			values.set(name, value);
+		},
+		getPropertyValue(name) {
+			return values.get(name) || "";
+		},
+		removeProperty(name) {
+			values.delete(name);
+		},
+	};
+}
+
+function createTestDocument() {
+	const created = [];
+	const style = createTestStyle();
+	const head = {
+		appendChild() {},
+		querySelectorAll() {
+			return [];
+		},
+		querySelector() {
+			return null;
+		},
+	};
+	const document = {
+		title: "",
+		documentElement: { style },
+		head,
+		body: {},
+		createElement() {
+			const element = {
+				dataset: {},
+				textContent: "",
+				removed: false,
+				remove() {
+					this.removed = true;
+				},
+				removeAttribute() {},
+			};
+			created.push(element);
+			return element;
+		},
+		querySelector() {
+			return null;
+		},
+	};
+	return { document, created, style };
+}
+
+function createBrandContext({ theme, themeViaGet = false } = {}) {
+	const state = { effects: [], injected: [], registrations: [] };
+	const ctx = {
+		effect(fn) {
+			const dispose = fn();
+			if (typeof dispose === "function") state.effects.push(dispose);
+			return dispose;
+		},
+		locale: {
+			register() {
+				return () => {};
+			},
+			bind() {
+				return (key) => key;
+			},
+			subscribe() {
+				return () => {};
+			},
+		},
+		slots: {
+			inject(key, callback) {
+				state.injected.push(key);
+				if (
+					key === "sidebar.brand.mark" ||
+					key === "sidebar.brand.name" ||
+					key === "conversation.hero.brand.mark"
+				) {
+					return callback();
+				}
+				return undefined;
+			},
+			register(options, component) {
+				state.registrations.push({ options, component });
+				return () => {};
+			},
+		},
+	};
+	if (theme) {
+		if (themeViaGet) {
+			Object.defineProperty(ctx, "theme", {
+				get() {
+					throw new Error("theme requires inject");
+				},
+			});
+			ctx.get = (name) => (name === "theme" ? theme : undefined);
+		} else {
+			ctx.theme = theme;
+		}
+	}
+	return { ctx, state };
+}
+
+function installFetch(config) {
+	const previous = globalThis.fetch;
+	globalThis.fetch = async () => ({
+		ok: true,
+		json: async () => config,
+	});
+	return () => {
+		if (previous === undefined) delete globalThis.fetch;
+		else globalThis.fetch = previous;
+	};
+}
+
+async function flushBrand() {
+	await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 test("theme client exposes brand helpers and registers the sidebar brand slot", async () => {
 	const module = await loadClientModule();
 	const { BRAND_DEFAULTS, brandIconType, dictionaries, previewBadgeLabels } = module.__brandTest;
 	assert.equal(BRAND_DEFAULTS.name, "AstroNexus");
+	assert.equal(BRAND_DEFAULTS.loginTitle, "AstroNexus");
+	assert.equal(BRAND_DEFAULTS.heroMark, "");
 	assert.equal(brandIconType("/favicon.svg"), "image/svg+xml");
 	assert.equal(brandIconType("/manifest.webmanifest"), undefined);
 	assert.ok(module.inject.includes("locale"), "theme client must inject the locale service");
@@ -215,4 +338,207 @@ test("theme client hides preview badges using the active locale and shared previ
 		if (previousMutationObserver === undefined) delete globalThis.MutationObserver;
 		else globalThis.MutationObserver = previousMutationObserver;
 	}
+});
+
+test("theme client applies brand tokens through the theme service and fonts as defaults", async () => {
+	const module = await loadClientModule();
+	const previousDocument = globalThis.document;
+	const previousMutationObserver = globalThis.MutationObserver;
+	const { document, created } = createTestDocument();
+	const themeCalls = [];
+	const theme = {
+		overrideTokens(source, tokens) {
+			themeCalls.push({ source, tokens });
+			return () => {};
+		},
+	};
+	const { ctx, state } = createBrandContext({ theme, themeViaGet: true });
+	const restoreFetch = installFetch({
+		name: "Acme",
+		title: "Acme Console",
+		notificationTitle: "Acme 审批",
+		heroMark: "/_astronexus/brand/asset/hero.svg",
+		tokens: {
+			light: {
+				"--dsw-alias-brand-primary": "#111111",
+				"--dsw-alias-link": "#222222",
+			},
+			dark: {
+				"--dsw-alias-brand-primary": "#333333",
+				"--dsw-alias-link": "#444444",
+			},
+		},
+		fonts: {
+			text: "Brand Sans, sans-serif",
+			code: "Brand Code, monospace",
+			terminal: "Brand Mono, monospace",
+		},
+	});
+	globalThis.document = document;
+	globalThis.MutationObserver = undefined;
+	try {
+		module.apply(ctx);
+		await flushBrand();
+		assert.equal(themeCalls.length, 1);
+		assert.equal(themeCalls[0].source, "astronexus-brand");
+		assert.deepEqual(themeCalls[0].tokens, {
+			"--dsw-alias-brand-primary": { light: "#111111", dark: "#333333" },
+			"--dsw-alias-link": { light: "#222222", dark: "#444444" },
+		});
+		assert.equal(
+			document.documentElement.style.getPropertyValue("--dsh-font-family-text-default"),
+			"Brand Sans, sans-serif",
+		);
+		assert.equal(
+			document.documentElement.style.getPropertyValue("--dsh-font-family-code-default"),
+			"Brand Code, monospace",
+		);
+		assert.equal(
+			document.documentElement.style.getPropertyValue("--astronexus-font-family-terminal"),
+			"Brand Mono, monospace",
+		);
+		assert.equal(
+			document.documentElement.style.getPropertyValue("--dsh-font-family-text"),
+			"",
+			"the user's font variable must stay untouched",
+		);
+		assert.equal(document.title, "Acme Console");
+		assert.ok(state.injected.includes("conversation.hero.brand.mark"));
+		assert.ok(
+			state.registrations.some(({ options }) => options.name === "conversation.hero.brand.mark"),
+		);
+		assert.equal(created.filter((element) => element.dataset.astronexusBrandTokens).length, 0);
+		const style = created.find((element) => element.dataset.plugin === "@astronexus/dsh-plugin-theme");
+		assert.ok(style);
+		assert.doesNotMatch(style.textContent, /!important/);
+		assert.doesNotMatch(style.textContent, /--dsw-alias-brand-primary/);
+	} finally {
+		for (const dispose of state.effects.reverse()) dispose();
+		restoreFetch();
+		if (previousDocument === undefined) delete globalThis.document;
+		else globalThis.document = previousDocument;
+		if (previousMutationObserver === undefined) delete globalThis.MutationObserver;
+		else globalThis.MutationObserver = previousMutationObserver;
+	}
+});
+
+test("theme client falls back to CSS variables when the theme service is unavailable", async () => {
+	const module = await loadClientModule();
+	const previousDocument = globalThis.document;
+	const previousMutationObserver = globalThis.MutationObserver;
+	const { document, created } = createTestDocument();
+	const { ctx, state } = createBrandContext();
+	const restoreFetch = installFetch({
+		name: "Acme",
+		title: "Acme Console",
+		tokens: {
+			light: { "--dsw-alias-brand-primary": "#111111" },
+			dark: { "--dsw-alias-brand-primary": "#333333" },
+		},
+	});
+	globalThis.document = document;
+	globalThis.MutationObserver = undefined;
+	try {
+		module.apply(ctx);
+		await flushBrand();
+		const tokenStyle = created.find((element) => element.dataset.astronexusBrandTokens);
+		assert.ok(tokenStyle, "the CSS fallback should be injected");
+		assert.ok(tokenStyle.textContent.includes("body {\n  --dsw-alias-brand-primary: #111111;"));
+		assert.ok(
+			tokenStyle.textContent.includes(
+				"body[data-ds-dark-theme] {\n  --dsw-alias-brand-primary: #333333;",
+			),
+		);
+		assert.doesNotMatch(tokenStyle.textContent, /!important/);
+		assert.ok(
+			!state.injected.includes("conversation.hero.brand.mark"),
+			"the hero slot must stay unoccupied without heroMark",
+		);
+	} finally {
+		for (const dispose of state.effects.reverse()) dispose();
+		restoreFetch();
+		if (previousDocument === undefined) delete globalThis.document;
+		else globalThis.document = previousDocument;
+		if (previousMutationObserver === undefined) delete globalThis.MutationObserver;
+		else globalThis.MutationObserver = previousMutationObserver;
+	}
+});
+
+test("theme client keeps single-palette tokens in the CSS fallback", async () => {
+	const module = await loadClientModule();
+	const previousDocument = globalThis.document;
+	const previousMutationObserver = globalThis.MutationObserver;
+	const { document, created } = createTestDocument();
+	const themeCalls = [];
+	const theme = {
+		overrideTokens(source, tokens) {
+			themeCalls.push({ source, tokens });
+			return () => {};
+		},
+	};
+	const { ctx, state } = createBrandContext({ theme });
+	const restoreFetch = installFetch({
+		name: "Acme",
+		title: "Acme Console",
+		tokens: {
+			light: { "--dsw-alias-link": "#111111" },
+		},
+	});
+	globalThis.document = document;
+	globalThis.MutationObserver = undefined;
+	try {
+		module.apply(ctx);
+		await flushBrand();
+		assert.equal(themeCalls.length, 0);
+		const tokenStyle = created.find((element) => element.dataset.astronexusBrandTokens);
+		assert.ok(tokenStyle);
+		assert.ok(tokenStyle.textContent.includes("body {\n  --dsw-alias-link: #111111;"));
+		assert.ok(!tokenStyle.textContent.includes("body[data-ds-dark-theme]"));
+	} finally {
+		for (const dispose of state.effects.reverse()) dispose();
+		restoreFetch();
+		if (previousDocument === undefined) delete globalThis.document;
+		else globalThis.document = previousDocument;
+		if (previousMutationObserver === undefined) delete globalThis.MutationObserver;
+		else globalThis.MutationObserver = previousMutationObserver;
+	}
+});
+
+test("theme client sanitizes malformed brand tokens and fonts", async () => {
+	const module = await loadClientModule();
+	const { sanitizeTokens, sanitizeFonts, splitBrandTokens, buildBrandTokenCss } = module.__brandTest;
+	const tokens = sanitizeTokens({
+		light: {
+			"--dsw-alias-brand-primary": "#ffffff",
+			"--not-a-token": "#000000",
+			"--dsw-alias-link": "red; }",
+			"--dsw-alias-bg-base": 5,
+		},
+		dark: { "--dsw-alias-bg-base": "#111111" },
+	});
+	assert.deepEqual(tokens, {
+		light: { "--dsw-alias-brand-primary": "#ffffff" },
+		dark: { "--dsw-alias-bg-base": "#111111" },
+	});
+	assert.deepEqual(
+		sanitizeFonts({
+			text: "Brand Sans; }",
+			code: "Brand Code",
+			terminal: 5,
+			other: "Ignored",
+		}),
+		{ code: "Brand Code" },
+	);
+	const split = splitBrandTokens({
+		light: { "--dsw-alias-brand-primary": "#ffffff" },
+		dark: {},
+	});
+	assert.deepEqual(split, {
+		pairs: {},
+		single: { light: { "--dsw-alias-brand-primary": "#ffffff" }, dark: {} },
+	});
+	assert.equal(
+		buildBrandTokenCss(split.single),
+		"body {\n  --dsw-alias-brand-primary: #ffffff;\n}",
+	);
 });

@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { brandConfig, createBrandHandler, createBrandRedirectHandler } from "../lib/index.js";
+import {
+  apply,
+  brandConfig,
+  createBrandHandler,
+  createBrandIndexTransform,
+  createBrandRedirectHandler,
+} from "../lib/index.js";
 
 const previousBrandDir = process.env.ASTRONEXUS_BRAND_DIR;
 let directory;
@@ -22,12 +28,36 @@ async function setupBrand() {
     faviconDark: "favicon-dark.svg",
     appleTouchIcon: "favicon.svg",
     manifest: "manifest.webmanifest",
+    loginTitle: "Acme Sign in",
+    heroMark: "hero.svg",
+    tokens: {
+      light: {
+        "--dsw-alias-brand-primary": "#123456",
+        "--dsh-font-family-text-default": "Brand Sans",
+        "--not-allowed": "#ffffff",
+        "--dsw-alias-link": "red;background:url(x)",
+        "--dsw-alias-border-l1": "a}b",
+      },
+      dark: {
+        "--dsw-alias-brand-primary": "#abcdef",
+        "--dsw-alias-link": "#222222",
+        "--dsw-alias-bg-base": 42,
+      },
+    },
+    fonts: {
+      text: "Brand Sans, sans-serif",
+      code: "Brand Code, monospace",
+      terminal: "Brand Mono, monospace",
+      other: "ignored",
+      empty: "",
+    },
   }));
   await writeFile(join(directory, "mark.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
   await writeFile(join(directory, "mark-dark.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
   await writeFile(join(directory, "favicon.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
   await writeFile(join(directory, "favicon-dark.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
   await writeFile(join(directory, "manifest.webmanifest"), "{}");
+  await writeFile(join(directory, "hero.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
 }
 
 function createResponse() {
@@ -65,6 +95,156 @@ test("brand config turns local icon filenames into public asset URLs", async () 
   assert.equal(config.manifest, "/_astronexus/brand/asset/manifest.webmanifest");
 });
 
+test("brand config exposes loginTitle, heroMark, tokens and fonts", async () => {
+  await setupBrand();
+  const config = brandConfig();
+  assert.equal(config.loginTitle, "Acme Sign in");
+  assert.equal(config.heroMark, "/_astronexus/brand/asset/hero.svg");
+  assert.deepEqual(config.tokens, {
+    light: {
+      "--dsw-alias-brand-primary": "#123456",
+      "--dsh-font-family-text-default": "Brand Sans",
+    },
+    dark: {
+      "--dsw-alias-brand-primary": "#abcdef",
+      "--dsw-alias-link": "#222222",
+    },
+  });
+  assert.deepEqual(config.fonts, {
+    text: "Brand Sans, sans-serif",
+    code: "Brand Code, monospace",
+    terminal: "Brand Mono, monospace",
+  });
+});
+
+test("brand config defaults loginTitle to title and heroMark to empty", async () => {
+  await setupBrand();
+  await writeFile(join(directory, "brand.json"), JSON.stringify({
+    name: "Acme",
+    title: "Acme Console",
+    mark: "mark.svg",
+  }));
+  const config = brandConfig();
+  assert.equal(config.loginTitle, "Acme Console");
+  assert.equal(config.heroMark, "");
+  assert.deepEqual(config.tokens, { light: {}, dark: {} });
+  assert.deepEqual(config.fonts, {});
+});
+
+test("invalid brand tokens and fonts are ignored without failing the deployment", async () => {
+  await setupBrand();
+  await writeFile(join(directory, "brand.json"), JSON.stringify({
+    tokens: {
+      light: {
+        "--dsw-alias-brand-primary": "red; }",
+        "--dsw-alias-link": 5,
+        "--not-a-token": "#ffffff",
+      },
+      dark: null,
+    },
+    fonts: {
+      text: "Brand Sans; }",
+      code: 5,
+      other: "Ignored",
+    },
+  }));
+  const config = brandConfig();
+  assert.deepEqual(config.tokens, { light: {}, dark: {} });
+  assert.deepEqual(config.fonts, {});
+});
+
+test("brand index title uses loginTitle before login and title as fallback", async () => {
+  await setupBrand();
+  const transform = createBrandIndexTransform();
+  const html = "<html><head><title>DeepSeek Harness</title></head><body></body></html>";
+  assert.match(transform(html), /<title>Acme Sign in<\/title>/);
+  assert.doesNotMatch(transform(html), /DeepSeek Harness/);
+
+  await writeFile(join(directory, "brand.json"), JSON.stringify({
+    name: "Acme",
+    title: "Acme Console",
+  }));
+  assert.match(transform(html), /<title>Acme Console<\/title>/);
+  assert.match(
+    transform("<html><head></head><body></body></html>"),
+    /<title>Acme Console<\/title><\/head>/,
+  );
+});
+
+test("brand index title is escaped before it reaches the HTML", async () => {
+  await setupBrand();
+  await writeFile(join(directory, "brand.json"), JSON.stringify({
+    title: "Acme <script>alert(1)</script>",
+  }));
+  const transformed = createBrandIndexTransform()(
+    "<html><head><title>Old</title></head><body></body></html>",
+  );
+  assert.match(transformed, /<title>Acme &lt;script&gt;alert\(1\)&lt;\/script&gt;<\/title>/);
+  assert.doesNotMatch(transformed, /<script>alert/);
+});
+
+test("theme plugin registers the brand routes and the index title tap", async () => {
+  await setupBrand();
+  const routes = [];
+  const taps = [];
+  let hostEffect;
+  const ctx = {
+    inject(names, callback) {
+      assert.deepEqual(names, ["webServer"]);
+      callback({
+        webServer: {
+          register(options) {
+            routes.push(options);
+            return () => {};
+          },
+          tapIndex(transform) {
+            taps.push(transform);
+            return () => {};
+          },
+        },
+        effect(fn) {
+          hostEffect = fn;
+          return fn();
+        },
+      });
+    },
+  };
+  apply(ctx);
+  assert.equal(routes.length, 4);
+  assert.ok(routes.some((route) => route.path === "/_astronexus/brand"));
+  assert.ok(routes.some((route) => route.path === "/favicon.svg"));
+  assert.ok(routes.some((route) => route.path === "/manifest.webmanifest"));
+  assert.equal(taps.length, 1);
+  assert.match(
+    taps[0]("<html><head><title>DeepSeek Harness</title></head></html>"),
+    /<title>Acme Sign in<\/title>/,
+  );
+  assert.equal(typeof hostEffect, "function");
+});
+
+test("theme plugin registers the index title tap without a static route registry", async () => {
+  await setupBrand();
+  const taps = [];
+  apply({
+    inject(names, callback) {
+      assert.deepEqual(names, ["webServer"]);
+      callback({
+        webServer: {
+          tapIndex(transform) {
+            taps.push(transform);
+            return () => {};
+          },
+        },
+      });
+    },
+  });
+  assert.equal(taps.length, 1);
+  assert.match(
+    taps[0]("<html><head><title>DeepSeek Harness</title></head></html>"),
+    /<title>Acme Sign in<\/title>/,
+  );
+});
+
 test("brand config accepts inline SVG marks", async () => {
   await setupBrand();
   await writeFile(join(directory, "brand.json"), JSON.stringify({ mark: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>" }));
@@ -81,7 +261,11 @@ test("brand handler serves config and safe assets, and rejects traversal", async
   handler({ method: "GET", url: "/_astronexus/brand" }, configResponse.res);
   assert.equal(configResponse.result.status, 200);
   assert.match(configResponse.result.headers["content-type"], /application\/json/);
-  assert.equal(JSON.parse(configResponse.result.body).name, "Acme");
+  const served = JSON.parse(configResponse.result.body);
+  assert.equal(served.name, "Acme");
+  assert.equal(served.loginTitle, "Acme Sign in");
+  assert.equal(served.tokens.light["--dsw-alias-brand-primary"], "#123456");
+  assert.equal(served.fonts.text, "Brand Sans, sans-serif");
 
   const assetResponse = createResponse();
   handler({ method: "GET", url: "/_astronexus/brand/asset/mark.svg" }, assetResponse.res);

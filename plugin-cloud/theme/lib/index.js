@@ -28,6 +28,48 @@ const BRAND_CONTENT_TYPES = {
   ".webmanifest": "application/manifest+json",
   ".json": "application/json",
 };
+const BRAND_TOKEN_KEY = /^--(?:dsw|dsh)-[A-Za-z0-9_-]+$/;
+const BRAND_TOKEN_MODES = ["light", "dark"];
+const BRAND_FONT_ROLES = ["text", "code", "terminal"];
+
+function validCssValue(value) {
+  return (
+    typeof value === "string" &&
+    value.trim() !== "" &&
+    !/[;{}\r\n]/.test(value)
+  );
+}
+
+/**
+ * Keep only well-formed theme token overrides. Invalid keys and values are
+ * dropped so a typo in brand.json cannot take down the deployment or break
+ * the active theme.
+ */
+export function sanitizeBrandTokens(value) {
+  const tokens = { light: {}, dark: {} };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return tokens;
+  for (const mode of BRAND_TOKEN_MODES) {
+    const source = value[mode];
+    if (typeof source !== "object" || source === null || Array.isArray(source)) continue;
+    for (const [key, raw] of Object.entries(source)) {
+      if (!BRAND_TOKEN_KEY.test(key) || !validCssValue(raw)) continue;
+      tokens[mode][key] = raw.trim();
+    }
+  }
+  return tokens;
+}
+
+/** Keep only the supported font roles with a CSS-safe family list. */
+export function sanitizeBrandFonts(value) {
+  const fonts = {};
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return fonts;
+  for (const role of BRAND_FONT_ROLES) {
+    const raw = value[role];
+    if (!validCssValue(raw)) continue;
+    fonts[role] = raw.trim();
+  }
+  return fonts;
+}
 
 function brandDirectory() {
   const configured = process.env.ASTRONEXUS_BRAND_DIR;
@@ -68,6 +110,8 @@ export function brandConfig() {
   const faviconDark = pick("faviconDark", favicon);
   const appleTouchIcon = pick("appleTouchIcon", favicon);
   const manifest = pick("manifest", BRAND_DEFAULTS.manifest);
+  const loginTitle = pick("loginTitle", title);
+  const heroMark = pick("heroMark", "");
   const assetUrl = (value) => {
     const text = String(value).trim();
     if (text === "") return "";
@@ -87,6 +131,48 @@ export function brandConfig() {
     faviconDark: assetUrl(faviconDark),
     appleTouchIcon: assetUrl(appleTouchIcon),
     manifest: assetUrl(manifest),
+    loginTitle,
+    heroMark: assetUrl(heroMark),
+    tokens: sanitizeBrandTokens(raw.tokens),
+    fonts: sanitizeBrandFonts(raw.fonts),
+  };
+}
+
+function escapeHtmlText(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * Replace the document title in an index.html response. The title is escaped
+ * because brand.json is operator-controlled but may contain markup characters.
+ */
+export function applyBrandTitle(html, title) {
+  const source = String(html);
+  const escaped = escapeHtmlText(title);
+  if (/<title\b[^>]*>[\s\S]*?<\/title>/i.test(source)) {
+    return source.replace(
+      /(<title\b[^>]*>)[\s\S]*?(<\/title>)/i,
+      (match, open, close) => open + escaped + close,
+    );
+  }
+  if (/<\/head>/i.test(source)) {
+    return source.replace(/<\/head>/i, (match) => `<title>${escaped}</title>${match}`);
+  }
+  return source;
+}
+
+/**
+ * tapIndex transform that keeps the server-rendered page title in sync with
+ * brand.json. brandConfig() is read per request so an operator can edit the
+ * file without rebuilding the image.
+ */
+export function createBrandIndexTransform() {
+  return (html) => {
+    const config = brandConfig();
+    return applyBrandTitle(html, config.loginTitle || config.title);
   };
 }
 
@@ -207,9 +293,10 @@ export function apply(ctx) {
         const webServer =
           host?.webServer ??
           (typeof ctx.get === "function" ? ctx.get("webServer") : undefined);
-        if (!webServer || typeof webServer.register !== "function") return;
+        if (!webServer) return;
         const disposers = [];
         const register = (options) => {
+          if (typeof webServer.register !== "function") return;
           try {
             const dispose = webServer.register(options);
             if (typeof dispose === "function") disposers.push(dispose);
@@ -234,6 +321,14 @@ export function apply(ctx) {
             auth: "anonymous",
             handler: createBrandRedirectHandler(field),
           });
+        }
+        if (typeof webServer.tapIndex === "function") {
+          try {
+            const disposeTap = webServer.tapIndex(createBrandIndexTransform());
+            if (typeof disposeTap === "function") disposers.push(disposeTap);
+          } catch {
+            // A host without index transforms still gets the client-side title.
+          }
         }
         if (disposers.length > 0) {
           const disposeAll = () => {

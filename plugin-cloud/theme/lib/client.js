@@ -31,6 +31,7 @@ window.__ModuleLoader__.load({
 		const BRAND_DEFAULTS = Object.freeze({
 			name: "AstroNexus",
 			title: "AstroNexus",
+			loginTitle: "AstroNexus",
 			notificationTitle: dictionaries.zh.notificationTitle,
 			mark: "/favicon.svg",
 			markDark: "/favicon-dark.svg",
@@ -38,11 +39,99 @@ window.__ModuleLoader__.load({
 			faviconDark: "/favicon-dark.svg",
 			appleTouchIcon: "/favicon.svg",
 			manifest: "/manifest.webmanifest",
+			heroMark: "",
 		});
-		let brandState = { ...BRAND_DEFAULTS };
+		const BRAND_TOKEN_KEY = /^--(?:dsw|dsh)-[A-Za-z0-9_-]+$/;
+		const BRAND_TOKEN_MODES = ["light", "dark"];
+		const BRAND_FONT_ROLES = ["text", "code", "terminal"];
+		const BRAND_FONT_VARIABLES = Object.freeze({
+			text: "--dsh-font-family-text-default",
+			code: "--dsh-font-family-code-default",
+			terminal: "--astronexus-font-family-terminal",
+		});
+		function emptyTokens() {
+			return { light: {}, dark: {} };
+		}
+		function defaultBrandState() {
+			return { ...BRAND_DEFAULTS, tokens: emptyTokens(), fonts: {} };
+		}
+		function validCssValue(value) {
+			return typeof value === "string" && value.trim() !== "" && !/[;{}\r\n]/.test(value);
+		}
+		function sanitizeTokens(value) {
+			const tokens = emptyTokens();
+			if (typeof value !== "object" || value === null || Array.isArray(value)) return tokens;
+			for (const mode of BRAND_TOKEN_MODES) {
+				const source = value[mode];
+				if (typeof source !== "object" || source === null || Array.isArray(source)) continue;
+				for (const [key, raw] of Object.entries(source)) {
+					if (!BRAND_TOKEN_KEY.test(key) || !validCssValue(raw)) continue;
+					tokens[mode][key] = raw.trim();
+				}
+			}
+			return tokens;
+		}
+		function sanitizeFonts(value) {
+			const fonts = {};
+			if (typeof value !== "object" || value === null || Array.isArray(value)) return fonts;
+			for (const role of BRAND_FONT_ROLES) {
+				const raw = value[role];
+				if (!validCssValue(raw)) continue;
+				fonts[role] = raw.trim();
+			}
+			return fonts;
+		}
+		function resolveThemeService(ctx) {
+			if (!ctx) return undefined;
+			try {
+				const direct = ctx.theme;
+				if (direct && typeof direct.overrideTokens === "function") return direct;
+			} catch {}
+			try {
+				if (typeof ctx.get === "function") {
+					const service = ctx.get("theme");
+					if (service && typeof service.overrideTokens === "function") return service;
+				}
+			} catch {}
+			return undefined;
+		}
+		function splitBrandTokens(tokens) {
+			const light = tokens && tokens.light ? tokens.light : {};
+			const dark = tokens && tokens.dark ? tokens.dark : {};
+			const pairs = {};
+			const single = emptyTokens();
+			for (const key of new Set([...Object.keys(light), ...Object.keys(dark)])) {
+				const hasLight = Object.prototype.hasOwnProperty.call(light, key);
+				const hasDark = Object.prototype.hasOwnProperty.call(dark, key);
+				if (hasLight && hasDark) pairs[key] = { light: light[key], dark: dark[key] };
+				else if (hasLight) single.light[key] = light[key];
+				else single.dark[key] = dark[key];
+			}
+			return { pairs, single };
+		}
+		function tokenDeclarations(tokens) {
+			const lines = [];
+			for (const [key, value] of Object.entries(tokens)) lines.push(`  ${key}: ${value};`);
+			return lines.join("\n");
+		}
+		function buildBrandTokenCss(tokens) {
+			const light = tokens && tokens.light ? tokens.light : {};
+			const dark = tokens && tokens.dark ? tokens.dark : {};
+			const blocks = [];
+			if (Object.keys(light).length > 0) {
+				blocks.push(`body {\n${tokenDeclarations(light)}\n}`);
+			}
+			if (Object.keys(dark).length > 0) {
+				blocks.push(`body[data-ds-dark-theme] {\n${tokenDeclarations(dark)}\n}`);
+			}
+			return blocks.join("\n");
+		}
+		let brandState = defaultBrandState();
 		let brandNotificationTitleFromServer = false;
 		let translateTheme = fallbackTranslate;
 		let translateCommon = null;
+		let brandApplyRevision = 0;
+		let activeBrandActivation = null;
 		const brandListeners = new Set();
 
 		function localizedNotificationTitle() {
@@ -153,18 +242,118 @@ window.__ModuleLoader__.load({
 			upsertBrandLink("manifest", brandState.manifest);
 		}
 
-		function loadBrand() {
+		function applyBrandFonts(activation) {
+			const root = typeof document !== "undefined" && document.documentElement;
+			const style = root && root.style;
+			if (!style || typeof style.setProperty !== "function") return;
+			const fonts = brandState.fonts || {};
+			for (const role of BRAND_FONT_ROLES) {
+				const variable = BRAND_FONT_VARIABLES[role];
+				const value = typeof fonts[role] === "string" ? fonts[role].trim() : "";
+				if (!activation.fontPrevious.has(variable)) {
+					const previous = typeof style.getPropertyValue === "function"
+						? style.getPropertyValue(variable)
+						: "";
+					activation.fontPrevious.set(variable, previous);
+				}
+				if (value !== "") style.setProperty(variable, value);
+				else if (typeof style.removeProperty === "function") style.removeProperty(variable);
+			}
+		}
+
+		function restoreBrandFonts(activation) {
+			const root = typeof document !== "undefined" && document.documentElement;
+			const style = root && root.style;
+			if (!style) return;
+			for (const [variable, previous] of activation.fontPrevious) {
+				if (typeof previous === "string" && previous !== "" && typeof style.setProperty === "function") {
+					style.setProperty(variable, previous);
+				} else if (typeof style.removeProperty === "function") {
+					style.removeProperty(variable);
+				}
+			}
+			activation.fontPrevious.clear();
+		}
+
+		function applyBrandTokens(ctx, activation) {
+			if (activation.tokenDisposer) {
+				activation.tokenDisposer();
+				activation.tokenDisposer = null;
+			}
+			if (activation.tokenStyle) {
+				activation.tokenStyle.remove();
+				activation.tokenStyle = null;
+			}
+			const tokens = brandState.tokens || emptyTokens();
+			const { pairs, single } = splitBrandTokens(tokens);
+			const theme = resolveThemeService(ctx);
+			let usedTheme = false;
+			if (theme && Object.keys(pairs).length > 0) {
+				try {
+					const dispose = theme.overrideTokens("astronexus-brand", pairs);
+					activation.tokenDisposer = typeof dispose === "function" ? dispose : null;
+					usedTheme = true;
+				} catch {
+					usedTheme = false;
+				}
+			}
+			const cssTokens = usedTheme ? single : tokens;
+			const css = buildBrandTokenCss(cssTokens);
+			if (css !== "") {
+				const tag = document.createElement("style");
+				tag.dataset.astronexusBrandTokens = "1";
+				tag.textContent = css;
+				document.head.appendChild(tag);
+				activation.tokenStyle = tag;
+			}
+		}
+
+		function createBrandActivation(ctx) {
+			return {
+				revision: ++brandApplyRevision,
+				ctx,
+				disposed: false,
+				tokenDisposer: null,
+				tokenStyle: null,
+				heroSlotDisposer: null,
+				fontPrevious: new Map(),
+			};
+		}
+
+		function disposeBrandActivation(activation) {
+			if (!activation || activation.disposed) return;
+			activation.disposed = true;
+			if (activation.tokenDisposer) {
+				activation.tokenDisposer();
+				activation.tokenDisposer = null;
+			}
+			if (activation.tokenStyle) {
+				activation.tokenStyle.remove();
+				activation.tokenStyle = null;
+			}
+			if (activation.heroSlotDisposer) {
+				activation.heroSlotDisposer();
+				activation.heroSlotDisposer = null;
+			}
+			restoreBrandFonts(activation);
+			if (activeBrandActivation === activation) activeBrandActivation = null;
+		}
+
+		function loadBrand(activation) {
 			if (typeof fetch !== "function") return;
 			fetch("/_astronexus/brand", { cache: "no-store", credentials: "same-origin" })
 				.then((response) => (response.ok ? response.json() : null))
 				.then((value) => {
 					if (!value || typeof value !== "object" || Array.isArray(value)) return;
+					if (!activation || activation.disposed || activation.revision !== brandApplyRevision) return;
 					const next = {};
 					for (const key of Object.keys(BRAND_DEFAULTS)) {
 						if (typeof value[key] === "string" && value[key].trim() !== "") {
 							next[key] = value[key].trim();
 						}
 					}
+					next.tokens = sanitizeTokens(value.tokens);
+					next.fonts = sanitizeFonts(value.fonts);
 					brandNotificationTitleFromServer = next.notificationTitle !== undefined;
 					brandState = { ...brandState, ...next };
 					if (!brandNotificationTitleFromServer) {
@@ -172,78 +361,12 @@ window.__ModuleLoader__.load({
 					}
 					for (const listener of brandListeners) listener();
 					applyBrandToDocument();
+					applyBrandFonts(activation);
+					applyBrandTokens(activation.ctx, activation);
+					ensureHeroMarkSlot(activation.ctx, activation);
 				})
 				.catch(() => {});
 		}
-
-		const css = `
-:root, body {
-  --dsw-alias-brand-primary: #4d6bfe !important;
-  --dsw-alias-brand-text: #4d6bfe !important;
-  --dsw-alias-link: #4d6bfe !important;
-
-  --dsw-specific-sidebar-fill: #f7f8fa !important;
-  --dsw-specific-input-major: #ffffff !important;
-  --dsw-alias-button-info-fill: #4d6bfe !important;
-  --dsw-alias-button-info-hover: #3f5cf0 !important;
-  --dsw-alias-state-business-primary: #4d6bfe !important;
-
-  --dsw-alias-bg-base: #ffffff !important;
-  --dsw-alias-bg-layer-1: #ffffff !important;
-  --dsw-alias-bg-layer-2: #f3f4f6 !important;
-  --dsw-alias-bg-layer-3: #edeff2 !important;
-  --dsw-alias-bg-module-platform: #f1f3f6 !important;
-  --dsw-alias-bg-overlay: #ffffff !important;
-
-  --dsw-alias-label-primary: #1b1b1f !important;
-  --dsw-alias-label-secondary: #4f535a !important;
-  --dsw-alias-label-tertiary: #5f646c !important;
-  --dsw-alias-label-caption: #767b84 !important;
-
-  --dsw-alias-border-l1: #e9ebef !important;
-  --dsw-alias-border-l2: #d7dce3 !important;
-  --dsw-alias-border-l3: #ccd2da !important;
-  --dsw-alias-border-l4: #c9cfd7 !important;
-
-  --dsw-alias-interactive-bg-hover: #eef1f5 !important;
-  --dsw-alias-interactive-bg-active: #e5eaf0 !important;
-
-  --dsw-alias-button-primary-fill: #4d6bfe !important;
-  --dsw-alias-button-primary-hover: #3f5cf0 !important;
-}
-
-body[data-ds-dark-theme] {
-  --dsw-alias-brand-primary: #6b83ff !important;
-  --dsw-alias-button-primary-fill: #5b78ff !important;
-  --dsw-alias-button-primary-hover: #4f6ef5 !important;
-
-  --dsw-specific-sidebar-fill: #141416 !important;
-  --dsw-specific-input-major: #26262b !important;
-  --dsw-alias-button-info-fill: #5b78ff !important;
-  --dsw-alias-button-info-hover: #4f6ef5 !important;
-  --dsw-alias-state-business-primary: #6b83ff !important;
-
-  --dsw-alias-bg-base: #1a1a1d !important;
-  --dsw-alias-bg-layer-1: #1a1a1d !important;
-  --dsw-alias-bg-layer-2: #202024 !important;
-  --dsw-alias-bg-layer-3: #26262b !important;
-  --dsw-alias-bg-module-platform: #1e1e22 !important;
-  --dsw-alias-bg-overlay: #242428 !important;
-
-  --dsw-alias-label-primary: #ededf0 !important;
-  --dsw-alias-label-secondary: #b4b8bf !important;
-  --dsw-alias-label-tertiary: #aab0b8 !important;
-  --dsw-alias-label-caption: #7f838b !important;
-
-  --dsw-alias-border-l1: #2a2a2f !important;
-  --dsw-alias-border-l2: #3a3a42 !important;
-  --dsw-alias-border-l3: #43434c !important;
-  --dsw-alias-border-l4: #464650 !important;
-
-  --dsw-alias-interactive-bg-hover: #303036 !important;
-  --dsw-alias-interactive-bg-active: #34343c !important;
-}
-`;
 
 		const brandCss = `
 .astronexus-brand-mark {
@@ -271,6 +394,11 @@ body[data-ds-dark-theme] .astronexus-brand-mark .astronexus-brand-mark__light {
 
 body[data-ds-dark-theme] .astronexus-brand-mark .astronexus-brand-mark__dark {
   display: block;
+}
+
+.astronexus-brand-hero {
+  display: block;
+  object-fit: contain;
 }
 `;
 
@@ -313,6 +441,41 @@ body[data-ds-dark-theme] .astronexus-brand-mark .astronexus-brand-mark__dark {
 			});
 		}
 
+		function HeroBrandMark({ size = 34 } = {}) {
+			const brand = useBrand();
+			const src = brand.heroMark;
+			if (!src) return null;
+			return jsx("img", {
+				className: "astronexus-brand-hero",
+				src,
+				width: size,
+				height: size,
+				alt: "",
+				draggable: false,
+				style: { display: "block", objectFit: "contain" },
+			});
+		}
+
+		function ensureHeroMarkSlot(ctx, activation) {
+			if (activation.heroSlotDisposer || !brandState.heroMark) return;
+			if (
+				!ctx ||
+				!ctx.slots ||
+				typeof ctx.slots.inject !== "function" ||
+				typeof ctx.slots.register !== "function"
+			) {
+				return;
+			}
+			try {
+				const dispose = ctx.slots.inject("conversation.hero.brand.mark", () =>
+					ctx.slots.register({ name: "conversation.hero.brand.mark" }, HeroBrandMark)
+				);
+				if (typeof dispose === "function") activation.heroSlotDisposer = dispose;
+			} catch {
+				// The slot is optional; a host without it keeps its built-in hero.
+			}
+		}
+
 		function applyTitle() {
 			const title = brandState.title || brandState.name || BRAND_DEFAULTS.title;
 			if (document.title !== title) document.title = title;
@@ -329,12 +492,18 @@ body[data-ds-dark-theme] .astronexus-brand-mark .astronexus-brand-mark__dark {
 			}
 		}
 		function apply(ctx) {
+			if (activeBrandActivation) disposeBrandActivation(activeBrandActivation);
+			const activation = createBrandActivation(ctx);
+			activeBrandActivation = activation;
+			brandState = defaultBrandState();
+			brandNotificationTitleFromServer = false;
 			const tag = document.createElement("style");
 			tag.dataset.plugin = "@astronexus/dsh-plugin-theme";
-			tag.textContent = css + brandCss;
+			tag.textContent = brandCss;
 			document.head.appendChild(tag);
 			if (ctx && typeof ctx.effect === "function") {
 				ctx.effect(() => () => tag.remove());
+				ctx.effect(() => () => disposeBrandActivation(activation), "astronexus-theme: brand");
 			}
 			if (ctx && ctx.locale && typeof ctx.locale.register === "function") {
 				const register = () => ctx.locale.register(NS, dictionaries);
@@ -358,7 +527,7 @@ body[data-ds-dark-theme] .astronexus-brand-mark .astronexus-brand-mark__dark {
 					"astronexus-theme: locale",
 				);
 			}
-			loadBrand();
+			loadBrand(activation);
 			if (ctx && ctx.slots) {
 				ctx.slots.inject("sidebar.brand.mark", () => ctx.slots.inject("sidebar.brand.name", function* () {
 					yield ctx.slots.register({ name: "sidebar.brand.mark" }, BrandMark);
@@ -386,11 +555,19 @@ body[data-ds-dark-theme] .astronexus-brand-mark .astronexus-brand-mark__dark {
 
 		exports.__brandTest = Object.freeze({
 			BRAND_DEFAULTS,
+			BRAND_FONT_VARIABLES,
 			brandIconType,
+			buildBrandTokenCss,
 			dictionaries,
 			previewBadgeLabels,
+			sanitizeFonts,
+			sanitizeTokens,
+			splitBrandTokens,
 		});
 		exports.apply = apply;
+		// `theme` is read through ctx.theme / ctx.get("theme") rather than
+		// declared here, so the brand plugin still loads (with its CSS token
+		// fallback) when the theme service is unavailable.
 		exports.inject = ["slots", "locale"];
 		exports.name = "astronexus-theme";
 		return module.exports;
