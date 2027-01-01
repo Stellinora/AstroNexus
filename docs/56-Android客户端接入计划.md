@@ -11,7 +11,7 @@
 - **接入**：Android 只走 Client Gateway（当前工作区 `0.3.1`；`alpha.1` relay-only 基线仍兼容）；不直连 DSH Web，不拿 DSH owner cookie。
 - **手机 agent**：后置，同一个 app；作为设备角色直连 DSH `/_astronexus/executor/*`，不经过 Gateway；UI 通过 Gateway owner routes 管理 / 审批。
 - **权限/配对**：统一使用 Web UI 已有的权限设计（docs/36 + `plugin-cloud/permission` + Web 权限面板）；不在 Android 或 API 侧另做手机权限/API 权限设置。配对码由 Web UI 永久配对页创建（0.3.1 已实现），Android 只输入；见 [59](59-client-gateway-pairing-ui.md)。手机 agent 后置，其权限设计另行按同一套 Web UI 权限设计展开。
-- **配对码权限**：Web UI 配对页固定创建 `owner` 配对码（手机拥有完整/最高权限，不逐次提权）；此前默认 `chat` 会让 App 的 `workspace/follow` 被关、Settings / Workspace / Terminal / Account 403。Gateway 自有 `/client/auth/pairing` 仍保留配置默认（默认 `chat`）；手机侧不再选择 scopes。
+- **配对码权限**：Web UI 配对页与 Gateway `/client/auth/pairing` 都始终签发用户/owner token（手机拥有完整/最高权限，不逐次提权），不再有 `chat` 默认或 scope 选择；client scopes/elevation 已退役。旧带显式非 owner scopes 的 session/配对码在启动时撤销，缺 scopes 按 owner 兼容。
 
 ## 2. 角色与流量
 

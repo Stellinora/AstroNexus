@@ -184,7 +184,7 @@ test("pairing endpoints require owner auth and cookie mutations require Origin a
   }
 });
 
-test("pairing login consumes the code once and issues chat-scoped tokens by default", async () => {
+test("pairing login consumes the code once and issues owner tokens by default", async () => {
   const h = await startGatewayHarness();
   try {
     const owner = await login(h.gateway.port);
@@ -197,7 +197,7 @@ test("pairing login consumes the code once and issues chat-scoped tokens by defa
     assert.match(tokens.accessToken, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u);
     assert.match(tokens.refreshToken, /^agw_rt_/u);
     assert.equal(tokens.owner.id, "owner");
-    assert.deepEqual(tokens.scopes, ["chat"]);
+    assert.deepEqual(tokens.scopes, ["owner"]);
     assert.match(tokens.sessionId, /^ags_/u);
     assert.equal(first.text.includes(code), false);
     const me = await request({
@@ -206,7 +206,7 @@ test("pairing login consumes the code once and issues chat-scoped tokens by defa
       headers: bearer(tokens),
     });
     assert.equal(me.status, 200);
-    assert.deepEqual(me.json().scopes, ["chat"]);
+    assert.deepEqual(me.json().scopes, ["owner"]);
     assert.equal(me.json().sessionId, tokens.sessionId);
 
     const replay = await loginWithPairing(h, code);

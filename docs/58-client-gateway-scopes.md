@@ -1,6 +1,12 @@
 # 58 · Client Gateway scopes 与提权设计（Cloud 0.3.1）
 
-> 状态：设计（2026-12-29）；alpha.5 已实现 scope model、HTTP/mux enforcement、配对默认 chat、admin 限制与 push 自助端点；alpha.6 已实现 elevation 端点（默认 disabled）。依据：[55 · Client Gateway](55-client-gateway.md)、[57 · 推送与后台行为](57-client-gateway-push.md)、[Gateway CONTRACT](../plugin-cloud/client-gateway/CONTRACT.md)、[0.3.0-alpha.5 计划](internal/58-0.3.0-alpha.5-计划.md)。DSH 基座固定 `0.3.0-rc.4`。
+> 状态：**已被取代（2027-01-01）**。本文仅保留为历史设计记录；client scopes 与 elevation 已在单租户两 token 模型中退役。当前契约以 [55 · Client Gateway](55-client-gateway.md)、[Gateway CONTRACT](../plugin-cloud/client-gateway/CONTRACT.md) 和 [README](../plugin-cloud/client-gateway/README.md) 为准。
+>
+> 当前模型：Gateway 只签发**用户 token**（`owner`，系统内最高权限）；设备侧 **device-agent token** 由 DSH 签发，直连 `/_astronexus/executor/*`，不经过 Gateway，其账号权限由用户治理（见 [36](36-设备侧权限申请通道设计.md)、[60](60-权限模型.md)）。Gateway 不再有 per-client scopes、`admin` 区分或 scope 选择，也没有 elevation；放行只由部署 allowlist 决定，`executor/*` 与设备流量仍永久拒绝。
+>
+> 兼容与迁移：旧 session/配对码缺少 scopes 时按 `owner` 处理；带显式非 owner scopes 的旧 session 和旧配对码在启动时被撤销（不自动提升），相关 access/refresh 立即失效。`/client/auth/pairing` 与 Web UI 同源配对始终签发用户/owner token；`scopes`/`elevations` 字段保留为兼容展示，elevation 端点固定返回 `403 gateway/elevation-disabled`。旧 scope 目录与 `rpc-manifest.json` 的 scope 映射仅作遗留元数据，不再参与授权。
+>
+> 历史状态：设计（2026-12-29）；alpha.5 曾实现 scope model、HTTP/mux enforcement、配对默认 chat、admin 限制与 push 自助端点；alpha.6 曾实现 elevation 端点（默认 disabled）。依据：[55 · Client Gateway](55-client-gateway.md)、[57 · 推送与后台行为](57-client-gateway-push.md)、[Gateway CONTRACT](../plugin-cloud/client-gateway/CONTRACT.md)、[0.3.0-alpha.5 计划](internal/58-0.3.0-alpha.5-计划.md)。DSH 基座固定 `0.3.0-rc.4`。
 >
 > 目标：在不破坏现有 owner token 的前提下，为 Android 与独立 client-ui 引入 per-client scopes、配对/登录/刷新绑定和 owner 批准的最小提权。DSH Web UI 仍直连 DSH，不经过 Gateway。
 

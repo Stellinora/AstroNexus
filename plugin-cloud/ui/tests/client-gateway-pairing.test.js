@@ -75,7 +75,7 @@ test("gateway pairing view exposes only display metadata", async () => {
 	assert.equal(view.code, pairing.code);
 	assert.equal(view.qrPayload, pairing.qrPayload);
 	assert.equal(view.label, "My phone");
-	assert.equal(view.scopesLabel, "chat, devices:read");
+	assert.equal(Object.hasOwn(view, "scopesLabel"), false);
 	assert.equal(view.statusLabel, "有效");
 	assert.equal(view.createdByLabel, "Web UI 登录");
 	assert.equal(view.canRevoke, true);
@@ -114,7 +114,7 @@ test("gateway session view exposes only display metadata", async () => {
 	const view = gatewaySessionView(session);
 	assert.equal(view.id, "ags_abc");
 	assert.equal(view.label, "Android");
-	assert.equal(view.scopesLabel, "chat");
+	assert.equal(Object.hasOwn(view, "scopesLabel"), false);
 	assert.equal(view.statusLabel, "有效");
 	assert.equal(view.creatorLabel, "配对码");
 	assert.equal(view.canRevoke, true);
@@ -158,6 +158,15 @@ test("gateway pairing strings exist in both Web UI dictionaries", async () => {
 	assert.ok(zh.includes("gateway.title"));
 	assert.ok(zh.includes("gateway.pair.onceHint"));
 	assert.ok(zh.includes("gateway.sessions.revokeAll"));
+	for (const key of [
+		"gateway.defaultScopes",
+		"gateway.scopes.none",
+		"gateway.pairCodes.scopes",
+		"gateway.sessions.scopes",
+	]) {
+		assert.equal(zh.includes(key), false);
+		assert.equal(en.includes(key), false);
+	}
 });
 
 test("Gateway pairing remains available as an AstroNexus workspace tab", async () => {

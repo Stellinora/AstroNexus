@@ -207,7 +207,7 @@ test("loadConfig validates pairing lifetime and the optional QR gateway origin",
   );
   assert.equal(config.pairing.ttlSeconds, 120);
   assert.equal(config.pairing.gatewayUrl, "https://gateway.example.com");
-  assert.deepEqual(config.pairing.defaultScopes, ["chat"]);
+  assert.deepEqual(config.pairing.defaultScopes, ["owner"]);
   const fromEnv = loadConfig(base(), {
     CLIENT_GATEWAY_PAIRING_TTL_SECONDS: "45",
     CLIENT_GATEWAY_PAIRING_GATEWAY_URL: "https://pair.example.com",
@@ -221,15 +221,16 @@ test("loadConfig validates pairing lifetime and the optional QR gateway origin",
   );
 });
 
-test("loadConfig validates safe pairing defaults and the opt-in elevation policy", () => {
+test("loadConfig forces owner pairing defaults and permanently disables elevation", () => {
   const defaults = loadConfig(base(), {});
-  assert.deepEqual(defaults.pairing.defaultScopes, ["chat"]);
+  assert.deepEqual(defaults.pairing.defaultScopes, ["owner"]);
   assert.equal(defaults.elevation.enabled, false);
   assert.equal(defaults.elevation.requestTtlSeconds, 600);
   assert.equal(defaults.elevation.grantTtlSeconds, 900);
   assert.equal(defaults.elevation.maxGrantTtlSeconds, 3600);
-  const enabled = loadConfig(
+  const configured = loadConfig(
     base({
+      pairing: { defaultScopes: ["chat", "workspace:read"] },
       elevation: {
         enabled: true,
         requestTtlSeconds: 120,
@@ -237,23 +238,14 @@ test("loadConfig validates safe pairing defaults and the opt-in elevation policy
         maxGrantTtlSeconds: 600,
       },
     }),
-    {},
+    {
+      CLIENT_GATEWAY_ELEVATION_ENABLED: "true",
+      CLIENT_GATEWAY_PAIRING_DEFAULT_SCOPES: "chat",
+    },
   );
-  assert.equal(enabled.elevation.enabled, true);
-  assert.equal(enabled.elevation.requestTtlSeconds, 120);
-  assert.equal(enabled.elevation.grantTtlSeconds, 300);
-  assert.equal(enabled.elevation.maxGrantTtlSeconds, 600);
-  const configured = loadConfig(
-    base({ pairing: { defaultScopes: ["chat", "workspace:read"] } }),
-    {},
-  );
-  assert.deepEqual(configured.pairing.defaultScopes, ["chat", "workspace:read"]);
-  assert.throws(() => loadConfig(base({ pairing: { defaultScopes: [] } }), {}), /non-empty/);
-  assert.throws(() => loadConfig(base({ pairing: { defaultScopes: ["owner"] } }), {}), /high-risk|owner/);
-  assert.throws(() => loadConfig(base({ pairing: { defaultScopes: ["terminal"] } }), {}), /high-risk|owner/);
-  assert.throws(() => loadConfig(base({ pairing: { defaultScopes: ["unknown"] } }), {}), /unknown/);
-  assert.throws(
-    () => loadConfig(base({ elevation: { grantTtlSeconds: 7200 } }), {}),
-    /must not exceed/,
-  );
+  assert.deepEqual(configured.pairing.defaultScopes, ["owner"]);
+  assert.equal(configured.elevation.enabled, false);
+  assert.equal(configured.elevation.requestTtlSeconds, 600);
+  assert.equal(configured.elevation.grantTtlSeconds, 900);
+  assert.equal(configured.elevation.maxGrantTtlSeconds, 3600);
 });

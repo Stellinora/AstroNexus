@@ -1,6 +1,6 @@
 # Client Gateway（Cloud 0.3.1）
 
-> 状态：0.3.1 稳定版（2026-12-29）。Web UI 配对/客户端管理页已实现；网关核心已在 lenovocentre 的 alpha.6 上完成真实 owner 登录、DSH RPC、owner-route 转发、配对码登录、会话撤销、per-client scopes、elevation 提权与 push 订阅验证；DSH owner 事件 observer 已启用（未配置推送 provider）。Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.1**；DSH 基座固定 `0.3.0-rc.4`。  
+> 状态：0.3.1 稳定版（2026-12-29）；**2027-01-01 起采用单租户两 token 模型**：Gateway 只签发用户/owner token，client scopes 与 elevation 已退役；设备 agent token 直连 DSH，权限由用户治理。Web UI 配对/客户端管理页已实现；网关核心已在 lenovocentre 的 alpha.6 上完成真实 owner 登录、DSH RPC、owner-route 转发、配对码登录、会话撤销与 push 订阅验证；DSH owner 事件 observer 已启用（未配置推送 provider）。Web 镜像已装配（默认 disabled，需设置 gateway secrets 后启用）。版本：**0.3.1**；DSH 基座固定 `0.3.0-rc.4`。  
 > 目标：独立 client-ui 与 Android 的唯一客户端入口；DSH Web UI 仍直连 DSH。
 
 ## 1. 流量边界
@@ -30,24 +30,24 @@ https://<gateway-host>:<gateway-port>
 | POST | `/client/auth/login` | 用 `{launchToken}`、`{ownerSecret}` 或 `{pairingCode}` 换取 Gateway 会话；返回 access/refresh token，并设置 HttpOnly cookie |
 | POST | `/client/auth/refresh` | 用 refresh token 或 cookie 刷新 access token；refresh token 轮换 |
 | POST | `/client/auth/logout` | 撤销当前 Gateway 会话；`{all:true}` 撤销全部 |
-| GET | `/client/auth/me` | 返回 owner 摘要与当前 scopes |
+| GET | `/client/auth/me` | 返回 owner 摘要；`scopes` 兼容字段固定为 `["owner"]`，`elevations` 恒为 `[]` |
 | POST | `/client/auth/pairing` | owner 创建短时、一次性配对码；返回 code 与 QR payload（仅此一次） |
 | GET | `/client/auth/pairing` | owner 列出配对码元数据（不返回 code/QR/hash） |
 | POST | `/client/auth/pairing/revoke` | owner 撤销配对码；也支持 `DELETE /client/auth/pairing/<id>` |
 | GET | `/client/auth/sessions` | owner 列出 Gateway 客户端会话元数据 |
-| POST | `/client/auth/sessions/scopes` | owner 更新会话基础 scopes（`admin` 不能授予 owner） |
-| POST | `/client/auth/elevation/request` | 当前 session 请求额外非 owner scopes |
-| GET | `/client/auth/elevation` | 查看请求/授权；owner 可看全部 |
-| POST | `/client/auth/elevation/approve` | owner 批准（批准者须为不同 owner session） |
-| POST | `/client/auth/elevation/deny` | owner 拒绝 |
-| POST | `/client/auth/elevation/revoke` | owner 或请求 session 撤销 |
+| POST | `/client/auth/sessions/scopes` | 已停用；固定返回 `403 gateway/scope-management-disabled` |
+| POST | `/client/auth/elevation/request` | 已停用；固定返回 `403 gateway/elevation-disabled` |
+| GET | `/client/auth/elevation` | 已停用；固定返回 `403 gateway/elevation-disabled` |
+| POST | `/client/auth/elevation/approve` | 已停用；固定返回 `403 gateway/elevation-disabled` |
+| POST | `/client/auth/elevation/deny` | 已停用；固定返回 `403 gateway/elevation-disabled` |
+| POST | `/client/auth/elevation/revoke` | 已停用；固定返回 `403 gateway/elevation-disabled` |
 | POST | `/client/auth/sessions/revoke` | owner 撤销单个/全部会话；也支持 `DELETE /client/auth/sessions/<id>` |
 
 > 登录请求字段为 `launchToken`、`ownerSecret` 或 `pairingCode` 三选一；alpha.4 已提供配对码 API。配对/客户端管理 UI 见 [59 · 配对与客户端管理 UI](59-client-gateway-pairing-ui.md)：Web UI 永久页已在 0.3.1 实现，client-ui 后续，Android 只输入配对码；不要求部署方 owner secret/launch token。
 >
 > 登录成功返回 `accessToken`、`refreshToken`、`expiresIn`、`refreshExpiresIn`、`csrfToken`、`owner`；cookie 名为 `astronexus_gw_access` / `astronexus_gw_refresh` / `astronexus_gw_csrf`。默认 access 15 分钟、refresh 30 天。
 >
-> alpha.5 scopes：新配对码默认 `["chat"]`；`ownerSecret`/`launchToken` 登录和旧 token/session 缺失 scopes 时按 `owner` 兼容；`owner` 只能显式配对或 ownerSecret 登录获得，不能通过刷新/提权获得。`admin` 可列出/撤销非 owner 会话，但不能创建配对码、改 scopes 或撤销 owner。scope 映射以 `docs/58-client-gateway-scopes.md` 与 `rpc-manifest.json` 为准；elevation 端点已在 0.3.0-alpha.6 实现（默认 disabled）。
+> 单租户两 token 模型（2027-01-01）：Gateway 只签发用户/owner token；所有已认证 Gateway 会话拥有系统内最高权限，不再有 client scopes、`admin` 区分或 elevation。Web UI 同源配对与 `/client/auth/pairing` 都始终签发用户/owner token，只接受 `label`，不接受 `scopes`。旧 session/配对码缺少 scopes 时按 `owner` 兼容；带显式非 owner scopes 的旧 session/配对码在启动时撤销（不自动提升）。`scopes`/`elevations` 字段保留为兼容展示；`docs/58-client-gateway-scopes.md` 仅作历史记录，`rpc-manifest.json` 的 scope 映射不再参与授权。
 >
 > 配对码默认 300 秒有效、单次使用；`qrPayload` 形如 `astronexus://pair?code=...&gateway=...`。会话撤销会持久化并立即拒绝 access/refresh/relay；不返回任何 token 或 hash。
 
@@ -64,7 +64,7 @@ DSH Web UI 已持有 owner 登录态，配对/客户端管理走 DSH Web 同源�
 
 | 方法 | 路径（DSH Web） | 说明 |
 |---|---|---|
-| GET | `/_astronexus/client-gateway/status` | 配对码有效期、默认 scopes、Gateway 地址（只读） |
+| GET | `/_astronexus/client-gateway/status` | 配对码有效期、兼容默认 scopes 字段（固定 `["owner"]`）、Gateway 地址（只读） |
 | GET | `/_astronexus/client-gateway/pairing` | 列出配对码元数据（不返回 code/QR/hash） |
 | POST | `/_astronexus/client-gateway/pairing` | 创建配对码；只接受可选 `label`，不接受 scopes |
 | POST | `/_astronexus/client-gateway/pairing/revoke` | 撤销配对码（`{id}`） |
@@ -72,10 +72,10 @@ DSH Web UI 已持有 owner 登录态，配对/客户端管理走 DSH Web 同源�
 | POST | `/_astronexus/client-gateway/sessions/revoke` | 撤销单个会话（`{id}`）或全部（`{all:true}`） |
 
 - 路由注册为 `auth: required`，处理函数再要求 owner principal；非 owner / 匿名拒绝。
-- 创建使用 `pairing.defaultScopes`（默认 `["chat"]`）；变更请求必须是 `application/json`；创建/撤销写 `audit.jsonl`，`auth` 记为 `dsh-owner-session`。
+- 创建始终签发用户/owner token，不接受 `scopes`；变更请求必须是 `application/json`；创建/撤销写 `audit.jsonl`，`auth` 记为 `dsh-owner-session`。
 - 配对码仍 300 秒、一次性；列表/审计不返回 code/QR/hash。
 - `qrPayload` 的 `gateway` 取 `pairing.gatewayUrl`；未配置时取 Gateway 监听地址（bind host + port）；bind 为通配地址时优先取第一个 `allowedHosts`，再退回 DSH Web 请求主机名。反向代理/端口映射场景设置 `CLIENT_GATEWAY_PAIRING_GATEWAY_URL`。
-- 同源接口位于 `/_astronexus/*`，Gateway 客户端（owner scope）也可经 owner-route allowlist 转发；client-ui 后续复用。
+- 同源接口位于 `/_astronexus/*`，Gateway 用户 token 也可经 owner-route allowlist 转发；client-ui 后续复用。
 
 ## 3. DSH Web RPC 转发
 
@@ -213,7 +213,7 @@ Gateway 将 owner token 映射到 owner 身份；以下路由 owner-only：
 - **client-ui**：可以复用 DSH client RPC 协议/事件语义，但不能复用 DSH Web UI 组件；tool/approval/job/terminal/plugin 等需要自己渲染。
 - **Android**：alpha.1 为 relay-only，需要实现 DSH RPC + `/api/remote.mux` 客户端；如果成本过高，alpha.2 可加高价值接口翻译，但不能假设 Gateway 已翻译。
 - DSH Web UI 不经过 Gateway；其 owner 登录仍走 DSH Web。
-- 全量功能对齐按阶段推进：alpha.1 网关核心，alpha.2 配对/客户端管理/Android manifest，alpha.3+ 管理 scopes/可选翻译/全量 parity。
+- 全量功能对齐按阶段推进：alpha.1 网关核心，alpha.2 配对/客户端管理/Android manifest，alpha.3+ 可选翻译/全量 parity；client scopes/elevation 已退役，不再推进。
 
 ## 8. 部署/启用
 
@@ -226,4 +226,4 @@ Gateway 将 owner token 映射到 owner 身份；以下路由 owner-only：
 ## 9. 待确认
 
 - Android 是否接受 DSH RPC/mux 实现成本，或需要 alpha.2 翻译层。
-- 管理 scopes/elevation 的拆分（alpha.3）。
+- ~~管理 scopes/elevation 的拆分（alpha.3）~~：已取消，scopes/elevation 退役。

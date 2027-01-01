@@ -423,9 +423,7 @@ window.__ModuleLoader__.load({
 				"gateway.gatewayUrl": "Gateway 地址",
 				"gateway.ttl": "配对码有效期",
 				"gateway.ttl.seconds": "{seconds} 秒",
-				"gateway.defaultScopes": "默认权限范围",
 				"gateway.createdBy": "创建方式",
-				"gateway.scopes.none": "无",
 				"gateway.auth.owner-secret": "owner secret",
 				"gateway.auth.launch-token": "launch token",
 				"gateway.auth.pairing-code": "配对码",
@@ -455,7 +453,6 @@ window.__ModuleLoader__.load({
 				"gateway.pairCodes.title": "配对码",
 				"gateway.pairCodes.empty": "没有配对码。",
 				"gateway.pairCodes.label": "名称",
-				"gateway.pairCodes.scopes": "权限范围",
 				"gateway.pairCodes.created": "创建时间",
 				"gateway.pairCodes.expires": "过期时间",
 				"gateway.pairCodes.revoke": "撤销",
@@ -469,7 +466,6 @@ window.__ModuleLoader__.load({
 				"gateway.sessions.title": "已配对客户端",
 				"gateway.sessions.empty": "没有已配对的客户端。",
 				"gateway.sessions.label": "名称",
-				"gateway.sessions.scopes": "权限范围",
 				"gateway.sessions.created": "创建时间",
 				"gateway.sessions.lastUsed": "最近使用",
 				"gateway.sessions.expires": "过期时间",
@@ -897,9 +893,7 @@ window.__ModuleLoader__.load({
 				"gateway.gatewayUrl": "Gateway address",
 				"gateway.ttl": "Pairing code lifetime",
 				"gateway.ttl.seconds": "{seconds} seconds",
-				"gateway.defaultScopes": "Default scopes",
 				"gateway.createdBy": "Created by",
-				"gateway.scopes.none": "None",
 				"gateway.auth.owner-secret": "owner secret",
 				"gateway.auth.launch-token": "launch token",
 				"gateway.auth.pairing-code": "pairing code",
@@ -929,7 +923,6 @@ window.__ModuleLoader__.load({
 				"gateway.pairCodes.title": "Pairing codes",
 				"gateway.pairCodes.empty": "No pairing codes.",
 				"gateway.pairCodes.label": "Name",
-				"gateway.pairCodes.scopes": "Scopes",
 				"gateway.pairCodes.created": "Created",
 				"gateway.pairCodes.expires": "Expires",
 				"gateway.pairCodes.revoke": "Revoke",
@@ -943,7 +936,6 @@ window.__ModuleLoader__.load({
 				"gateway.sessions.title": "Paired clients",
 				"gateway.sessions.empty": "No paired clients.",
 				"gateway.sessions.label": "Name",
-				"gateway.sessions.scopes": "Scopes",
 				"gateway.sessions.created": "Created",
 				"gateway.sessions.lastUsed": "Last used",
 				"gateway.sessions.expires": "Expires",
@@ -7514,13 +7506,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			owner: "gateway.auth.owner",
 		};
 
-		function gatewayScopeList(value, t = defaultTranslate) {
-			if (!Array.isArray(value)) return [];
-			return value
-				.map((item) => permissionText(item, t).trim())
-				.filter((item) => item !== "");
-		}
-
 		function gatewayAuthLabel(creator, t = defaultTranslate) {
 			const value = permissionObject(creator);
 			const auth = permissionText(value.auth, t).trim();
@@ -7532,13 +7517,11 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			t = asTranslator(t);
 			const value = permissionObject(pairing);
 			const status = permissionText(value.status, t).trim().toLowerCase() || "unknown";
-			const scopes = gatewayScopeList(value.scopes, t);
 			return {
 				id: permissionText(value.id, t).trim(),
 				code: permissionText(value.code, t).trim(),
 				qrPayload: permissionText(value.qrPayload, t).trim(),
 				label: permissionText(value.label, t).trim(),
-				scopesLabel: scopes.length === 0 ? t("gateway.scopes.none") : scopes.join(", "),
 				createdAt: formatPermissionTime(value.createdAt, t),
 				expiresAt: formatPermissionTime(value.expiresAt, t),
 				expiresIn: value.expiresIn,
@@ -7557,11 +7540,9 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			t = asTranslator(t);
 			const value = permissionObject(session);
 			const status = permissionText(value.status, t).trim().toLowerCase() || "unknown";
-			const scopes = gatewayScopeList(value.scopes, t);
 			return {
 				id: permissionText(value.id, t).trim(),
 				label: permissionText(value.label, t).trim(),
-				scopesLabel: scopes.length === 0 ? t("gateway.scopes.none") : scopes.join(", "),
 				createdAt: formatPermissionTime(value.createdAt, t),
 				lastUsedAt: formatPermissionTime(value.lastUsedAt, t),
 				expiresAt: formatPermissionTime(value.expiresAt, t),
@@ -7823,7 +7804,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const sessionRows = gatewaySessionViews(sessions, t);
 			const info = permissionObject(gatewayInfo);
 			const infoPairing = permissionObject(info.pairing);
-			const infoScopes = gatewayScopeList(infoPairing.defaultScopes, t);
 			const createdView = created === null ? null : gatewayPairingView(created, t);
 
 			return jsx("section", {
@@ -7854,11 +7834,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 									key: "ttl",
 									label: t("gateway.ttl"),
 									value: t("gateway.ttl.seconds", { seconds: Number(infoPairing.ttlSeconds) || 0 }),
-								}),
-								jsx(GatewayMeta, {
-									key: "scopes",
-									label: t("gateway.defaultScopes"),
-									value: infoScopes.length === 0 ? t("gateway.scopes.none") : infoScopes.join(", "),
 								}),
 							],
 						})
@@ -8005,11 +7980,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 												className: "astronexus-gw-meta",
 												children: [
 													jsx(GatewayMeta, {
-														key: "scopes",
-														label: t("gateway.pairCodes.scopes"),
-														value: row.scopesLabel,
-													}),
-													jsx(GatewayMeta, {
 														key: "created",
 														label: t("gateway.pairCodes.created"),
 														value: row.createdAt,
@@ -8091,11 +8061,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 											jsx("div", {
 												className: "astronexus-gw-meta",
 												children: [
-													jsx(GatewayMeta, {
-														key: "scopes",
-														label: t("gateway.sessions.scopes"),
-														value: row.scopesLabel,
-													}),
 													jsx(GatewayMeta, {
 														key: "created",
 														label: t("gateway.sessions.created"),
@@ -8285,7 +8250,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 		});
 		exports.__gatewayPairingTest = Object.freeze({
 			GATEWAY_PAIRING_LABEL_MAX,
-			gatewayScopeList,
 			gatewayAuthLabel,
 			gatewayPairingView,
 			gatewayPairingViews,

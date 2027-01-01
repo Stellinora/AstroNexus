@@ -267,7 +267,7 @@ test("session endpoints require owner auth and cookie revocation requires Origin
   }
 });
 
-test("pairing-created sessions expose pairing creator metadata and the code scopes", async () => {
+test("pairing-created sessions expose pairing creator metadata and owner authority", async () => {
   const h = await startGatewayHarness();
   try {
     const owner = await login(h.gateway.port);
@@ -292,14 +292,14 @@ test("pairing-created sessions expose pairing creator metadata and the code scop
     assert.ok(session);
     assert.equal(session.creator.auth, "pairing-code");
     assert.equal(session.creator.pairingId, pairing.id);
-    assert.deepEqual(session.scopes, ["chat"]);
+    assert.deepEqual(session.scopes, ["owner"]);
     const me = await request({
       port: h.gateway.port,
       path: "/client/auth/me",
       headers: { authorization: `Bearer ${paired.json().accessToken}` },
     });
     assert.equal(me.status, 200);
-    assert.deepEqual(me.json().scopes, ["chat"]);
+    assert.deepEqual(me.json().scopes, ["owner"]);
   } finally {
     await h.close();
   }

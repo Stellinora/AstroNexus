@@ -15,13 +15,11 @@ import { dirname } from "node:path";
 
 import { generatePairingCode, hashPairingCode, normalizePairingCode } from "./pairing.js";
 import {
-  DEFAULT_PAIRING_SCOPES,
   MAX_LABEL_LENGTH,
   allowsScopes,
   legacyScopes,
   normalizeLabel,
   parseScopes,
-  validatePairingDefaultScopes,
 } from "./scopes.js";
 
 const ISSUER = "astronexus-client-gateway";
@@ -185,12 +183,11 @@ export class TokenStore {
     refreshTtlSeconds,
     statePath,
     pairingTtlSeconds = 300,
-    defaultPairingScopes = DEFAULT_PAIRING_SCOPES,
-    elevationEnabled = false,
     elevationRequestTtlSeconds = 600,
     elevationGrantTtlSeconds = 900,
     elevationMaxGrantTtlSeconds = 3600,
     onElevationAudit = () => {},
+    onLegacyRevoke = () => {},
     now = Date.now,
     log = () => {},
   }) {
@@ -200,8 +197,9 @@ export class TokenStore {
     this.statePath = statePath;
     this.pairingTtlSeconds =
       Number.isSafeInteger(pairingTtlSeconds) && pairingTtlSeconds > 0 ? pairingTtlSeconds : 300;
-    this.defaultPairingScopes = validatePairingDefaultScopes(defaultPairingScopes);
-    this.elevationEnabled = elevationEnabled === true;
+    this.defaultPairingScopes = ["owner"];
+    // Client scopes and elevation are retired for the single-tenant model.
+    this.elevationEnabled = false;
     this.elevationRequestTtlSeconds = positiveInteger(elevationRequestTtlSeconds, 600);
     this.elevationGrantTtlSeconds = positiveInteger(elevationGrantTtlSeconds, 900);
     this.elevationMaxGrantTtlSeconds = positiveInteger(
@@ -209,10 +207,15 @@ export class TokenStore {
       Math.max(this.elevationGrantTtlSeconds, 3600),
     );
     this.onElevationAudit = typeof onElevationAudit === "function" ? onElevationAudit : () => {};
+    this.onLegacyRevoke = typeof onLegacyRevoke === "function" ? onLegacyRevoke : () => {};
     this.now = now;
     this.log = log;
     this.signingKeyFingerprint = createHash("sha256").update(signingSecret).digest("hex");
     this.state = this.load();
+    const legacyRevocations = this.revokeLegacyScopedCredentials();
+    if (legacyRevocations.sessions.length > 0 || legacyRevocations.pairingCodes.length > 0) {
+      this.save();
+    }
     if (
       !this.elevationEnabled &&
       (Object.keys(this.state.elevationRequests).length > 0 ||
@@ -377,6 +380,73 @@ export class TokenStore {
     } catch {
       // Audit failure must never change an authorization decision.
     }
+  }
+
+  emitLegacyRevoke(entry) {
+    try {
+      this.onLegacyRevoke(entry);
+    } catch {
+      // Audit failure must never change an authorization decision.
+    }
+  }
+
+  /**
+   * Retire credentials issued under the removed client-scope model. Explicit
+   * non-owner scopes are revoked rather than promoted to owner. Records with no
+   * scopes are legacy owner credentials and remain valid.
+   */
+  revokeLegacyScopedCredentials() {
+    const current = this.now();
+    const sessions = [];
+    for (const [id, session] of Object.entries(this.state.sessions)) {
+      if (!isRecord(session) || session.scopes === undefined) continue;
+      const scopes = legacyScopes(session.scopes);
+      if (scopes.length === 1 && scopes[0] === "owner") continue;
+      if (session.revokedAt !== null && session.revokedAt !== undefined) continue;
+      session.revokedAt = current;
+      for (const record of Object.values(this.state.refreshTokens)) {
+        if (
+          isRecord(record) &&
+          record.sessionId === id &&
+          (record.revokedAt === null || record.revokedAt === undefined)
+        ) {
+          record.revokedAt = current;
+        }
+      }
+      for (const [subscriptionId, subscription] of Object.entries(this.state.pushSubscriptions)) {
+        if (isRecord(subscription) && subscription.sessionId === id) {
+          delete this.state.pushSubscriptions[subscriptionId];
+        }
+      }
+      sessions.push({ id, scopes });
+      this.emitLegacyRevoke({
+        event: "session.revoke",
+        outcome: "ok",
+        reason: "gateway/legacy-scope-revoked",
+        principal: "owner",
+        sessionId: id,
+        scopes,
+      });
+    }
+    const pairingCodes = [];
+    for (const [id, record] of Object.entries(this.state.pairingCodes)) {
+      if (!isRecord(record) || record.scopes === undefined) continue;
+      const scopes = legacyScopes(record.scopes);
+      if (scopes.length === 1 && scopes[0] === "owner") continue;
+      if (record.revokedAt !== null && record.revokedAt !== undefined) continue;
+      if (record.usedAt !== null && record.usedAt !== undefined) continue;
+      record.revokedAt = current;
+      pairingCodes.push({ id, scopes });
+      this.emitLegacyRevoke({
+        event: "pairing.revoke",
+        outcome: "ok",
+        reason: "gateway/legacy-scope-revoked",
+        principal: "owner",
+        pairingId: id,
+        scopes,
+      });
+    }
+    return { sessions, pairingCodes };
   }
 
   elevationRequestMetadata(record) {
@@ -776,11 +846,7 @@ export class TokenStore {
   sessionEffectiveScopes(sessionId) {
     const session = this.state.sessions[sessionId];
     if (!isRecord(session)) return undefined;
-    const base = legacyScopes(session.scopes);
-    if (base.includes("owner") || !this.elevationEnabled) return base;
-    const grants = this.activeGrantScopes(sessionId);
-    if (grants.length === 0) return base;
-    return [...new Set([...base, ...grants])].sort();
+    return ["owner"];
   }
 
   elevationsForSession(sessionId) {
@@ -807,7 +873,7 @@ export class TokenStore {
       expiresAt: current + this.refreshTtlSeconds * 1000,
       revokedAt: null,
       accessExpiresAt: null,
-      scopes: scopes === undefined ? ["owner"] : parseScopes(scopes),
+      scopes: ["owner"],
       creator: normalizeCreator(creator),
     };
     const normalizedLabel = normalizeLabel(label);
@@ -856,9 +922,9 @@ export class TokenStore {
   }
 
   /**
-   * Authorization scopes for an access-token payload. A live session wins over
-   * the token's display snapshot. Legacy tokens without a session or scopes are
-   * owner; malformed explicit scopes fail closed.
+   * Every valid gateway credential is a user token with owner authority. Legacy
+   * credentials that explicitly carried a non-owner scope are rejected rather
+   * than promoted; credentials with no scopes are legacy owner tokens.
    */
   accessScopes(payload) {
     if (!isRecord(payload)) throw new TokenError("gateway/unauthorized", "invalid access token");
@@ -870,70 +936,26 @@ export class TokenStore {
       if (typeof session.expiresAt === "number" && session.expiresAt <= this.now()) {
         throw new TokenError("gateway/token-revoked", "access token has been revoked");
       }
-      return this.sessionEffectiveScopes(payload.sid) ?? [];
+      if (session.scopes !== undefined) {
+        const stored = legacyScopes(session.scopes);
+        if (stored.length !== 1 || stored[0] !== "owner") {
+          throw new TokenError("gateway/token-revoked", "legacy scoped session has been revoked");
+        }
+      }
+      return ["owner"];
     }
     if (payload.scopes !== undefined) {
+      let scopes;
       try {
-        return parseScopes(payload.scopes);
+        scopes = parseScopes(payload.scopes);
       } catch {
         throw new TokenError("gateway/unauthorized", "invalid access token");
       }
+      if (scopes.length !== 1 || scopes[0] !== "owner") {
+        throw new TokenError("gateway/token-revoked", "legacy scoped token is no longer valid");
+      }
     }
     return ["owner"];
-  }
-
-  /** Change a session's base scopes. Authorization observes the change immediately. */
-  setSessionScopes(id, scopes) {
-    const session = this.state.sessions[id];
-    if (!isRecord(session)) return undefined;
-    const previous = legacyScopes(session.scopes);
-    const next = parseScopes(scopes);
-    session.scopes = next;
-    const removed = previous.filter((scope) => !next.includes(scope));
-    const current = this.now();
-    for (const [grantId, grant] of Object.entries(this.state.elevationGrants)) {
-      if (!isRecord(grant)) continue;
-      const grantScopes = legacyScopes(grant.scopes);
-      let reason;
-      if (grant.sessionId === id && grantScopes.some((scope) => removed.includes(scope))) {
-        reason = "base-scope-removed";
-      } else if (grant.approvedBySessionId === id && !allowsScopes(next, grantScopes)) {
-        reason = "approver-scope-removed";
-      }
-      if (reason === undefined) continue;
-      delete this.state.elevationGrants[grantId];
-      this.markElevationRequestRevoked(grant.requestId, id);
-      this.emitElevation({
-        event: "elevation.revoke",
-        outcome: "ok",
-        reason,
-        kind: "grant",
-        elevationGrantId: grant.id ?? grantId,
-        elevationRequestId: grant.requestId,
-        sessionId: grant.sessionId,
-        approverSessionId: grant.approvedBySessionId,
-        scopes: grantScopes,
-      });
-    }
-    if (removed.length > 0) {
-      for (const [requestId, request] of Object.entries(this.state.elevationRequests)) {
-        if (!isRecord(request) || request.sessionId !== id || request.status !== "pending") continue;
-        if (!legacyScopes(request.scopes).some((scope) => removed.includes(scope))) continue;
-        request.status = "revoked";
-        request.decidedAt = current;
-        this.emitElevation({
-          event: "elevation.revoke",
-          outcome: "ok",
-          reason: "base-scope-removed",
-          kind: "request",
-          elevationRequestId: request.id ?? requestId,
-          sessionId: request.sessionId,
-          scopes: legacyScopes(request.scopes),
-        });
-      }
-    }
-    this.save();
-    return this.sessionMetadata(session);
   }
 
   issueAccess(sessionId) {
@@ -951,7 +973,7 @@ export class TokenStore {
       epoch: this.state.epoch,
     };
     if (typeof sessionId === "string" && sessionId !== "") payload.sid = sessionId;
-    payload.scopes = isRecord(session) ? legacyScopes(session.scopes) : ["owner"];
+    payload.scopes = ["owner"];
     const header = base64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
     const body = base64url(JSON.stringify(payload));
     const token = `${header}.${body}.${base64url(signature(this.signingSecret, `${header}.${body}`))}`;
@@ -1054,10 +1076,14 @@ export class TokenStore {
       throw new TokenError("gateway/unauthorized", "invalid access token");
     }
     if (payload.scopes !== undefined) {
+      let scopes;
       try {
-        parseScopes(payload.scopes);
+        scopes = parseScopes(payload.scopes);
       } catch {
         throw new TokenError("gateway/unauthorized", "invalid access token");
+      }
+      if (scopes.length !== 1 || scopes[0] !== "owner") {
+        throw new TokenError("gateway/token-revoked", "legacy scoped token is no longer valid");
       }
     }
     if (payload.exp * 1000 <= this.now()) {
@@ -1254,7 +1280,7 @@ export class TokenStore {
       expiresAt: current + this.pairingTtlSeconds * 1000,
       usedAt: null,
       revokedAt: null,
-      scopes: scopes === undefined ? [...this.defaultPairingScopes] : parseScopes(scopes),
+      scopes: ["owner"],
       createdBy: normalizeCreator(creator),
     };
     const normalizedLabel = normalizeLabel(label);

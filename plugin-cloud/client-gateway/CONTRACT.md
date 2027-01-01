@@ -7,21 +7,21 @@ It is not mounted by the current Docker image or profile; the wiring steps are a
 
 | Surface | Behavior |
 | --- | --- |
-| `POST /client/auth/login` | Exchange a DSH launch token, the configured owner bootstrap secret, or an owner-created pairing code for gateway tokens. Returns `sessionId` and `scopes`; ownerSecret/launchToken logins are `["owner"]`, pairing logins inherit the code scopes. |
-| `POST /client/auth/refresh` | Rotate the gateway refresh token and issue a new access token. Keeps the same session and base scopes; does not accept client-supplied scopes. |
-| `POST /client/auth/logout` | Revoke one session (any authenticated session), or every session with `{ "all": true }` (owner only). |
-| `GET /client/auth/me` | Return the authenticated owner, token expiry, `sessionId`, effective `scopes` and `elevations`. |
-| `POST /client/auth/pairing` | Owner-scope only: create a short-lived, single-use pairing code with optional `scopes`/`label`. Defaults to the configured safe default (`["chat"]`). |
-| `GET /client/auth/pairing` | Owner-scope only: list pairing-code metadata (including scopes/label) without the code. |
-| `POST /client/auth/pairing/revoke` | Owner-scope only: revoke one pairing code by `id` (also `DELETE /client/auth/pairing/<id>`). |
-| `GET /client/auth/sessions` | Admin- or owner-scope: list gateway sessions and metadata (including scopes/label) without tokens. |
-| `POST /client/auth/sessions/revoke` | Admin- or owner-scope: revoke one non-owner session by `id`; admin cannot revoke an owner-scoped session. `{ "all": true }` is owner only (also `DELETE /client/auth/sessions/<id>`). |
-| `POST /client/auth/sessions/scopes` | Owner-scope only: set a session's base scopes. The change applies immediately to existing access tokens and mux opens. |
-| `POST /client/auth/elevation/request` | Any authenticated session: request additional non-owner scopes for that session. Requires `elevation.enabled`. |
-| `GET /client/auth/elevation` | Current session's own requests/grants; an owner-scoped session sees all. Optional `?status=pending`. |
-| `POST /client/auth/elevation/approve` | Owner-scope only, from a different owner session than the requester: approve all or a subset of a pending request and issue a short-lived grant. |
-| `POST /client/auth/elevation/deny` | Owner-scope only: deny a pending request. |
-| `POST /client/auth/elevation/revoke` | Owner-scope or the requesting session: revoke a grant or pending request. |
+| `POST /client/auth/login` | Exchange a DSH launch token, the configured owner bootstrap secret, or a user-created pairing code for gateway tokens. Returns `sessionId`; `scopes` is a compatibility field fixed to `["owner"]`. |
+| `POST /client/auth/refresh` | Rotate the gateway refresh token and issue a new access token. Keeps the same session; does not accept client-supplied scopes. |
+| `POST /client/auth/logout` | Revoke one session (any authenticated gateway session), or every session with `{ "all": true }` (any authenticated gateway session). |
+| `GET /client/auth/me` | Return the authenticated owner, token expiry and `sessionId`; compatibility `scopes` is `["owner"]` and `elevations` is always `[]`. |
+| `POST /client/auth/pairing` | Any authenticated gateway session: create a short-lived, single-use pairing code with optional `label` only. Always issues a user/owner token; rejects `scopes`. |
+| `GET /client/auth/pairing` | Any authenticated gateway session: list pairing-code metadata (including compatibility `scopes`/`label`) without the code. |
+| `POST /client/auth/pairing/revoke` | Any authenticated gateway session: revoke one pairing code by `id` (also `DELETE /client/auth/pairing/<id>`). |
+| `GET /client/auth/sessions` | Any authenticated gateway session: list gateway sessions and metadata (including compatibility `scopes`/`label`) without tokens. |
+| `POST /client/auth/sessions/revoke` | Any authenticated gateway session: revoke one session by `id`, or all sessions with `{ "all": true }` (also `DELETE /client/auth/sessions/<id>`). |
+| `POST /client/auth/sessions/scopes` | Retired: always answers `403 gateway/scope-management-disabled`. |
+| `POST /client/auth/elevation/request` | Retired: always answers `403 gateway/elevation-disabled`. |
+| `GET /client/auth/elevation` | Retired: always answers `403 gateway/elevation-disabled`. |
+| `POST /client/auth/elevation/approve` | Retired: always answers `403 gateway/elevation-disabled`. |
+| `POST /client/auth/elevation/deny` | Retired: always answers `403 gateway/elevation-disabled`. |
+| `POST /client/auth/elevation/revoke` | Retired: always answers `403 gateway/elevation-disabled`. |
 | `POST /client/push/register` | Any authenticated gateway session: register or refresh an Android push subscription (UnifiedPush endpoint by default, FCM token for compatibility) for the current session. No extra scope. |
 | `POST /client/push/unregister` | Any authenticated gateway session: remove one subscription by id/token, or all subscriptions for the current session. |
 | `GET /client/push/subscriptions` | Any authenticated gateway session: list subscription metadata for the current session without tokens or hashes. |
@@ -32,6 +32,10 @@ It is not mounted by the current Docker image or profile; the wiring steps are a
 
 Everything else is `404`. The gateway never serves the DSH Web UI and never forwards an
 unauthenticated request.
+
+Every valid Gateway credential is a **user token** with system-wide highest authority
+(`owner`). Device-agent tokens are issued by DSH for `/_astronexus/executor/*`; they are never
+accepted by the Gateway. Client scopes and elevation are retired.
 
 ## Configuration
 
@@ -65,7 +69,7 @@ means "native bearer clients only".
       refreshTtlSeconds: 2592000
     pairing:
       ttlSeconds: 300
-      defaultScopes: [chat]        # non-empty safe scopes; owner and high-risk scopes are rejected
+      # defaultScopes is ignored; pairing always issues a user/owner token.
       # Optional exact http(s) origin placed in the QR payload. When omitted,
       # the validated request Host is used with https when cookies.secure is true.
       # gatewayUrl: https://gateway.example.com
@@ -130,11 +134,7 @@ means "native bearer clients only".
       path: /var/lib/astronexus/client-gateway/audit.jsonl
     state:
       path: /var/lib/astronexus/client-gateway/state.json
-    elevation:
-      enabled: false               # opt-in; disabled endpoints answer 403 gateway/elevation-disabled
-      requestTtlSeconds: 600
-      grantTtlSeconds: 900
-      maxGrantTtlSeconds: 3600
+    # elevation.* is ignored; elevation is permanently disabled.
 ```
 
 ### Environment fallbacks
@@ -149,7 +149,7 @@ The row can omit these values in favor of process environment:
 | `rpcAllowlist` / `ownerRouteAllowlist` | `CLIENT_GATEWAY_RPC_ALLOWLIST` / `_OWNER_ROUTE_ALLOWLIST` (comma-separated) |
 | `ownerAuth.secret` | `CLIENT_GATEWAY_OWNER_SECRET` |
 | `token.signingSecret` | `CLIENT_GATEWAY_TOKEN_SECRET` |
-| `pairing.ttlSeconds` / `pairing.gatewayUrl` / `pairing.defaultScopes` | `CLIENT_GATEWAY_PAIRING_TTL_SECONDS` / `CLIENT_GATEWAY_PAIRING_GATEWAY_URL` / `CLIENT_GATEWAY_PAIRING_DEFAULT_SCOPES` |
+| `pairing.ttlSeconds` / `pairing.gatewayUrl` | `CLIENT_GATEWAY_PAIRING_TTL_SECONDS` / `CLIENT_GATEWAY_PAIRING_GATEWAY_URL` |
 | `upstream.launchToken` | `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN` |
 | `upstream.launchTokenFile` | `CLIENT_GATEWAY_DSH_LAUNCH_TOKEN_FILE` |
 | `upstream.ownerCookie` | `CLIENT_GATEWAY_DSH_OWNER_COOKIE` |
@@ -174,35 +174,39 @@ the token signing secret and at least 16 bytes for the owner bootstrap secret.
 - `allowedHosts` entries are bare `host[:port]`; a port-less entry matches that hostname on
   any port. `allowedOrigins` entries are exact `http(s)` origins.
 
-## Scopes and enforcement
+## Tokens, scopes and enforcement
 
-Scopes are capability labels, not per-session or per-workspace resource ACLs. The catalog and
-static mapping live in `lib/scopes.js` and are mirrored into `rpc-manifest.json`
-(`scopes`, `rpc.scopes`, `rpc.ownerOnly`, `ownerRoutes.scopes`). A request is admitted only when
-the deployment allowlist matches **and** the code scope map grants one of the required scopes.
-`owner` is the legacy wildcard. Unmapped endpoints are owner-only; `executor/*` and device traffic
-remain permanently denied.
+The Gateway uses the single-tenant two-token model:
 
-- Session and pairing scopes are persisted. Legacy tokens, sessions and pairing codes without
-  scopes behave as `["owner"]`.
-- Authorization uses the live session scopes. Access-token scopes are a display/audit snapshot.
-  Session scope changes and revocation take effect immediately for HTTP relay and every mux `open`.
-- `ownerSecret` and `launchToken` logins are owner. A new pairing code defaults to the configured
-  safe default (`["chat"]`); only owner can create pairing codes, and an owner-scoped code must be
-  exactly `["owner"]`.
-- Login and refresh reject a client-supplied `scopes` field with `400 gateway/scope-not-requestable`.
-  Refresh keeps the session and its base scopes and does not extend any elevation grant.
-- Error envelopes may include `error.requiredScopes` containing only scope names:
-  `400 gateway/invalid-scope`, `400 gateway/scope-not-requestable`,
-  `403 gateway/insufficient-scope`, `403 gateway/owner-scope-required`.
-- Push endpoints are per-session self-service and require no extra scope.
-- Elevation is opt-in. `elevation.enabled` defaults to `false`; while disabled every
-  `/client/auth/elevation*` endpoint answers `403 gateway/elevation-disabled`. When enabled,
-  a session may request non-owner scopes, and an owner-scoped **different** session may approve
-  a bounded subset. Effective scopes are the live session base scopes plus unexpired grants;
-  access-token scopes remain a snapshot. Grants never include `owner`, are not extended by
-  refresh, and are cleared by session/approver revocation, approver scope narrowing,
-  `logout {all:true}` and signing-secret rotation.
+- **User token**: every valid Gateway access/refresh/session is a user token with system-wide
+  highest authority (`owner`). It can use every allowlisted route. There are no per-client
+  scopes, `admin` scope or elevation.
+- **Device-agent token**: issued by DSH for `/_astronexus/executor/*`. It is never accepted by
+  the Gateway. Device-agent account permissions are governed by the user through the DSH
+  permission channel, not by Gateway scopes.
+
+Authorization is therefore: a valid Gateway credential **and** a matching deployment allowlist.
+`executor/*` and device traffic remain permanently denied. The legacy scope catalog and the
+`rpc-manifest.json` scope maps (`scopes`, `rpc.scopes`, `rpc.ownerOnly`, `ownerRoutes.scopes`)
+are retained as compatibility/audit metadata and are not consulted for authorization.
+
+Compatibility and migration:
+
+- Legacy sessions and pairing codes with explicit non-owner scopes are revoked at startup; their
+  access and refresh tokens fail with `gateway/token-revoked` /
+  `gateway/invalid-refresh-token`. They are not promoted to owner.
+- Legacy sessions and pairing codes with missing scopes are treated as `["owner"]` and remain
+  valid.
+- New pairing codes always store `["owner"]`. `/client/auth/pairing` rejects a `scopes` body
+  with `400 gateway/scope-not-requestable`; Web UI management pairing does the same.
+- `scopes` and `elevations` response fields are kept for compatibility: `scopes` is
+  `["owner"]` and `elevations` is `[]`.
+- `POST /client/auth/sessions/scopes` is disabled (`403 gateway/scope-management-disabled`).
+  Every `/client/auth/elevation*` endpoint answers `403 gateway/elevation-disabled`; legacy
+  elevation requests/grants are cleared at startup.
+- Login and refresh reject a client-supplied `scopes` field with
+  `400 gateway/scope-not-requestable`.
+- Push endpoints are per-session self-service and require no extra permission.
 
 ## Auth contract
 
@@ -244,12 +248,12 @@ Success `200`:
   "csrfToken": "<double-submit token>",
   "owner": { "id": "owner" },
   "sessionId": "ags_<opaque>",
-  "scopes": ["chat"]
+  "scopes": ["owner"]
 }
 ```
 
-`ownerSecret` and `launchToken` logins return `scopes: ["owner"]`. A pairing login returns the
-pairing code's scopes. A body containing `scopes` is rejected before any credential is consumed.
+All login modes return `scopes: ["owner"]`; the field is a compatibility snapshot. A body
+containing `scopes` is rejected before any credential is consumed.
 
 The response also sets:
 
@@ -265,8 +269,8 @@ ignore the cookies and use the body tokens as bearer credentials.
 Request body `{ "refreshToken": "..." }`, or omit it and use the refresh cookie. The body form
 needs no CSRF; the cookie form requires an allowed `Origin` and
 `x-astronexus-csrf` matching the CSRF cookie. The refresh token is rotated; the consumed token
-is rejected. The response includes `sessionId` and the session's current `scopes`; refresh never
-creates a new session, never changes base scopes and rejects a body containing `scopes`.
+is rejected. The response includes `sessionId` and compatibility `scopes: ["owner"]`; refresh
+never creates a new session and rejects a body containing `scopes`.
 
 ### `POST /client/auth/logout`
 
@@ -276,10 +280,10 @@ Requires a valid access token or refresh token. Optional body:
 { "refreshToken": "...", "all": false }
 ```
 
-The cookie form requires an allowed `Origin` and matching CSRF. `all: true` requires the owner
-scope, increments the gateway epoch and revokes every refresh token and access token. A
-single-session logout is available to any authenticated session. The response clears the three
-cookies and returns `{ "ok": true, "revoked": true }`.
+The cookie form requires an allowed `Origin` and matching CSRF. `all: true` requires a valid
+user token (every valid gateway session), increments the gateway epoch and revokes every
+refresh token and access token. A single-session logout is available to any authenticated
+session. The response clears the three cookies and returns `{ "ok": true, "revoked": true }`.
 
 ### `GET /client/auth/me`
 
@@ -292,14 +296,13 @@ Bearer or cookie access. Response:
   "auth": "bearer",
   "expiresAt": 1798512088000,
   "sessionId": "ags_<opaque>",
-  "scopes": ["chat"],
+  "scopes": ["owner"],
   "elevations": []
 }
 ```
 
-`scopes` is the live effective set (base scopes plus any active elevation grants).
-`elevations` lists the current session's active grants as `[{id, scopes, expiresAt}]`; owner
-sessions never carry elevation and always receive `[]`.
+`scopes` is a compatibility field fixed to `["owner"]`; `elevations` is always `[]`.
+Authorization does not use either field.
 
 ### Elevation
 

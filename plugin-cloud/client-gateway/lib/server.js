@@ -170,12 +170,11 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     refreshTtlSeconds: config.token.refreshTtlSeconds,
     statePath: config.state.path,
     pairingTtlSeconds: config.pairing.ttlSeconds,
-    defaultPairingScopes: config.pairing.defaultScopes,
-    elevationEnabled: config.elevation.enabled,
     elevationRequestTtlSeconds: config.elevation.requestTtlSeconds,
     elevationGrantTtlSeconds: config.elevation.grantTtlSeconds,
     elevationMaxGrantTtlSeconds: config.elevation.maxGrantTtlSeconds,
     onElevationAudit: (entry) => audit.record({ principal: "owner", ...entry }),
+    onLegacyRevoke: (entry) => audit.record({ principal: "owner", ...entry }),
     now,
     log,
   });
@@ -432,7 +431,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
         throw new GatewayError(401, "gateway/invalid-pairing-code", "pairing code is invalid or expired");
       }
       pairingRecord = consumed.record;
-      sessionScopes = pairingRecord.scopes;
+      sessionScopes = ["owner"];
       sessionLabel = pairingRecord.label ?? undefined;
       creator = { kind: "pairing", auth: "pairing-code", pairingId: pairingRecord.id };
     }
@@ -655,17 +654,17 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     }
     const { access, cookies } = ownerAccess(req);
     const callerScopes = requireOwner(access);
-    let pairingScopes = config.pairing.defaultScopes;
     let pairingLabel;
     if (req.method === "POST") {
       const body = await readAuthBody(req, { required: false });
       requireOwnerMutation(req, origin, access, cookies);
       pairingLabel = normalizeLabel(body.label);
       if (Object.hasOwn(body, "scopes")) {
-        pairingScopes = parseScopes(body.scopes);
-        if (pairingScopes.includes("owner") && !(pairingScopes.length === 1 && pairingScopes[0] === "owner")) {
-          throw new ScopeError("gateway/invalid-scope", "owner pairing scopes must be exactly [\"owner\"]");
-        }
+        throw new GatewayError(
+          400,
+          "gateway/scope-not-requestable",
+          "pairing does not accept client-supplied scopes",
+        );
       }
     }
     if (req.method === "GET") {
@@ -686,7 +685,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     const gatewayUrl = gatewayOrigin(req);
     const created = tokenStore.createPairingCode({
       creator: { kind: "owner", auth: access.kind, principal: "owner" },
-      scopes: pairingScopes,
+      scopes: ["owner"],
       label: pairingLabel,
     });
     const qrPayload = pairingQrPayload(created.code, gatewayUrl);
@@ -909,35 +908,15 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     const { access, cookies } = ownerAccess(req);
     requireOwner(access);
     requireOwnerMutation(req, origin, access, cookies);
-    const body = await readAuthBody(req);
-    const id = typeof body.id === "string" && body.id !== "" ? body.id : undefined;
-    if (id === undefined) {
-      throw new GatewayError(400, "gateway/bad-request", "session id is required");
-    }
-    const scopes = parseScopes(body.scopes);
-    const session = tokenStore.setSessionScopes(id, scopes);
-    if (session === undefined) {
-      audit.record({
-        ...auditBase,
-        event: "session.scope.update",
-        outcome: "denied",
-        reason: "gateway/session-not-found",
-        principal: "owner",
-        auth: access.kind,
-        sessionId: id,
-      });
-      throw new GatewayError(404, "gateway/session-not-found", "session not found");
-    }
     audit.record({
       ...auditBase,
       event: "session.scope.update",
-      outcome: "ok",
+      outcome: "denied",
+      reason: "gateway/scope-management-disabled",
       principal: "owner",
       auth: access.kind,
-      sessionId: id,
-      scopes: session.scopes,
     });
-    sendJson(res, 200, { ok: true, session }, origin === undefined ? {} : corsHeaders(origin));
+    throw new GatewayError(403, "gateway/scope-management-disabled", "client scopes are no longer supported");
   }
 
   async function elevationRequest(req, res, origin, auditBase) {
