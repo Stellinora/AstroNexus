@@ -1040,8 +1040,8 @@ export async function apply(ctx, rawConfig = {}) {
     if (!commands || typeof commands.register !== "function") return;
     registerEffect(commandCtx, () => commands.register({
       name: "mode",
-      description: "Switch the session mode (plan, chat, build)",
-      input: { hint: "[plan|chat|build]" },
+      description: "切换会话模式（plan / chat / build）",
+      input: { hint: "plan | chat | build" },
       handler: async (invocation) => {
         const agent = invocation && invocation.agent;
         if (!agent) return { kind: "error", text: "Mode switching requires a session." };
@@ -1098,7 +1098,8 @@ export async function apply(ctx, rawConfig = {}) {
     }));
     registerEffect(commandCtx, () => commands.register({
       name: "identity",
-      description: "Show the immutable session identity",
+      description: "显示会话的不可变身份",
+      input: { hint: "（无需参数，直接回车）" },
       handler: (invocation) => {
         const agent = invocation && invocation.agent;
         if (!agent || !agent.session) {

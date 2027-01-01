@@ -133,9 +133,9 @@ function englishTranslate(key, params) {
 		modePlan: "Plan",
 		modeChat: "Chat",
 		modeBuild: "Build",
-		modePlanDescription: "Plan: read-only exploration and design",
-		modeChatDescription: "Chat: read-only Q&A",
-		modeBuildDescription: "Build: normal execution",
+		modePlanDescription: "Read-only exploration and design",
+		modeChatDescription: "Read-only Q&A",
+		modeBuildDescription: "Normal execution",
 		modeMenuAria: "Session mode: {mode}",
 		modeMenuLabel: "Session mode",
 	};
@@ -329,7 +329,7 @@ test("mode selector renders the three modes with icons, descriptions and an expl
 		assert.equal(trigger.props["aria-label"], "Session mode: Chat");
 		assert.equal(trigger.props["aria-haspopup"], "menu");
 		assert.equal(trigger.props["aria-expanded"], false);
-		assert.equal(trigger.props.title, "Chat: read-only Q&A");
+		assert.equal(trigger.props.title, "Read-only Q&A");
 		assert.equal(findByClass(trigger, "astronexus-mode-trigger-label").props.children, "Chat");
 		assert.ok(findByClass(trigger, "astronexus-mode-trigger-icon").props.children, "trigger must carry a mode icon");
 		assert.equal(findAll(trigger, (node) => node.props && node.props.className === "astronexus-mode-chevron").length, 0);
@@ -348,9 +348,9 @@ test("mode selector renders the three modes with icons, descriptions and an expl
 		assert.deepEqual(
 			items.map((item) => findByClass(item, "astronexus-mode-menu-description").props.children),
 			[
-				"Plan: read-only exploration and design",
-				"Chat: read-only Q&A",
-				"Build: normal execution",
+				"Read-only exploration and design",
+				"Read-only Q&A",
+				"Normal execution",
 			],
 		);
 		for (const item of items) {
@@ -442,7 +442,7 @@ test("mode selector follows the DSH plan projection and keeps a localized fallba
 		});
 		const planTrigger = findByClass(planRenderer.renderer.tree, "astronexus-mode-trigger");
 		assert.equal(planTrigger.props["aria-label"], "Session mode: Plan");
-		assert.equal(planTrigger.props.title, "Plan: read-only exploration and design");
+		assert.equal(planTrigger.props.title, "Read-only exploration and design");
 		assert.equal(findByClass(planTrigger, "astronexus-mode-trigger-label").props.children, "Plan");
 
 		const fallbackRenderer = selectorRenderer(component, {

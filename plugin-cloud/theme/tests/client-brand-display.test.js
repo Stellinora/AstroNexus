@@ -261,6 +261,10 @@ test("theme client exposes brand helpers and registers the sidebar brand slot", 
 			style.textContent,
 			/body\[data-ds-dark-theme\] \.astronexus-brand-mark \.astronexus-brand-mark__light\s*\{[^}]*display:\s*none/,
 		);
+		assert.match(
+			style.textContent,
+			/button\[aria-haspopup="menu"\] svg\[data-icon\^="dsw-icon-chevron-down-outline"\]/,
+		);
 		assert.ok(effects.length > 0, "theme style should register its effect lifecycle");
 	} finally {
 		if (previousDocument === undefined) delete globalThis.document;

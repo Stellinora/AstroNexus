@@ -209,7 +209,7 @@ test("配对码展示模型包含代码、过期时间和所处 kind 标识", as
 	assert.equal(legacy.label, "未命名设备");
 });
 
-test("设备管理通过工作区页签提供，不再注册到 settings.section", async () => {
+test("设备管理通过 Settings 分区提供，工作区不再有设备页签", async () => {
 	const module = await loadClientModule();
 	const previousDocument = globalThis.document;
 	const previousMutationObserver = globalThis.MutationObserver;
@@ -251,6 +251,7 @@ test("设备管理通过工作区页签提供，不再注册到 settings.section
 						key === "conversation.session.panel.section"
 						|| key === "sidebar.panellist"
 						|| key === "main"
+						|| key === "settings.section"
 					) return callback();
 					return undefined;
 				},
@@ -261,25 +262,26 @@ test("设备管理通过工作区页签提供，不再注册到 settings.section
 			},
 		});
 
-		assert.deepEqual(injected, ["conversation.session.panel.section", "sidebar.panellist", "main"]);
-		assert.equal(injected.includes("settings.section"), false, "设备管理不再注册到 Settings");
+		assert.deepEqual(injected, [
+			"conversation.session.panel.section",
+			"sidebar.panellist",
+			"main",
+			"settings.section",
+		]);
+		assert.equal(injected.includes("settings.section"), true, "设备管理应注册到 Settings");
 		assert.ok(module.inject.includes("locale"), "插件应注入 locale 服务");
 		assert.equal(localeRegistrations.length, 1, "应注册 zh/en 字典");
 		assert.equal(localeRegistrations[0].namespace, module.__i18nTest.NS);
 		assert.ok(localeRegistrations[0].dictionaries.zh, "应包含中文字典");
 		assert.ok(localeRegistrations[0].dictionaries.en, "应包含英文字典");
-		assert.equal(
-			registrations.some((entry) => entry.options.name === "settings.section"),
-			false,
-			"Settings 中不应再注册 AstroNexus 设备分区",
+		const deviceSettings = registrations.find(
+			(entry) => entry.options.name === "settings.section" && entry.options.id === "astronexus-devices",
 		);
-		assert.equal(
-			registrations.some((entry) => entry.options.id === "astronexus-devices"),
-			false,
-			"旧设备设置分区应移除",
-		);
+		assert.ok(deviceSettings, "设备管理应注册为 Settings 分区");
+		assert.equal(deviceSettings.component, module.__devicesTest.DeviceManagementSection);
+		assert.equal(deviceSettings.options.label(), "设备管理");
 		const devices = module.__workspaceTest.workspaceTabContent("devices", module.__i18nTest.translateFor("zh"));
-		assert.equal(devices.type, module.__devicesTest.DeviceManagementSection);
+		assert.notEqual(devices.type, module.__devicesTest.DeviceManagementSection, "工作区不再有设备页签");
 		assert.ok(registrations.some((entry) => entry.options.id === "astronexus-permissions"), "权限面板注册应保留");
 		const permissions = registrations.find((entry) => entry.options.id === "astronexus-permissions");
 		assert.equal(permissions.options.name, "conversation.session.panel.section");

@@ -400,6 +400,11 @@ body[data-ds-dark-theme] .astronexus-brand-mark .astronexus-brand-mark__dark {
   display: block;
   object-fit: contain;
 }
+
+/* AstroNexus menus and DSH dropdown triggers do not need a trailing caret. */
+button[aria-haspopup="menu"] svg[data-icon^="dsw-icon-chevron-down-outline"] {
+  display: none;
+}
 `;
 
 		function BrandMark({ size = 24 } = {}) {

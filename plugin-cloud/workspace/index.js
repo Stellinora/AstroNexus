@@ -1209,7 +1209,8 @@ function apply(ctx, rawConfig) {
     () =>
       ctx.commands.register({
         name: "ws-new",
-        description: "Create a workspace trust root from a name: /ws-new <name>",
+        description: "按名称创建工作区：/ws-new <名称>",
+        input: { hint: "<名称>" },
         handler: async (invocation) => {
           const label = invocation.rawInput.trim();
           if (label === "") return { kind: "error", text: "Usage: /ws-new <name>" };
@@ -1249,7 +1250,8 @@ function apply(ctx, rawConfig) {
     () =>
       ctx.commands.register({
         name: "ws-root",
-        description: "Workspace reachable directories: /ws-root <workspace> | /ws-root <workspace> add <device>:<path> [rw|ro] [role] [name]",
+        description: "查看或添加工作区可达目录：/ws-root <工作区> | /ws-root <工作区> add <设备>:<路径> [rw|ro] [角色] [名称]",
+        input: { hint: "<工作区> [add <设备>:<路径> [rw|ro] [角色] [名称]]" },
         handler: async (invocation) => {
           const parts = invocation.rawInput.trim().split(/\s+/).filter(Boolean);
           try {

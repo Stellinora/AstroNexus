@@ -92,6 +92,7 @@ test("任务设置面板已移除，不再向 Settings 注册或注入任务样�
 						key === "conversation.session.panel.section"
 						|| key === "sidebar.panellist"
 						|| key === "main"
+						|| key === "settings.section"
 					) return callback();
 					return undefined;
 				},
@@ -102,10 +103,17 @@ test("任务设置面板已移除，不再向 Settings 注册或注入任务样�
 			},
 		});
 
-		assert.deepEqual(injected, ["conversation.session.panel.section", "sidebar.panellist", "main"]);
-		assert.equal(injected.includes("settings.section"), false, "Settings 不再注入 AstroNexus 分区");
+		assert.deepEqual(injected, [
+			"conversation.session.panel.section",
+			"sidebar.panellist",
+			"main",
+			"settings.section",
+		]);
+		assert.equal(injected.includes("settings.section"), true, "Settings 仍注入设备/Gateway 分区");
 		assert.equal(
-			registrations.some((entry) => entry.options.name === "settings.section"),
+			registrations.some(
+				(entry) => entry.options.name === "settings.section" && entry.options.id === "astronexus-tasks",
+			),
 			false,
 			"Settings 中不应再出现任务设置项",
 		);
@@ -141,6 +149,6 @@ test("任务看板词典已清理，权限与工作区仍保留任务相关标�
 	assert.equal(translateFor("en")("permission.kind.task"), "This task");
 	assert.equal(translateFor("zh")("workspace.title"), "AstroNexus 工作区");
 	assert.equal(translateFor("en")("workspace.title"), "AstroNexus workspace");
-	assert.equal(translateFor("zh")("workspace.tab.devices"), "设备管理");
-	assert.equal(translateFor("en")("workspace.tab.gateway"), "Gateway pairing");
+	assert.equal(translateFor("zh")("section.devices"), "设备管理");
+	assert.equal(translateFor("en")("section.clientGateway"), "Gateway pairing");
 });

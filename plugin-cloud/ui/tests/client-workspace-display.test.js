@@ -96,11 +96,9 @@ test("工作区页面包含标题、副标题、页签导航和内容区", async
 	const tree = __workspaceTest.WorkspaceSection();
 	const strings = collectStrings(tree);
 	assert.ok(strings.includes("AstroNexus 工作区"));
-	assert.ok(strings.includes("集中查看权限使用、记忆片段、身份域、设备与 Gateway 配对。仅 owner 可访问。"));
+	assert.ok(strings.includes("集中查看权限使用、记忆片段、大工作区和身份域。仅 owner 可访问。"));
 	assert.ok(strings.includes("权限使用"));
 	assert.ok(strings.includes("记忆片段"));
-	assert.ok(strings.includes("设备管理"));
-	assert.ok(strings.includes("Gateway 配对"));
 	assert.equal(strings.includes("项目权限"), false);
 
 	const elements = collectElements(tree);
@@ -315,6 +313,7 @@ test("客户端插件把工作区注册为侧栏全局面板并保留权限面�
 						key === "conversation.session.panel.section"
 						|| key === "sidebar.panellist"
 						|| key === "main"
+						|| key === "settings.section"
 					) return callback();
 					return undefined;
 				},
@@ -325,8 +324,13 @@ test("客户端插件把工作区注册为侧栏全局面板并保留权限面�
 			},
 		});
 
-		assert.deepEqual(injected, ["conversation.session.panel.section", "sidebar.panellist", "main"]);
-		assert.equal(injected.includes("settings.section"), false, "Settings 不再注入 AstroNexus 分区");
+		assert.deepEqual(injected, [
+			"conversation.session.panel.section",
+			"sidebar.panellist",
+			"main",
+			"settings.section",
+		]);
+		assert.equal(injected.includes("settings.section"), true, "Settings 注入设备与 Gateway 分区");
 		assert.ok(module.inject.includes("locale"), "插件应注入 locale 服务");
 		assert.equal(localeRegistrations.length, 1, "应注册 zh/en 字典");
 		assert.equal(localeRegistrations[0].namespace, module.__i18nTest.NS);
@@ -349,16 +353,21 @@ test("客户端插件把工作区注册为侧栏全局面板并保留权限面�
 		assert.equal(main.options.locale, module.__i18nTest.NS);
 		assert.equal(main.component, module.__workspaceTest.WorkspaceSection);
 
-		assert.equal(
-			registrations.some((entry) => entry.options.name === "settings.section"),
-			false,
-			"Settings 中不应再注册 AstroNexus 设置分区",
+		assert.ok(
+			registrations.some(
+				(entry) => entry.options.name === "settings.section" && entry.options.id === "astronexus-devices",
+			),
+			"设备管理应注册到 Settings",
+		);
+		assert.ok(
+			registrations.some(
+				(entry) => entry.options.name === "settings.section" && entry.options.id === "astronexus-client-gateway",
+			),
+			"Gateway 配对应注册到 Settings",
 		);
 		for (const removed of [
 			"astronexus-workspace",
 			"astronexus-tasks",
-			"astronexus-devices",
-			"astronexus-client-gateway",
 		]) {
 			assert.equal(
 				registrations.some((entry) => entry.options.id === removed && entry.options.name === "settings.section"),
@@ -397,15 +406,13 @@ test("客户端插件把工作区注册为侧栏全局面板并保留权限面�
 	}
 });
 
-test("工作区页签可切换到设备管理与 Gateway 配对面板", async () => {
+test("设备管理与 Gateway 配对不再作为工作区页签", async () => {
 	const module = await loadClientModule();
 	const zh = module.__i18nTest.translateFor("zh");
 	const devices = module.__workspaceTest.workspaceTabContent("devices", zh);
-	assert.equal(devices.type, module.__devicesTest.DeviceManagementSection);
-	assert.equal(devices.props.t, zh);
+	assert.notEqual(devices.type, module.__devicesTest.DeviceManagementSection);
 	const gateway = module.__workspaceTest.workspaceTabContent("gateway", zh);
-	assert.equal(gateway.type, module.__gatewayPairingTest.GatewayPairingSection);
-	assert.equal(gateway.props.t, zh);
+	assert.notEqual(gateway.type, module.__gatewayPairingTest.GatewayPairingSection);
 });
 
 test("i18n 字典键集合一致、只读，并在缺键时不回退为原始 key", async () => {
@@ -439,11 +446,9 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 	const enStrings = collectStrings(enTree);
 	for (const expected of [
 		"AstroNexus workspace",
-		"View permission usage, memory episodes, domains, devices and Gateway pairing in one place. Owner only.",
+		"View permission usage, memory episodes, big workspaces and domains in one place. Owner only.",
 		"Permission usage",
 		"Memory episodes",
-		"Devices",
-		"Gateway pairing",
 	]) {
 		assert.ok(enStrings.includes(expected), "英文工作区应包含 " + expected);
 	}
@@ -464,8 +469,6 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 	assert.ok(zhStrings.includes("AstroNexus 工作区"));
 	assert.ok(zhStrings.includes("权限使用"));
 	assert.ok(zhStrings.includes("记忆片段"));
-	assert.ok(zhStrings.includes("设备管理"));
-	assert.ok(zhStrings.includes("Gateway 配对"));
 	assert.equal(zhStrings.includes("项目权限"), false);
 
 	// 即使宿主提供的 t 只会回显 key，也不能把 "workspace.title" 之类的原始 key 渲染出来。
@@ -483,7 +486,7 @@ test("项目权限页签和相关 helper 已移除", async () => {
 	assert.ok(nav, "工作区缺少页签导航");
 	const labels = nav.props.children.map((item) => item.props.children);
 	assert.equal(labels.includes("项目权限"), false);
-	assert.deepEqual(labels, ["权限使用", "记忆片段", "大工作区", "身份域", "设备管理", "Gateway 配对"]);
+	assert.deepEqual(labels, ["权限使用", "记忆片段", "大工作区", "身份域"]);
 	assert.equal("ProjectPermissionsPanel" in module.__workspaceTest, false);
 	assert.equal("projectPermissionLabel" in module.__workspaceTest, false);
 	assert.equal("projectPermissionDescription" in module.__workspaceTest, false);

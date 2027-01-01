@@ -13,9 +13,9 @@ window.__ModuleLoader__.load({
 				modePlan: "计划",
 				modeChat: "对话",
 				modeBuild: "构建",
-				modePlanDescription: "计划：只读探索与设计",
-				modeChatDescription: "对话：只读问答",
-				modeBuildDescription: "构建：正常执行",
+				modePlanDescription: "只读探索与设计",
+				modeChatDescription: "只读问答",
+				modeBuildDescription: "正常执行",
 				modeMenuAria: "会话模式：{mode}",
 				modeMenuLabel: "会话模式",
 				unknownModeCommand: "未知命令：/mode {mode}",
@@ -24,9 +24,9 @@ window.__ModuleLoader__.load({
 				modePlan: "Plan",
 				modeChat: "Chat",
 				modeBuild: "Build",
-				modePlanDescription: "Plan: read-only exploration and design",
-				modeChatDescription: "Chat: read-only Q&A",
-				modeBuildDescription: "Build: normal execution",
+				modePlanDescription: "Read-only exploration and design",
+				modeChatDescription: "Read-only Q&A",
+				modeBuildDescription: "Normal execution",
 				modeMenuAria: "Session mode: {mode}",
 				modeMenuLabel: "Session mode",
 				unknownModeCommand: "unknown command: /mode {mode}",
@@ -72,9 +72,9 @@ window.__ModuleLoader__.load({
 				["path", Object.freeze({ d: "M5 6h6M5 8.5h4" })],
 			]),
 			build: Object.freeze([
-				["path", Object.freeze({ d: "M5.5 4.5 2.5 8l3 3.5" })],
-				["path", Object.freeze({ d: "M10.5 4.5 13.5 8l-3 3.5" })],
-				["path", Object.freeze({ d: "M9.5 3 6.5 13" })],
+				["path", Object.freeze({ d: "M4.5 4.5 2 8l2.5 3.5" })],
+				["path", Object.freeze({ d: "M11.5 4.5 14 8l-2.5 3.5" })],
+				["path", Object.freeze({ d: "M9 4.5 7 11.5" })],
 			]),
 		});
 		const CHECK_PATHS = Object.freeze([
@@ -128,7 +128,7 @@ window.__ModuleLoader__.load({
   min-width: 0;
   max-width: 220px;
   height: 28px;
-  padding: 0 4px 0 12px;
+  padding: 0 8px;
   border: none;
   border-radius: var(--dsw-radius-sm);
   outline: none;
@@ -236,22 +236,29 @@ window.__ModuleLoader__.load({
 .astronexus-mode-menu-text {
   display: flex;
   flex: 1 1 auto;
-  flex-direction: column;
-  gap: 1px;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
   min-width: 0;
 }
 
 .astronexus-mode-menu-label {
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 500;
+  flex: 0 0 auto;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
 }
 
 .astronexus-mode-menu-description {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;
   line-height: 16px;
+  font-weight: 400;
+  text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

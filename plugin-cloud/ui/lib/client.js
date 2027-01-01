@@ -228,9 +228,11 @@ window.__ModuleLoader__.load({
 				"device.pair.remove": "移除显示的配对码",
 				"device.pair.error.checkName": "请检查设备名称。",
 				"device.pair.error.generate": "生成配对码失败：{message}",
+				"section.devices": "设备管理",
+				"section.clientGateway": "Gateway 配对",
 				"workspace.title": "AstroNexus 工作区",
 				"workspace.aria": "AstroNexus 工作区",
-				"workspace.subtitle": "集中查看权限使用、记忆片段、身份域、设备与 Gateway 配对。仅 owner 可访问。",
+				"workspace.subtitle": "集中查看权限使用、记忆片段、大工作区和身份域。仅 owner 可访问。",
 				"workspace.nav.aria": "工作区导航",
 				"workspace.tab.usage": "权限使用",
 				"workspace.tab.episodes": "记忆片段",
@@ -415,7 +417,7 @@ window.__ModuleLoader__.load({
 				"sessionDelete.notConfirmed": "服务器未确认会话删除。",
 				"section.permissions": "权限",
 				"gateway.title": "Gateway 客户端与配对",
-				"gateway.subtitle": "生成一次性配对码，管理已配对的独立客户端。设备与权限由 AstroNexus 工作区的其他分区管理。",
+				"gateway.subtitle": "生成一次性配对码，管理已配对的独立客户端。设备与权限在“设置 → 设备管理”中管理。",
 				"gateway.loading": "加载 Gateway 配对信息…",
 				"gateway.load.error": "无法读取 Gateway 配对信息，请稍后重试。",
 				"gateway.forbidden": "只有 owner 可以管理 Gateway 配对。",
@@ -431,7 +433,7 @@ window.__ModuleLoader__.load({
 				"gateway.auth.owner": "owner",
 				"gateway.refresh": "刷新",
 				"gateway.refreshing": "刷新中…",
-				"gateway.note": "设备与权限请在 AstroNexus 工作区的对应分区管理；本页不另建权限模型。",
+				"gateway.note": "设备与权限请在“设置 → 设备管理”中管理；本页不另建权限模型。",
 				"gateway.pair.title": "生成配对码",
 				"gateway.pair.hint": "配对码默认 300 秒内有效、仅可使用一次。请通过可信渠道交给客户端，不要写入日志。",
 				"gateway.pair.label": "客户端名称（可选）",
@@ -698,9 +700,11 @@ window.__ModuleLoader__.load({
 				"device.pair.remove": "Remove displayed pairing code",
 				"device.pair.error.checkName": "Check the device name.",
 				"device.pair.error.generate": "Failed to generate the pairing code: {message}",
+				"section.devices": "Devices",
+				"section.clientGateway": "Gateway pairing",
 				"workspace.title": "AstroNexus workspace",
 				"workspace.aria": "AstroNexus workspace",
-				"workspace.subtitle": "View permission usage, memory episodes, domains, devices and Gateway pairing in one place. Owner only.",
+				"workspace.subtitle": "View permission usage, memory episodes, big workspaces and domains in one place. Owner only.",
 				"workspace.nav.aria": "Workspace navigation",
 				"workspace.tab.usage": "Permission usage",
 				"workspace.tab.episodes": "Memory episodes",
@@ -885,7 +889,7 @@ window.__ModuleLoader__.load({
 				"sessionDelete.notConfirmed": "The server did not confirm the deletion.",
 				"section.permissions": "Permissions",
 				"gateway.title": "Gateway clients and pairing",
-				"gateway.subtitle": "Create one-time pairing codes and manage paired independent clients. Devices and permissions live in the other AstroNexus workspace tabs.",
+				"gateway.subtitle": "Create one-time pairing codes and manage paired independent clients. Devices and permissions live in Settings → Devices.",
 				"gateway.loading": "Loading Gateway pairing…",
 				"gateway.load.error": "Cannot read Gateway pairing data. Try again later.",
 				"gateway.forbidden": "Only the owner can manage Gateway pairing.",
@@ -901,7 +905,7 @@ window.__ModuleLoader__.load({
 				"gateway.auth.owner": "owner",
 				"gateway.refresh": "Refresh",
 				"gateway.refreshing": "Refreshing…",
-				"gateway.note": "Manage devices and permissions in the matching AstroNexus workspace tabs; this page does not add a second permission model.",
+				"gateway.note": "Manage devices and permissions in Settings → Devices; this page does not add a second permission model.",
 				"gateway.pair.title": "Create a pairing code",
 				"gateway.pair.hint": "Pairing codes expire in 300 seconds by default and work once. Hand them to the client over a trusted channel; do not write them to logs.",
 				"gateway.pair.label": "Client name (optional)",
@@ -7427,8 +7431,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			if (tab === "episodes") return jsx(WorkspaceEpisodePanel, { key: "episodes", t });
 			if (tab === "workspaces") return jsx(BigWorkspacePanel, { key: "workspaces", t });
 			if (tab === "domains") return jsx(WorkspaceDomainsPanel, { key: "domains", t });
-			if (tab === "devices") return jsx(DeviceManagementSection, { key: "devices", t });
-			if (tab === "gateway") return jsx(GatewayPairingSection, { key: "gateway", t });
 			return jsx(WorkspaceUsagePanel, { key: "usage", t });
 		}
 
@@ -7440,8 +7442,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 				{ id: "episodes", label: t("workspace.tab.episodes") },
 				{ id: "workspaces", label: t("workspace.big.tab") },
 				{ id: "domains", label: t("workspace.tab.domains") },
-				{ id: "devices", label: t("workspace.tab.devices") },
-				{ id: "gateway", label: t("workspace.tab.gateway") },
 			];
 			return jsx("section", {
 				className: "astronexus-ws-root",
@@ -8161,6 +8161,26 @@ html[data-platform="darwin"] .astronexus-ws-header {
 					key: WORKSPACE_PANEL_ID,
 					locale: NS,
 				}, WorkspaceSection));
+				ctx.slots.inject("settings.section", () => {
+					const disposeDevices = ctx.slots.register({
+						name: "settings.section",
+						id: "astronexus-devices",
+						order: 30,
+						label: () => t("section.devices"),
+						locale: NS,
+					}, DeviceManagementSection);
+					const disposeGateway = ctx.slots.register({
+						name: "settings.section",
+						id: "astronexus-client-gateway",
+						order: 32,
+						label: () => t("section.clientGateway"),
+						locale: NS,
+					}, GatewayPairingSection);
+					return () => {
+						if (typeof disposeDevices === "function") disposeDevices();
+						if (typeof disposeGateway === "function") disposeGateway();
+					};
+				});
 			}
 		}
 
