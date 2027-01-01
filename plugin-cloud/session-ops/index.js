@@ -362,6 +362,9 @@ function createOwnerHandler({ ctx, clock, maxBodyBytes, listAudit, recordAudit, 
         });
         return;
       }
+      if (typeof log === "function") {
+        log("session ops route failed:", error instanceof Error ? (error.stack ?? error.message) : String(error));
+      }
       // Do not echo unexpected errors: they may contain conversation content or store details.
       sendJson(res, 500, { ok: false, error: { message: "internal error" } });
     }
