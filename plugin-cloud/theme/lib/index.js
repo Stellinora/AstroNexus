@@ -145,6 +145,10 @@ function escapeHtmlText(value) {
     .replace(/>/g, "&gt;");
 }
 
+function escapeHtmlAttribute(value) {
+  return escapeHtmlText(value).replace(/"/g, "&quot;");
+}
+
 /**
  * Replace the document title in an index.html response. The title is escaped
  * because brand.json is operator-controlled but may contain markup characters.
@@ -173,6 +177,123 @@ export function createBrandIndexTransform() {
   return (html) => {
     const config = brandConfig();
     return applyBrandTitle(html, config.loginTitle || config.title);
+  };
+}
+
+/**
+ * Rewrite the server-rendered DSH authentication page (the pre-login 401/QR page)
+ * so its title and embedded locale use the deployment brand title. The page is
+ * owned by DSH's remote-connection plugin and is not index.html, so tapIndex does
+ * not reach it.
+ */
+export function rewriteAuthenticationPage(html, config) {
+  const source = String(html);
+  const title = typeof config?.loginTitle === "string" && config.loginTitle.trim() !== ""
+    ? config.loginTitle.trim()
+    : (typeof config?.title === "string" ? config.title.trim() : "");
+  if (title === "") return source;
+  const htmlTitle = escapeHtmlText(title);
+  const jsonTitle = JSON.stringify(title);
+  let rewritten = source
+    .replace(/<title>Connect to this Host<\/title>/g, `<title>${htmlTitle}</title>`)
+    .replace(/<title>连接到此 Host<\/title>/g, `<title>${htmlTitle}</title>`)
+    .replace(/<h1 id="title">Connect to this Host<\/h1>/g, `<h1 id="title">${htmlTitle}</h1>`)
+    .replace(/<h1 id="title">连接到此 Host<\/h1>/g, `<h1 id="title">${htmlTitle}</h1>`)
+    .replace(/"authenticationTitle":"Connect to this Host"/g, `"authenticationTitle":${jsonTitle}`)
+    .replace(/"authenticationTitle":"连接到此 Host"/g, `"authenticationTitle":${jsonTitle}`);
+  const favicon = typeof config?.favicon === "string" ? config.favicon.trim() : "";
+  if (favicon !== "" && /<\/head>/i.test(rewritten)) {
+    rewritten = rewritten.replace(
+      /<\/head>/i,
+      `<link rel="icon" href="${escapeHtmlAttribute(favicon)}"></head>`,
+    );
+  }
+  return rewritten;
+}
+
+function installAuthenticationPageRewrite(response) {
+  if (!response) return;
+  const chunkText = (chunk) => {
+    if (typeof chunk === "string") return chunk;
+    if (ArrayBuffer.isView(chunk)) {
+      return Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("utf8");
+    }
+    return String(chunk);
+  };
+  const rewriteChunk = (chunk, text) => {
+    const rewritten = rewriteAuthenticationPage(text, brandConfig());
+    if (rewritten === text) return chunk;
+    if (typeof chunk === "string") return rewritten;
+    return Buffer.from(rewritten, "utf8");
+  };
+  if (typeof response.writeHead === "function") {
+    const originalWriteHead = response.writeHead;
+    response.writeHead = function (statusCode, statusMessage, headers) {
+      const args = Array.prototype.slice.call(arguments);
+      let actualHeaders;
+      if (typeof statusMessage === "object" && statusMessage !== null && headers === undefined) {
+        actualHeaders = statusMessage;
+        args[1] = actualHeaders;
+      } else if (headers && typeof headers === "object" && !Array.isArray(headers)) {
+        actualHeaders = headers;
+        args[2] = actualHeaders;
+      }
+      if (actualHeaders !== undefined) {
+        const cspKey = Object.keys(actualHeaders).find(
+          (name) => name.toLowerCase() === "content-security-policy",
+        );
+        if (
+          cspKey !== undefined
+          && typeof actualHeaders[cspKey] === "string"
+          && actualHeaders[cspKey].includes("default-src 'none'")
+        ) {
+          actualHeaders[cspKey] = actualHeaders[cspKey].replace(
+            "default-src 'none'",
+            "default-src 'none'; img-src 'self' data:",
+          );
+        }
+      }
+      return originalWriteHead.apply(this, args);
+    };
+  }
+  if (typeof response.end !== "function") return;
+  const originalWrite = typeof response.write === "function" ? response.write : undefined;
+  if (originalWrite !== undefined) {
+    response.write = function (chunk, encoding, callback) {
+      if (chunk !== undefined && chunk !== null) {
+        const contentType = typeof response.getHeader === "function"
+          ? String(response.getHeader("content-type") ?? "")
+          : "";
+        const text = chunkText(chunk);
+        if (
+          contentType.toLowerCase().includes("text/html")
+          && (text.includes("Connect to this Host")
+            || text.includes("连接到此 Host")
+            || text.includes("authenticationTitle"))
+        ) {
+          chunk = rewriteChunk(chunk, text);
+        }
+      }
+      return originalWrite.call(this, chunk, encoding, callback);
+    };
+  }
+  const originalEnd = response.end;
+  response.end = function (chunk, encoding, callback) {
+    if (chunk !== undefined && chunk !== null) {
+      const contentType = typeof response.getHeader === "function"
+        ? String(response.getHeader("content-type") ?? "")
+        : "";
+      const text = chunkText(chunk);
+      if (
+        contentType.toLowerCase().includes("text/html")
+        && (text.includes("Connect to this Host")
+          || text.includes("连接到此 Host")
+          || text.includes("authenticationTitle"))
+      ) {
+        chunk = rewriteChunk(chunk, text);
+      }
+    }
+    return originalEnd.call(this, chunk, encoding, callback);
   };
 }
 
@@ -313,6 +434,7 @@ export function apply(ctx) {
         for (const [path, field] of [
           ["/favicon.svg", "favicon"],
           ["/favicon-dark.svg", "faviconDark"],
+          ["/favicon.ico", "favicon"],
           ["/manifest.webmanifest", "manifest"],
         ]) {
           register({
@@ -328,6 +450,17 @@ export function apply(ctx) {
             if (typeof disposeTap === "function") disposers.push(disposeTap);
           } catch {
             // A host without index transforms still gets the client-side title.
+          }
+        }
+        if (typeof ctx.on === "function") {
+          try {
+            const disposeRequest = ctx.on("webserver/request", (request, response, next) => {
+              installAuthenticationPageRewrite(response);
+              return next();
+            });
+            if (typeof disposeRequest === "function") disposers.push(disposeRequest);
+          } catch {
+            // A host without the request waterfall keeps the DSH login page title.
           }
         }
         if (disposers.length > 0) {

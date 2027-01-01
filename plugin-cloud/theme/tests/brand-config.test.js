@@ -10,6 +10,7 @@ import {
   createBrandHandler,
   createBrandIndexTransform,
   createBrandRedirectHandler,
+  rewriteAuthenticationPage,
 } from "../lib/index.js";
 
 const previousBrandDir = process.env.ASTRONEXUS_BRAND_DIR;
@@ -210,9 +211,10 @@ test("theme plugin registers the brand routes and the index title tap", async ()
     },
   };
   apply(ctx);
-  assert.equal(routes.length, 4);
+  assert.equal(routes.length, 5);
   assert.ok(routes.some((route) => route.path === "/_astronexus/brand"));
   assert.ok(routes.some((route) => route.path === "/favicon.svg"));
+  assert.ok(routes.some((route) => route.path === "/favicon.ico"));
   assert.ok(routes.some((route) => route.path === "/manifest.webmanifest"));
   assert.equal(taps.length, 1);
   assert.match(
@@ -251,6 +253,78 @@ test("brand config accepts inline SVG marks", async () => {
   const config = brandConfig();
   assert.match(config.mark, /^data:image\/svg\+xml;charset=utf-8,/);
   assert.equal(config.favicon, config.mark);
+});
+
+test("brand config rewrites the pre-login authentication page title", async () => {
+  await setupBrand();
+  const html = [
+    "<!doctype html><html><head><title>Connect to this Host</title></head><body>",
+    "<h1 id=\"title\">Connect to this Host</h1>",
+    "<script>const loginLocales={\"en\":{\"authenticationTitle\":\"Connect to this Host\"},",
+    "\"zh\":{\"authenticationTitle\":\"连接到此 Host\"}};</script>",
+    "</body></html>",
+  ].join("");
+  const rewritten = rewriteAuthenticationPage(html, brandConfig());
+  assert.match(rewritten, /<title>Acme Sign in<\/title>/);
+  assert.match(rewritten, /<h1 id="title">Acme Sign in<\/h1>/);
+  assert.match(rewritten, /"authenticationTitle":"Acme Sign in"/);
+  assert.match(rewritten, /<link rel="icon" href="\/_astronexus\/brand\/asset\/favicon.svg">/);
+  assert.equal(rewritten.includes("Connect to this Host"), false);
+  assert.equal(rewritten.includes("连接到此 Host"), false);
+});
+
+test("brand config rewrites the DSH authentication page response", async () => {
+  await setupBrand();
+  let requestListener;
+  apply({
+    inject(_names, callback) {
+      callback({
+        webServer: {
+          register() { return () => {}; },
+          tapIndex() { return () => {}; },
+        },
+        effect(fn) { return fn(); },
+      });
+    },
+    on(name, listener) {
+      assert.equal(name, "webserver/request");
+      requestListener = listener;
+      return () => {};
+    },
+  });
+  assert.equal(typeof requestListener, "function");
+  const response = {
+    body: "",
+    headers: {},
+    writeHead(statusCode, headers) {
+      this.statusCode = statusCode;
+      this.headers = headers;
+    },
+    getHeader(name) {
+      return name === "content-type" ? "text/html; charset=utf-8" : undefined;
+    },
+    write(chunk) {
+      this.body += String(chunk);
+    },
+    end(chunk) {
+      if (chunk !== undefined) this.body += String(chunk);
+    },
+  };
+  await requestListener({}, response, async () => {
+    response.writeHead(401, {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": "default-src 'none'; script-src 'self'",
+    });
+    response.write(
+      "<html><head><title>Connect to this Host</title></head><body>"
+      + "<h1 id=\"title\">Connect to this Host</h1>"
+      + "<script>\"authenticationTitle\":\"Connect to this Host\"</script></body></html>",
+    );
+    response.end();
+  });
+  assert.match(response.body, /<title>Acme Sign in<\/title>/);
+  assert.match(response.body, /"authenticationTitle":"Acme Sign in"/);
+  assert.match(response.headers["content-security-policy"], /img-src 'self' data:/);
 });
 
 test("brand handler serves config and safe assets, and rejects traversal", async () => {
