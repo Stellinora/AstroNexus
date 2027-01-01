@@ -51,10 +51,12 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 
 ## 本版要点（@PRODUCT_VERSION@）
 
-- **Web UI 配对与客户端管理（0.3.1）**：设置区新增永久「Gateway 客户端与配对」页；通过 DSH Web owner 登录态调用同源管理接口（`/_astronexus/client-gateway/*`），不再要求部署方 owner secret/launch token。支持生成一次性配对码（可选 label、有效期、默认 scopes）、仅创建时展示 `code`/`qrPayload` 并复制、列出/撤销配对码、列出/撤销已配对客户端会话（单个或全部）。
-- **配对安全边界**：配对码仍 300 秒、一次性；页面不暴露 scope 选择，使用 `pairing.defaultScopes`（默认 `["chat"]`）；列表/审计不返回 code/QR/hash；创建/撤销写 Gateway 审计（`auth: dsh-owner-session`）。同源接口只允许 owner principal。
-- **0.3.0 基础**：Client Gateway（独立监听、owner 登录/refresh、配对码、client sessions、per-client scopes、elevation、push 注册表/observer、Android RPC manifest）；身份域与 tool-first 控制（0.2.4/0.2.5）；client-agent 0.2.0。
-- **验证**：全量 `1044 tests / 1041 pass / 0 fail / 3 skipped`；workspace `52 passed`；Gateway 150 tests。
+- **大工作区与身份域双边界（0.3.2）**：会话创建时同时不可变绑定一个大工作区（云端/设备目录、本地工具、权限上限、审批策略）和一个身份域（记忆、经验、对话历史、身份工具）；工具按 workspace / identity / both / shared 归属守卫，未登记工具默认拒绝。设备任务、权限记录、fork/schedule/subagent 继承都绑定到会话工作区。项目级权限策略下线：`network` / `keyIssue` 归大工作区，`remote.write` 留待身份工具阶段。新增 owner API `/_astronexus/workspaces` 和 Web“大工作区”管理页；首次部署可用默认工作区，旧会话通过 legacy 工作区保留原目录能力。
+- **模式与界面收敛**：composer 用 Chat / Plan / Build 模式选择器（沿用 DSH 权限选择器的位置和外观）取代自制 chip；DSH Agent 预设入口隐藏；侧栏“浏览更多插件/创建你的插件”移除；AstroNexus 工作区从 Settings 移到侧栏全局面板，项目权限页签移除；品牌图标浅/深色只显示一张。
+- **部署期品牌配置**：`brand.json` 新增 `tokens`（浅/深色 DSH token 覆盖）、`fonts`、`loginTitle`、`heroMark`；默认 AstroNexus 色板迁入 `brand.json`，主题插件改用 DSH theme API 并移除写死色值。
+- **Gateway 单租户两 token 模型**：client scopes 与 elevation 退役；所有已认证 Gateway 会话都是用户/owner token，Web UI 配对与 `/client/auth/pairing` 都固定签发 owner token；带显式非 owner scopes 的旧 session/配对码在启动时撤销（不自动提升）；scope 管理与 elevation 端点固定返回 403。
+- **权限/设备修复**：会话删除/归档与任务终态撤销 grants、临时 key；设备文件搜索守卫与只读 root 支持；工作区外申请校验；设备任务携带并校验 `workspaceId`；`device_delegate_*` 按工作区工具归属。
+- **验证**：全量 `1121 tests / 1117 pass / 0 fail / 4 skipped`；workspace `58 passed`。
 - **发行范围**：cloud 发行线；**正式版**；**多租户明确不做**。client-ui 与 Android UI 由独立项目/并行工作交付，不包含在本 Release。
 
 ## 本版范围与已知限制（@CHANNEL@）
@@ -63,12 +65,14 @@ bash upgrade.sh --target /opt/astronexus-cloud --backup-dir /secure/backups/astr
 - **平台/租户**：仅 `@IMAGE_PLATFORM@` 镜像；**单租户**。**多租户明确不做**；人的登录/认证与反向代理/TLS 仍按仓库决策暂缓。模板默认只绑回环或受控内网地址。
 - **Gateway 启用**：Web 镜像已装配 `astronexus-client-gateway`，默认 `disabled`；必须设置 `CLIENT_GATEWAY_OWNER_SECRET`、`CLIENT_GATEWAY_TOKEN_SECRET`、`CLIENT_GATEWAY_ALLOWED_HOSTS`、`CLIENT_GATEWAY_ALLOWED_ORIGINS` 后启用。Gateway 监听 3090，DSH 上游 3080；容器内 entrypoint 设置 `CLIENT_GATEWAY_UPSTREAM_HOST`。Gateway 不终止 TLS，生产必须放在 TLS 反代之后。
 - **Gateway 边界**：client-ui / Android 全部走 Gateway；DSH Web UI 直连 DSH；client-agent 设备流量直连 `/_astronexus/executor/*`，Gateway 拒绝 executor/device token。Gateway 不是开放代理。
-- **Gateway 权限**：默认新配对码为 `["chat"]`；ownerSecret/launchToken 登录为 `owner`；旧 token/session 缺 scopes 按 `owner` 兼容。Elevation 默认 disabled（`CLIENT_GATEWAY_ELEVATION_ENABLED=true` 开启）；push observer 默认 disabled（`CLIENT_GATEWAY_PUSH_OBSERVER_ENABLED=true` 开启）。Web UI 配对/客户端管理页已提供（0.3.1）；页面不暴露 scope 选择；QR 仅展示 payload 文本，二维码图片渲染/扫码后置。
+- **Gateway 权限**：client scopes/elevation 已退役；所有已认证会话都是用户/owner token；旧缺 scopes 按 `owner` 兼容，带显式非 owner scopes 的旧 session/配对码在启动时撤销。push observer 默认 disabled（`CLIENT_GATEWAY_PUSH_OBSERVER_ENABLED=true` 开启）。Web UI 配对/客户端管理页固定 owner，页面不暴露 scope 选择；QR 仅展示 payload 文本，二维码图片渲染/扫码后置。
 - **Gateway 推送**：FCM/UnifiedPush 适配与内容无关 payload/outbox 已实现；observer 覆盖设备权限请求、任务终态和 client 更新结果，DSH 工具审批、`userQuestions/*`、session turn、DSH job/follow/scheduled-job 仍未自动产生推送；outbox 为内存态，无 HA；FCM/UnifiedPush 生产凭据未配置。
 - **Android/client-ui**：独立 UI 不包含在本 Release；Android 需要实现 DSH RPC + `/api/remote.mux`；manifest 提供 allowlist/端点/事件契约，但不包含每个方法的完整 payload/response schema；没有 Kotlin codegen。
 - **client-agent 升级**：`0.1.6` 及更早必须手动安装 `0.2.0`；Desktop / Windows manual-only；Linux helper 与 `0.2.0 → 0.2.1` 真实验收未完成。
-- **身份域边界**：域绑定不写 DSH event；`visibility=global` 仅在域内生效；旧数据归入 `default` 域；普通 DSH 新会话不应用 default domain 的 preset/approval；DSH 原生 session 列表不按域过滤；真实 DSH 0008/0009 运行验收未完成。
+- **身份域/大工作区边界**：域绑定不写 DSH event；`visibility=global` 仅在域内生效；原始 DSH 会话日志/侧栏不按域隔离；旧 identity 域配置中的 `defaultMode` / `allowedModes` / `agentPreset` / `workspaceRoots` 等字段会启动报错，需要迁移到大工作区；旧 schedule 没有 workspace 绑定会投递失败；权限面板“新建工作区”仍走 v1 兼容创建；`remote.write` 尚无身份工具执行点。
+- **品牌配置**：`loginTitle` 只作用于 SPA index，401 登录页仍使用 DSH 默认文案；`fonts.terminal` 暂未接入终端渲染；`tokens` 只接受 `--dsw-` / `--dsh-` 变量并忽略非法项。
+- **已知问题**：owner `/_astronexus/sessions/list` 在部分旧会话数据上可能返回 500；DSH 原生 `session/list` 与 `session export` 正常，正在排查。
 - **B6 日志脱敏范围**：容器级 supervisor 覆盖继承 stdout/stderr 的 Node 与非 Node 子进程；不覆盖子进程绕过 stdout/stderr 直写文件/syslog/`/proc/1/fd/1`、历史日志以及非 UTF-8/加密编码。
-- **升级/回滚**：0.2.0/0.2.4/0.2.5 已完成真实升级；0.2.1/0.2.2/0.2.3/0.3.0-alpha.* 与跨 DSH 大版本回滚未演练；0.3.1 部署前请先在隔离环境验证备份与恢复。B7 备份仍不包含 profile 用户层 provider/默认模型配置。
+- **升级/回滚**：0.2.0/0.2.4/0.2.5/0.3.1 已完成真实升级；0.2.1/0.2.2/0.2.3/0.3.0-alpha.* 与跨 DSH 大版本回滚未演练；0.3.2 升级前请先备份。B7 备份仍不包含 profile 用户层 provider/默认模型配置。
 - **后续范围**：client-ui 同页、Android 登录页收敛、QR 图片/扫码、DSH 工具审批/提问/session 事件 observer、FCM/UnifiedPush 生产发送、outbox 持久化/HA、WebPush 前端偏好、Android/client-ui 联调与正式 APK 发布。
 - **凭据边界**：发布包不含任何密钥或机器私有配置。owner/启动日志、`dsh.env`、设备凭据与配对码均按敏感数据处理；不要粘贴到聊天、工单或公开 issue。
