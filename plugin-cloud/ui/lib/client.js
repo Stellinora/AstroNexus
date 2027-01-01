@@ -230,38 +230,13 @@ window.__ModuleLoader__.load({
 				"device.pair.error.generate": "生成配对码失败：{message}",
 				"workspace.title": "AstroNexus 工作区",
 				"workspace.aria": "AstroNexus 工作区",
-				"workspace.subtitle": "集中查看权限使用、记忆片段、身份域、项目权限、设备与 Gateway 配对。仅 owner 可访问。",
+				"workspace.subtitle": "集中查看权限使用、记忆片段、身份域、设备与 Gateway 配对。仅 owner 可访问。",
 				"workspace.nav.aria": "工作区导航",
 				"workspace.tab.usage": "权限使用",
 				"workspace.tab.episodes": "记忆片段",
 				"workspace.tab.domains": "身份域",
-				"workspace.tab.projects": "项目权限",
 				"workspace.tab.devices": "设备管理",
 				"workspace.tab.gateway": "Gateway 配对",
-				"workspace.projects.hint": "按项目 ID 配置项目级权限；未设置时使用默认值，可手动输入项目 ID。",
-				"workspace.projects.enforcementHint": "当前只有 key.issue 在设备任务签发临时模型凭据时生效（ask 按拒绝处理）；network 与 remote.write 目前只保存策略，尚未执行。",
-				"workspace.projects.projectLabel": "项目 ID",
-				"workspace.projects.projectPlaceholder": "例如 acme-web",
-				"workspace.projects.load": "读取策略",
-				"workspace.projects.loading": "正在读取项目权限…",
-				"workspace.projects.error.load": "暂时无法读取项目权限，请稍后重试。",
-				"workspace.projects.forbidden": "当前账号无权访问项目权限（仅 owner 可用）。",
-				"workspace.projects.empty.title": "还没有可配置的项目。",
-				"workspace.projects.empty.hint": "项目 ID 来自任务与记忆作用域；也可以在上方手动输入。",
-				"workspace.projects.save": "保存",
-				"workspace.projects.saving": "正在保存…",
-				"workspace.projects.saved": "策略已保存。",
-				"workspace.projects.error.save": "保存策略失败，请稍后重试。",
-				"permission.project.keyIssue.label": "临时模型凭据（key.issue）",
-				"permission.project.keyIssue.description": "无本地可用模型 key 时，允许运行时签发临时模型凭据。",
-				"permission.project.network.label": "出站网络（network）",
-				"permission.project.network.description": "下载依赖、调用外部 API 等出站网络访问。",
-				"permission.project.remoteWrite.label": "外部持久写入（remote.write）",
-				"permission.project.remoteWrite.description": "git push、创建 PR、发布包、发消息等对外部产生持久副作用的操作。",
-				"permission.project.policy.default": "默认",
-				"permission.project.policy.allow": "允许",
-				"permission.project.policy.ask": "询问",
-				"permission.project.policy.deny": "拒绝",
 				"workspace.error.403": "当前账号无权执行此操作（仅 owner 可用）。",
 				"workspace.error.404": "目标不存在或已被清理。",
 				"workspace.usage.source.authorize": "授权校验",
@@ -348,7 +323,7 @@ window.__ModuleLoader__.load({
 				"workspace.episode.visibility.global": "全局",
 				"workspace.filter.domain.label": "身份域",
 				"workspace.filter.allDomains": "全部身份域",
-				"workspace.domains.hint": "身份域与安全策略由 owner 配置，此处仅只读展示；新建会话是唯一的域绑定入口。",
+				"workspace.domains.hint": "身份域由 owner 配置，此处仅只读展示；新建会话是唯一的身份域绑定入口。",
 				"workspace.domains.count": "共 {count} 个身份域",
 				"workspace.domains.loading": "正在加载身份域…",
 				"workspace.domains.error.refreshing": "正在刷新身份域…",
@@ -372,12 +347,6 @@ window.__ModuleLoader__.load({
 				"workspace.domains.cwdPlaceholder": "例如 /home/polaris/project",
 				"workspace.domains.meta.id": "ID",
 				"workspace.domains.meta.description": "描述",
-				"workspace.domains.meta.defaultMode": "默认模式",
-				"workspace.domains.meta.allowedModes": "允许模式",
-				"workspace.domains.meta.agentPreset": "代理预设",
-				"workspace.domains.meta.permissionPreset": "权限预设",
-				"workspace.domains.meta.approvalPolicy": "审批策略",
-				"workspace.domains.meta.workspaceRoots": "工作区根目录",
 				"workspace.domains.meta.tools": "工具限制",
 				"workspace.domains.meta.autoMemory": "自动记忆",
 				"workspace.domains.meta.archived": "归档",
@@ -386,11 +355,56 @@ window.__ModuleLoader__.load({
 				"workspace.domains.value.disabled": "关闭",
 				"workspace.domains.tools.allow": "允许",
 				"workspace.domains.tools.deny": "禁止",
-				"workspace.domains.mode.plan": "计划",
-				"workspace.domains.mode.chat": "对话",
-				"workspace.domains.mode.build": "构建",
-				"workspace.domains.approval.ask": "每次询问",
-				"workspace.domains.approval.never": "从不询问",
+				"workspace.big.tab": "大工作区",
+				"workspace.big.hint": "大工作区决定目录、设备、本地工具和权限上限；会话创建后绑定不可更改。",
+				"workspace.big.count": "共 {count} 个大工作区",
+				"workspace.big.loading": "正在加载大工作区…",
+				"workspace.big.error.load": "暂时无法读取大工作区配置，请稍后重试。",
+				"workspace.big.forbidden": "当前账号无权访问大工作区配置（仅 owner 可用）。",
+				"workspace.big.defaultError": "默认工作区不可用：{message}",
+				"workspace.big.empty.title": "尚未配置大工作区。",
+				"workspace.big.empty.hint": "请创建至少一个大工作区，或让部署以 bootstrapDefaultWorkspace 启动。",
+				"workspace.big.create.title": "新建大工作区",
+				"workspace.big.create.name": "名称",
+				"workspace.big.create.cloudRoots": "云端目录（每行一个绝对路径）",
+				"workspace.big.create.placeholder": "例如 /workspace",
+				"workspace.big.create.submit": "创建",
+				"workspace.big.create.busy": "正在创建…",
+				"workspace.big.error.required": "名称和至少一个云端目录是必填项。",
+				"workspace.big.error.create": "创建大工作区失败。",
+				"workspace.big.error.save": "保存大工作区策略失败。",
+				"workspace.big.error.archive": "归档操作失败。",
+				"workspace.big.error.root": "目录操作失败。",
+				"workspace.big.defaultChip": "默认工作区",
+				"workspace.big.archivedChip": "已归档",
+				"workspace.big.meta.id": "ID",
+				"workspace.big.meta.cloudRoots": "云端目录",
+				"workspace.big.meta.roots": "设备目录",
+				"workspace.big.meta.tools": "工具限制",
+				"workspace.big.meta.permissionPreset": "权限上限",
+				"workspace.big.meta.approvalPolicy": "审批策略",
+				"workspace.big.meta.network": "网络",
+				"workspace.big.meta.keyIssue": "临时密钥",
+				"workspace.big.meta.bindings": "绑定（会话/调度）",
+				"workspace.big.action.archive": "归档",
+				"workspace.big.action.unarchive": "取消归档",
+				"workspace.big.action.edit": "编辑策略",
+				"workspace.big.action.addRoot": "添加设备目录",
+				"workspace.big.action.remove": "移除",
+				"workspace.big.action.save": "保存",
+				"workspace.big.action.cancel": "取消",
+				"workspace.big.root.device": "设备",
+				"workspace.big.root.path": "目录路径",
+				"workspace.big.root.name": "别名（可选）",
+				"workspace.big.root.role": "角色",
+				"workspace.big.root.mode": "访问",
+				"workspace.big.policy.permissionPreset": "权限上限（留空为不设）",
+				"workspace.big.policy.approvalPolicy": "审批策略",
+				"workspace.big.policy.network": "网络",
+				"workspace.big.policy.keyIssue": "临时密钥",
+				"workspace.big.policy.allow": "允许工具（逗号分隔）",
+				"workspace.big.policy.deny": "禁止工具（逗号分隔）",
+				"workspace.big.value.unset": "未设置",
 				"workspace.usage.meta.domain": "身份域",
 				"workspace.episode.meta.domain": "身份域",
 				"sessionDelete.label": "删除",
@@ -690,38 +704,13 @@ window.__ModuleLoader__.load({
 				"device.pair.error.generate": "Failed to generate the pairing code: {message}",
 				"workspace.title": "AstroNexus workspace",
 				"workspace.aria": "AstroNexus workspace",
-				"workspace.subtitle": "View permission usage, memory episodes, domains, project permissions, devices and Gateway pairing in one place. Owner only.",
+				"workspace.subtitle": "View permission usage, memory episodes, domains, devices and Gateway pairing in one place. Owner only.",
 				"workspace.nav.aria": "Workspace navigation",
 				"workspace.tab.usage": "Permission usage",
 				"workspace.tab.episodes": "Memory episodes",
 				"workspace.tab.domains": "Domains",
-				"workspace.tab.projects": "Project permissions",
 				"workspace.tab.devices": "Devices",
 				"workspace.tab.gateway": "Gateway pairing",
-				"workspace.projects.hint": "Configure project-level permissions by project ID; unset uses defaults. A project ID can be entered manually.",
-				"workspace.projects.enforcementHint": "Only key.issue is enforced when a device task is issued a temporary model credential (ask fails closed); network and remote.write currently store policy only and are not enforced.",
-				"workspace.projects.projectLabel": "Project ID",
-				"workspace.projects.projectPlaceholder": "e.g. acme-web",
-				"workspace.projects.load": "Load policies",
-				"workspace.projects.loading": "Loading project permissions…",
-				"workspace.projects.error.load": "Cannot read project permissions. Please retry.",
-				"workspace.projects.forbidden": "This account cannot access project permissions (owner only).",
-				"workspace.projects.empty.title": "No projects to configure yet.",
-				"workspace.projects.empty.hint": "Project IDs come from tasks and memory scopes; you can also enter one above.",
-				"workspace.projects.save": "Save",
-				"workspace.projects.saving": "Saving…",
-				"workspace.projects.saved": "Policy saved.",
-				"workspace.projects.error.save": "Cannot save the policy. Please retry.",
-				"permission.project.keyIssue.label": "Temporary model credential (key.issue)",
-				"permission.project.keyIssue.description": "Allow the runtime to issue a temporary model credential when no usable local model key exists.",
-				"permission.project.network.label": "Outbound network (network)",
-				"permission.project.network.description": "Outbound network access for downloading dependencies and calling external APIs.",
-				"permission.project.remoteWrite.label": "External persistent writes (remote.write)",
-				"permission.project.remoteWrite.description": "Git push, pull requests, package releases and messages with persistent external effects.",
-				"permission.project.policy.default": "Default",
-				"permission.project.policy.allow": "Allow",
-				"permission.project.policy.ask": "Ask",
-				"permission.project.policy.deny": "Deny",
 				"workspace.error.403": "This account cannot perform this action (owner only).",
 				"workspace.error.404": "The target does not exist or was removed.",
 				"workspace.usage.source.authorize": "Authorization check",
@@ -808,7 +797,7 @@ window.__ModuleLoader__.load({
 				"workspace.episode.visibility.global": "Global",
 				"workspace.filter.domain.label": "Domain",
 				"workspace.filter.allDomains": "All domains",
-				"workspace.domains.hint": "Domains and security policies are configured by the owner and shown read-only here; creating a session is the only way to bind a domain.",
+				"workspace.domains.hint": "Domains are configured by the owner and shown read-only here; creating a session is the only way to bind a domain.",
 				"workspace.domains.count": "{count} domains",
 				"workspace.domains.loading": "Loading domains…",
 				"workspace.domains.error.refreshing": "Refreshing domains…",
@@ -832,12 +821,6 @@ window.__ModuleLoader__.load({
 				"workspace.domains.cwdPlaceholder": "For example /home/polaris/project",
 				"workspace.domains.meta.id": "ID",
 				"workspace.domains.meta.description": "Description",
-				"workspace.domains.meta.defaultMode": "Default mode",
-				"workspace.domains.meta.allowedModes": "Allowed modes",
-				"workspace.domains.meta.agentPreset": "Agent preset",
-				"workspace.domains.meta.permissionPreset": "Permission preset",
-				"workspace.domains.meta.approvalPolicy": "Approval policy",
-				"workspace.domains.meta.workspaceRoots": "Workspace roots",
 				"workspace.domains.meta.tools": "Tool restrictions",
 				"workspace.domains.meta.autoMemory": "Auto memory",
 				"workspace.domains.meta.archived": "Archived",
@@ -846,11 +829,56 @@ window.__ModuleLoader__.load({
 				"workspace.domains.value.disabled": "Disabled",
 				"workspace.domains.tools.allow": "Allow",
 				"workspace.domains.tools.deny": "Deny",
-				"workspace.domains.mode.plan": "Plan",
-				"workspace.domains.mode.chat": "Chat",
-				"workspace.domains.mode.build": "Build",
-				"workspace.domains.approval.ask": "Ask",
-				"workspace.domains.approval.never": "Never",
+				"workspace.big.tab": "Big workspaces",
+				"workspace.big.hint": "A big workspace decides directories, devices, local tools and the permission ceiling; a session's binding cannot change after creation.",
+				"workspace.big.count": "{count} big workspaces",
+				"workspace.big.loading": "Loading big workspaces…",
+				"workspace.big.error.load": "Cannot read big workspace configuration. Try again later.",
+				"workspace.big.forbidden": "Only the owner can access big workspace configuration.",
+				"workspace.big.defaultError": "Default workspace unavailable: {message}",
+				"workspace.big.empty.title": "No big workspace configured.",
+				"workspace.big.empty.hint": "Create at least one big workspace, or start the deployment with bootstrapDefaultWorkspace.",
+				"workspace.big.create.title": "New big workspace",
+				"workspace.big.create.name": "Name",
+				"workspace.big.create.cloudRoots": "Cloud directories (one absolute path per line)",
+				"workspace.big.create.placeholder": "For example /workspace",
+				"workspace.big.create.submit": "Create",
+				"workspace.big.create.busy": "Creating…",
+				"workspace.big.error.required": "A name and at least one cloud directory are required.",
+				"workspace.big.error.create": "Failed to create the big workspace.",
+				"workspace.big.error.save": "Failed to save the big workspace policy.",
+				"workspace.big.error.archive": "Archive operation failed.",
+				"workspace.big.error.root": "Directory operation failed.",
+				"workspace.big.defaultChip": "Default",
+				"workspace.big.archivedChip": "Archived",
+				"workspace.big.meta.id": "ID",
+				"workspace.big.meta.cloudRoots": "Cloud directories",
+				"workspace.big.meta.roots": "Device directories",
+				"workspace.big.meta.tools": "Tool policy",
+				"workspace.big.meta.permissionPreset": "Permission ceiling",
+				"workspace.big.meta.approvalPolicy": "Approval policy",
+				"workspace.big.meta.network": "Network",
+				"workspace.big.meta.keyIssue": "Temporary keys",
+				"workspace.big.meta.bindings": "Bindings (sessions/schedules)",
+				"workspace.big.action.archive": "Archive",
+				"workspace.big.action.unarchive": "Unarchive",
+				"workspace.big.action.edit": "Edit policy",
+				"workspace.big.action.addRoot": "Add device directory",
+				"workspace.big.action.remove": "Remove",
+				"workspace.big.action.save": "Save",
+				"workspace.big.action.cancel": "Cancel",
+				"workspace.big.root.device": "Device",
+				"workspace.big.root.path": "Directory path",
+				"workspace.big.root.name": "Alias (optional)",
+				"workspace.big.root.role": "Role",
+				"workspace.big.root.mode": "Access",
+				"workspace.big.policy.permissionPreset": "Permission ceiling (empty = none)",
+				"workspace.big.policy.approvalPolicy": "Approval policy",
+				"workspace.big.policy.network": "Network",
+				"workspace.big.policy.keyIssue": "Temporary keys",
+				"workspace.big.policy.allow": "Allowed tools (comma separated)",
+				"workspace.big.policy.deny": "Denied tools (comma separated)",
+				"workspace.big.value.unset": "Not set",
 				"workspace.usage.meta.domain": "Domain",
 				"workspace.episode.meta.domain": "Domain",
 				"sessionDelete.label": "Delete",
@@ -2042,6 +2070,31 @@ html[data-platform="darwin"] .astronexus-ws-header {
   color: var(--dsw-alias-label-tertiary);
 }
 
+.astronexus-ws-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 64px;
+  padding: 6px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  resize: vertical;
+  outline: none;
+}
+
+.astronexus-ws-textarea:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.astronexus-ws-textarea::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
 .astronexus-ws-select:focus,
 .astronexus-ws-input:focus {
   border-color: var(--dsw-alias-state-business-primary);
@@ -2670,16 +2723,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			active: "workspace.episode.lifecycle.active",
 			soft_deleted: "workspace.episode.lifecycle.soft_deleted",
 		};
-		const WORKSPACE_DOMAIN_MODE_LABELS = {
-			plan: "workspace.domains.mode.plan",
-			chat: "workspace.domains.mode.chat",
-			build: "workspace.domains.mode.build",
-		};
-		const WORKSPACE_DOMAIN_APPROVAL_LABELS = {
-			ask: "workspace.domains.approval.ask",
-			never: "workspace.domains.approval.never",
-		};
-
 		function permissionTruncate(text, t = defaultTranslate) {
 			if (text.length <= PERMISSION_MAX_SERIALIZED_LENGTH) return text;
 			let end = PERMISSION_MAX_SERIALIZED_LENGTH;
@@ -5380,17 +5423,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const id = permissionText(value.id, t).trim();
 			const label = permissionText(value.label, t).trim();
 			const description = permissionText(value.description, t).trim();
-			const defaultMode = permissionText(value.defaultMode, t).trim();
-			const allowedModes = Array.isArray(value.allowedModes)
-				? value.allowedModes
-					.map((mode) => permissionText(mode, t).trim())
-					.filter((mode) => mode !== "")
-				: [];
-			const roots = Array.isArray(value.workspaceRoots)
-				? value.workspaceRoots
-					.map((root) => permissionText(root, t).trim())
-					.filter((root) => root !== "")
-				: [];
 			const tools = permissionObject(value.tools);
 			const allowTools = Array.isArray(tools.allow)
 				? tools.allow
@@ -5403,9 +5435,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 					.filter((tool) => tool !== "")
 				: [];
 			const separator = t("common.listSeparator");
-			const listText = (items) => items.length === 0
-				? t("workspace.domains.value.unset")
-				: items.join(separator);
 			const toolParts = [];
 			if (allowTools.length > 0) {
 				toolParts.push(t("workspace.domains.tools.allow") + " " + allowTools.join(separator));
@@ -5413,30 +5442,15 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			if (denyTools.length > 0) {
 				toolParts.push(t("workspace.domains.tools.deny") + " " + denyTools.join(separator));
 			}
-			const approvalPolicy = permissionText(value.approvalPolicy, t).trim();
 			return {
 				id,
 				label: label || id,
 				description,
-				defaultModeLabel: permissionLabel(defaultMode, WORKSPACE_DOMAIN_MODE_LABELS, t),
-				allowedModesLabel: allowedModes.length === 0
-					? t("workspace.domains.value.unset")
-					: allowedModes
-						.map((mode) => permissionLabel(mode, WORKSPACE_DOMAIN_MODE_LABELS, t))
-						.join(separator),
-				agentPreset: permissionText(value.agentPreset, t).trim()
-					|| t("workspace.domains.value.unset"),
-				permissionPreset: permissionText(value.permissionPreset, t).trim()
-					|| t("workspace.domains.value.unset"),
-				approvalPolicyLabel: approvalPolicy === ""
-					? t("workspace.domains.value.unset")
-					: permissionLabel(approvalPolicy, WORKSPACE_DOMAIN_APPROVAL_LABELS, t),
 				autoMemoryLabel: value.autoMemory === false
 					? t("workspace.domains.value.disabled")
 					: t("workspace.domains.value.enabled"),
 				archived: value.archived === true,
 				archivedLabel: value.archived === true ? t("workspace.domains.archivedChip") : "",
-				workspaceRootsLabel: listText(roots),
 				toolsLabel: toolParts.length === 0
 					? t("workspace.domains.value.unset")
 					: toolParts.join(" · "),
@@ -5661,39 +5675,9 @@ html[data-platform="darwin"] .astronexus-ws-header {
 								value: domain.id,
 							}),
 							jsx(WorkspaceMeta, {
-								key: "defaultMode",
-								label: t("workspace.domains.meta.defaultMode"),
-								value: domain.defaultModeLabel,
-							}),
-							jsx(WorkspaceMeta, {
-								key: "allowedModes",
-								label: t("workspace.domains.meta.allowedModes"),
-								value: domain.allowedModesLabel,
-							}),
-							jsx(WorkspaceMeta, {
-								key: "agentPreset",
-								label: t("workspace.domains.meta.agentPreset"),
-								value: domain.agentPreset,
-							}),
-							jsx(WorkspaceMeta, {
-								key: "permissionPreset",
-								label: t("workspace.domains.meta.permissionPreset"),
-								value: domain.permissionPreset,
-							}),
-							jsx(WorkspaceMeta, {
-								key: "approvalPolicy",
-								label: t("workspace.domains.meta.approvalPolicy"),
-								value: domain.approvalPolicyLabel,
-							}),
-							jsx(WorkspaceMeta, {
 								key: "autoMemory",
 								label: t("workspace.domains.meta.autoMemory"),
 								value: domain.autoMemoryLabel,
-							}),
-							jsx(WorkspaceMeta, {
-								key: "workspaceRoots",
-								label: t("workspace.domains.meta.workspaceRoots"),
-								value: domain.workspaceRootsLabel,
 							}),
 							jsx(WorkspaceMeta, {
 								key: "tools",
@@ -5912,299 +5896,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 										defaultDomainId: state.defaultDomainId,
 										t,
 									}),
-				],
-			});
-		}
-
-		const PROJECT_PERMISSION_KEYS = ["key.issue", "network", "remote.write"];
-		const PROJECT_PERMISSION_LABELS = {
-			"key.issue": "permission.project.keyIssue.label",
-			network: "permission.project.network.label",
-			"remote.write": "permission.project.remoteWrite.label",
-		};
-		const PROJECT_PERMISSION_DESCRIPTIONS = {
-			"key.issue": "permission.project.keyIssue.description",
-			network: "permission.project.network.description",
-			"remote.write": "permission.project.remoteWrite.description",
-		};
-
-		function projectPermissionLabel(permission, t = defaultTranslate) {
-			return permissionLabel(permission, PROJECT_PERMISSION_LABELS, t);
-		}
-
-		function projectPermissionDescription(permission, t = defaultTranslate) {
-			const key = PROJECT_PERMISSION_DESCRIPTIONS[permission];
-			return key === undefined ? "" : t(key);
-		}
-
-		function projectPolicyOptions(permission, t = defaultTranslate) {
-			const values = permission === "key.issue"
-				? ["default", "allow", "deny", "ask"]
-				: ["default", "allow", "ask", "deny"];
-			return values.map((value) => ({
-				value,
-				label: t("permission.project.policy." + value),
-			}));
-		}
-
-		function ProjectPermissionsPanel(props) {
-			const t = componentTranslator(props && props.t);
-			const [projectIds, setProjectIds] = useState([]);
-			const [projectId, setProjectId] = useState("");
-			const [permissions, setPermissions] = useState([]);
-			const [drafts, setDrafts] = useState({});
-			const [loaded, setLoaded] = useState(false);
-			const [loading, setLoading] = useState(true);
-			const [saving, setSaving] = useState("");
-			const [error, setError] = useState("");
-			const [forbidden, setForbidden] = useState(false);
-			const [notice, setNotice] = useState("");
-			const [reloadToken, setReloadToken] = useState(0);
-
-			const adopt = (payload) => {
-				const rows = permissionObjects(payload && payload.permissions);
-				setPermissions(rows);
-				const nextDrafts = {};
-				for (const row of rows) {
-					const permission = permissionText(row.permission, t).trim();
-					if (permission === "") continue;
-					nextDrafts[permission] = row.override === true ? permissionText(row.policy, t).trim() : "default";
-				}
-				setDrafts(nextDrafts);
-				setLoaded(true);
-				setError("");
-				setForbidden(false);
-				setNotice("");
-			};
-
-			const reportFailure = (failure) => {
-				const status = failure && typeof failure.status === "number" ? failure.status : 0;
-				if (status === 403) {
-					setForbidden(true);
-					setError("");
-				} else if (status === 401) {
-					setError(t("common.sessionExpired"));
-				} else {
-					setError(t("workspace.projects.error.load"));
-				}
-			};
-
-			const fetchPolicy = async (wanted, signal) => {
-				const payload = await permissionRequestJson(
-					PERMISSION_API + "/project-policy?projectId=" + encodeURIComponent(wanted),
-					signal === undefined ? {} : { signal },
-					t,
-				);
-				adopt(payload);
-			};
-
-			useEffect(() => {
-				let alive = true;
-				const controller = new AbortController();
-				setLoading(true);
-				(async () => {
-					try {
-						const payload = await permissionRequestJson(
-							PERMISSION_API + "/project-ids",
-							{ signal: controller.signal },
-							t,
-						);
-						if (!alive) return;
-						const ids = (Array.isArray(payload && payload.projectIds) ? payload.projectIds : [])
-							.map((value) => permissionText(value, t).trim())
-							.filter((value) => value !== "");
-						setProjectIds(ids);
-						const wanted = projectId.trim() !== "" ? projectId.trim() : (ids[0] || "");
-						setProjectId(wanted);
-						if (wanted === "") {
-							setPermissions([]);
-							setDrafts({});
-							setLoaded(true);
-							setError("");
-							setForbidden(false);
-							return;
-						}
-						await fetchPolicy(wanted, controller.signal);
-					} catch (failure) {
-						if (!alive || (failure && failure.name === "AbortError")) return;
-						reportFailure(failure);
-					} finally {
-						if (alive) setLoading(false);
-					}
-				})();
-				return () => {
-					alive = false;
-					controller.abort();
-				};
-			}, [reloadToken]);
-
-			const loadProject = async () => {
-				const wanted = projectId.trim();
-				if (wanted === "" || loading) return;
-				setLoading(true);
-				setNotice("");
-				try {
-					await fetchPolicy(wanted);
-				} catch (failure) {
-					reportFailure(failure);
-				} finally {
-					setLoading(false);
-				}
-			};
-
-			const savePolicy = async (permission) => {
-				const wanted = projectId.trim();
-				if (wanted === "" || saving !== "") return;
-				setSaving(permission);
-				setNotice("");
-				setError("");
-				try {
-					const payload = await permissionRequestJson(PERMISSION_API + "/project-policy", {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({
-							projectId: wanted,
-							permission,
-							policy: drafts[permission] || "default",
-						}),
-					}, t);
-					const view = permissionObject(payload && payload.policy);
-					setPermissions((rows) => rows.map((row) =>
-						permissionText(row.permission, t) === permissionText(view.permission, t) ? view : row));
-					setDrafts((values) => ({
-						...values,
-						[permission]: view.override === true ? permissionText(view.policy, t).trim() : "default",
-					}));
-					setLoaded(true);
-					setNotice(t("workspace.projects.saved"));
-				} catch (failure) {
-					const status = failure && typeof failure.status === "number" ? failure.status : 0;
-					if (status === 403) setForbidden(true);
-					else setError(t("workspace.projects.error.save"));
-				} finally {
-					setSaving("");
-				}
-			};
-
-			const hasProject = projectId.trim() !== "";
-			const showEmpty = loaded && permissions.length === 0 && !hasProject;
-
-			return jsx("div", {
-				className: "astronexus-ws-panel",
-				children: [
-					jsx("div", {
-						className: "astronexus-ws-toolbar",
-						children: [
-							jsx("p", { className: "astronexus-ws-hint", children: t("workspace.projects.hint") }),
-							jsx("button", {
-								type: "button",
-								className: "astronexus-ws-btn",
-								disabled: loading,
-								onClick: () => setReloadToken((value) => value + 1),
-								children: loading ? t("common.refreshing") : t("common.refresh"),
-							}),
-						],
-					}),
-					jsx("div", {
-						className: "astronexus-ws-toolbar",
-						children: [
-							jsx("label", {
-								className: "astronexus-perm-field",
-								children: [
-									jsx("span", { className: "astronexus-perm-label", children: t("workspace.projects.projectLabel") }),
-									jsx("input", {
-										type: "text",
-										className: "astronexus-perm-input",
-										list: "astronexus-project-ids",
-										value: projectId,
-										placeholder: t("workspace.projects.projectPlaceholder"),
-										autoComplete: "off",
-										spellCheck: false,
-										disabled: loading,
-										onChange: (event) => setProjectId(event.target.value),
-									}),
-									jsx("datalist", {
-										id: "astronexus-project-ids",
-										children: projectIds.map((id) => jsx("option", { key: id, value: id })),
-									}),
-								],
-							}),
-							jsx("button", {
-								type: "button",
-								className: "astronexus-ws-btn",
-								disabled: loading || projectId.trim() === "",
-								onClick: () => { void loadProject(); },
-								children: loading ? t("common.refreshing") : t("workspace.projects.load"),
-							}),
-						],
-					}),
-					forbidden
-						? jsx("p", { className: "astronexus-ws-error", role: "alert", children: t("workspace.projects.forbidden") })
-						: null,
-					error !== ""
-						? jsx("p", { className: "astronexus-ws-error", role: "status", children: error })
-						: null,
-					notice !== ""
-						? jsx("p", { className: "astronexus-ws-hint", role: "status", children: notice })
-						: null,
-					loading && permissions.length === 0 && !forbidden
-						? jsx("p", { className: "astronexus-ws-hint", role: "status", children: t("workspace.projects.loading") })
-						: null,
-					showEmpty
-						? jsx("div", {
-							className: "astronexus-ws-empty",
-							children: [
-								jsx("p", { children: t("workspace.projects.empty.title") }),
-								jsx("p", { children: t("workspace.projects.empty.hint") }),
-							],
-						})
-						: permissions.length > 0
-							? jsx("ul", {
-								className: "astronexus-ws-list",
-								children: permissions.map((row) => {
-									const permission = permissionText(row.permission, t).trim();
-									const value = drafts[permission] || "default";
-									return jsx("li", {
-										key: permission,
-										className: "astronexus-ws-project-row",
-										children: [
-											jsx("div", {
-												className: "astronexus-perm-meta-item",
-												children: [
-													jsx("span", { className: "astronexus-perm-meta-key", children: projectPermissionLabel(permission, t) }),
-													jsx("span", { className: "astronexus-perm-meta-value", children: projectPermissionDescription(permission, t) }),
-												],
-											}),
-											jsx("label", {
-												className: "astronexus-perm-field",
-												children: [
-													jsx("span", { className: "astronexus-perm-label", children: t("workspace.projects.projectLabel") }),
-													jsx("select", {
-														className: "astronexus-perm-input",
-														value,
-														disabled: saving !== "",
-														onChange: (event) => {
-															const next = event.target.value;
-															setDrafts((values) => ({ ...values, [permission]: next }));
-														},
-														children: projectPolicyOptions(permission, t).map((option) =>
-															jsx("option", { key: option.value, value: option.value, children: option.label })),
-													}),
-												],
-											}),
-											jsx("button", {
-												type: "button",
-												className: "astronexus-ws-btn",
-												disabled: saving !== "" || loading,
-												onClick: () => { void savePolicy(permission); },
-												children: saving === permission ? t("workspace.projects.saving") : t("workspace.projects.save"),
-											}),
-										],
-									});
-								}),
-							})
-							: null,
-					jsx("p", { className: "astronexus-ws-hint", children: t("workspace.projects.enforcementHint") }),
 				],
 			});
 		}
@@ -7027,10 +6718,723 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			});
 		}
 
+		const BIG_WORKSPACE_API = "/_astronexus/workspaces";
+
+		function bigWorkspaceStringList(value) {
+			return Array.isArray(value)
+				? value.map((item) => permissionText(item).trim()).filter((item) => item !== "")
+				: [];
+		}
+
+		function bigWorkspaceToolList(value) {
+			return String(value || "")
+				.split(",")
+				.map((item) => item.trim())
+				.filter((item) => item !== "");
+		}
+
+		function bigWorkspaceRootLabel(root) {
+			const device = permissionText(root && root.device).trim();
+			const path = permissionText(root && root.path).trim();
+			const role = permissionText(root && root.role).trim();
+			const mode = permissionText(root && root.mode).trim();
+			const name = permissionText(root && root.name).trim();
+			return (device !== "" ? device + ":" : "") + path + " " + role + "/" + mode
+				+ (name !== "" ? " (" + name + ")" : "");
+		}
+
+		function bigWorkspaceToolText(workspace) {
+			const tools = workspace && workspace.tools && typeof workspace.tools === "object" ? workspace.tools : {};
+			const allow = bigWorkspaceStringList(tools.allow);
+			const deny = bigWorkspaceStringList(tools.deny);
+			const parts = [];
+			if (allow.length > 0) parts.push("allow: " + allow.join(", "));
+			if (deny.length > 0) parts.push("deny: " + deny.join(", "));
+			return parts.join("; ");
+		}
+
+		function BigWorkspaceCreateForm({ t: providedT, onCreated }) {
+			const t = componentTranslator(providedT);
+			const [name, setName] = useState("");
+			const [cloudRoots, setCloudRoots] = useState("");
+			const [busy, setBusy] = useState(false);
+			const [error, setError] = useState("");
+			const submit = async () => {
+				if (busy) return;
+				const trimmedName = name.trim();
+				const roots = cloudRoots
+					.split(/\r?\n/)
+					.map((line) => line.trim())
+					.filter((line) => line !== "");
+				if (trimmedName === "" || roots.length === 0) {
+					setError(t("workspace.big.error.required"));
+					return;
+				}
+				setBusy(true);
+				setError("");
+				try {
+					await permissionRequestJson(BIG_WORKSPACE_API, {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({ name: trimmedName, cloudRoots: roots }),
+					}, t);
+					setName("");
+					setCloudRoots("");
+					if (typeof onCreated === "function") onCreated();
+				} catch (failure) {
+					setError(permissionErrorMessage(failure, t("workspace.big.error.create")));
+				} finally {
+					setBusy(false);
+				}
+			};
+			return jsx("div", {
+				className: "astronexus-ws-panel",
+				children: [
+					jsx("h3", { className: "astronexus-ws-card-title", children: t("workspace.big.create.title") }),
+					jsx("div", {
+						className: "astronexus-ws-toolbar",
+						children: jsx("label", {
+							className: "astronexus-ws-field",
+							children: [
+								jsx("span", { className: "astronexus-ws-label", children: t("workspace.big.create.name") }),
+								jsx("input", {
+									type: "text",
+									className: "astronexus-ws-input",
+									value: name,
+									autoComplete: "off",
+									spellCheck: false,
+									disabled: busy,
+									onChange: (event) => setName(event.target.value),
+								}),
+							],
+						}),
+					}),
+					jsx("label", {
+						className: "astronexus-ws-field",
+						children: [
+							jsx("span", {
+								className: "astronexus-ws-label",
+								children: t("workspace.big.create.cloudRoots"),
+							}),
+							jsx("textarea", {
+								className: "astronexus-ws-textarea",
+								rows: 3,
+								value: cloudRoots,
+								placeholder: t("workspace.big.create.placeholder"),
+								spellCheck: false,
+								disabled: busy,
+								onChange: (event) => setCloudRoots(event.target.value),
+							}),
+						],
+					}),
+					jsx("div", {
+						className: "astronexus-ws-toolbar",
+						children: jsx("button", {
+							type: "button",
+							className: "astronexus-ws-btn astronexus-ws-btn--primary",
+							disabled: busy,
+							onClick: () => { void submit(); },
+							children: busy ? t("workspace.big.create.busy") : t("workspace.big.create.submit"),
+						}),
+					}),
+					error !== ""
+						? jsx("p", { className: "astronexus-ws-error", role: "alert", children: error })
+						: null,
+				],
+			});
+		}
+
+		function BigWorkspaceCard({ workspace, isDefault, t: providedT, onChanged }) {
+			const t = componentTranslator(providedT);
+			const [busy, setBusy] = useState(false);
+			const [error, setError] = useState("");
+			const [editing, setEditing] = useState(false);
+			const [addingRoot, setAddingRoot] = useState(false);
+			const [permissionPreset, setPermissionPreset] = useState("");
+			const [approvalPolicy, setApprovalPolicy] = useState("");
+			const [network, setNetwork] = useState("allow");
+			const [keyIssue, setKeyIssue] = useState("allow");
+			const [allowTools, setAllowTools] = useState("");
+			const [denyTools, setDenyTools] = useState("");
+			const [device, setDevice] = useState("");
+			const [path, setPath] = useState("");
+			const [alias, setAlias] = useState("");
+			const [role, setRole] = useState("primary");
+			const [mode, setMode] = useState("rw");
+			const roots = Array.isArray(workspace.roots) ? workspace.roots : [];
+			const cloudRoots = bigWorkspaceStringList(workspace.cloudRoots);
+			const run = async (operation, fallback) => {
+				if (busy) return;
+				setBusy(true);
+				setError("");
+				try {
+					await operation();
+					if (typeof onChanged === "function") onChanged();
+				} catch (failure) {
+					setError(permissionErrorMessage(failure, fallback));
+				} finally {
+					setBusy(false);
+				}
+			};
+			const beginEdit = () => {
+				setPermissionPreset(permissionText(workspace.permissionPreset).trim());
+				setApprovalPolicy(permissionText(workspace.approvalPolicy).trim());
+				setNetwork(permissionText(workspace.network).trim() || "allow");
+				setKeyIssue(permissionText(workspace.keyIssue).trim() || "allow");
+				setAllowTools(bigWorkspaceStringList(workspace.tools && workspace.tools.allow).join(", "));
+				setDenyTools(bigWorkspaceStringList(workspace.tools && workspace.tools.deny).join(", "));
+				setError("");
+				setEditing(true);
+			};
+			const savePolicy = () => run(async () => {
+				const patch = {
+					permissionPreset: permissionPreset.trim() === "" ? null : permissionPreset.trim(),
+					approvalPolicy: approvalPolicy === "" ? null : approvalPolicy,
+					network,
+					keyIssue,
+					tools: {
+						allow: bigWorkspaceToolList(allowTools),
+						deny: bigWorkspaceToolList(denyTools),
+					},
+				};
+				await permissionRequestJson(BIG_WORKSPACE_API + "/edit", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ workspaceId: workspace.workspaceId, patch }),
+				}, t);
+				setEditing(false);
+			}, t("workspace.big.error.save"));
+			const archive = () => run(async () => {
+				await permissionRequestJson(BIG_WORKSPACE_API + "/archive", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						workspaceId: workspace.workspaceId,
+						archived: workspace.archived !== true,
+					}),
+				}, t);
+			}, t("workspace.big.error.archive"));
+			const addRoot = () => run(async () => {
+				if (device.trim() === "" || path.trim() === "") {
+					throw new Error(t("workspace.big.error.root"));
+				}
+				await permissionRequestJson(BIG_WORKSPACE_API + "/roots", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						workspaceId: workspace.workspaceId,
+						device: device.trim(),
+						path: path.trim(),
+						...(alias.trim() === "" ? {} : { name: alias.trim() }),
+						role,
+						mode,
+					}),
+				}, t);
+				setDevice("");
+				setPath("");
+				setAlias("");
+				setAddingRoot(false);
+			}, t("workspace.big.error.root"));
+			const removeRoot = (root) => run(async () => {
+				const named = permissionText(root.name).trim();
+				await permissionRequestJson(BIG_WORKSPACE_API + "/roots/remove", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(named !== ""
+						? { workspaceId: workspace.workspaceId, name: named }
+						: { workspaceId: workspace.workspaceId, device: root.device, path: root.path }),
+				}, t);
+			}, t("workspace.big.error.root"));
+			const select = (value, setter, options) => jsx("select", {
+				className: "astronexus-ws-select",
+				value,
+				disabled: busy,
+				onChange: (event) => setter(event.target.value),
+				children: options.map((option) => jsx("option", {
+					key: option,
+					value: option,
+					children: option === "" ? t("workspace.big.value.unset") : option,
+				})),
+			});
+			return jsx("li", {
+				className: "astronexus-ws-card",
+				children: [
+					jsx("div", {
+						className: "astronexus-ws-card-head",
+						children: [
+							jsx("span", { className: "astronexus-ws-card-title", children: workspace.name }),
+							jsx("span", { className: "astronexus-ws-chip", children: workspace.workspaceId }),
+							isDefault
+								? jsx("span", { className: "astronexus-ws-chip", children: t("workspace.big.defaultChip") })
+								: null,
+							workspace.archived === true
+								? jsx("span", {
+									className: "astronexus-ws-chip astronexus-ws-chip--danger",
+									children: t("workspace.big.archivedChip"),
+								})
+								: null,
+						],
+					}),
+					jsx("div", {
+						className: "astronexus-ws-meta",
+						children: [
+							jsx(WorkspaceMeta, {
+								key: "cloudRoots",
+								label: t("workspace.big.meta.cloudRoots"),
+								value: cloudRoots.length > 0 ? cloudRoots.join(", ") : t("workspace.big.value.unset"),
+							}),
+							jsx(WorkspaceMeta, {
+								key: "tools",
+								label: t("workspace.big.meta.tools"),
+								value: bigWorkspaceToolText(workspace) || t("workspace.big.value.unset"),
+							}),
+							jsx(WorkspaceMeta, {
+								key: "permissionPreset",
+								label: t("workspace.big.meta.permissionPreset"),
+								value: permissionText(workspace.permissionPreset).trim() || t("workspace.big.value.unset"),
+							}),
+							jsx(WorkspaceMeta, {
+								key: "approvalPolicy",
+								label: t("workspace.big.meta.approvalPolicy"),
+								value: permissionText(workspace.approvalPolicy).trim() || t("workspace.big.value.unset"),
+							}),
+							jsx(WorkspaceMeta, {
+								key: "network",
+								label: t("workspace.big.meta.network"),
+								value: permissionText(workspace.network).trim() || t("workspace.big.value.unset"),
+							}),
+							jsx(WorkspaceMeta, {
+								key: "keyIssue",
+								label: t("workspace.big.meta.keyIssue"),
+								value: permissionText(workspace.keyIssue).trim() || t("workspace.big.value.unset"),
+							}),
+							jsx(WorkspaceMeta, {
+								key: "bindings",
+								label: t("workspace.big.meta.bindings"),
+								value: String(workspace.sessionBindingCount ?? 0) + " / "
+									+ String(workspace.scheduleBindingCount ?? 0),
+							}),
+						],
+					}),
+					roots.length > 0
+						? jsx("ul", {
+							className: "astronexus-ws-list",
+							children: roots.map((root, index) => jsx("li", {
+								key: String(index) + ":" + bigWorkspaceRootLabel(root),
+								className: "astronexus-ws-actions",
+								children: [
+									jsx("span", {
+										className: "astronexus-ws-hint",
+										children: bigWorkspaceRootLabel(root),
+									}),
+									jsx("button", {
+										type: "button",
+										className: "astronexus-ws-btn",
+										disabled: busy,
+										onClick: () => { void removeRoot(root); },
+										children: t("workspace.big.action.remove"),
+									}),
+								],
+							})),
+						})
+						: jsx("p", {
+							className: "astronexus-ws-hint",
+							children: t("workspace.big.meta.roots") + ": " + t("workspace.big.value.unset"),
+						}),
+					jsx("div", {
+						className: "astronexus-ws-actions",
+						children: [
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn",
+								disabled: busy,
+								onClick: () => { void archive(); },
+								children: workspace.archived === true
+									? t("workspace.big.action.unarchive")
+									: t("workspace.big.action.archive"),
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn",
+								disabled: busy,
+								onClick: beginEdit,
+								children: t("workspace.big.action.edit"),
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn",
+								disabled: busy,
+								onClick: () => { setError(""); setAddingRoot(!addingRoot); },
+								children: t("workspace.big.action.addRoot"),
+							}),
+						],
+					}),
+					editing
+						? jsx("div", {
+							className: "astronexus-ws-panel",
+							children: [
+								jsx("div", {
+									className: "astronexus-ws-toolbar",
+									children: [
+										jsx("label", {
+											className: "astronexus-ws-field",
+											children: [
+												jsx("span", {
+													className: "astronexus-ws-label",
+													children: t("workspace.big.policy.permissionPreset"),
+												}),
+												jsx("input", {
+													type: "text",
+													className: "astronexus-ws-input",
+													value: permissionPreset,
+													disabled: busy,
+													onChange: (event) => setPermissionPreset(event.target.value),
+												}),
+											],
+										}),
+										jsx("label", {
+											className: "astronexus-ws-field",
+											children: [
+												jsx("span", {
+													className: "astronexus-ws-label",
+													children: t("workspace.big.policy.approvalPolicy"),
+												}),
+												select(approvalPolicy, setApprovalPolicy, ["", "ask", "never"]),
+											],
+										}),
+									],
+								}),
+								jsx("div", {
+									className: "astronexus-ws-toolbar",
+									children: [
+										jsx("label", {
+											className: "astronexus-ws-field",
+											children: [
+												jsx("span", {
+													className: "astronexus-ws-label",
+													children: t("workspace.big.policy.network"),
+												}),
+												select(network, setNetwork, ["allow", "ask", "deny"]),
+											],
+										}),
+										jsx("label", {
+											className: "astronexus-ws-field",
+											children: [
+												jsx("span", {
+													className: "astronexus-ws-label",
+													children: t("workspace.big.policy.keyIssue"),
+												}),
+												select(keyIssue, setKeyIssue, ["allow", "ask", "deny"]),
+											],
+										}),
+									],
+								}),
+								jsx("div", {
+									className: "astronexus-ws-toolbar",
+									children: [
+										jsx("label", {
+											className: "astronexus-ws-field",
+											children: [
+												jsx("span", {
+													className: "astronexus-ws-label",
+													children: t("workspace.big.policy.allow"),
+												}),
+												jsx("input", {
+													type: "text",
+													className: "astronexus-ws-input",
+													value: allowTools,
+													disabled: busy,
+													onChange: (event) => setAllowTools(event.target.value),
+												}),
+											],
+										}),
+										jsx("label", {
+											className: "astronexus-ws-field",
+											children: [
+												jsx("span", {
+													className: "astronexus-ws-label",
+													children: t("workspace.big.policy.deny"),
+												}),
+												jsx("input", {
+													type: "text",
+													className: "astronexus-ws-input",
+													value: denyTools,
+													disabled: busy,
+													onChange: (event) => setDenyTools(event.target.value),
+												}),
+											],
+										}),
+									],
+								}),
+								jsx("div", {
+									className: "astronexus-ws-actions",
+									children: [
+										jsx("button", {
+											type: "button",
+											className: "astronexus-ws-btn astronexus-ws-btn--primary",
+											disabled: busy,
+											onClick: () => { void savePolicy(); },
+											children: t("workspace.big.action.save"),
+										}),
+										jsx("button", {
+											type: "button",
+											className: "astronexus-ws-btn",
+											disabled: busy,
+											onClick: () => { setEditing(false); setError(""); },
+											children: t("workspace.big.action.cancel"),
+										}),
+									],
+								}),
+							],
+						})
+						: null,
+					addingRoot
+						? jsx("div", {
+							className: "astronexus-ws-panel",
+							children: [
+								jsx("div", {
+									className: "astronexus-ws-toolbar",
+									children: [
+										jsx("label", {
+											className: "astronexus-ws-field",
+											children: [
+												jsx("span", {
+													className: "astronexus-ws-label",
+													children: t("workspace.big.root.device"),
+												}),
+												jsx("input", {
+													type: "text",
+													className: "astronexus-ws-input",
+													value: device,
+													disabled: busy,
+													onChange: (event) => setDevice(event.target.value),
+												}),
+											],
+										}),
+										jsx("label", {
+											className: "astronexus-ws-field",
+											children: [
+												jsx("span", {
+													className: "astronexus-ws-label",
+													children: t("workspace.big.root.path"),
+												}),
+												jsx("input", {
+													type: "text",
+													className: "astronexus-ws-input",
+													value: path,
+													disabled: busy,
+													onChange: (event) => setPath(event.target.value),
+												}),
+											],
+										}),
+									],
+								}),
+								jsx("div", {
+									className: "astronexus-ws-toolbar",
+									children: [
+										jsx("label", {
+											className: "astronexus-ws-field",
+											children: [
+												jsx("span", {
+													className: "astronexus-ws-label",
+													children: t("workspace.big.root.name"),
+												}),
+												jsx("input", {
+													type: "text",
+													className: "astronexus-ws-input",
+													value: alias,
+													disabled: busy,
+													onChange: (event) => setAlias(event.target.value),
+												}),
+											],
+										}),
+										jsx("label", {
+											className: "astronexus-ws-field",
+											children: [
+												jsx("span", {
+													className: "astronexus-ws-label",
+													children: t("workspace.big.root.role"),
+												}),
+												select(role, setRole, ["primary", "mirror", "archive", "scratch"]),
+											],
+										}),
+										jsx("label", {
+											className: "astronexus-ws-field",
+											children: [
+												jsx("span", {
+													className: "astronexus-ws-label",
+													children: t("workspace.big.root.mode"),
+												}),
+												select(mode, setMode, ["rw", "ro"]),
+											],
+										}),
+									],
+								}),
+								jsx("div", {
+									className: "astronexus-ws-actions",
+									children: [
+										jsx("button", {
+											type: "button",
+											className: "astronexus-ws-btn astronexus-ws-btn--primary",
+											disabled: busy,
+											onClick: () => { void addRoot(); },
+											children: t("workspace.big.action.save"),
+										}),
+										jsx("button", {
+											type: "button",
+											className: "astronexus-ws-btn",
+											disabled: busy,
+											onClick: () => { setAddingRoot(false); setError(""); },
+											children: t("workspace.big.action.cancel"),
+										}),
+									],
+								}),
+							],
+						})
+						: null,
+					error !== ""
+						? jsx("p", { className: "astronexus-ws-error", role: "alert", children: error })
+						: null,
+				],
+			});
+		}
+
+		function BigWorkspacePanel({ t: providedT }) {
+			const t = componentTranslator(providedT);
+			const [workspaces, setWorkspaces] = useState([]);
+			const [defaultWorkspaceId, setDefaultWorkspaceId] = useState("");
+			const [defaultWorkspaceError, setDefaultWorkspaceError] = useState("");
+			const [loaded, setLoaded] = useState(false);
+			const [loading, setLoading] = useState(true);
+			const [error, setError] = useState("");
+			const [forbidden, setForbidden] = useState(false);
+			const [reloadToken, setReloadToken] = useState(0);
+			useEffect(() => {
+				let alive = true;
+				const controller = new AbortController();
+				setLoading(true);
+				(async () => {
+					try {
+						const payload = await permissionRequestJson(BIG_WORKSPACE_API, {
+							signal: controller.signal,
+						}, t);
+						if (!alive) return;
+						setWorkspaces(permissionObjects(payload && payload.workspaces));
+						setDefaultWorkspaceId(permissionText(payload && payload.defaultWorkspaceId).trim());
+						const failure = payload && payload.defaultWorkspaceError;
+						setDefaultWorkspaceError(
+							failure && typeof failure.message === "string" ? failure.message : "",
+						);
+						setLoaded(true);
+						setError("");
+						setForbidden(false);
+					} catch (failure) {
+						if (!alive || (failure && failure.name === "AbortError")) return;
+						const status = failure && typeof failure.status === "number" ? failure.status : 0;
+						if (status === 403) {
+							setForbidden(true);
+							setError("");
+						} else if (status === 401) {
+							setError(t("common.sessionExpired"));
+						} else {
+							setError(t("workspace.big.error.load"));
+						}
+					} finally {
+						if (alive) setLoading(false);
+					}
+				})();
+				return () => {
+					alive = false;
+					controller.abort();
+				};
+			}, [reloadToken]);
+			const refresh = useCallback(() => setReloadToken((value) => value + 1), []);
+			return jsx("div", {
+				className: "astronexus-ws-panel",
+				children: [
+					jsx("div", {
+						className: "astronexus-ws-toolbar",
+						children: [
+							jsx("p", { className: "astronexus-ws-hint", children: t("workspace.big.hint") }),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn",
+								disabled: loading,
+								onClick: refresh,
+								children: loading ? t("common.refreshing") : t("common.refresh"),
+							}),
+						],
+					}),
+					defaultWorkspaceError !== ""
+						? jsx("p", {
+							className: "astronexus-ws-error",
+							role: "status",
+							children: t("workspace.big.defaultError", { message: defaultWorkspaceError }),
+						})
+						: null,
+					forbidden
+						? jsx("p", {
+							className: "astronexus-ws-error",
+							role: "alert",
+							children: t("workspace.big.forbidden"),
+						})
+						: loading && !loaded
+							? jsx("p", {
+								className: "astronexus-ws-hint",
+								role: "status",
+								children: t("workspace.big.loading"),
+							})
+							: error !== ""
+								? jsx("div", {
+									className: "astronexus-ws-empty",
+									children: [
+										jsx("p", { children: error }),
+										jsx("div", {
+											children: jsx("button", {
+												type: "button",
+												className: "astronexus-ws-btn",
+												onClick: refresh,
+												children: t("common.retry"),
+											}),
+										}),
+									],
+								})
+								: jsx("div", {
+									children: [
+										jsx(BigWorkspaceCreateForm, { key: "create", t, onCreated: refresh }),
+										jsx("p", {
+											className: "astronexus-ws-hint",
+											children: t("workspace.big.count", { count: workspaces.length }),
+										}),
+										workspaces.length === 0
+											? jsx("div", {
+												className: "astronexus-ws-empty",
+												children: [
+													jsx("p", { children: t("workspace.big.empty.title") }),
+													jsx("p", { children: t("workspace.big.empty.hint") }),
+												],
+											})
+											: jsx("ul", {
+												className: "astronexus-ws-list",
+												children: workspaces.map((workspace) => jsx(BigWorkspaceCard, {
+													key: permissionText(workspace.workspaceId).trim() || workspace.name,
+													workspace,
+													isDefault: permissionText(workspace.workspaceId).trim()
+														=== defaultWorkspaceId,
+													t,
+													onChanged: refresh,
+												})),
+											}),
+									],
+								}),
+				],
+			});
+		}
+
 		function workspaceTabContent(tab, t) {
 			if (tab === "episodes") return jsx(WorkspaceEpisodePanel, { key: "episodes", t });
+			if (tab === "workspaces") return jsx(BigWorkspacePanel, { key: "workspaces", t });
 			if (tab === "domains") return jsx(WorkspaceDomainsPanel, { key: "domains", t });
-			if (tab === "projects") return jsx(ProjectPermissionsPanel, { key: "projects", t });
 			if (tab === "devices") return jsx(DeviceManagementSection, { key: "devices", t });
 			if (tab === "gateway") return jsx(GatewayPairingSection, { key: "gateway", t });
 			return jsx(WorkspaceUsagePanel, { key: "usage", t });
@@ -7042,8 +7446,8 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const tabs = [
 				{ id: "usage", label: t("workspace.tab.usage") },
 				{ id: "episodes", label: t("workspace.tab.episodes") },
+				{ id: "workspaces", label: t("workspace.big.tab") },
 				{ id: "domains", label: t("workspace.tab.domains") },
-				{ id: "projects", label: t("workspace.tab.projects") },
 				{ id: "devices", label: t("workspace.tab.devices") },
 				{ id: "gateway", label: t("workspace.tab.gateway") },
 			];
@@ -7817,9 +8221,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			permissionHistoryRow,
 			permissionWorkspaceTarget,
 			permissionWorkspaceOptions,
-			projectPermissionLabel,
-			projectPermissionDescription,
-			projectPolicyOptions,
 			permissionNotificationPermission,
 			permissionNotificationDecision,
 			permissionNewPending,
@@ -7871,12 +8272,13 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			WorkspaceDomainCard,
 			WorkspaceDomainList,
 			WorkspaceDomainsPanel,
-			ProjectPermissionsPanel,
-			projectPermissionLabel,
-			projectPermissionDescription,
-			projectPolicyOptions,
 			WorkspaceUsageCard,
 			WorkspaceEpisodeCard,
+			BigWorkspaceCreateForm,
+			BigWorkspaceCard,
+			BigWorkspacePanel,
+			bigWorkspaceRootLabel,
+			bigWorkspaceToolText,
 			WorkspacePanelIcon,
 			WorkspaceSection,
 			workspaceTabContent,

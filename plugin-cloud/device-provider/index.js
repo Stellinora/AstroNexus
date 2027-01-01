@@ -42,10 +42,6 @@ import {
   parseWorkspaceTargetRef,
   WORKSPACE_TASK_GRANT_CAPABILITY,
 } from "@astronexus/dsh-domain/executor/workspace-target.ts";
-import {
-  targetWithinWorkspaceRoots,
-  workspaceRootsUsable,
-} from "@astronexus/dsh-domain/identity/workspace-roots.ts";
 
 /** Stable Loader identity. */
 const name = "astronexus-device-provider";
@@ -158,6 +154,8 @@ function apply(ctx, config = {}) {
     const createdAt = Date.now();
     let objective = textOf(request?.prompt);
     let taskId = null;
+    let workspaceId = null;
+    let domainId = null;
     const audit = (outcome, reason = null) => {
       recordDelegationAudit({
         actor: originSessionId ?? "unknown",
@@ -170,6 +168,8 @@ function apply(ctx, config = {}) {
           agentId,
           device: agentId,
           taskId,
+          workspaceId: workspaceId ?? null,
+          domainId: domainId ?? null,
           objectiveDigest: createHash("sha256").update(objective, "utf8").digest("hex"),
           objectiveChars: objective.length,
           createdAt,
@@ -177,9 +177,18 @@ function apply(ctx, config = {}) {
       });
     };
     try {
-      const run = await startTask(request, (value) => {
-        objective = value;
-      });
+      const run = await startTask(
+        request,
+        (value) => {
+          objective = value;
+        },
+        (value) => {
+          workspaceId = value;
+        },
+        (value) => {
+          domainId = value;
+        },
+      );
       taskId = run.id;
       audit("submitted");
       return run;
@@ -193,7 +202,12 @@ function apply(ctx, config = {}) {
   }
 
   /** One activation: queue a task, wait for its outcome, translate the result. */
-  async function startTask(request, onObjective = () => {}) {
+  async function startTask(
+    request,
+    onObjective = () => {},
+    onWorkspaceId = () => {},
+    onDomainId = () => {},
+  ) {
     // The spawning cloud session, per DSH 0.3 `ResolvedSubagentStartRequest.parent.id`. The
     // device cannot report this itself: permissions are scoped to the cloud session that owns
     // the delegation. DSH always supplies a parent, so a request without one is refused rather
@@ -209,6 +223,10 @@ function apply(ctx, config = {}) {
     // consumed or task is queued. Legacy profiles without the service keep their default domain.
     const delegation = resolveDelegationDomain(ctx, originSessionId, config, memory);
     const domainId = delegation.id;
+    onDomainId(domainId);
+    const binding = resolveDelegationWorkspace(workspaceService, originSessionId);
+    const workspaceId = binding.id;
+    onWorkspaceId(workspaceId);
     // A workspace target is supplied as a virtual reference in DSH's per-call `cwd` (see
     // @astronexus/dsh-domain/executor/workspace-target). It is a lookup key, never a directory
     // to forward: resolve it through the cloud trust root and, if it is a task grant, ensure the
@@ -251,7 +269,10 @@ function apply(ctx, config = {}) {
       workspaceService !== undefined &&
       typeof workspaceService.primaryRoot === "function"
     ) {
-      const primary = await workspaceService.primaryRoot(agentId);
+      const primary = await workspaceService.primaryRoot(
+        agentId,
+        { workspaceId },
+      );
       if (
         primary !== null &&
         typeof primary === "object" &&
@@ -261,31 +282,60 @@ function apply(ctx, config = {}) {
         resolvedTarget = { target: primary };
       }
     }
-    // Identity-domain workspace roots constrain the device directory as well as cloud session
-    // cwds. The target is now either an explicit workspace/grant target or the device's primary
-    // writable root. With no resolvable target the device would fall back to its own default
-    // directory, which the cloud cannot verify, so a restricted domain fails closed.
-    const workspaceRoots = Array.isArray(delegation.domain?.workspaceRoots)
-      ? delegation.domain.workspaceRoots
-      : [];
-    if (workspaceRoots.length > 0) {
-      if (!workspaceRootsUsable(workspaceRoots)) {
+    // The delegation must resolve within the big workspace bound to the origin session. A
+    // task-scoped grant is the one explicit per-task exception; it is still validated by the
+    // workspace service and must belong to this conversation.
+    if (
+      typeof workspaceService.workspaceDefinition !== "function"
+    ) {
+      throw new Error(
+        `device delegation requires the big workspace definition for "${workspaceId}"; no task was queued`,
+      );
+    }
+    const definition = workspaceService.workspaceDefinition(workspaceId);
+    if (definition === undefined || definition === null) {
+      throw new Error(
+        `device delegation requires a readable big workspace definition for "${workspaceId}"; no task was queued`,
+      );
+    }
+    if (resolvedTarget === undefined) {
+      throw new Error(
+        `device delegation workspace "${workspaceId}" has no target for device ${agentId}; no task was queued`,
+      );
+    }
+    if (resolvedTarget.grant !== undefined) {
+      const issuedFor =
+        typeof resolvedTarget.grant.issuedForSessionId === "string"
+          ? resolvedTarget.grant.issuedForSessionId
+          : "";
+      if (issuedFor !== originSessionId) {
         throw new Error(
-          `device delegation domain "${domainId}" has a workspaceRoots entry that is not an absolute path; no task was queued`,
+          "device delegation task grant does not belong to the spawning session; no task was queued",
         );
       }
-      if (resolvedTarget === undefined) {
-        throw new Error(
-          `device delegation domain "${domainId}" restricts workspaceRoots, but no device target could be resolved; pass a workspace target reference; no task was queued`,
-        );
-      }
-      const targetPath = resolvedTarget.target.path;
+    } else {
+      const target = resolvedTarget.target;
       if (
-        typeof targetPath !== "string" ||
-        !targetWithinWorkspaceRoots(workspaceRoots, targetPath)
+        typeof target.workspaceId === "string"
+        && target.workspaceId !== ""
+        && target.workspaceId !== workspaceId
       ) {
         throw new Error(
-          `device delegation target ${resolvedTarget.target.device}:${String(targetPath)} is outside the workspaceRoots of domain "${domainId}"; no task was queued`,
+          `device delegation target belongs to workspace "${target.workspaceId}", not the session workspace "${workspaceId}"; no task was queued`,
+        );
+      }
+      const roots = Array.isArray(definition.roots) ? definition.roots : [];
+      const inWorkspace = roots.some(
+        (root) =>
+          root !== null
+          && typeof root === "object"
+          && root.device === target.device
+          && root.path === target.path
+          && root.mode === target.mode,
+      );
+      if (!inWorkspace) {
+        throw new Error(
+          `device delegation target ${target.device}:${String(target.path)} is outside the roots of big workspace "${workspaceId}"; no task was queued`,
         );
       }
     }
@@ -365,6 +415,7 @@ function apply(ctx, config = {}) {
       requires,
       originSessionId,
       ...(domainId === null ? {} : { domainId }),
+      workspaceId,
       ...(taskModel === "" ? {} : { model: taskModel }),
       ...(taskProvider === "" ? {} : { provider: taskProvider }),
       ...(resolvedTarget === undefined
@@ -741,7 +792,7 @@ function messageOf(error) {
  *   store then applies its own default); `domain` is undefined in that legacy composition.
  * @throws when the domain service is composed but the origin session has no trusted binding or
  *   is quarantined, or when the bound domain cannot be read. A delegation must never silently
- *   cross into the default domain or skip workspaceRoots enforcement.
+ *   cross into the default domain or delegate an invalid domain.
  */
 function resolveDelegationDomain(ctx, sessionId, config, memory) {
   const service = readDomainService(ctx);
@@ -762,11 +813,10 @@ function resolveDelegationDomain(ctx, sessionId, config, memory) {
         "device delegation requires a trusted identity domain for the spawning session; no task was queued",
       );
     }
-    // workspaceRoots are part of the domain policy, so a binding whose configured domain cannot
-    // be read must not be delegated as if it had no roots.
+    // A binding whose configured domain cannot be read must not be delegated as if it were valid.
     if (typeof service.getDomain !== "function") {
       throw new Error(
-        "device delegation requires the identity-domain service to resolve workspaceRoots; no task was queued",
+        "device delegation requires the identity-domain service to resolve the domain definition; no task was queued",
       );
     }
     let domain;
@@ -784,7 +834,7 @@ function resolveDelegationDomain(ctx, sessionId, config, memory) {
   }
   // A composition with the identity service but without the domain handle still carries the
   // trusted binding on the immutable snapshot. Null/quarantine fails closed like above, and
-  // without the domain definition workspaceRoots cannot be enforced, so delegation fails closed.
+  // without the domain handle the bound domain cannot be validated, so delegation fails closed.
   const identity = readOptionalService(ctx, "astronexusIdentity");
   if (identity !== undefined) {
     let snapshot;
@@ -802,7 +852,7 @@ function resolveDelegationDomain(ctx, sessionId, config, memory) {
       );
     }
     throw new Error(
-      "device delegation requires the identity-domain service to resolve workspaceRoots; no task was queued",
+      "device delegation requires the identity-domain service to validate the domain; no task was queued",
     );
   }
   const configured = [config.defaultDomainId, config.domainId]
@@ -817,6 +867,37 @@ function resolveDelegationDomain(ctx, sessionId, config, memory) {
     return { id: memoryDefault, domain: undefined };
   }
   return { id: null, domain: undefined };
+}
+
+/**
+ * Resolve the immutable big-workspace binding for one delegation. The workspace service is a
+ * hard dependency: a missing service/method, or a missing, quarantined, or unreadable binding,
+ * fails closed instead of allowing an unconstrained device task.
+ */
+function resolveDelegationWorkspace(workspaceService, sessionId) {
+  if (
+    workspaceService === undefined
+    || workspaceService === null
+    || typeof workspaceService.sessionWorkspace !== "function"
+  ) {
+    throw new Error(
+      "device delegation requires the big-workspace service for the spawning session; no task was queued",
+    );
+  }
+  let binding;
+  try {
+    binding = workspaceService.sessionWorkspace(sessionId);
+  } catch {
+    binding = undefined;
+  }
+  const id =
+    binding && typeof binding.workspaceId === "string" ? binding.workspaceId.trim() : "";
+  if (id === "" || id === "quarantine") {
+    throw new Error(
+      "device delegation requires a trusted big workspace for the spawning session; no task was queued",
+    );
+  }
+  return { id };
 }
 
 /** Read a host service without declaring it as a hard dependency. */

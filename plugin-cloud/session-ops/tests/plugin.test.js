@@ -359,6 +359,7 @@ test("list is a read-only inventory from DSH session query and workspace archive
       live: false,
       persisted: true,
       formatStatus: "current",
+      workspaceId: null,
     });
     assert.equal(byId.get("session-b").archived, true);
     assert.equal(byId.get("session-live").live, true);
@@ -636,6 +637,65 @@ test("session list exposes each session's domain and filters by domainId when co
     assert.equal(unknown.status, 200);
     assert.deepEqual(unknown.body.sessions, []);
     assert.equal((await h.call("GET", "/list?domainId=")).status, 400);
+  } finally {
+    await h.close();
+  }
+});
+
+test("session list exposes big workspace ids, filters both axes, and audits binding metadata", async () => {
+  const h = await harness();
+  try {
+    h.services.set("astronexusDomains", {
+      sessionDomain(sessionId) {
+        const domainId =
+          sessionId === "session-a"
+            ? "oss"
+            : sessionId === "session-b"
+              ? "closed"
+              : undefined;
+        return domainId === undefined
+          ? undefined
+          : { sessionId, domainId, source: "owner" };
+      },
+    });
+    h.services.set("astronexusWorkspaces", {
+      sessionWorkspace(sessionId) {
+        const workspaceId =
+          sessionId === "session-a"
+            ? "ws-a"
+            : sessionId === "session-b"
+              ? "ws-b"
+              : undefined;
+        return workspaceId === undefined
+          ? undefined
+          : { sessionId, workspaceId, source: "owner" };
+      },
+    });
+
+    const all = await h.call("GET", "/list");
+    assert.equal(all.status, 200);
+    const byId = new Map(all.body.sessions.map((item) => [item.sessionId, item]));
+    assert.equal(byId.get("session-a").domainId, "oss");
+    assert.equal(byId.get("session-a").workspaceId, "ws-a");
+    assert.equal(byId.get("session-b").workspaceId, "ws-b");
+    assert.equal(byId.get("session-live").workspaceId, null);
+
+    const wsA = await h.call("GET", "/list?workspaceId=ws-a");
+    assert.equal(wsA.status, 200);
+    assert.deepEqual(wsA.body.sessions.map((item) => item.sessionId), ["session-a"]);
+    const both = await h.call("GET", "/list?domainId=closed&workspaceId=ws-b");
+    assert.deepEqual(both.body.sessions.map((item) => item.sessionId), ["session-b"]);
+    const mismatch = await h.call("GET", "/list?domainId=oss&workspaceId=ws-b");
+    assert.deepEqual(mismatch.body.sessions, []);
+    assert.equal((await h.call("GET", "/list?workspaceId=")).status, 400);
+
+    const exported = await h.call("GET", "/export?sessionId=session-a");
+    assert.equal(exported.status, 200);
+    const audit = await h.call("GET", "/audit?sessionId=session-a");
+    const entry = audit.body.entries.find((item) => item.action === "export");
+    assert.equal(entry.detail.workspaceId, "ws-a");
+    assert.equal(entry.detail.domainId, "oss");
+    assert.equal(typeof entry.detail.sha256, "string");
   } finally {
     await h.close();
   }

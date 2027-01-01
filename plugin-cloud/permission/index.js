@@ -153,6 +153,38 @@ function apply(ctx, config = {}) {
     return undefined;
   };
   /**
+   * Resolve the big workspace that owns a device task. The origin session's immutable binding is
+   * authoritative when the workspace service exposes it; a legacy task's recorded field is used
+   * only when no service is composed. A missing/quarantined binding fails closed.
+   */
+  const resolveTaskWorkspace = (active) => {
+    const task = active && active.task ? active.task : undefined;
+    const explicit =
+      task && typeof task.workspaceId === "string" && task.workspaceId.trim() !== ""
+        ? task.workspaceId.trim()
+        : undefined;
+    const service = readService(ctx, WORKSPACE_SERVICE);
+    if (service !== undefined && typeof service.sessionWorkspace === "function") {
+      let binding;
+      try {
+        binding = service.sessionWorkspace(active.sessionId);
+      } catch {
+        binding = undefined;
+      }
+      const id =
+        binding && typeof binding.workspaceId === "string" ? binding.workspaceId.trim() : "";
+      if (id === "" || id === "quarantine") {
+        throw new Error("permission task origin session has no trusted big workspace");
+      }
+      if (explicit !== undefined && explicit !== "quarantine" && explicit !== id) {
+        throw new Error("permission task workspace does not match the origin session binding");
+      }
+      return id;
+    }
+    if (explicit !== undefined && explicit !== "quarantine") return explicit;
+    return undefined;
+  };
+  /**
    * Resolve the model tool's current cloud session and trusted identity domain.
    *
    * The session comes only from `exec.agent`; a tool argument can never name another session
@@ -252,8 +284,6 @@ function apply(ctx, config = {}) {
     onUserMessage: (sessionId) => store.onUserMessage(sessionId),
     getRequest: (requestId) => store.getRequest(requestId),
     getGrant: (grantId) => store.getGrant(grantId),
-    projectPermissionPolicy: (projectId, permission) =>
-      store.projectPermissionPolicy(projectId, permission),
   };
 
   if (typeof ctx.provide === "function") {
@@ -274,6 +304,7 @@ function apply(ctx, config = {}) {
     requireActiveTask,
     assertOriginSessionUsable,
     resolveTaskDomain,
+    resolveTaskWorkspace,
     clock,
     waitPollMs,
     waitDefaultMs,
@@ -336,25 +367,6 @@ function apply(ctx, config = {}) {
     });
   };
 
-  const resolveProjectIds = async () => {
-    const ids = new Set(store.projectPermissionProjectIds());
-    const gateway = gatewayService ?? readService(ctx, GATEWAY_SERVICE);
-    const tasks = gateway && gateway.tasks;
-    if (tasks && typeof tasks.list === "function") {
-      try {
-        const rows = await tasks.list({ limit: 200, allDomains: true });
-        for (const task of Array.isArray(rows) ? rows : []) {
-          if (typeof task?.projectId === "string" && task.projectId.trim() !== "") {
-            ids.add(task.projectId.trim());
-          }
-        }
-      } catch {
-        // A task store that cannot be listed must not hide stored policies.
-      }
-    }
-    return [...ids].sort();
-  };
-
   const installOwnerRoutes = (host) => {
     const webServer = host?.webServer ?? readService(ctx, "webServer");
     if (!webServer || typeof webServer.register !== "function") return;
@@ -368,7 +380,6 @@ function apply(ctx, config = {}) {
       assertOriginSessionUsable,
       defaultDomainId: currentDefaultDomainId,
       resolveWorkspaceService: () => readService(ctx, WORKSPACE_SERVICE),
-      resolveProjectIds,
     });
     const dispose = webServer.register({
       kind: "prefix",
@@ -461,6 +472,7 @@ function buildDeviceHandlers({
   requireActiveTask,
   assertOriginSessionUsable,
   resolveTaskDomain,
+  resolveTaskWorkspace,
   clock,
   waitPollMs,
   waitDefaultMs,
@@ -493,6 +505,7 @@ function buildDeviceHandlers({
     const active = await requireActiveTask(agentId, taskId, leaseId);
     await assertOriginSessionUsable(active.sessionId);
     const domainId = resolveTaskDomain(active);
+    const workspaceId = resolveTaskWorkspace(active);
     return store.authorize({
       taskId,
       leaseId,
@@ -505,6 +518,7 @@ function buildDeviceHandlers({
       intent,
       requested,
       ...(domainId === undefined ? {} : { domainId }),
+      ...(workspaceId === undefined ? {} : { workspaceId }),
       ...(stopWhen === undefined ? {} : { stopWhen }),
       ...(active.task.deadlineAt === null || active.task.deadlineAt === undefined
         ? {}
@@ -538,11 +552,13 @@ function buildDeviceHandlers({
       // poll consume a single grant.
       await assertOriginSessionUsable(active.sessionId);
       const domainId = resolveTaskDomain(active);
+      const workspaceId = resolveTaskWorkspace(active);
       const result = store.wait({
         requestId,
         taskId,
         leaseId,
         ...(domainId === undefined ? {} : { domainId }),
+        ...(workspaceId === undefined ? {} : { workspaceId }),
       });
       if (result.status !== "pending") return result;
       const remaining = deadline - clock();
@@ -784,7 +800,6 @@ function createOwnerHandler({
   assertOriginSessionUsable,
   defaultDomainId,
   resolveWorkspaceService,
-  resolveProjectIds,
 }) {
   return async (req, res, peer) => {
     try {
@@ -846,58 +861,6 @@ function createOwnerHandler({
           }
           return methodNotAllowed(res, "GET, POST");
         }
-        case "project-ids": {
-          if (method !== "GET") return methodNotAllowed(res, "GET");
-          const projectIds = await resolveProjectIds();
-          sendJson(res, 200, { ok: true, projectIds });
-          return;
-        }
-        case "project-policy": {
-          if (method === "GET") {
-            const projectId = queryField(route.query, "projectId");
-            sendJson(res, 200, {
-              ok: true,
-              projectId,
-              permissions: store.projectPermissionPolicies(projectId),
-            });
-            return;
-          }
-          if (method === "POST") {
-            let projectId;
-            let permission;
-            let policy;
-            try {
-              const input = recordOf(await readJson(req, maxBodyBytes));
-              projectId = textField(input, "projectId");
-              permission = textField(input, "permission");
-              const raw = textField(input, "policy");
-              if (raw === "default") {
-                policy = null;
-              } else if (raw === "allow" || raw === "ask" || raw === "deny") {
-                policy = raw;
-              } else {
-                throw new Error("policy must be allow, ask, deny, or default");
-              }
-            } catch (error) {
-              if (error instanceof HttpError) throw error;
-              throw new HttpError(400, error instanceof Error ? error.message : "invalid request");
-            }
-            let view;
-            try {
-              view = store.setProjectPermissionPolicy({
-                projectId,
-                permission,
-                policy,
-                actor: OWNER_ACTOR,
-              });
-            } catch (error) {
-              throw new HttpError(400, error instanceof Error ? error.message : "invalid project policy");
-            }
-            sendJson(res, 200, { ok: true, policy: view });
-            return;
-          }
-          return methodNotAllowed(res, "GET, POST");
-        }
         case "cancel": {
           if (method !== "POST") return methodNotAllowed(res, "POST");
           let requestId;
@@ -954,12 +917,14 @@ function createOwnerHandler({
           const limit = queryLimit(route.query);
           const grantId = optionalQueryField(route.query, "grantId");
           const deviceId = optionalQueryField(route.query, "deviceId");
+          const workspaceId = optionalQueryField(route.query, "workspaceId");
           const domainScope = queryDomainScope(route.query, defaultDomainId);
           const usage = store
             .usage(sessionId, {
               limit,
               ...(grantId === undefined ? {} : { grantId }),
               ...(deviceId === undefined ? {} : { deviceId }),
+              ...(workspaceId === undefined ? {} : { workspaceId }),
               ...domainScope,
             })
             .map(usageView);
@@ -969,6 +934,7 @@ function createOwnerHandler({
         case "stream": {
           if (method !== "GET") return methodNotAllowed(res, "GET");
           const sessionId = queryField(route.query, "sessionId");
+          const workspaceId = optionalQueryField(route.query, "workspaceId");
           const domainScope = queryDomainScope(route.query, defaultDomainId);
           servePermissionStream(req, res, {
             store,
@@ -978,6 +944,7 @@ function createOwnerHandler({
             pollMs: streamPollMs,
             heartbeatMs: streamHeartbeatMs,
             domainScope,
+            ...(workspaceId === undefined ? {} : { workspaceId }),
           });
           return;
         }
@@ -1038,12 +1005,18 @@ function ownerGrants(store, sessionId, now) {
     .map((grant) => grantView(grant, now));
 }
 
-function ownerSnapshot({ store, clock, sessionId, limit, domainScope }) {
+function ownerSnapshot({ store, clock, sessionId, limit, domainScope, workspaceId }) {
   return {
     pending: store.pending(sessionId).map(requestView),
     grants: ownerGrants(store, sessionId, clock()),
     requests: store.requests(sessionId, { limit }).map(requestHistoryView),
-    usage: store.usage(sessionId, { limit, ...domainScope }).map(usageView),
+    usage: store
+      .usage(sessionId, {
+        limit,
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...domainScope,
+      })
+      .map(usageView),
   };
 }
 
@@ -1054,7 +1027,7 @@ function ownerSnapshot({ store, clock, sessionId, limit, domainScope }) {
 function servePermissionStream(
   req,
   res,
-  { store, clock, sessionId, limit, pollMs, heartbeatMs, domainScope },
+  { store, clock, sessionId, limit, pollMs, heartbeatMs, domainScope, workspaceId },
 ) {
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
@@ -1076,7 +1049,9 @@ function servePermissionStream(
   const pushSnapshot = (force) => {
     let data;
     try {
-      data = JSON.stringify(ownerSnapshot({ store, clock, sessionId, limit, domainScope }));
+      data = JSON.stringify(
+        ownerSnapshot({ store, clock, sessionId, limit, domainScope, ...(workspaceId === undefined ? {} : { workspaceId }) }),
+      );
     } catch {
       // A transient store read failure must not tear down the stream.
       return;
@@ -1281,6 +1256,8 @@ function requestView(request) {
   return {
     requestId: request.requestId,
     sessionId: request.sessionId,
+    workspaceId: request.workspaceId,
+    domainId: request.domainId,
     deviceId: request.deviceId,
     taskId: request.taskId,
     leaseId: request.leaseId,
@@ -1320,6 +1297,8 @@ function grantView(grant, now) {
     grantId: grant.grantId,
     requestId: grant.requestId,
     sessionId: grant.sessionId,
+    workspaceId: grant.workspaceId,
+    domainId: grant.domainId,
     deviceId: grant.deviceId,
     capability: grant.capability,
     ...(grant.scope === undefined ? {} : { scope: grant.scope }),
@@ -1375,6 +1354,7 @@ function permissionUsageListTool(store, resolveToolSession) {
               required: [
                 "usageId",
                 "domainId",
+                "workspaceId",
                 "grantId",
                 "requestId",
                 "sessionId",
@@ -1393,6 +1373,7 @@ function permissionUsageListTool(store, resolveToolSession) {
               properties: {
                 usageId: { type: "string" },
                 domainId: { type: "string" },
+                workspaceId: NULLABLE_STRING,
                 grantId: { type: "string" },
                 requestId: NULLABLE_STRING,
                 sessionId: { type: "string" },
@@ -1453,6 +1434,7 @@ function usageView(usage) {
   return {
     usageId: usage.usageId,
     domainId: usage.domainId,
+    workspaceId: usage.workspaceId,
     grantId: usage.grantId,
     requestId: usage.requestId,
     sessionId: usage.sessionId,

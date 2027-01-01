@@ -20,7 +20,8 @@ function makeSession(id = "session-1", header = {}) {
 	return session;
 }
 
-function createHost({ planAvailable = true } = {}) {
+function createHost(options = {}) {
+	const { planAvailable = true } = options;
 	const services = new Map();
 	const sections = new Map();
 	const guards = [];
@@ -38,6 +39,57 @@ function createHost({ planAvailable = true } = {}) {
 			return this.byId.get(id);
 		},
 	};
+	const workspaceService = {
+		defaultWorkspaceId: () => options.defaultWorkspaceId ?? "ws-1",
+		sessionWorkspace(sessionId) {
+			if (options.workspaceBinding === null) return undefined;
+			if (typeof options.workspaceBinding === "function") return options.workspaceBinding(sessionId);
+			if (options.workspaceBinding !== undefined) return options.workspaceBinding;
+			return {
+				sessionId,
+				workspaceId: options.workspaceId ?? "ws-1",
+				source: "owner",
+				parentSessionId: null,
+				scheduleId: null,
+				createdAt: 0,
+				updatedAt: 0,
+			};
+		},
+		workspaceDefinition(workspaceId) {
+			if (options.workspaceDefinition === null) return undefined;
+			if (typeof options.workspaceDefinition === "function") return options.workspaceDefinition(workspaceId);
+			if (options.workspaceDefinition !== undefined) return options.workspaceDefinition;
+			return {
+				version: 2,
+				workspaceId,
+				name: workspaceId,
+				archived: false,
+				cloudRoots: ["/workspace"],
+				roots: [],
+				tools: { allow: [], deny: [] },
+				permissionPreset: null,
+				approvalPolicy: null,
+			};
+		},
+		ownerBindSession(sessionId, workspaceId) {
+			return {
+				sessionId,
+				workspaceId: workspaceId ?? options.defaultWorkspaceId ?? "ws-1",
+				source: "owner",
+			};
+		},
+		validateSessionCwd(workspaceId, cwd) {
+			return typeof options.validateSessionCwd === "function"
+				? options.validateSessionCwd(workspaceId, cwd)
+				: { ok: true };
+		},
+		workspaceToolDecision(workspaceId, toolName) {
+			return typeof options.workspaceToolDecision === "function"
+				? options.workspaceToolDecision(workspaceId, toolName)
+				: { allowed: true };
+		},
+	};
+	services.set("astronexusWorkspaces", workspaceService);
 	const ctx = {
 		services,
 		sections,
@@ -122,7 +174,17 @@ function createHost({ planAvailable = true } = {}) {
 			},
 		},
 	};
-	return { ctx, agents, commands, sections, guards, listeners, services, definition: () => definition };
+	return {
+		ctx,
+		agents,
+		commands,
+		sections,
+		guards,
+		listeners,
+		services,
+		definition: () => definition,
+		workspaceService,
+	};
 }
 
 async function host(options = {}) {
@@ -136,7 +198,9 @@ async function host(options = {}) {
 
 test("identity is an immutable frozen session snapshot and mode changes do not alter it", async () => {
 	const { identity, mode, session, agent, agents } = await host({
-		config: { identityId: "id-1", ownerId: "alice", tenantId: "acme", workspaceId: "ws-1" },
+		// The deployment-level workspaceId is legacy/ignored; the snapshot must use the
+		// session's immutable workspace binding instead.
+		config: { identityId: "id-1", ownerId: "alice", tenantId: "acme", workspaceId: "deployment-label" },
 		header: { origin: "side", parentSession: "session-0", agentPreset: "standard" },
 	});
 	// A side conversation has a trusted parent; register it so its mode is known.
@@ -275,7 +339,7 @@ test("prompt policy/status sections reflect chat and plan, and build has no poli
 
 test("the /identity command reports the immutable snapshot without changing it", async () => {
 	const { commands, agent, identity, session } = await host({
-		config: { identityId: "id-1", ownerId: "alice", tenantId: "acme", workspaceId: "ws-1" },
+		config: { identityId: "id-1", ownerId: "alice", tenantId: "acme", workspaceId: "deployment-label" },
 	});
 	const command = commands.get("identity");
 	assert.ok(command, "identity command missing");
@@ -302,4 +366,95 @@ test("plan mode is unavailable when the /plan command is absent", async () => {
 	const result = await commands.get("mode").handler({ agent, rawInput: "plan", attachments: [] });
 	assert.equal(result.kind, "error");
 	assert.match(result.text, /unavailable/);
+});
+
+test("the guard requires both identity and workspace bindings for every tool", async () => {
+	const unbound = await host({ workspaceBinding: null });
+	for (const name of ["read", "memory_search", "ask_user_question"]) {
+		assert.equal(unbound.guards[0]({ agent: unbound.agent, name }).info.code, "WORKSPACE_UNRESOLVED");
+	}
+	const quarantinedWorkspace = await host({
+		workspaceBinding: {
+			sessionId: "session-1",
+			workspaceId: "quarantine",
+			source: "quarantine",
+		},
+	});
+	assert.equal(
+		quarantinedWorkspace.guards[0]({ agent: quarantinedWorkspace.agent, name: "read" }).info.code,
+		"WORKSPACE_UNRESOLVED",
+	);
+	const missingDomain = await host({
+		header: { origin: "side", createdAt: Date.now() + 60_000 },
+	});
+	assert.equal(
+		missingDomain.guards[0]({ agent: missingDomain.agent, name: "read" }).info.code,
+		"DOMAIN_UNRESOLVED",
+	);
+	const unavailableService = await host();
+	unavailableService.services.delete("astronexusWorkspaces");
+	assert.equal(
+		unavailableService.guards[0]({ agent: unavailableService.agent, name: "read" }).info.code,
+		"WORKSPACE_UNAVAILABLE",
+	);
+});
+
+test("workspace policy applies only to workspace-owned tools", async () => {
+	const cwdDenied = await host({
+		validateSessionCwd: () => ({ ok: false, code: "WORKSPACE_CWD_DENIED", reason: "outside roots" }),
+	});
+	assert.equal(
+		cwdDenied.guards[0]({ agent: cwdDenied.agent, name: "read" }).info.code,
+		"WORKSPACE_CWD_DENIED",
+	);
+	assert.equal(cwdDenied.guards[0]({ agent: cwdDenied.agent, name: "memory_search" }), undefined);
+
+	const readDenied = await host({
+		workspaceToolDecision: (_workspaceId, name) => (name === "read"
+			? { allowed: false, code: "WORKSPACE_TOOL_DENIED", reason: "read is not in the workspace allow list" }
+			: { allowed: true }),
+	});
+	assert.equal(
+		readDenied.guards[0]({ agent: readDenied.agent, name: "read" }).info.code,
+		"WORKSPACE_TOOL_DENIED",
+	);
+	assert.equal(readDenied.guards[0]({ agent: readDenied.agent, name: "memory_search" }), undefined);
+
+	const archived = await host({
+		workspaceDefinition: {
+			version: 2,
+			workspaceId: "ws-1",
+			name: "ws-1",
+			archived: true,
+			cloudRoots: ["/workspace"],
+			roots: [],
+			tools: { allow: [], deny: [] },
+		},
+	});
+	assert.equal(
+		archived.guards[0]({ agent: archived.agent, name: "memory_search" }).info.code,
+		"WORKSPACE_ARCHIVED",
+	);
+});
+
+test("unknown tools are denied; identity tool policies no longer restrict workspace tools", async () => {
+	const unknown = await host();
+	assert.equal(
+		unknown.guards[0]({ agent: unknown.agent, name: "new_unclassified_tool" }).info.code,
+		"TOOL_OWNERSHIP_UNCLASSIFIED",
+	);
+
+	const restricted = await host({
+		config: {
+			defaultDomainId: "limited",
+			domains: [{ id: "limited", tools: { allow: ["memory_search"], deny: ["memory_list"] } }],
+		},
+	});
+	assert.equal(restricted.guards[0]({ agent: restricted.agent, name: "read" }), undefined);
+	assert.equal(restricted.guards[0]({ agent: restricted.agent, name: "memory_list" }).info.code, "DOMAIN_TOOL_DENIED");
+	assert.equal(restricted.guards[0]({ agent: restricted.agent, name: "memory_search" }), undefined);
+	assert.equal(
+		restricted.guards[0]({ agent: restricted.agent, name: "memory_stats" }).info.code,
+		"DOMAIN_TOOL_NOT_ALLOWED",
+	);
 });

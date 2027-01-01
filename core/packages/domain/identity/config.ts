@@ -1,32 +1,33 @@
 import {
-  APPROVAL_POLICIES,
   DOMAIN_BINDING_SOURCES,
-  DOMAIN_MODES,
   RESERVED_DEFAULT_DOMAIN_ID,
   RESERVED_QUARANTINE_DOMAIN_ID,
 } from "./contracts.ts";
 import type {
-  ApprovalPolicy,
   DomainBindingSource,
   DomainConfig,
   DomainDefinition,
-  DomainMode,
 } from "./contracts.ts";
 import { DEFAULT_DOMAIN_ID, normalizeDomainId } from "../scope.ts";
+import { toolOwnership } from "../policy/tool-ownership.ts";
 
 const DOMAIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
 const MAX_DOMAIN_ID_LENGTH = 64;
 const MAX_LABEL_LENGTH = 200;
 const MAX_DESCRIPTION_LENGTH = 2_000;
-const MAX_PRESET_LENGTH = 128;
-const MAX_WORKSPACE_ROOT_LENGTH = 4_096;
 const MAX_TOOL_NAME_LENGTH = 128;
-const MAX_WORKSPACE_ROOTS = 128;
 const MAX_TOOLS = 512;
 
-const MODE_SET = new Set<string>(DOMAIN_MODES);
-const APPROVAL_SET = new Set<string>(APPROVAL_POLICIES);
 const SOURCE_SET = new Set<string>(DOMAIN_BINDING_SOURCES);
+
+/**
+ * Fields that used to live on identity domains and now have another owner. They must not be
+ * silently ignored: skipping a security field would change which files/tools a deployment can
+ * reach without telling the owner.
+ */
+const FIELDS_MOVED_TO_WORKSPACE = ["permissionPreset", "approvalPolicy", "workspaceRoots"] as const;
+/** Fields removed with the DSH-agent-preset / per-domain-mode design. */
+const FIELDS_REMOVED_WITH_MODES = ["defaultMode", "allowedModes", "agentPreset"] as const;
 
 /** True for a syntactically valid id, including the reserved built-ins. */
 export function isValidDomainId(value: unknown): value is string {
@@ -55,12 +56,6 @@ export function defaultDomainDefinition(): DomainDefinition {
     id: RESERVED_DEFAULT_DOMAIN_ID,
     label: "Default",
     description: "",
-    defaultMode: "build",
-    allowedModes: Object.freeze([...DOMAIN_MODES]),
-    agentPreset: null,
-    permissionPreset: null,
-    approvalPolicy: null,
-    workspaceRoots: Object.freeze([]),
     tools: Object.freeze({ allow: Object.freeze([]), deny: Object.freeze([]) }),
     autoMemory: true,
     archived: false,
@@ -128,8 +123,7 @@ function normalizeDomainDefinition(raw: unknown, index: number): DomainDefinitio
     throw new Error(`domain id is reserved: ${rawId}`);
   }
 
-  const allowedModes = normalizeModes(source.allowedModes, `domains[${index}].allowedModes`);
-  const defaultMode = normalizeDefaultMode(source.defaultMode, allowedModes, index);
+  rejectRemovedDomainFields(source, index);
   const tools = normalizeTools(source.tools, index);
   return Object.freeze({
     id: rawId,
@@ -140,76 +134,42 @@ function normalizeDomainDefinition(raw: unknown, index: number): DomainDefinitio
       MAX_DESCRIPTION_LENGTH,
       `domains[${index}].description`,
     ),
-    defaultMode,
-    allowedModes,
-    agentPreset: normalizeNullablePreset(source.agentPreset, `domains[${index}].agentPreset`),
-    permissionPreset: normalizeNullablePreset(
-      source.permissionPreset,
-      `domains[${index}].permissionPreset`,
-    ),
-    approvalPolicy: normalizeApprovalPolicy(source.approvalPolicy, index),
-    workspaceRoots: normalizeStringList(
-      source.workspaceRoots,
-      `domains[${index}].workspaceRoots`,
-      MAX_WORKSPACE_ROOTS,
-      MAX_WORKSPACE_ROOT_LENGTH,
-    ),
     tools,
     autoMemory: normalizeBoolean(source.autoMemory, true, `domains[${index}].autoMemory`),
     archived: normalizeBoolean(source.archived, false, `domains[${index}].archived`),
   });
 }
 
-function normalizeModes(value: unknown, field: string): readonly DomainMode[] {
-  if (value === undefined) return Object.freeze([...DOMAIN_MODES]);
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error(`${field} must be a non-empty array`);
-  }
-  const modes: DomainMode[] = [];
-  const seen = new Set<string>();
-  for (const entry of value) {
-    if (typeof entry !== "string" || !MODE_SET.has(entry)) {
-      throw new Error(`${field} contains an unknown mode: ${String(entry)}`);
-    }
-    if (seen.has(entry)) continue;
-    seen.add(entry);
-    modes.push(entry as DomainMode);
-  }
-  return Object.freeze(modes);
+function presentFieldNames(
+  source: Record<string, unknown>,
+  fields: readonly string[],
+): string[] {
+  return fields.filter((field) => Object.prototype.hasOwnProperty.call(source, field));
 }
 
-function normalizeDefaultMode(
-  value: unknown,
-  allowedModes: readonly DomainMode[],
-  index: number,
-): DomainMode {
-  if (value === undefined || value === null || value === "") {
-    return allowedModes.includes("build") ? "build" : (allowedModes[0] as DomainMode);
+/**
+ * Old identity-domain fields have two destinations:
+ *   - workspace capability fields move to the big workspace (astronexus-workspace);
+ *   - mode / agent-preset fields are removed (modes are session-scoped, the agent preset is a
+ *     product default; roles are a later feature).
+ * Refuse them loudly so a deployment cannot boot with a silently dropped security policy.
+ */
+function rejectRemovedDomainFields(source: Record<string, unknown>, index: number): void {
+  const moved = presentFieldNames(source, FIELDS_MOVED_TO_WORKSPACE);
+  const removed = presentFieldNames(source, FIELDS_REMOVED_WITH_MODES);
+  if (moved.length === 0 && removed.length === 0) return;
+  const details: string[] = [];
+  if (moved.length > 0) {
+    details.push(
+      `moved to the big-workspace definition (astronexus-workspace): ${moved.join(", ")}; migrate these values before upgrading`,
+    );
   }
-  if (typeof value !== "string" || !MODE_SET.has(value)) {
-    throw new Error(`domains[${index}].defaultMode is invalid: ${String(value)}`);
+  if (removed.length > 0) {
+    details.push(
+      `removed (modes are session-scoped and DSH agent presets are product defaults): ${removed.join(", ")}`,
+    );
   }
-  if (!allowedModes.includes(value as DomainMode)) {
-    throw new Error(`domains[${index}].defaultMode must be in allowedModes: ${value}`);
-  }
-  return value as DomainMode;
-}
-
-function normalizeApprovalPolicy(value: unknown, index: number): ApprovalPolicy | null {
-  if (value === undefined || value === null || value === "") return null;
-  if (typeof value !== "string" || !APPROVAL_SET.has(value)) {
-    throw new Error(`domains[${index}].approvalPolicy is invalid: ${String(value)}`);
-  }
-  return value as ApprovalPolicy;
-}
-
-function normalizeNullablePreset(value: unknown, field: string): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string") throw new Error(`${field} must be a string`);
-  const trimmed = value.trim();
-  if (trimmed === "") return null;
-  if (trimmed.length > MAX_PRESET_LENGTH) throw new Error(`${field} is too long`);
-  return trimmed;
+  throw new Error(`domains[${index}] contains obsolete identity-domain fields; ${details.join("; ")}.`);
 }
 
 function normalizeOptionalText(
@@ -278,6 +238,16 @@ function normalizeTools(value: unknown, index: number): DomainDefinition["tools"
   const overlap = allow.find((tool) => deny.includes(tool));
   if (overlap !== undefined) {
     throw new Error(`domains[${index}].tools lists ${overlap} in both allow and deny`);
+  }
+  for (const tool of [...allow, ...deny]) {
+    const ownership = toolOwnership(tool);
+    if (ownership === "workspace" || ownership === "shared") {
+      throw new Error(
+        `domains[${index}].tools names "${tool}", which is ${ownership === "workspace"
+          ? "a big-workspace capability; move it to the astronexus-workspace definition"
+          : "a shared tool governed by session mode and DSH policy, not by an identity domain"}`,
+      );
+    }
   }
   return Object.freeze({ allow, deny });
 }

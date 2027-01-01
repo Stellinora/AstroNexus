@@ -14,9 +14,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { readFile, readdir, rename, rm, mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join, posix, resolve, win32 } from "node:path";
 
 import { WORKSPACE_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+import { RESERVED_QUARANTINE_WORKSPACE_ID } from "@astronexus/dsh-domain/workspace/contracts.ts";
 import {
   parseTaskGrantRef,
   parseWorkspaceTargetRef,
@@ -25,16 +27,27 @@ import {
   workspaceTargetRef,
 } from "@astronexus/dsh-domain/executor/workspace-target.ts";
 
+import { createWorkspaceOwnerHandler, WORKSPACE_OWNER_PATH } from "./lib/owner-routes.js";
+import { createWorkspaceRuntime, readService } from "./lib/runtime.js";
+
 /** Stable Loader identity. */
 const name = "astronexus-workspace";
 
 /** Services this plugin reads. */
-const inject = ["tools", "commands"];
+const inject = ["tools", "commands", "agents"];
 
 const ROLES = ["primary", "mirror", "archive", "scratch"];
 const MODES = ["ro", "rw"];
 
-const DEFAULTS = { storeRoot: "/workspaces", tenant: "", preset: "" };
+const DEFAULTS = {
+  storeRoot: "/workspaces",
+  tenant: "",
+  preset: "",
+  dbPath: "",
+  defaultWorkspaceId: "",
+  bootstrapDefaultWorkspace: false,
+  bootstrapCloudRoot: "",
+};
 
 /** How long a task-scoped grant stays redeemable before it is treated as gone. */
 const TASK_GRANT_TTL_MS = 30 * 60 * 1000;
@@ -50,6 +63,13 @@ function readConfig(raw) {
   for (const key of Object.keys(DEFAULTS)) {
     const value = source[key];
     if (value === undefined || value === null) continue;
+    if (key === "bootstrapDefaultWorkspace") {
+      if (typeof value !== "boolean") {
+        throw new Error('workspace config "bootstrapDefaultWorkspace" must be a boolean');
+      }
+      config[key] = value;
+      continue;
+    }
     if (typeof value !== "string") throw new Error(`workspace config "${key}" must be a string`);
     config[key] = value.trim();
   }
@@ -316,6 +336,27 @@ function directoryWriteApproval(exec) {
  */
 function apply(ctx, rawConfig) {
   const config = readConfig(rawConfig);
+  const clock = rawConfig && typeof rawConfig.now === "function" ? rawConfig.now : () => Date.now();
+  const home = process.env.DSH_HOME || join(homedir(), ".dsh");
+  const dbPath = config.dbPath || join(home, "memory", "memory.db");
+  const workspaceConfig = {
+    ...config,
+    dbPath,
+  };
+  const runtime = createWorkspaceRuntime({
+    ctx,
+    config: workspaceConfig,
+    now: clock,
+  });
+  if (typeof ctx.effect === "function") {
+    ctx.effect(() => () => {
+      try {
+        runtime.close();
+      } catch {
+        // Disposal must not destabilize host shutdown.
+      }
+    });
+  }
 
   // The approval pipeline turns this ask into the owner approval box. Without
   // an answerer (headless/no owner), directory-list mutations fail closed.
@@ -324,6 +365,21 @@ function apply(ctx, rawConfig) {
       const decision = directoryWriteApproval(exec);
       return decision === undefined ? next() : decision;
     });
+  }
+  if (typeof ctx.on === "function") {
+    // Bind at creation/restore before the session is usable. A synchronous
+    // throw vetoes creation when a new session's directory is outside its
+    // workspace's cloud roots. Quarantined/preserved bindings are left for the
+    // tool guard to fail closed.
+    ctx.on("session/created", (session) => runtime.sessionCreated(session), { prepend: true });
+  }
+  if (typeof ctx.on === "function") {
+    // Every agent creation/resume gets the bound workspace's permission ceiling
+    // and approval policy, whether it came from native DSH or an owner route.
+    ctx.on("agent/created", (payload) => {
+      const agent = payload && payload.agent ? payload.agent : payload;
+      runtime.applyAgentPolicy(agent);
+    }, { prepend: true });
   }
 
   /**
@@ -494,6 +550,19 @@ function apply(ctx, rawConfig) {
     resolveTarget: async (reference, options = {}) => {
       const permanent = parseWorkspaceTargetRef(reference);
       if (permanent !== undefined) {
+        if (options.originSessionId !== undefined) {
+          const binding = runtime.sessionWorkspace(options.originSessionId);
+          if (
+            binding !== undefined &&
+            (binding.workspaceId === RESERVED_QUARANTINE_WORKSPACE_ID ||
+              binding.workspaceId !== permanent.workspaceId)
+          ) {
+            return {
+              ok: false,
+              reason: "workspace target does not belong to the origin session's workspace",
+            };
+          }
+        }
         const root = await storeRoot(config);
         const definition = await readDefinition(root, permanent.workspaceId);
         if (definition === undefined) {
@@ -545,6 +614,41 @@ function apply(ctx, rawConfig) {
       return true;
     },
   };
+
+  // Binding/default/lifecycle methods live in the runtime. Keep the historical
+  // trust-root tools and grants on the same service object so siblings see one
+  // stable `astronexusWorkspaces` handle.
+  Object.assign(service, runtime.service);
+
+  const ownerHandler = createWorkspaceOwnerHandler({
+    service,
+    runtime,
+    dbPath,
+    clock,
+    log: () => {},
+  });
+  if (typeof ctx.effect === "function") {
+    ctx.effect(() => () => ownerHandler.close());
+  }
+  const installWorkspaceOwnerRoutes = (host) => {
+    const webServer = (host && host.webServer) || readService(ctx, "webServer");
+    if (!webServer || typeof webServer.register !== "function") return;
+    const dispose = webServer.register({
+      kind: "prefix",
+      path: WORKSPACE_OWNER_PATH,
+      auth: "required",
+      handler: ownerHandler.handler,
+    });
+    if (typeof dispose === "function" && typeof ctx.effect === "function") {
+      ctx.effect(() => dispose);
+    }
+  };
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["webServer"], installWorkspaceOwnerRoutes);
+  } else {
+    installWorkspaceOwnerRoutes(ctx);
+  }
+
   // A minimal host (a test harness, or an embedder) may have no service registry; the tools
   // still work, only siblings lose the read handle.
   if (typeof ctx.provide === "function") {
@@ -598,11 +702,12 @@ function apply(ctx, rawConfig) {
         };
       }
       const definition = {
-        version: 1,
+        version: 2,
         workspaceId: newWorkspaceId(),
         name: label,
         tenant: (args.tenant ?? config.tenant).trim(),
         preset: (args.preset ?? config.preset).trim(),
+        cloudRoots: [runtime.service.defaultCloudRoot()],
         roots: [],
         createdAt: new Date().toISOString(),
       };
@@ -1080,6 +1185,11 @@ function apply(ctx, rawConfig) {
       if (args.confirm !== true) throw new Error("pass confirm: true to delete a workspace");
       const root = await storeRoot(config);
       const definition = await requireDefinition(root, args.workspace);
+      if (runtime.workspaceHasBindings(definition.workspaceId)) {
+        throw new Error(
+          "workspace has bound sessions or schedules; archive it instead of deleting its trust root",
+        );
+      }
       const dir = workspaceDir(root, definition.workspaceId);
       await rm(dir, { recursive: true, force: true });
       return { workspaceId: definition.workspaceId, name: definition.name, trustRoot: dir, deleted: true };
@@ -1104,11 +1214,12 @@ function apply(ctx, rawConfig) {
               };
             }
             const definition = {
-              version: 1,
+              version: 2,
               workspaceId: newWorkspaceId(),
               name: checkedName(label),
               tenant: config.tenant,
               preset: config.preset,
+              cloudRoots: [runtime.service.defaultCloudRoot()],
               roots: [],
               createdAt: new Date().toISOString(),
             };

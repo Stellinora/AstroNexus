@@ -12,7 +12,7 @@ apply({
   effect: (fn) => fn() ?? (() => {}),
   provide: (name, value) => { provided[name] = value; },
   on: (name, listener) => { (hooks[name] ||= []).push(listener); return () => {}; },
-}, { storeRoot: store, tenant: "acme", preset: "standard" });
+}, { storeRoot: store, tenant: "acme", preset: "standard", dbPath: join(store, "memory.db") });
 const exec = { signal: { throwIfAborted() {} } };
 const execWithAgent = { signal: { throwIfAborted() {} }, agent: { id: "session-test" } };
 let failures = 0;

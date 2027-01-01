@@ -36,6 +36,14 @@ import type {
   SessionDomainBinding,
 } from "../identity/contracts.ts";
 import type {
+  ScheduleWorkspaceBinding,
+  SessionWorkspaceBinding,
+  WorkspaceCwdCheck,
+  WorkspaceDefinition,
+  WorkspacePolicy,
+  WorkspaceToolDecision,
+} from "../workspace/contracts.ts";
+import type {
   AuthorizeInput,
   AuthorizeResult,
   CancelInput,
@@ -269,8 +277,12 @@ export interface WorkspaceService {
    * One device's primary writable root across the stored workspaces, used when a task has no
    * explicit workspace target. Only role=primary and mode=rw roots are eligible; when several
    * match, workspaces are ordered by id and the first declared root wins. Null when none exists.
+   * Passing `{ workspaceId }` restricts the search to that one big workspace.
    */
-  primaryRoot(deviceId: string): Promise<WorkspaceRootTarget | null>;
+  primaryRoot(
+    deviceId: string,
+    options?: { readonly workspaceId?: string },
+  ): Promise<WorkspaceRootTarget | null>;
   /**
    * Resolve a virtual workspace reference (permanent root or in-memory task grant) into one
    * concrete target. A task grant is also checked against the session that claimed it.
@@ -287,6 +299,34 @@ export interface WorkspaceService {
     grantId: string,
     options: { readonly originSessionId?: string },
   ): Promise<boolean>;
+  /** The configured/migrated default big workspace; throws when it cannot be resolved. */
+  defaultWorkspaceId(): string;
+  /** The immutable workspace binding of one session, if it has been created. */
+  sessionWorkspace(sessionId: string): SessionWorkspaceBinding | undefined;
+  /** The normalized v1/v2 definition of one big workspace. */
+  workspaceDefinition(workspaceId: string): WorkspaceDefinition | undefined;
+  /** The policy subset siblings need for permission/approval decisions. */
+  workspacePolicy(workspaceId: string): WorkspacePolicy | undefined;
+  /** Synchronous cwd containment check against the workspace cloud roots. */
+  validateSessionCwd(workspaceId: string, cwd: string): WorkspaceCwdCheck;
+  /** Workspace-owned tool allow/deny check; identity/mode/preset policy stays elsewhere. */
+  workspaceToolDecision(workspaceId: string, toolName: string): WorkspaceToolDecision;
+  /** Fork seam: inherit the source session's workspace before the child is created. */
+  inheritFork(childSessionId: string, sourceSessionId: string): SessionWorkspaceBinding;
+  /** Schedule seam: record the workspace of a schedule task. */
+  bindSchedule(
+    input:
+      | { readonly scheduleId: string; readonly actorSessionId?: string | null; readonly workspaceId?: string }
+      | string,
+    actorSessionId?: string | null,
+    workspaceId?: string,
+  ): ScheduleWorkspaceBinding;
+  /** Schedule seam: inherit the task's workspace before creating its session. */
+  inheritSchedule(sessionId: string, scheduleId: string): SessionWorkspaceBinding;
+  scheduleWorkspace(scheduleId: string): ScheduleWorkspaceBinding | undefined;
+  /** Owner pre-bind for a session that is about to be created. */
+  ownerBindSession(sessionId: string, workspaceId?: string): SessionWorkspaceBinding;
+  readonly supportsSessionWorkspaceInheritance?: boolean;
 }
 
 /**

@@ -2,7 +2,8 @@
  * AstroNexus identity and mode.
  *
  * Identity is the immutable session scope (session/header plus deployment
- * owner/tenant/workspace labels). Mode is the mutable working posture:
+ * owner/tenant labels plus the immutable identity-domain and big-workspace
+ * bindings). Mode is the mutable working posture:
  *   build (default) - normal execution
  *   chat            - conversation; writes only to cloud deliverables/temp
  *   plan            - DSH plan mode plus the same file-write boundary
@@ -15,13 +16,9 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { DOMAIN_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
-import {
-  canonicalizeWorkspacePathSync,
-  canonicalizeWorkspaceRootsSync,
-  targetWithinWorkspaceRoots,
-  workspaceRootsUsable,
-} from "@astronexus/dsh-domain/identity/workspace-roots.ts";
+import { DOMAIN_SERVICE, WORKSPACE_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+import { toolOwnership, unclassifiedToolNames } from "@astronexus/dsh-domain/policy/tool-ownership.ts";
+import { RESERVED_QUARANTINE_WORKSPACE_ID } from "@astronexus/dsh-domain/workspace/contracts.ts";
 
 import {
   fileReadPathsOutside,
@@ -124,59 +121,6 @@ function modeError(code, message) {
   return error;
 }
 
-function domainUnavailable(message = "Session domain is unavailable.") {
-  const error = new Error(message);
-  error.code = "DOMAIN_UNAVAILABLE";
-  return error;
-}
-
-function domainWorkspaceError(code, message) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-}
-
-/**
- * Enforce a domain's non-empty `workspaceRoots` against one session's recorded working
- * directory. The roots and target are canonicalized synchronously so a symlinked ancestor
- * cannot turn an apparently in-root directory into an escape. A missing, relative or
- * unreadable target fails closed; domains without `workspaceRoots` are untouched.
- */
-function assertSessionWorkspaceRoot(domain, session) {
-  const roots = domain && Array.isArray(domain.workspaceRoots) ? domain.workspaceRoots : [];
-  if (roots.length === 0) return;
-  if (!workspaceRootsUsable(roots)) {
-    throw domainWorkspaceError(
-      "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE",
-      `domain "${domain.id}" workspaceRoots must contain only absolute paths`,
-    );
-  }
-  const header = session && session.header && typeof session.header === "object"
-    ? session.header
-    : {};
-  const cwd = typeof header.cwd === "string" ? header.cwd : "";
-  if (cwd.trim() === "") {
-    throw domainWorkspaceError(
-      "DOMAIN_WORKSPACE_ROOT_REQUIRED",
-      `session in domain "${domain.id}" has no working directory; workspaceRoots cannot be enforced`,
-    );
-  }
-  const canonicalRoots = canonicalizeWorkspaceRootsSync(roots);
-  const canonicalCwd = canonicalizeWorkspacePathSync(cwd);
-  if (canonicalRoots === undefined || canonicalCwd === undefined) {
-    throw domainWorkspaceError(
-      "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE",
-      `domain "${domain.id}" workspaceRoots could not be resolved safely`,
-    );
-  }
-  if (!targetWithinWorkspaceRoots(canonicalRoots, canonicalCwd)) {
-    throw domainWorkspaceError(
-      "DOMAIN_WORKSPACE_ROOT_DENIED",
-      `session directory "${cwd}" is outside the workspaceRoots of domain "${domain.id}"`,
-    );
-  }
-}
-
 function moreRestrictive(left, right) {
   return (MODE_RANK[left] ?? 0) >= (MODE_RANK[right] ?? 0) ? left : right;
 }
@@ -233,8 +177,6 @@ function domainViewInfo(domain) {
     id: domain.id,
     label: domain.label,
     description: domain.description,
-    defaultMode: domain.defaultMode,
-    allowedModes: domain.allowedModes,
     autoMemory: domain.autoMemory,
     archived: domain.archived,
   });
@@ -242,9 +184,10 @@ function domainViewInfo(domain) {
 
 /**
  * The `astronexusMode` projection. Operation modes stay plan/chat/build; the domain is
- * read-only data carried in the same view so clients can show a domain badge and hide
- * disallowed modes. The projection state carries the immutable binding's domain id and is
- * refreshed on each mode event when a legacy/late binding appears.
+ * read-only data carried in the same view so clients can show a domain badge. Modes are
+ * session-scoped and are no longer whitelisted by an identity domain. The projection state
+ * carries the immutable binding's domain id and is refreshed on each mode event when a
+ * legacy/late binding appears.
  */
 function createModeProjectionDefinition(domainRuntime) {
   const views = new Map();
@@ -255,13 +198,10 @@ function createModeProjectionDefinition(domainRuntime) {
     const domain = state.domainId === null || state.domainId === QUARANTINE_DOMAIN_ID
       ? undefined
       : domainRuntime.getDomain(state.domainId);
-    const allowedModes = domain ? domain.allowedModes : Object.freeze([]);
     const view = Object.freeze({
       mode: state.mode,
-      // Operation modes remain plan/chat/build; the domain's whitelist is exposed separately.
       modes: MODES,
-      allowedModes,
-      readOnly: state.mode !== "build" || !allowedModes.includes(state.mode),
+      readOnly: state.mode !== "build",
       domainId: state.domainId ?? null,
       domain: domainViewInfo(domain),
     });
@@ -310,9 +250,6 @@ function normalizeIdentityConfig(raw) {
     ? value.ownerId.trim()
     : "owner";
   const tenantId = typeof value.tenantId === "string" ? value.tenantId.trim() : "";
-  const workspaceId = typeof value.workspaceId === "string" && value.workspaceId.trim() !== ""
-    ? value.workspaceId.trim()
-    : null;
   const configuredIdentityId = typeof value.identityId === "string" && value.identityId.trim() !== ""
     ? value.identityId.trim()
     : "";
@@ -320,7 +257,6 @@ function normalizeIdentityConfig(raw) {
     identityId: configuredIdentityId || "default",
     ownerId,
     tenantId,
-    workspaceId,
   };
 }
 
@@ -343,6 +279,19 @@ function sessionWorkingDirectory(ctx, agent) {
     // Fall through to the immutable header cwd.
   }
   const header = session.header && typeof session.header === "object" ? session.header : undefined;
+  return header && typeof header.cwd === "string" && header.cwd !== "" ? header.cwd : undefined;
+}
+
+/**
+ * The immutable session working directory used for workspace admission. This deliberately
+ * reads the SessionHeader (the same source as the workspace service's session/created check)
+ * instead of a mutable working-directory view.
+ */
+function sessionHeaderCwd(agent) {
+  const session = agent && agent.session ? agent.session : undefined;
+  const header = session && session.header && typeof session.header === "object"
+    ? session.header
+    : undefined;
   return header && typeof header.cwd === "string" && header.cwd !== "" ? header.cwd : undefined;
 }
 
@@ -372,7 +321,7 @@ function outsideReadApproval(ctx, exec) {
   };
 }
 
-function sessionIdentity(session, config, domainId) {
+function sessionIdentity(session, config, domainId, workspaceId) {
   const header = session && session.header && typeof session.header === "object" ? session.header : {};
   return Object.freeze({
     identityId: config.identityId,
@@ -380,7 +329,7 @@ function sessionIdentity(session, config, domainId) {
     domainId: typeof domainId === "string" && domainId !== "" ? domainId : null,
     ownerId: config.ownerId,
     tenantId: config.tenantId,
-    workspaceId: config.workspaceId,
+    workspaceId: typeof workspaceId === "string" && workspaceId !== "" ? workspaceId : null,
     cwd: typeof header.cwd === "string" ? header.cwd : null,
     createdAt: typeof header.createdAt === "number" ? header.createdAt : null,
     origin: typeof header.origin === "string" ? header.origin : "ordinary",
@@ -481,15 +430,6 @@ function createModeService(ctx, projection, config, domainRuntime) {
       parentId,
     };
   };
-  const domainOfSession = (session) => {
-    const binding = domainRuntime.ensureBinding(session);
-    if (!binding || binding.domainId === QUARANTINE_DOMAIN_ID) {
-      throw domainUnavailable("Session has no trusted identity domain.");
-    }
-    const domain = domainRuntime.getDomain(binding.domainId);
-    if (!domain) throw domainUnavailable("Session identity domain is not configured.");
-    return domain;
-  };
   const domainInfoOfSession = (session) => {
     try {
       const binding = domainRuntime.ensureBinding(session);
@@ -503,13 +443,6 @@ function createModeService(ctx, projection, config, domainRuntime) {
     }
   };
   const assertAllowed = (agent, mode) => {
-    const domain = domainOfSession(agent.session);
-    if (!domain.allowedModes.includes(mode)) {
-      throw modeError(
-        "MODE_NOT_ALLOWED",
-        `Mode "${mode}" is not allowed in domain "${domain.id}".`,
-      );
-    }
     const ceiling = ancestorCeiling(agent);
     if (ceiling.unknown) {
       if (mode !== "plan") {
@@ -584,7 +517,6 @@ function createModeService(ctx, projection, config, domainRuntime) {
         ancestorUnknown: ceiling.unknown,
         domainId: info.domainId,
         domain: domainViewInfo(info.domain),
-        allowedModes: info.domain ? info.domain.allowedModes : null,
       };
     },
     committed(agent) {
@@ -635,32 +567,8 @@ function createModeService(ctx, projection, config, domainRuntime) {
       pendingModes.delete(session);
       return "committed";
     },
-    async applyDefault(agent, mode) {
-      if (!agent || !agent.session) throw modeUnavailable();
-      if (mode === "plan") {
-        assertAllowed(agent, "plan");
-        if (!(await commitPlan(agent))) {
-          throw modeUnavailable("Plan mode is unavailable in this deployment.");
-        }
-        pendingModes.delete(agent.session);
-        return "committed";
-      }
-      return service.set(agent, mode);
-    },
     commitPlan(agent) {
       return commitPlan(agent);
-    },
-    queueDefault(session, mode) {
-      if (!session || mode === "build") return;
-      if (mode !== "plan" && !STORED_MODES.has(mode)) return;
-      if (pendingModes.has(session)) return;
-      try {
-        const domain = domainOfSession(session);
-        if (!domain.allowedModes.includes(mode)) return;
-      } catch {
-        return;
-      }
-      pendingModes.set(session, mode);
     },
     pending(session) {
       return pendingModes.get(session);
@@ -675,7 +583,7 @@ function createModeService(ctx, projection, config, domainRuntime) {
   return service;
 }
 
-function createIdentityService(config, domainRuntime) {
+function createIdentityService(config, domainRuntime, sessionWorkspaceId) {
   return {
     get(target) {
       const session = target && target.session ? target.session : target;
@@ -693,7 +601,17 @@ function createIdentityService(config, domainRuntime) {
         // closed on the null domain rather than guessing a default.
         domainId = null;
       }
-      return sessionIdentity(session, config, domainId);
+      let workspaceId = null;
+      try {
+        workspaceId = typeof sessionWorkspaceId === "function"
+          ? sessionWorkspaceId(sessionIdOf(session))
+          : null;
+      } catch {
+        // A broken workspace service must not make the identity snapshot throw; consumers
+        // fail closed on the missing workspace binding instead of guessing one.
+        workspaceId = null;
+      }
+      return sessionIdentity(session, config, domainId, workspaceId);
     },
   };
 }
@@ -752,14 +670,25 @@ export async function apply(ctx, rawConfig = {}) {
     }
   });
 
-  const identityService = createIdentityService(identityConfig, domainRuntime);
+  const sessionWorkspaceId = (sessionId) => {
+    const workspaceService = readService(ctx, WORKSPACE_SERVICE);
+    if (!workspaceService || typeof workspaceService.sessionWorkspace !== "function") return null;
+    try {
+      const binding = workspaceService.sessionWorkspace(sessionId);
+      return binding && typeof binding.workspaceId === "string" && binding.workspaceId !== ""
+        ? binding.workspaceId
+        : null;
+    } catch {
+      return null;
+    }
+  };
+  const identityService = createIdentityService(identityConfig, domainRuntime, sessionWorkspaceId);
   const modeService = createModeService(ctx, projection, identityConfig, domainRuntime);
   // One owner-operation instance backs both the owner HTTP routes and the owner-approved
-  // model tools, so validation, workspaceRoots, defaults and audit are identical.
+  // model tools, so validation, binding, workspace defaults and audit are identical.
   const domainOperations = createDomainOwnerHandler({
     ctx,
     domainRuntime,
-    modeService,
     clock,
     dbPath,
     log,
@@ -829,95 +758,147 @@ export async function apply(ctx, rawConfig = {}) {
   }
 
   // A global monotonic guard is evaluated after pre-execute policy and before
-  // the tool body, so dynamically registered tools cannot bypass the mode.
+  // the tool body, so dynamically registered tools cannot bypass the identity,
+  // workspace, tool-ownership or mode boundaries.
   if (ctx.tools && typeof ctx.tools.guard === "function") {
     registerEffect(ctx, () => ctx.tools.guard((exec) => {
       const agent = exec && exec.agent;
       if (!agent) return undefined;
-      // Identity-domain policy: an unresolved/quarantined domain, a domain's additive
-      // tools.deny and its non-empty tools.allow whitelist are hard denials. Deny wins over
-      // allow. DSH permission/approval/agent presets remain the authority for everything
-      // else; this guard never grants a tool.
       const toolName = typeof exec.name === "string" ? exec.name : "";
+      const blocked = (code, reason) => ({
+        reason,
+        info: { name: exec.name, code, reason },
+      });
+
+      // Both immutable bindings are required for every tool, including shared tools and
+      // read-only tools. A session with an unresolved or quarantined axis fails closed.
       let binding;
       try {
         binding = domainRuntime.ensureBinding(agent.session);
       } catch {
-        return {
-          reason: "Session identity domain is unavailable; this tool call is blocked.",
-          info: { name: exec.name, code: "DOMAIN_UNAVAILABLE" },
-        };
+        return blocked("DOMAIN_UNAVAILABLE", "Session identity domain is unavailable; this tool call is blocked.");
       }
       if (!binding || binding.domainId === QUARANTINE_DOMAIN_ID) {
-        return {
-          reason: "Session has no trusted identity domain; this tool call is blocked.",
-          info: { name: exec.name, code: "DOMAIN_UNRESOLVED" },
-        };
+        return blocked("DOMAIN_UNRESOLVED", "Session has no trusted identity domain; this tool call is blocked.");
       }
       const domain = domainRuntime.getDomain(binding.domainId);
       if (!domain) {
-        return {
-          reason: "Session identity domain is not configured; this tool call is blocked.",
-          info: { name: exec.name, code: "DOMAIN_UNRESOLVED" },
-        };
+        return blocked("DOMAIN_UNRESOLVED", "Session identity domain is not configured; this tool call is blocked.");
       }
-      // Defense in depth for sessions that predate this check or were restored/live when the
-      // policy was introduced: a session outside its domain workspaceRoots may not use any
-      // tool, including read-only ones, until the owner resolves it to a matching domain.
+
+      const workspaceService = readService(ctx, WORKSPACE_SERVICE);
+      if (
+        !workspaceService
+        || typeof workspaceService.sessionWorkspace !== "function"
+        || typeof workspaceService.workspaceDefinition !== "function"
+      ) {
+        return blocked("WORKSPACE_UNAVAILABLE", "The big-workspace service is unavailable; this tool call is blocked.");
+      }
+      let workspaceBinding;
       try {
-        assertSessionWorkspaceRoot(domain, agent.session);
-      } catch (error) {
-        const code = error && typeof error.code === "string"
-          ? error.code
-          : "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE";
-        const reason = error instanceof Error
-          ? error.message
-          : "Session working directory is outside the domain workspaceRoots.";
-        return {
-          reason,
-          info: { name: exec.name, code, reason },
-        };
+        workspaceBinding = workspaceService.sessionWorkspace(sessionIdOf(agent.session));
+      } catch {
+        return blocked("WORKSPACE_UNAVAILABLE", "Session workspace binding could not be read; this tool call is blocked.");
       }
-      if (domain.tools.deny.includes(toolName)) {
-        const reason = `Domain "${domain.id}" does not allow tool "${toolName}".`;
-        return {
-          reason,
-          info: { name: exec.name, code: "DOMAIN_TOOL_DENIED", reason },
-        };
+      if (
+        !workspaceBinding
+        || typeof workspaceBinding.workspaceId !== "string"
+        || workspaceBinding.workspaceId === ""
+        || workspaceBinding.workspaceId === RESERVED_QUARANTINE_WORKSPACE_ID
+      ) {
+        return blocked("WORKSPACE_UNRESOLVED", "Session has no trusted big-workspace binding; this tool call is blocked.");
       }
-      // An empty allow list is not a whitelist. A non-empty one admits only the listed tool
-      // names, and is checked before mode policy so an allow entry can never loosen chat/plan.
-      if (domain.tools.allow.length > 0 && !domain.tools.allow.includes(toolName)) {
-        const reason = `Domain "${domain.id}" restricts tools to its allow list; tool "${toolName}" is not allowed.`;
-        return {
-          reason,
-          info: { name: exec.name, code: "DOMAIN_TOOL_NOT_ALLOWED", reason },
-        };
+      let workspace;
+      try {
+        workspace = workspaceService.workspaceDefinition(workspaceBinding.workspaceId);
+      } catch {
+        return blocked("WORKSPACE_UNAVAILABLE", "The big-workspace definition could not be read; this tool call is blocked.");
       }
+      if (!workspace) {
+        return blocked("WORKSPACE_UNRESOLVED", "Session big workspace is not configured; this tool call is blocked.");
+      }
+      if (workspace.archived === true) {
+        return blocked("WORKSPACE_ARCHIVED", `Big workspace "${workspaceBinding.workspaceId}" is archived; this tool call is blocked.`);
+      }
+
+      const ownership = toolOwnership(toolName);
+      if (ownership === undefined) {
+        return blocked(
+          "TOOL_OWNERSHIP_UNCLASSIFIED",
+          `Tool "${toolName}" is not classified by the AstroNexus ownership policy; this tool call is blocked.`,
+        );
+      }
+
+      // Workspace axis: local/device tools must stay inside the workspace roots and pass its
+      // tool policy. DSH sandbox/permission/approval remain authoritative for actual execution.
+      if (ownership === "workspace" || ownership === "both") {
+        if (typeof workspaceService.validateSessionCwd !== "function") {
+          return blocked("WORKSPACE_POLICY_UNAVAILABLE", "The big-workspace cwd policy is unavailable; this tool call is blocked.");
+        }
+        let cwdDecision;
+        try {
+          cwdDecision = workspaceService.validateSessionCwd(
+            workspaceBinding.workspaceId,
+            sessionHeaderCwd(agent),
+          );
+        } catch {
+          return blocked("WORKSPACE_CWD_DENIED", "The session working directory could not be validated against the big workspace.");
+        }
+        if (!cwdDecision || cwdDecision.ok !== true) {
+          return blocked(
+            cwdDecision && typeof cwdDecision.code === "string"
+              ? cwdDecision.code
+              : "WORKSPACE_CWD_DENIED",
+            cwdDecision && typeof cwdDecision.reason === "string"
+              ? cwdDecision.reason
+              : "Session working directory is outside the big workspace cloudRoots.",
+          );
+        }
+        if (typeof workspaceService.workspaceToolDecision !== "function") {
+          return blocked("WORKSPACE_POLICY_UNAVAILABLE", "The big-workspace tool policy is unavailable; this tool call is blocked.");
+        }
+        let toolDecision;
+        try {
+          toolDecision = workspaceService.workspaceToolDecision(workspaceBinding.workspaceId, toolName);
+        } catch {
+          return blocked("WORKSPACE_TOOL_DENIED", "The big-workspace tool policy could not be evaluated.");
+        }
+        if (!toolDecision || toolDecision.allowed !== true) {
+          return blocked(
+            toolDecision && typeof toolDecision.code === "string"
+              ? toolDecision.code
+              : "WORKSPACE_TOOL_DENIED",
+            toolDecision && typeof toolDecision.reason === "string"
+              ? toolDecision.reason
+              : `Big workspace "${workspaceBinding.workspaceId}" does not allow tool "${toolName}".`,
+          );
+        }
+      }
+
+      // Identity axis: the identity domain owns memory/history/account tools. Work tools are
+      // governed by the workspace above and are no longer restricted by identity-domain tool
+      // lists.
+      if (ownership === "identity" || ownership === "both") {
+        if (domain.tools.deny.includes(toolName)) {
+          const reason = `Identity domain "${domain.id}" does not allow identity tool "${toolName}".`;
+          return blocked("DOMAIN_TOOL_DENIED", reason);
+        }
+        if (domain.tools.allow.length > 0 && !domain.tools.allow.includes(toolName)) {
+          const reason = `Identity domain "${domain.id}" restricts identity tools to its allow list; tool "${toolName}" is not allowed.`;
+          return blocked("DOMAIN_TOOL_NOT_ALLOWED", reason);
+        }
+      }
+
       let evaluation;
       try {
         evaluation = modeService.evaluate(agent);
       } catch {
-        return {
-          reason: "Session mode state is unavailable; this tool call is blocked.",
-          info: { name: exec.name, code: "MODE_STATE_UNAVAILABLE" },
-        };
+        return blocked("MODE_STATE_UNAVAILABLE", "Session mode state is unavailable; this tool call is blocked.");
       }
       if (evaluation.ancestorUnknown) {
         if (!DENY_TOOLS.has(exec.name)) return undefined;
         const reason = "An ancestor session mode is unavailable; mutating tools are blocked.";
-        return {
-          reason,
-          info: { name: exec.name, code: "MODE_ANCESTOR_UNAVAILABLE", reason },
-        };
-      }
-      if (!domain.allowedModes.includes(evaluation.effective)) {
-        if (!DENY_TOOLS.has(exec.name)) return undefined;
-        const reason = `Mode "${evaluation.effective}" is not allowed in domain "${domain.id}".`;
-        return {
-          reason,
-          info: { name: exec.name, code: "MODE_NOT_ALLOWED", reason },
-        };
+        return blocked("MODE_ANCESTOR_UNAVAILABLE", reason);
       }
       const mode = evaluation.effective;
       if (mode === "build" || !DENY_TOOLS.has(exec.name)) return undefined;
@@ -928,17 +909,62 @@ export async function apply(ctx, rawConfig = {}) {
         });
         if (allowed) return undefined;
         const reason = `Mode "${mode}" allows file writes only inside the session output directory or a temporary area.`;
-        return {
-          reason,
-          info: { name: exec.name, code: "MODE_WRITE_TARGET_DENIED", reason },
-        };
+        return blocked("MODE_WRITE_TARGET_DENIED", reason);
       }
       const reason = `Mode "${mode}" does not allow tool "${exec.name}". Switch to build mode to use it.`;
-      return {
-        reason,
-        info: { name: exec.name, code: "MODE_DENIED", reason },
-      };
+      return blocked("MODE_DENIED", reason);
     }));
+  }
+
+  // Startup/change audit for the ownership table. Runtime enforcement is the guard above;
+  // this only makes a newly added DSH tool visible before its first blocked call. Duplicate
+  // registrations are audited once and the plugin never throws from this observer.
+  if (ctx.tools && typeof ctx.tools.getAll === "function") {
+    const reportedUnclassified = new Set();
+    const reportUnclassifiedTools = () => {
+      let definitions;
+      try {
+        definitions = ctx.tools.getAll();
+      } catch {
+        return;
+      }
+      if (!Array.isArray(definitions)) return;
+      const unknown = unclassifiedToolNames(
+        definitions
+          .map((definition) => definition && definition.name)
+          .filter((name) => typeof name === "string"),
+      );
+      for (const name of unknown) {
+        if (reportedUnclassified.has(name)) continue;
+        reportedUnclassified.add(name);
+        try {
+          console.warn(
+            `[astronexus-identity] tool "${name}" has no workspace/identity ownership classification; calls will be denied.`,
+          );
+        } catch {
+          // Auditing must not destabilize the host.
+        }
+      }
+    };
+    registerEffect(ctx, () => {
+      let dispose = () => {};
+      if (typeof ctx.on === "function") {
+        try {
+          const result = ctx.on("tools/change", reportUnclassifiedTools);
+          if (typeof result === "function") dispose = result;
+        } catch {
+          // A host without this event still gets the one-time audit below.
+        }
+      }
+      reportUnclassifiedTools();
+      return () => {
+        try {
+          if (typeof dispose === "function") dispose();
+        } catch {
+          // Disposal must not destabilize the host.
+        }
+      };
+    });
   }
 
   // A queued mode switch commits at the next accepted pre-step. The append is
@@ -953,21 +979,15 @@ export async function apply(ctx, rawConfig = {}) {
       try {
         const sessionId = sessionIdOf(session);
         if (sessionId === "") return;
-        const before = domainRuntime.getSession(sessionId);
         const binding = domainRuntime.ensureBinding(session);
         if (binding === undefined || binding.domainId === QUARANTINE_DOMAIN_ID) return;
         const domain = domainRuntime.getDomain(binding.domainId);
         // A binding to a domain the owner no longer configures is already blocked by the tool
         // guard (DOMAIN_UNRESOLVED); keep the historical admission behavior for that case.
         if (!domain) return;
-        // Native DSH ordinary, fork, schedule and subagent sessions all enter the store
-        // through this announcement. A synchronous throw vetoes creation before the session
-        // can be used, so a restricted domain never admits an unverified cwd.
-        assertSessionWorkspaceRoot(domain, session);
-        if (before !== undefined || domain.defaultMode === "build") return;
-        const fresh = session.seq === 0 ||
-          (Array.isArray(session.events) && session.events.length === 0);
-        if (fresh) modeService.queueDefault(session, domain.defaultMode);
+        // Workspace binding and workspace cwd enforcement belong to astronexus-workspace.
+        // Modes are session-scoped and start at build; the identity domain no longer supplies
+        // a default mode.
       } catch (error) {
         log(`session/created domain binding failed: ${error instanceof Error ? error.message : String(error)}`);
         // A session that cannot receive a trusted domain must not be admitted.
@@ -1057,8 +1077,8 @@ export async function apply(ctx, rawConfig = {}) {
             if (!execution) return { kind: "error", text: "Plan mode is unavailable in this deployment." };
             return execution.result;
           }
-          // Check the domain whitelist and ancestor ceiling before leaving plan; a rejected
-          // switch must not first drop the stricter plan state.
+          // Check the ancestor ceiling before leaving plan; a rejected switch must not first
+          // drop the stricter plan state.
           modeService.assertAllowed(agent, mode);
           const plan = planState(ctx, agent);
           if (plan && (plan.active === true || plan.pending === true)) {
@@ -1110,6 +1130,7 @@ export async function apply(ctx, rawConfig = {}) {
     for (const tool of createDomainModelTools({
       domainRuntime,
       operations: domainOperations,
+      sessionWorkspaceId,
     })) {
       registerEffect(toolCtx, () => tools.register(tool));
     }

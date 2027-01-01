@@ -56,7 +56,7 @@ import {
   parseUpdateWait,
 } from "@astronexus/dsh-domain/executor/protocol.ts";
 
-import { GATEWAY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+import { GATEWAY_SERVICE, WORKSPACE_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
 import { SqliteSessionOpsAuditStore } from "@astronexus/dsh-domain/session-ops/audit-store.ts";
 
 import {
@@ -957,16 +957,17 @@ function apply(ctx, config = {}) {
     const webServer = host.webServer;
     if (!webServer || typeof webServer.register !== "function") return;
     service.inbound = true;
-    const projectKeyIssuePolicy = (projectId) => {
-      const permissions = optionalService(ctx, "astronexusPermissions");
+    const workspaceKeyIssuePolicy = (workspaceId) => {
+      const workspaces = optionalService(ctx, WORKSPACE_SERVICE);
       if (
-        permissions === undefined
-        || permissions === null
-        || typeof permissions.projectPermissionPolicy !== "function"
+        workspaces === undefined
+        || workspaces === null
+        || typeof workspaces.workspacePolicy !== "function"
       ) {
-        return "automatic";
+        return undefined;
       }
-      return permissions.projectPermissionPolicy(projectId, "key.issue");
+      const policy = workspaces.workspacePolicy(workspaceId);
+      return policy === undefined || policy === null ? undefined : policy.keyIssue;
     };
     host.effect(() =>
       webServer.register({
@@ -988,7 +989,7 @@ function apply(ctx, config = {}) {
           deviceHealth,
           temporaryKeys,
           upstreamApiKeyFor,
-          projectKeyIssuePolicy,
+          workspaceKeyIssuePolicy,
           onTaskTerminal: closeTaskPermissions,
           onDeviceActivity: publishRouteChanges,
           onDeviceEnrolled: (device) => {
@@ -1069,7 +1070,7 @@ function inbound(options) {
     deviceHealth,
     temporaryKeys,
     upstreamApiKeyFor,
-    projectKeyIssuePolicy,
+    workspaceKeyIssuePolicy,
     onTaskTerminal,
     onDeviceActivity,
     onDeviceEnrolled,
@@ -1773,18 +1774,22 @@ function inbound(options) {
     };
     if (model === "") return deny("task-model-missing");
     if (provider === "") return deny("task-provider-missing");
-    // Project-level `key.issue` policy. `ask` has no approval path for this runtime trigger, so it
+    // Big-workspace `keyIssue` policy. This runtime trigger has no approval path for `ask`, so it
     // fails closed like deny; the device's own local key still works without the temporary key.
-    const projectId = typeof task.projectId === "string" ? task.projectId.trim() : "";
-    if (projectId !== "" && typeof projectKeyIssuePolicy === "function") {
-      let policy = "deny";
+    // A task with a workspace but no readable policy fails closed. Legacy tasks without a
+    // workspace keep the old automatic behavior.
+    const workspaceId = typeof task.workspaceId === "string" ? task.workspaceId.trim() : "";
+    if (workspaceId !== "") {
+      let policy;
       try {
-        policy = projectKeyIssuePolicy(projectId);
+        policy = typeof workspaceKeyIssuePolicy === "function"
+          ? workspaceKeyIssuePolicy(workspaceId)
+          : undefined;
       } catch {
-        policy = "deny";
+        policy = undefined;
       }
-      if (policy === "deny" || policy === "ask") {
-        return deny(policy === "deny" ? "project-policy-denied" : "project-policy-ask");
+      if (policy !== "allow") {
+        return deny(policy === "ask" ? "workspace-policy-ask" : "workspace-policy-denied");
       }
     }
     if (!temporaryKeys.allowedModels().includes(model)) return deny("model-not-allowed");

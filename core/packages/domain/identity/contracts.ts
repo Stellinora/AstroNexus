@@ -6,30 +6,23 @@ export const RESERVED_DEFAULT_DOMAIN_ID = "default";
 /** The binding state for sessions without a trusted owner/fork/schedule binding. */
 export const RESERVED_QUARANTINE_DOMAIN_ID = "quarantine";
 
-export const DOMAIN_MODES = ["plan", "chat", "build"] as const;
-export type DomainMode = (typeof DOMAIN_MODES)[number];
-
-export const APPROVAL_POLICIES = ["ask", "never"] as const;
-export type ApprovalPolicy = (typeof APPROVAL_POLICIES)[number];
-
 export interface DomainToolsConfig {
-  /** Tools explicitly allowed in this domain. Deny always wins over allow. */
+  /** Identity-owned tools explicitly allowed in this domain. Deny always wins over allow. */
   readonly allow: readonly string[];
-  /** Tools removed in this domain. This is additive and never grants anything. */
+  /** Identity-owned tools removed in this domain. This is additive and never grants anything. */
   readonly deny: readonly string[];
 }
 
-/** One owner-configured identity domain. The id is immutable; deletion means archiving. */
+/**
+ * One owner-configured identity domain. It owns the person-side boundary: memory, experience,
+ * conversation history and identity-bound tools/accounts. Work directories, device tools and
+ * their permissions live on the session's workspace binding instead. The id is immutable;
+ * deletion means archiving.
+ */
 export interface DomainDefinition {
   readonly id: string;
   readonly label: string;
   readonly description: string;
-  readonly defaultMode: DomainMode;
-  readonly allowedModes: readonly DomainMode[];
-  readonly agentPreset: string | null;
-  readonly permissionPreset: string | null;
-  readonly approvalPolicy: ApprovalPolicy | null;
-  readonly workspaceRoots: readonly string[];
   readonly tools: DomainToolsConfig;
   readonly autoMemory: boolean;
   readonly archived: boolean;

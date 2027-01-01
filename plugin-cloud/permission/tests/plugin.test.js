@@ -300,11 +300,13 @@ async function harness(options = {}) {
       deadlineAt,
       objective = "probe /srv/acme-api",
       domainId,
+      workspaceId,
     } = options;
     const task = await tasks.submit({
       agentId,
       objective,
       ...(domainId === undefined ? {} : { domainId }),
+      ...(workspaceId === undefined ? {} : { workspaceId }),
       ...(originSessionId === null || originSessionId === undefined ? {} : { originSessionId }),
       ...(deadlineAt === undefined ? {} : { deadlineAt }),
     });
@@ -1452,7 +1454,7 @@ test("owner can cancel a pending request and the device observes cancelled", asy
   }
 });
 
-test("owner can inspect and set project-level permission policies", async () => {
+test("project-level permission routes and service are removed", async () => {
   const h = await harness();
   try {
     await h.tasks.submit({
@@ -1461,56 +1463,137 @@ test("owner can inspect and set project-level permission policies", async () => 
       projectId: "proj-a",
       originSessionId: "session-1",
     });
-
-    const ids = await h.owner("GET", "/project-ids");
-    assert.equal(ids.status, 200);
-    assert.deepEqual(ids.body, { ok: true, projectIds: ["proj-a"] });
-
-    const defaults = await h.owner("GET", "/project-policy?projectId=proj-a");
-    assert.equal(defaults.status, 200);
-    assert.deepEqual(
-      defaults.body.permissions.map((row) => [row.permission, row.policy, row.override]),
-      [
-        ["key.issue", "automatic", false],
-        ["network", "allow", false],
-        ["remote.write", "ask", false],
-      ],
-    );
-
-    const denied = await h.owner("POST", "/project-policy", {
-      body: { projectId: "proj-a", permission: "key.issue", policy: "deny" },
-    });
-    assert.equal(denied.status, 200);
-    assert.equal(denied.body.policy.policy, "deny");
-    assert.equal(denied.body.policy.override, true);
+    assert.equal((await h.owner("GET", "/project-ids")).status, 404);
+    assert.equal((await h.owner("GET", "/project-policy?projectId=proj-a")).status, 404);
     assert.equal(
-      h.services.get("astronexusPermissions").projectPermissionPolicy("proj-a", "key.issue"),
-      "deny",
+      (await h.owner("POST", "/project-policy", {
+        body: { projectId: "proj-a", permission: "key.issue", policy: "deny" },
+      })).status,
+      404,
     );
-
-    const listed = await h.owner("GET", "/project-policy?projectId=proj-a");
     assert.equal(
-      listed.body.permissions.find((row) => row.permission === "key.issue").policy,
-      "deny",
+      typeof h.services.get("astronexusPermissions").projectPermissionPolicy,
+      "undefined",
     );
+  } finally {
+    await h.close();
+  }
+});
 
-    const reset = await h.owner("POST", "/project-policy", {
-      body: { projectId: "proj-a", permission: "key.issue", policy: "default" },
-    });
-    assert.equal(reset.status, 200);
-    assert.equal(reset.body.policy.policy, "automatic");
-    assert.equal(reset.body.policy.override, false);
+test("workspace bindings flow into permission requests, grants, uses and owner filters", async () => {
+  const workspaceService = {
+    sessionWorkspace: (sessionId) =>
+      sessionId === "session-1"
+        ? { sessionId, workspaceId: "ws-1", source: "owner" }
+        : undefined,
+  };
+  const h = await harness({ extraServices: { astronexusWorkspaces: workspaceService } });
+  try {
+    const { task, lease } = await h.startTask();
+    const pending = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        capability: "dsh.tool.bash",
+        clientRequestId: "workspace-first",
+        requested: "permanent",
+      }),
+    );
+    assert.equal(pending.status, "pending");
+    const requests = await h.owner("GET", "/requests?sessionId=session-1");
+    assert.equal(requests.status, 200);
+    assert.equal(requests.body.requests[0].workspaceId, "ws-1");
+    assert.equal(requests.body.requests[0].domainId, "default");
 
-    const invalid = await h.owner("POST", "/project-policy", {
-      body: { projectId: "proj-a", permission: "secret.use", policy: "deny" },
+    const answered = await h.owner("POST", "/answer", {
+      body: { requestId: pending.requestId, decision: "grant", kind: "permanent" },
     });
-    assert.equal(invalid.status, 400);
-    const invalidPolicy = await h.owner("POST", "/project-policy", {
-      body: { projectId: "proj-a", permission: "network", policy: "sometimes" },
+    assert.equal(answered.status, 200);
+    const grants = await h.owner("GET", "/grants?sessionId=session-1");
+    assert.equal(grants.status, 200);
+    assert.equal(grants.body.grants[0].workspaceId, "ws-1");
+    assert.equal(grants.body.grants[0].domainId, "default");
+
+    const delivered = await h.callDevice("permission.wait", "example-pc", {
+      taskId: task.taskId,
+      leaseId: lease.leaseId,
+      requestId: pending.requestId,
     });
-    assert.equal(invalidPolicy.status, 400);
-    const missing = await h.owner("GET", "/project-policy");
-    assert.equal(missing.status, 400);
+    assert.equal(delivered.status, "granted");
+    h.advance(10);
+    const used = await h.callDevice(
+      "permission.authorize",
+      "example-pc",
+      authorizeBody(task.taskId, lease.leaseId, {
+        capability: "dsh.tool.bash",
+        clientRequestId: "workspace-second",
+        requested: "permanent",
+      }),
+    );
+    assert.equal(used.status, "granted");
+
+    const scoped = await h.owner("GET", "/usage?sessionId=session-1&workspaceId=ws-1");
+    assert.equal(scoped.status, 200);
+    assert.equal(scoped.body.usage.length, 2);
+    for (const row of scoped.body.usage) {
+      assert.equal(row.workspaceId, "ws-1");
+      assert.equal(row.domainId, "default");
+    }
+    assert.equal(
+      (await h.owner("GET", "/usage?sessionId=session-1&workspaceId=ws-2")).body.usage.length,
+      0,
+    );
+    assert.equal((await h.owner("GET", "/usage?sessionId=session-1&workspaceId=")).status, 400);
+
+    const service = h.services.get("astronexusPermissions");
+    assert.equal(service.usage("session-1", { workspaceId: "ws-1" }).length, 2);
+    assert.equal(service.usage("session-1", { workspaceId: "ws-2" }).length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a composed workspace service fails closed when the origin session has no trusted binding", async () => {
+  const workspaceService = {
+    sessionWorkspace: () => undefined,
+  };
+  const h = await harness({ extraServices: { astronexusWorkspaces: workspaceService } });
+  try {
+    const { task, lease } = await h.startTask();
+    await assert.rejects(
+      () =>
+        h.callDevice(
+          "permission.authorize",
+          "example-pc",
+          authorizeBody(task.taskId, lease.leaseId, {
+            clientRequestId: "missing-workspace-binding",
+          }),
+        ),
+      /no trusted big workspace/,
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("a task workspace that disagrees with the origin session binding is rejected", async () => {
+  const workspaceService = {
+    sessionWorkspace: (sessionId) => ({ sessionId, workspaceId: "ws-1", source: "owner" }),
+  };
+  const h = await harness({ extraServices: { astronexusWorkspaces: workspaceService } });
+  try {
+    const { task, lease } = await h.startTask({ workspaceId: "ws-other" });
+    await assert.rejects(
+      () =>
+        h.callDevice(
+          "permission.authorize",
+          "example-pc",
+          authorizeBody(task.taskId, lease.leaseId, {
+            clientRequestId: "workspace-mismatch",
+          }),
+        ),
+      /does not match the origin session binding/,
+    );
   } finally {
     await h.close();
   }

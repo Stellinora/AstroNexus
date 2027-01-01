@@ -44,6 +44,7 @@ async function harness(options = {}) {
   let now = START_NOW;
   const ctx = {
     ...(options.permissions === undefined ? {} : { astronexusPermissions: options.permissions }),
+    ...(options.workspaces === undefined ? {} : { astronexusWorkspaces: options.workspaces }),
     webServer: {
       register(registration) {
         routes.push(registration);
@@ -195,39 +196,51 @@ test("claim delivers the real upstream key in the envelope and records an audite
   }
 });
 
-test("project key.issue policy can deny or fail closed before a temporary key is issued", async () => {
-  const policies = { "p-deny": "deny", "p-ask": "ask", "p-allow": "allow" };
+test("workspace keyIssue policy can deny or fail closed before a temporary key is issued", async () => {
+  const policies = {
+    "ws-deny": { keyIssue: "deny" },
+    "ws-ask": { keyIssue: "ask" },
+    "ws-allow": { keyIssue: "allow" },
+  };
   const h = await harness({
-    permissions: {
-      projectPermissionPolicy: (projectId, permission) => {
-        assert.equal(permission, "key.issue");
-        return policies[projectId] ?? "automatic";
-      },
+    workspaces: {
+      workspacePolicy: (workspaceId) => policies[workspaceId],
     },
   });
   try {
-    const denied = await h.submit({ projectId: "p-deny" });
+    const denied = await h.submit({ workspaceId: "ws-deny" });
+    assert.equal(denied.workspaceId, "ws-deny");
     const deniedEnvelope = await h.claim();
     assert.equal(deniedEnvelope.taskId, denied.taskId);
+    assert.equal(deniedEnvelope.workspaceId, "ws-deny");
     assert.equal("temporaryKey" in deniedEnvelope, false);
     assert.equal(h.gateway.temporaryKeys.listKeys(`task:${denied.taskId}`).length, 0);
     const denyAudit = h.gateway.temporaryKeys.listAudit(`task:${denied.taskId}`);
     assert.equal(denyAudit.at(-1)?.decision, "deny");
-    assert.equal(denyAudit.at(-1)?.reason, "project-policy-denied");
+    assert.equal(denyAudit.at(-1)?.reason, "workspace-policy-denied");
 
-    const ask = await h.submit({ projectId: "p-ask" });
+    const ask = await h.submit({ workspaceId: "ws-ask" });
     const askEnvelope = await h.claim();
     assert.equal(askEnvelope.taskId, ask.taskId);
     assert.equal("temporaryKey" in askEnvelope, false);
     assert.equal(
       h.gateway.temporaryKeys.listAudit(`task:${ask.taskId}`).at(-1)?.reason,
-      "project-policy-ask",
+      "workspace-policy-ask",
     );
 
-    const allowed = await h.submit({ projectId: "p-allow" });
+    const allowed = await h.submit({ workspaceId: "ws-allow" });
     const allowedEnvelope = await h.claim();
     assert.equal(allowedEnvelope.taskId, allowed.taskId);
     assert.equal(allowedEnvelope.temporaryKey.apiKey, SECRET);
+
+    // A workspace-bound task with no readable policy fails closed.
+    const missing = await h.submit({ workspaceId: "ws-missing" });
+    const missingEnvelope = await h.claim();
+    assert.equal("temporaryKey" in missingEnvelope, false);
+    assert.equal(
+      h.gateway.temporaryKeys.listAudit(`task:${missing.taskId}`).at(-1)?.reason,
+      "workspace-policy-denied",
+    );
   } finally {
     await h.close();
   }
@@ -301,7 +314,6 @@ test("a reaped terminal task also releases its permission grants and temporary k
   const h = await harness({
     reapIntervalMs: 20,
     permissions: {
-      projectPermissionPolicy: () => "automatic",
       closeTask: (taskId, reason) => {
         closed.push({ taskId, reason });
       },
@@ -355,7 +367,6 @@ test("task terminal transitions ask the permission plugin to release task grants
   const closed = [];
   const h = await harness({
     permissions: {
-      projectPermissionPolicy: () => "automatic",
       closeTask: (taskId, reason) => {
         closed.push({ taskId, reason });
       },

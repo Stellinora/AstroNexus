@@ -87,7 +87,18 @@ function apply(ctx, config = {}) {
   };
   const recordAudit = (entry) => {
     try {
-      audit().record(entry);
+      const bindingDetail =
+        typeof entry?.sessionId === "string" && entry.sessionId !== ""
+          ? sessionBindingDetail(ctx, entry.sessionId)
+          : undefined;
+      const detail =
+        bindingDetail !== undefined
+          ? { ...bindingDetail, ...(entry.detail ?? {}) }
+          : entry.detail;
+      audit().record({
+        ...entry,
+        ...(detail === undefined ? {} : { detail }),
+      });
     } catch (error) {
       // The operation has already happened; an audit failure must be visible but must not
       // rewrite the response into a misleading failure. The debug log names no conversation text.
@@ -308,7 +319,8 @@ function createOwnerHandler({ ctx, clock, maxBodyBytes, listAudit, recordAudit }
         case "list": {
           if (method !== "GET") return methodNotAllowed(res, "GET");
           const domainId = optionalQueryField(route.query, "domainId");
-          const sessions = await listSessions(ctx, { domainId });
+          const workspaceId = optionalQueryField(route.query, "workspaceId");
+          const sessions = await listSessions(ctx, { domainId, workspaceId });
           sendJson(res, 200, { ok: true, sessions });
           return;
         }
@@ -495,6 +507,7 @@ function mapDeleteError(error, sessionId) {
 /** Read-only inventory: only DSH's own session query/persistence and workspace archive set. */
 async function listSessions(ctx, options = {}) {
   const domainIdFilter = optionalTextValue(options.domainId);
+  const workspaceIdFilter = optionalTextValue(options.workspaceId);
   const domainService = readService(ctx, "astronexusDomains");
   const identityService =
     domainService === undefined ? readService(ctx, "astronexusIdentity") : undefined;
@@ -504,6 +517,7 @@ async function listSessions(ctx, options = {}) {
       : "default";
   const query = readService(ctx, SESSION_QUERY_SERVICE);
   const registry = readService(ctx, WORKSPACE_REGISTRY_SERVICE);
+  const workspaceService = readService(ctx, "astronexusWorkspaces");
   const archived = archivedSessionIds(registry);
   let records;
   if (query !== undefined && typeof query.listSessions === "function") {
@@ -575,6 +589,7 @@ async function listSessions(ctx, options = {}) {
     .map((record) => {
       const header = record?.header ?? {};
       const sessionId = typeof header.id === "string" ? header.id : "";
+      const workspaceId = resolveSessionWorkspaceId(workspaceService, sessionId);
       let domainId;
       if (domainService !== undefined) {
         let binding;
@@ -612,6 +627,7 @@ async function listSessions(ctx, options = {}) {
         live: record?.live === true,
         persisted: record?.persisted !== false,
         formatStatus: typeof record?.formatStatus === "string" ? record.formatStatus : null,
+        workspaceId: workspaceId ?? null,
         ...(domainId === undefined ? {} : { domainId }),
       };
     })
@@ -621,7 +637,68 @@ async function listSessions(ctx, options = {}) {
         domainIdFilter === undefined ||
         (entry.domainId ?? (domainService === undefined ? fallbackDomainId : null)) ===
           domainIdFilter,
+    )
+    .filter(
+      (entry) =>
+        workspaceIdFilter === undefined || entry.workspaceId === workspaceIdFilter,
     );
+}
+
+/** Read one session's immutable big-workspace id when the workspace service is composed. */
+function resolveSessionWorkspaceId(workspaceService, sessionId) {
+  if (
+    workspaceService === undefined
+    || workspaceService === null
+    || typeof workspaceService.sessionWorkspace !== "function"
+  ) {
+    return undefined;
+  }
+  try {
+    const binding = workspaceService.sessionWorkspace(sessionId);
+    return binding !== null && typeof binding === "object" && typeof binding.workspaceId === "string"
+      ? binding.workspaceId
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Binding metadata for session-ops audit rows. It is advisory (the audit row itself is the
+ * record); a missing service or binding simply omits that axis instead of breaking an operation.
+ */
+function sessionBindingDetail(ctx, sessionId) {
+  const detail = {};
+  const workspaceId = resolveSessionWorkspaceId(
+    readService(ctx, "astronexusWorkspaces"),
+    sessionId,
+  );
+  if (workspaceId !== undefined) detail.workspaceId = workspaceId;
+
+  const domainService = readService(ctx, "astronexusDomains");
+  if (domainService !== undefined && typeof domainService.sessionDomain === "function") {
+    try {
+      const binding = domainService.sessionDomain(sessionId);
+      if (binding !== null && typeof binding === "object" && typeof binding.domainId === "string") {
+        detail.domainId = binding.domainId;
+      }
+    } catch {
+      // Omit the advisory axis when the service fails.
+    }
+    return detail;
+  }
+  const identity = readService(ctx, "astronexusIdentity");
+  if (identity !== undefined && typeof identity.get === "function") {
+    try {
+      const snapshot = identity.get({ id: sessionId });
+      if (snapshot !== null && typeof snapshot === "object" && typeof snapshot.domainId === "string") {
+        detail.domainId = snapshot.domainId;
+      }
+    } catch {
+      // Omit the advisory axis when the snapshot fails.
+    }
+  }
+  return detail;
 }
 
 function optionalTextValue(value) {

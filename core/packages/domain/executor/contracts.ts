@@ -90,6 +90,11 @@ export interface TaskSubmit {
   readonly requires?: readonly AgentCapability[];
   readonly projectId?: string | null;
   /**
+   * Big workspace bound to the task's origin session. The gateway reads workspace policy
+   * (for example `keyIssue`) from it; null/omitted on legacy tasks.
+   */
+  readonly workspaceId?: string | null;
+  /**
    * Identity domain this task belongs to. The cloud resolves it from the origin session before
    * submitting; omitted means the store's configured default domain.
    */
@@ -165,6 +170,8 @@ export interface Task extends DomainScoped {
   readonly taskId: string;
   readonly agentId: AgentId;
   readonly projectId: string | null;
+  /** Big workspace bound to the origin session; null for legacy tasks. */
+  readonly workspaceId: string | null;
   readonly objective: string;
   readonly requires: readonly AgentCapability[];
   readonly state: TaskState;
@@ -292,6 +299,8 @@ export interface TaskEnvelope {
   readonly objective: string;
   readonly requires: readonly AgentCapability[];
   readonly projectId: string | null;
+  /** Big workspace bound to the origin session; null for legacy tasks. */
+  readonly workspaceId: string | null;
   readonly deadlineAt: number | null;
   readonly attempt: number;
 }

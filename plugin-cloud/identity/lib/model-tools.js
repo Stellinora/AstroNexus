@@ -10,6 +10,7 @@
  * current session is derived from `exec.agent`, never from tool arguments.
  */
 import { RESERVED_QUARANTINE_DOMAIN_ID } from "@astronexus/dsh-domain/identity/contracts.ts";
+import { RESERVED_QUARANTINE_WORKSPACE_ID } from "@astronexus/dsh-domain/workspace/contracts.ts";
 
 import { sessionIdOf } from "./domains.js";
 
@@ -26,8 +27,6 @@ function approvalArg(value, fallback) {
     : fallback;
 }
 
-const NULLABLE_STRING = { oneOf: [{ type: "string" }, { type: "null" }] };
-
 const DOMAIN_SUMMARY_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -35,12 +34,6 @@ const DOMAIN_SUMMARY_SCHEMA = {
     "id",
     "label",
     "description",
-    "defaultMode",
-    "allowedModes",
-    "agentPreset",
-    "permissionPreset",
-    "approvalPolicy",
-    "workspaceRoots",
     "tools",
     "autoMemory",
     "archived",
@@ -49,12 +42,6 @@ const DOMAIN_SUMMARY_SCHEMA = {
     id: { type: "string" },
     label: { type: "string" },
     description: { type: "string" },
-    defaultMode: { type: "string" },
-    allowedModes: { type: "array", items: { type: "string" } },
-    agentPreset: NULLABLE_STRING,
-    permissionPreset: NULLABLE_STRING,
-    approvalPolicy: NULLABLE_STRING,
-    workspaceRoots: { type: "array", items: { type: "string" } },
     tools: {
       type: "object",
       additionalProperties: false,
@@ -74,12 +61,6 @@ function domainSummary(domain) {
     id: domain.id,
     label: domain.label,
     description: domain.description,
-    defaultMode: domain.defaultMode,
-    allowedModes: [...domain.allowedModes],
-    agentPreset: domain.agentPreset,
-    permissionPreset: domain.permissionPreset,
-    approvalPolicy: domain.approvalPolicy,
-    workspaceRoots: [...domain.workspaceRoots],
     tools: { allow: [...domain.tools.allow], deny: [...domain.tools.deny] },
     autoMemory: domain.autoMemory,
     archived: domain.archived,
@@ -166,11 +147,11 @@ function domainListTool(domainRuntime) {
   };
 }
 
-function domainSessionCreateTool(domainRuntime, operations) {
+function domainSessionCreateTool(domainRuntime, operations, sessionWorkspaceId) {
   return {
     name: "domain_session_create",
     description:
-      "Create a NEW session pre-bound to an owner-configured identity domain, using the same creation logic as the owner route (domain validation, workspaceRoots enforcement, pre-binding and domain defaults). The owner must approve this call in the approval box; without an answerer it fails closed. This never switches the current session's domain. Pass cwd when the domain restricts workspaceRoots; pass agentPreset only when the domain does not already fix it.",
+      "Create a NEW session pre-bound to an owner-configured identity domain and a big workspace, using the same creation logic as the owner route (domain/workspace validation, workspace cloud-root enforcement, dual pre-binding and workspace defaults). The owner must approve this call in the approval box; without an answerer it fails closed. This never switches the current session's domain or workspace. Pass workspaceId to choose a different big workspace; by default the new session inherits the calling session's big workspace. Pass cwd when the chosen workspace restricts its cloudRoots.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -180,15 +161,15 @@ function domainSessionCreateTool(domainRuntime, operations) {
           type: "string",
           description: "Owner-configured domain id to bind the new session to.",
         },
+        workspaceId: {
+          type: "string",
+          description:
+            "Optional big-workspace id for the new session. Defaults to the calling session's bound big workspace.",
+        },
         cwd: {
           type: "string",
           description:
-            "Absolute working directory for the new session. Required when the domain restricts workspaceRoots.",
-        },
-        agentPreset: {
-          type: "string",
-          description:
-            "Optional agent preset for the new session. Rejected when it differs from a preset fixed by the domain.",
+            "Absolute working directory for the new session. Must be inside the chosen big workspace's cloudRoots.",
         },
       },
     },
@@ -196,12 +177,12 @@ function domainSessionCreateTool(domainRuntime, operations) {
       schema: {
         type: "object",
         additionalProperties: false,
-        required: ["sessionId", "domainId", "mode"],
+        required: ["sessionId", "domainId", "workspaceId", "mode"],
         properties: {
           sessionId: { type: "string" },
           domainId: { type: "string" },
+          workspaceId: { type: "string" },
           mode: { type: "string" },
-          agentPreset: NULLABLE_STRING,
         },
       },
       render: (_args, value) => renderText(value),
@@ -217,8 +198,29 @@ function domainSessionCreateTool(domainRuntime, operations) {
         throw new Error("domain_session_create requires a non-empty domainId.");
       }
       const input = { domainId };
+      if (args?.workspaceId !== undefined) {
+        const requestedWorkspaceId =
+          typeof args.workspaceId === "string" ? args.workspaceId.trim() : "";
+        if (requestedWorkspaceId === "") {
+          throw new Error("domain_session_create workspaceId must be a non-empty string.");
+        }
+        input.workspaceId = requestedWorkspaceId;
+      } else {
+        const inherited = typeof sessionWorkspaceId === "function"
+          ? sessionWorkspaceId(actor.sessionId)
+          : null;
+        if (
+          typeof inherited !== "string"
+          || inherited.trim() === ""
+          || inherited === RESERVED_QUARANTINE_WORKSPACE_ID
+        ) {
+          throw new Error(
+            "The calling session has no trusted big-workspace binding; pass workspaceId explicitly.",
+          );
+        }
+        input.workspaceId = inherited;
+      }
       if (args?.cwd !== undefined) input.cwd = args.cwd;
-      if (args?.agentPreset !== undefined) input.agentPreset = args.agentPreset;
       let result;
       try {
         result = await operations.createSession(input, {
@@ -229,13 +231,13 @@ function domainSessionCreateTool(domainRuntime, operations) {
       } catch (error) {
         throw toolFailure(error);
       }
-      // The new id is always different from the caller's; the caller's own binding is never
-      // written. Return only the new session's identity, mode and preset.
+      // The new id is always different from the caller's; the caller's own bindings are never
+      // written. Return only the new session's domain, workspace and mode.
       return {
         sessionId: result.sessionId,
         domainId: result.domainId,
+        workspaceId: result.workspaceId,
         mode: result.mode,
-        agentPreset: result.agentPreset ?? null,
       };
     },
   };
@@ -322,10 +324,10 @@ function domainResolveTool(domainRuntime, operations) {
 }
 
 /** Build the three identity-domain tools for one plugin activation. */
-export function createDomainModelTools({ domainRuntime, operations }) {
+export function createDomainModelTools({ domainRuntime, operations, sessionWorkspaceId }) {
   return [
     domainListTool(domainRuntime),
-    domainSessionCreateTool(domainRuntime, operations),
+    domainSessionCreateTool(domainRuntime, operations, sessionWorkspaceId),
     domainResolveTool(domainRuntime, operations),
   ];
 }
@@ -341,17 +343,21 @@ export function domainToolApproval(exec) {
     exec?.arguments !== null && typeof exec?.arguments === "object" ? exec.arguments : {};
   if (name === "domain_session_create") {
     const domainId = approvalArg(args.domainId, "(domain)");
-    const cwd = args.cwd === undefined ? "" : ` in ${approvalArg(args.cwd, "(cwd)")}`;
-    const preset =
-      args.agentPreset === undefined
-        ? ""
-        : ` with agent preset ${approvalArg(args.agentPreset, "(preset)")}`;
+    const cwdText = args.cwd === undefined ? "" : approvalArg(args.cwd, "(cwd)");
+    const workspaceEn =
+      args.workspaceId === undefined
+        ? " in the inherited big workspace"
+        : ` in big workspace ${approvalArg(args.workspaceId, "(workspace)")}`;
+    const workspaceZh =
+      args.workspaceId === undefined
+        ? "（继承当前大工作区）"
+        : `（大工作区 ${approvalArg(args.workspaceId, "(workspace)")}）`;
     return {
       kind: "ask",
-      reason: `approve creating a new session in domain ${domainId}${cwd}${preset}`,
+      reason: `approve creating a new session in identity domain ${domainId}${workspaceEn}${cwdText === "" ? "" : ` in ${cwdText}`}`,
       displayReason: {
-        en: `Create a new session in domain ${domainId}${cwd}${preset}? The current session's domain will not change.`,
-        zh: `在域 ${domainId}${cwd}${preset} 中新建会话吗？当前会话的域不会改变。`,
+        en: `Create a new session in identity domain ${domainId}${workspaceEn}${cwdText === "" ? "" : ` in ${cwdText}`}? The current session's domain and big workspace will not change.`,
+        zh: `在身份域 ${domainId}${workspaceZh}${cwdText === "" ? "" : `（目录 ${cwdText}）`}中新建会话吗？当前会话的域和大工作区不会改变。`,
       },
     };
   }

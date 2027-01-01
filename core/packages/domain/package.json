@@ -16,6 +16,8 @@
     "executor",
     "search",
     "session-ops",
-    "credentials"
+    "credentials",
+    "workspace",
+    "policy"
   ]
 }

@@ -55,6 +55,8 @@ interface AuthorizeOverrides {
   readonly sessionId?: string;
   readonly deviceId?: string;
   readonly capability?: string;
+  readonly workspaceId?: string;
+  readonly domainId?: string;
   /** `null` omits scope; omitting the property uses DEFAULT_SCOPE. */
   readonly scope?: Record<string, unknown> | null;
   readonly intent?: GrantIntent;
@@ -75,6 +77,8 @@ function subject(overrides: AuthorizeOverrides = {}): AuthorizeInput {
     ...(overrides.scope === null ? {} : { scope: overrides.scope ?? DEFAULT_SCOPE }),
     intent: overrides.intent ?? INTENT,
     requested: overrides.requested ?? "permanent",
+    ...(overrides.workspaceId === undefined ? {} : { workspaceId: overrides.workspaceId }),
+    ...(overrides.domainId === undefined ? {} : { domainId: overrides.domainId }),
     ...(overrides.stopWhen === undefined ? {} : { stopWhen: overrides.stopWhen }),
     ...(overrides.expiresAt === undefined ? {} : { expiresAt: overrides.expiresAt }),
   };
@@ -1881,6 +1885,14 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE permission_project_policy (
+      project_id TEXT NOT NULL,
+      permission TEXT NOT NULL,
+      policy TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      updated_by TEXT NOT NULL,
+      PRIMARY KEY (project_id, permission)
+    );
   `);
   const intent = JSON.stringify({ what: "旧请求", why: "旧模型记录" });
   old.exec(`
@@ -1897,6 +1909,8 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
     VALUES ('grant_old', 'req_old_answered', 's1', 'example-pc', 'shell', '{"cwd":"/srv/x"}', 'permanent', NULL, 700);
     INSERT INTO task (task_id, agent_id, objective, state, created_at, updated_at)
     VALUES ('old-task', 'example-pc', '仍在这里', 'pending', 500, 500);
+    INSERT INTO permission_project_policy (project_id, permission, policy, updated_at, updated_by)
+    VALUES ('proj-legacy', 'key.issue', 'deny', 500, 'owner');
   `);
   old.close();
 
@@ -1914,6 +1928,23 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'permission_usage'")
       .get();
     assert.ok(usageTable, "opening a v1 file creates the usage ledger");
+    const hasColumn = (table: string, column: string) =>
+      (raw.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[]).some(
+        (entry) => entry.name === column,
+      );
+    assert.equal(hasColumn("permission_request", "workspace_id"), true);
+    assert.equal(hasColumn("permission_request", "domain_id"), true);
+    assert.equal(hasColumn("permission_grant", "workspace_id"), true);
+    assert.equal(hasColumn("permission_grant", "domain_id"), true);
+    assert.equal(hasColumn("permission_usage", "workspace_id"), true);
+    const legacyProjectPolicy = raw
+      .prepare("SELECT policy FROM permission_project_policy WHERE project_id = 'proj-legacy'")
+      .get() as unknown as { policy: string };
+    assert.equal(
+      legacyProjectPolicy.policy,
+      "deny",
+      "legacy project rows are preserved untouched and no code path reads them",
+    );
     const usageTriggers = raw
       .prepare(
         "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'permission_usage' ORDER BY name",
@@ -1929,6 +1960,8 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
     const oldPending = store.getRequest("req_old_pending")!;
     assert.equal(oldPending.status, "expired");
     assert.equal(oldPending.taskId, null);
+    assert.equal(oldPending.workspaceId, null);
+    assert.equal(oldPending.domainId, "default");
     assert.equal(oldPending.intent.what, "旧请求");
     assert.equal(store.pending("s1").length, 0);
     assert.throws(
@@ -1940,8 +1973,11 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
     const oldAnswered = store.getRequest("req_old_answered")!;
     assert.equal(oldAnswered.status, "answered");
     assert.equal(oldAnswered.decision, "grant");
+    assert.equal(oldAnswered.workspaceId, null);
     const oldGrant = store.getGrant("grant_old")!;
     assert.equal(oldGrant.kind, "permanent");
+    assert.equal(oldGrant.workspaceId, null);
+    assert.equal(oldGrant.domainId, "default");
     assert.equal(oldGrant.grantedBy, null);
     assert.equal(oldGrant.approvalId, null);
     assert.equal(store.grants("s1").length, 0, "legacy grant is not effective in the new channel");
@@ -2028,85 +2064,49 @@ test("a v1 database migrates without user_version, keeps rows readable, and does
   }
 });
 
-test("project-level permission policies default to the catalog and store owner overrides", () => {
+test("permission rows carry the immutable workspace and identity axes", () => {
   const { store } = memoryStore();
   try {
-    assert.equal(store.projectPermissionPolicy("p1", "key.issue"), "automatic");
-    assert.equal(store.projectPermissionPolicy("p1", "network"), "allow");
-    assert.equal(store.projectPermissionPolicy("p1", "remote.write"), "ask");
-    assert.deepEqual(store.projectPermissionPolicies("p1").map((row) => [row.permission, row.policy, row.override]), [
-      ["key.issue", "automatic", false],
-      ["network", "allow", false],
-      ["remote.write", "ask", false],
-    ]);
-    assert.deepEqual(store.projectPermissionProjectIds(), []);
-
-    const set = store.setProjectPermissionPolicy({
-      projectId: "p1",
-      permission: "key.issue",
-      policy: "deny",
-      actor: "owner@example",
+    const started = authorize(store, {
+      workspaceId: "ws-1",
+      domainId: "oss",
     });
-    assert.equal(set.policy, "deny");
-    assert.equal(set.override, true);
-    assert.equal(set.defaultPolicy, "automatic");
-    assert.equal(store.projectPermissionPolicy("p1", "key.issue"), "deny");
-    assert.deepEqual(store.projectPermissionProjectIds(), ["p1"]);
-    assert.equal(store.projectPermissionPolicy("p2", "key.issue"), "automatic");
+    assert.equal(started.status, "pending");
+    const request = store.getRequest(started.requestId!)!;
+    assert.equal(request.workspaceId, "ws-1");
+    assert.equal(request.domainId, "oss");
 
-    store.setProjectPermissionPolicy({
-      projectId: "p1",
-      permission: "network",
-      policy: "deny",
-      actor: "owner@example",
+    const grant = answer(store, started.requestId!, { kind: "permanent" })!;
+    assert.equal(grant.workspaceId, "ws-1");
+    assert.equal(grant.domainId, "oss");
+    const delivered = store.wait({
+      requestId: started.requestId!,
+      taskId: "task-1",
+      leaseId: "lease-1",
+      domainId: "oss",
+      workspaceId: "ws-1",
     });
-    const cleared = store.setProjectPermissionPolicy({
-      projectId: "p1",
-      permission: "key.issue",
-      policy: null,
-      actor: "owner@example",
-    });
-    assert.equal(cleared.policy, "automatic");
-    assert.equal(cleared.override, false);
-    assert.equal(cleared.defaultPolicy, "automatic");
-    assert.equal(store.projectPermissionPolicy("p1", "key.issue"), "automatic");
-    assert.deepEqual(store.projectPermissionProjectIds(), ["p1"]);
+    assert.equal(delivered.status, "granted");
 
+    const used = authorize(store, {
+      workspaceId: "ws-1",
+      domainId: "oss",
+      clientRequestId: "client-2",
+    });
+    assert.equal(used.status, "granted");
+
+    const uses = store.usage("session-1", { workspaceId: "ws-1", domainId: "oss" });
+    assert.equal(uses.length, 2);
+    for (const use of uses) {
+      assert.equal(use.workspaceId, "ws-1");
+      assert.equal(use.domainId, "oss");
+    }
+    assert.equal(store.usage("session-1", { workspaceId: "ws-2", domainId: "oss" }).length, 0);
+    assert.equal(store.usage("session-1", { workspaceId: "ws-1", domainId: "closed" }).length, 0);
+    assert.equal(store.usage("session-1", { workspaceId: "ws-1", domainId: "oss" }).length, 2);
     assert.throws(
-      () => store.setProjectPermissionPolicy({
-        projectId: "p1",
-        permission: "secret.use" as never,
-        policy: "deny",
-        actor: "owner@example",
-      }),
-      /unknown project permission/,
-    );
-    assert.throws(
-      () => store.setProjectPermissionPolicy({
-        projectId: "p1",
-        permission: "network",
-        policy: "automatic" as never,
-        actor: "owner@example",
-      }),
-      /must be allow, ask, or deny/,
-    );
-    assert.throws(
-      () => store.setProjectPermissionPolicy({
-        projectId: " ",
-        permission: "network",
-        policy: "deny",
-        actor: "owner@example",
-      }),
-      /projectId is required/,
-    );
-    assert.throws(
-      () => store.setProjectPermissionPolicy({
-        projectId: "p1",
-        permission: "network",
-        policy: "deny",
-        actor: " ",
-      }),
-      /actor is required/,
+      () => store.usage("session-1", { workspaceId: " " }),
+      /workspaceId is required/,
     );
   } finally {
     store.close();

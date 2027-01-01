@@ -147,6 +147,10 @@ function route(agentId, overrides = {}) {
 }
 
 function boot({ config = {}, gw = gateway(), memory, workspace, defaultModel, domains } = {}) {
+  const effectiveWorkspace =
+    workspace === undefined
+      ? defaultWorkspaceStandIn(config.agentId ?? "wsl")
+      : workspace;
   const registered = [];
   const disposers = [];
   const tools = [];
@@ -157,7 +161,7 @@ function boot({ config = {}, gw = gateway(), memory, workspace, defaultModel, do
   const ctx = {
     astronexusGateway: gw,
     ...(memory === undefined ? {} : { astronexusMemory: memory }),
-    ...(workspace === undefined ? {} : { astronexusWorkspaces: workspace }),
+    ...(effectiveWorkspace === null ? {} : { astronexusWorkspaces: effectiveWorkspace }),
     ...(domains === undefined ? {} : { astronexusDomains: domains }),
     ...(modelSelection === null
       ? {}
@@ -217,25 +221,17 @@ test("start queues one task with the prompt and parent session and never forward
   assert.equal(input.objective, "把 README 里的端口改成 3080");
   // The source session comes from DSH's spawning Agent, not from the prompt or device.
   assert.equal(input.originSessionId, PARENT.id);
-  // 0.3 always supplies an absolute cloud cwd; the device keeps its own directory.
-  assert.equal("cwd" in input, false);
+  // The caller's cloud cwd is not a workspace reference, so the task uses the bound workspace's
+  // primary writer root instead of forwarding the cloud path.
+  assert.equal(input.cwd, "/srv/workspace-root");
+  assert.notEqual(input.cwd, "/srv/acme-api");
+  assert.equal(input.workspaceId, "ws-1");
   assert.ok(run.id);
 
   const result = await run.result;
   assert.equal(result.stopReason, "completed");
   assert.deepEqual(result.output, [{ type: "text", text: "改好了" }]);
   assert.deepEqual(result.structured, { changed: 1 });
-});
-
-test("no cwd means the device's own default, not the cloud's directory", async () => {
-  const { registered, gw } = boot();
-  const run = await registered[0].start({
-    prompt: PROMPT,
-    parent: PARENT,
-    signal: new AbortController().signal,
-  });
-  await run.result;
-  assert.equal("cwd" in gw.submitted[0], false);
 });
 
 test("no cwd falls back to the device's primary writable root", async () => {
@@ -272,18 +268,20 @@ test("a plain cloud cwd that is not a targetRef also uses the primary writable r
   assert.deepEqual(gw.submitted[0].workspaceTarget, target());
 });
 
-test("no primary writable root leaves the task without a cwd", async () => {
+test("a bound workspace with no primary writable root fails closed", async () => {
   const workspace = workspaceStandIn();
   const { registered, gw } = boot({ workspace });
-  const run = await registered[0].start({
-    prompt: PROMPT,
-    parent: PARENT,
-    signal: new AbortController().signal,
-  });
-  await run.result;
+  await assert.rejects(
+    () =>
+      registered[0].start({
+        prompt: PROMPT,
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    /has no target for device wsl/,
+  );
   assert.deepEqual(workspace.calls.primaryRoot, ["wsl"]);
-  assert.equal("cwd" in gw.submitted[0], false);
-  assert.equal("workspaceTarget" in gw.submitted[0], false);
+  assert.equal(gw.submitted.length, 0);
 });
 
 test("start forwards a delegation modelRequest's provider and model to tasks.submit", async () => {
@@ -513,128 +511,6 @@ test("preflight distinguishes an unconfigured route from an explicitly disabled 
     );
     assert.equal(gw.submitted.length, 0);
   }
-});
-
-test("delegation enforces domain workspaceRoots on resolved device targets", async () => {
-  const allowedRef = workspaceTargetRef({
-    workspaceId: "ws-1",
-    device: "wsl",
-    path: "/srv/acme/api",
-  });
-  const deniedRef = workspaceTargetRef({
-    workspaceId: "ws-1",
-    device: "wsl",
-    path: "/srv/acme-api",
-  });
-  const workspace = workspaceStandIn({
-    targets: {
-      "ws-1\u0000wsl\u0000/srv/acme/api": {
-        ok: true,
-        target: target({ path: "/srv/acme/api" }),
-      },
-      // Same textual prefix, but a sibling directory: must not be admitted.
-      "ws-1\u0000wsl\u0000/srv/acme-api": { ok: true, target: target() },
-    },
-  });
-  const domains = deviceDomainService(
-    { "session-cloud-1": "scoped" },
-    { scoped: { id: "scoped", workspaceRoots: ["/srv/acme"] } },
-  );
-  const { registered, gw } = boot({ workspace, domains });
-
-  const run = await registered[0].start({
-    prompt: PROMPT,
-    cwd: allowedRef,
-    parent: PARENT,
-    signal: new AbortController().signal,
-  });
-  await run.result;
-  assert.equal(gw.submitted.length, 1);
-  assert.equal(gw.submitted[0].cwd, "/srv/acme/api");
-  assert.equal(gw.submitted[0].domainId, "scoped");
-
-  await assert.rejects(
-    () =>
-      registered[0].start({
-        prompt: PROMPT,
-        cwd: deniedRef,
-        parent: PARENT,
-        signal: new AbortController().signal,
-      }),
-    /outside the workspaceRoots of domain "scoped"/,
-  );
-  assert.equal(gw.submitted.length, 1);
-});
-
-test("delegation fails closed when a restricted domain has no resolvable device target", async () => {
-  const domains = deviceDomainService(
-    { "session-cloud-1": "scoped" },
-    { scoped: { id: "scoped", workspaceRoots: ["/srv/acme"] } },
-  );
-  const { registered, gw } = boot({ domains });
-  await assert.rejects(
-    () =>
-      registered[0].start({
-        prompt: PROMPT,
-        parent: PARENT,
-        signal: new AbortController().signal,
-      }),
-    /restricts workspaceRoots, but no device target could be resolved/,
-  );
-  assert.equal(gw.submitted.length, 0);
-});
-
-test("delegation rejects a non-absolute workspaceRoots entry instead of ignoring it", async () => {
-  const ref = workspaceTargetRef({
-    workspaceId: "ws-1",
-    device: "wsl",
-    path: "/srv/acme-api",
-  });
-  const workspace = workspaceStandIn({
-    targets: { "ws-1\u0000wsl\u0000/srv/acme-api": { ok: true, target: target() } },
-  });
-  const domains = deviceDomainService(
-    { "session-cloud-1": "scoped" },
-    { scoped: { id: "scoped", workspaceRoots: ["relative/root"] } },
-  );
-  const { registered, gw } = boot({ workspace, domains });
-  await assert.rejects(
-    () =>
-      registered[0].start({
-        prompt: PROMPT,
-        cwd: ref,
-        parent: PARENT,
-        signal: new AbortController().signal,
-      }),
-    /workspaceRoots entry that is not an absolute path/,
-  );
-  assert.equal(gw.submitted.length, 0);
-});
-
-test("a task-scoped grant cannot escape the domain workspaceRoots and is not consumed", async () => {
-  const resolved = {
-    ok: true,
-    target: { device: "wsl", path: "/srv/one-off", role: "scratch", mode: "rw" },
-    grant: grant(),
-  };
-  const workspace = workspaceStandIn({ grants: { "grant-1": resolved } });
-  const domains = deviceDomainService(
-    { "session-cloud-1": "scoped" },
-    { scoped: { id: "scoped", workspaceRoots: ["/srv/acme"] } },
-  );
-  const { registered, gw } = boot({ workspace, domains });
-  await assert.rejects(
-    () =>
-      registered[0].start({
-        prompt: PROMPT,
-        cwd: taskGrantRef("grant-1"),
-        parent: PARENT,
-        signal: new AbortController().signal,
-      }),
-    /outside the workspaceRoots of domain "scoped"/,
-  );
-  assert.equal(workspace.calls.consume.length, 0);
-  assert.equal(gw.submitted.length, 0);
 });
 
 test("delegation fails closed when the configured domain definition is missing", async () => {
@@ -1312,6 +1188,7 @@ test("memory visibility filters the brief and delegation payloads carry no confi
       Object.keys(input).sort(),
       [
         "agentId",
+        "cwd",
         "deadlineAt",
         "model",
         "objective",
@@ -1319,6 +1196,8 @@ test("memory visibility filters the brief and delegation payloads carry no confi
         "originSessionId",
         "provider",
         "requires",
+        "workspaceId",
+        "workspaceTarget",
       ],
     );
     const serialized = JSON.stringify(input);
@@ -1355,11 +1234,38 @@ test("completion is a native subagent-seam result, not a worker transcript merge
 
 /** A workspace service stand-in: permanent targets and/or task grants, with observable calls. */
 function workspaceStandIn({ targets = {}, grants = {}, primary = {}, consumeResult = true } = {}) {
-  const calls = { resolveTarget: [], consume: [], primaryRoot: [] };
+  const calls = { resolveTarget: [], consume: [], primaryRoot: [], primaryRootOptions: [] };
+  const roots = new Map();
+  const addRoot = (entry) => {
+    if (!entry || typeof entry !== "object") return;
+    const device = typeof entry.device === "string" ? entry.device : "";
+    const path = typeof entry.path === "string" ? entry.path : "";
+    if (device === "" || path === "") return;
+    const mode = entry.mode === "ro" ? "ro" : "rw";
+    roots.set(`${device}\u0000${path}\u0000${mode}`, {
+      device,
+      path,
+      role: typeof entry.role === "string" ? entry.role : "primary",
+      mode,
+    });
+  };
+  for (const value of Object.values(targets)) {
+    if (value && value.grant === undefined && value.ok === true) addRoot(value.target);
+  }
+  for (const value of Object.values(primary)) addRoot(value);
   return {
     calls,
-    async primaryRoot(deviceId) {
+    sessionWorkspace(sessionId) {
+      return { sessionId, workspaceId: "ws-1", source: "owner" };
+    },
+    workspaceDefinition(workspaceId) {
+      return workspaceId === "ws-1"
+        ? { version: 2, workspaceId, name: "acme", roots: [...roots.values()] }
+        : undefined;
+    },
+    async primaryRoot(deviceId, options = {}) {
       calls.primaryRoot.push(deviceId);
+      calls.primaryRootOptions.push(options);
       return primary[deviceId] ?? null;
     },
     async resolveTarget(reference, options = {}) {
@@ -1376,6 +1282,43 @@ function workspaceStandIn({ targets = {}, grants = {}, primary = {}, consumeResu
     async consumeTaskGrant(grantId, options = {}) {
       calls.consume.push({ grantId, options });
       return consumeResult;
+    },
+  };
+}
+
+/** The default test workspace: one bound session and a primary root for the provider's device. */
+function defaultWorkspaceStandIn(agentId) {
+  return workspaceStandIn({
+    primary: {
+      [agentId]: target({
+        workspaceId: "ws-1",
+        workspaceName: "test-workspace",
+        device: agentId,
+        path: "/srv/workspace-root",
+      }),
+    },
+  });
+}
+
+/** A bound big-workspace service stand-in: immutable sessions plus readable definitions. */
+function boundWorkspaceStandIn({
+  bindings = {},
+  definitions = {},
+  targets = {},
+  grants = {},
+  primary = {},
+  consumeResult = true,
+} = {}) {
+  const base = workspaceStandIn({ targets, grants, primary, consumeResult });
+  return {
+    ...base,
+    sessionWorkspace(sessionId) {
+      const workspaceId = bindings[sessionId];
+      if (workspaceId === undefined) return undefined;
+      return { sessionId, workspaceId, source: "owner" };
+    },
+    workspaceDefinition(workspaceId) {
+      return definitions[workspaceId];
     },
   };
 }
@@ -1447,9 +1390,9 @@ test("a workspace target reference resolves to the device path, never the virtua
   assert.equal("taskGrant" in input, false);
 });
 
-test("a workspace target without the workspace service fails closed and queues nothing", async () => {
+test("delegation without the workspace service fails closed and queues nothing", async () => {
   const ref = workspaceTargetRef({ workspaceId: "ws-1", device: "wsl", path: "/srv/acme-api" });
-  const { registered, gw } = boot();
+  const { registered, gw } = boot({ workspace: null });
   await assert.rejects(
     () =>
       registered[0].start({
@@ -1458,7 +1401,16 @@ test("a workspace target without the workspace service fails closed and queues n
         parent: PARENT,
         signal: new AbortController().signal,
       }),
-    /workspace service is not composed/,
+    /requires the big-workspace service/,
+  );
+  await assert.rejects(
+    () =>
+      registered[0].start({
+        prompt: PROMPT,
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    /requires the big-workspace service/,
   );
   assert.equal(gw.submitted.length, 0);
 });
@@ -1535,6 +1487,149 @@ test("parallel subagents on several devices and roots each carry their own targe
   );
   assert.equal(bootA.gw.submitted[0].workspaceTarget.device, "devA");
   assert.equal(bootB.gw.submitted[0].workspaceTarget.device, "devB");
+});
+
+test("delegation resolves the origin session's big workspace and carries it on the task", async () => {
+  const ref = workspaceTargetRef({ workspaceId: "ws-1", device: "wsl", path: "/srv/acme-api" });
+  const workspace = boundWorkspaceStandIn({
+    bindings: { [PARENT.id]: "ws-1" },
+    definitions: {
+      "ws-1": {
+        workspaceId: "ws-1",
+        roots: [{ device: "wsl", path: "/srv/acme-api", role: "primary", mode: "rw" }],
+      },
+    },
+    targets: { "ws-1\u0000wsl\u0000/srv/acme-api": { ok: true, target: target() } },
+  });
+  const { registered, gw } = boot({ workspace });
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    cwd: ref,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await run.result;
+  assert.equal(gw.submitted.length, 1);
+  assert.equal(gw.submitted[0].workspaceId, "ws-1");
+  assert.equal(gw.submitted[0].cwd, "/srv/acme-api");
+});
+
+test("delegation limits primaryRoot to the bound workspace", async () => {
+  const workspace = boundWorkspaceStandIn({
+    bindings: { [PARENT.id]: "ws-1" },
+    definitions: {
+      "ws-1": {
+        workspaceId: "ws-1",
+        roots: [{ device: "wsl", path: "/srv/acme-api", role: "primary", mode: "rw" }],
+      },
+    },
+    primary: { wsl: target() },
+  });
+  const { registered, gw } = boot({ workspace });
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await run.result;
+  assert.deepEqual(workspace.calls.primaryRoot, ["wsl"]);
+  assert.deepEqual(workspace.calls.primaryRootOptions, [{ workspaceId: "ws-1" }]);
+  assert.equal(gw.submitted[0].workspaceId, "ws-1");
+  assert.equal(gw.submitted[0].cwd, "/srv/acme-api");
+});
+
+test("delegation refuses a target outside the bound workspace's roots", async () => {
+  const outside = boundWorkspaceStandIn({
+    bindings: { [PARENT.id]: "ws-1" },
+    definitions: {
+      "ws-1": {
+        workspaceId: "ws-1",
+        roots: [{ device: "wsl", path: "/srv/acme-api", role: "primary", mode: "rw" }],
+      },
+    },
+    primary: { wsl: target({ path: "/srv/other" }) },
+  });
+  const outsideBoot = boot({ workspace: outside });
+  await assert.rejects(
+    () =>
+      outsideBoot.registered[0].start({
+        prompt: PROMPT,
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    /outside the roots of big workspace "ws-1"/,
+  );
+  assert.equal(outsideBoot.gw.submitted.length, 0);
+
+  const missingTarget = boundWorkspaceStandIn({
+    bindings: { [PARENT.id]: "ws-1" },
+    definitions: { "ws-1": { workspaceId: "ws-1", roots: [] } },
+  });
+  const missingBoot = boot({ workspace: missingTarget });
+  await assert.rejects(
+    () =>
+      missingBoot.registered[0].start({
+        prompt: PROMPT,
+        parent: PARENT,
+        signal: new AbortController().signal,
+      }),
+    /has no target for device wsl/,
+  );
+  assert.equal(missingBoot.gw.submitted.length, 0);
+});
+
+test("delegation fails closed when the big workspace binding is missing or quarantined", async () => {
+  for (const bindings of [{}, { [PARENT.id]: "quarantine" }]) {
+    const workspace = boundWorkspaceStandIn({
+      bindings,
+      definitions: {
+        "ws-1": {
+          workspaceId: "ws-1",
+          roots: [{ device: "wsl", path: "/srv/acme-api", role: "primary", mode: "rw" }],
+        },
+      },
+      primary: { wsl: target() },
+    });
+    const { registered, gw } = boot({ workspace });
+    await assert.rejects(
+      () =>
+        registered[0].start({
+          prompt: PROMPT,
+          parent: PARENT,
+          signal: new AbortController().signal,
+        }),
+      /trusted big workspace/,
+    );
+    assert.equal(gw.submitted.length, 0);
+  }
+});
+
+test("a task-scoped grant remains an explicit exception under a bound workspace", async () => {
+  const resolved = {
+    ok: true,
+    target: { device: "wsl", path: "/srv/one-off", role: "scratch", mode: "rw" },
+    grant: grant(),
+  };
+  const workspace = boundWorkspaceStandIn({
+    bindings: { [PARENT.id]: "ws-1" },
+    definitions: { "ws-1": { workspaceId: "ws-1", roots: [] } },
+    grants: { "grant-1": resolved },
+  });
+  const gw = gateway();
+  gw.devices = directory([
+    route("wsl", { effective: ["shell", WORKSPACE_TASK_GRANT_CAPABILITY] }),
+  ]);
+  const { registered } = boot({ gw, workspace, config: { agentId: "wsl" } });
+  const run = await registered[0].start({
+    prompt: PROMPT,
+    cwd: taskGrantRef("grant-1"),
+    parent: PARENT,
+    signal: new AbortController().signal,
+  });
+  await run.result;
+  assert.equal(gw.submitted[0].workspaceId, "ws-1");
+  assert.equal(gw.submitted[0].cwd, "/srv/one-off");
+  assert.equal(workspace.calls.consume.length, 1);
 });
 
 test("a task-scoped grant is refused unless the device advertises grant support", async () => {
@@ -1680,7 +1775,7 @@ function deviceDomainService(bindings, domains = {}) {
     listDomains: () => [],
     getDomain(domainId) {
       if (Object.prototype.hasOwnProperty.call(domains, domainId)) return domains[domainId];
-      return { id: domainId, workspaceRoots: [] };
+      return { id: domainId };
     },
     sessionDomain(sessionId) {
       const domainId = bindings[sessionId];
@@ -1754,40 +1849,4 @@ test("delegation fails closed when the origin session has no trusted domain bind
     );
     assert.equal(gw.submitted.length, 0);
   }
-});
-
-test("delegation enforces domain workspaceRoots on the device primary fallback", async () => {
-  const domains = () =>
-    deviceDomainService(
-      { "session-cloud-1": "scoped" },
-      { scoped: { id: "scoped", workspaceRoots: ["/srv/acme"] } },
-    );
-
-  const denied = boot({
-    workspace: workspaceStandIn({ primary: { wsl: target({ path: "/srv/other" }) } }),
-    domains: domains(),
-  });
-  await assert.rejects(
-    () =>
-      denied.registered[0].start({
-        prompt: PROMPT,
-        parent: PARENT,
-        signal: new AbortController().signal,
-      }),
-    /outside the workspaceRoots of domain "scoped"/,
-  );
-  assert.equal(denied.gw.submitted.length, 0);
-
-  const allowed = boot({
-    workspace: workspaceStandIn({ primary: { wsl: target({ path: "/srv/acme/api" }) } }),
-    domains: domains(),
-  });
-  const run = await allowed.registered[0].start({
-    prompt: PROMPT,
-    parent: PARENT,
-    signal: new AbortController().signal,
-  });
-  await run.result;
-  assert.equal(allowed.gw.submitted.length, 1);
-  assert.equal(allowed.gw.submitted[0].cwd, "/srv/acme/api");
 });

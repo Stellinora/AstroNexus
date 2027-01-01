@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -51,6 +51,95 @@ function createHost(options = {}) {
 			return { openTurnStartSeq: state.live ? 1 : null };
 		},
 	};
+	const workspaceBindings = new Map();
+	const defaultWorkspace = {
+		version: 2,
+		workspaceId: "ws-1",
+		name: "ws-1",
+		archived: false,
+		cloudRoots: ["/workspace"],
+		roots: [],
+		tools: { allow: [], deny: [] },
+		permissionPreset: null,
+		approvalPolicy: null,
+		network: "allow",
+		keyIssue: "allow",
+	};
+	const definitionOf = (workspaceId) => {
+		if (options.workspaceDefinition === null) return undefined;
+		if (typeof options.workspaceDefinition === "function") {
+			return options.workspaceDefinition(workspaceId);
+		}
+		if (options.workspaceDefinition !== undefined) return options.workspaceDefinition;
+		const defaultIds = new Set(
+			["ws-1", options.workspaceId, options.defaultWorkspaceId].filter((value) => typeof value === "string"),
+		);
+		if (!defaultIds.has(workspaceId)) return undefined;
+		return { ...defaultWorkspace, workspaceId, name: workspaceId };
+	};
+	const workspaceService = {
+		defaultWorkspaceId() {
+			return options.defaultWorkspaceId ?? options.workspaceId ?? "ws-1";
+		},
+		sessionWorkspace(sessionId) {
+			if (options.workspaceBinding === null) return undefined;
+			if (typeof options.workspaceBinding === "function") return options.workspaceBinding(sessionId);
+			if (options.workspaceBinding !== undefined) return options.workspaceBinding;
+			return workspaceBindings.get(sessionId) ?? {
+				sessionId,
+				workspaceId: options.workspaceId ?? "ws-1",
+				source: "owner",
+				parentSessionId: null,
+				scheduleId: null,
+				createdAt: 0,
+				updatedAt: 0,
+			};
+		},
+		workspaceDefinition(workspaceId) {
+			return definitionOf(workspaceId);
+		},
+		ownerBindSession(sessionId, workspaceId) {
+			const resolved = workspaceId ?? workspaceService.defaultWorkspaceId();
+			const workspace = definitionOf(resolved);
+			if (!workspace) {
+				throw Object.assign(new Error(`unknown big workspace: ${resolved}`), { code: "WORKSPACE_UNKNOWN" });
+			}
+			if (workspace.archived) {
+				throw Object.assign(new Error(`big workspace is archived: ${resolved}`), { code: "WORKSPACE_ARCHIVED" });
+			}
+			const existing = workspaceBindings.get(sessionId);
+			if (existing !== undefined) {
+				if (existing.workspaceId !== resolved) {
+					throw Object.assign(new Error("workspace binding conflict"), { code: "WORKSPACE_BINDING_CONFLICT" });
+				}
+				return existing;
+			}
+			const binding = {
+				sessionId,
+				workspaceId: resolved,
+				source: "owner",
+				parentSessionId: null,
+				scheduleId: null,
+				createdAt: 0,
+				updatedAt: 0,
+			};
+			workspaceBindings.set(sessionId, binding);
+			return binding;
+		},
+		validateSessionCwd(workspaceId, cwd) {
+			if (typeof options.validateSessionCwd === "function") {
+				return options.validateSessionCwd(workspaceId, cwd);
+			}
+			return { ok: true };
+		},
+		workspaceToolDecision(workspaceId, toolName) {
+			if (typeof options.workspaceToolDecision === "function") {
+				return options.workspaceToolDecision(workspaceId, toolName);
+			}
+			return { allowed: true };
+		},
+	};
+	services.set("astronexusWorkspaces", workspaceService);
 	const projectionHandle = {
 		stateOf(session, key) {
 			if (key === "plan") return session.planState;
@@ -238,6 +327,8 @@ function createHost(options = {}) {
 		sessionController,
 		permissionPresets,
 		approval,
+		workspaceService,
+		workspaceBindings,
 		dbPath,
 		clock,
 		session,
@@ -315,9 +406,7 @@ test("domain owner config is normalized; invalid security fields fail activation
 				{
 					id: "oss-code",
 					label: "Open-source code",
-					defaultMode: "chat",
-					allowedModes: ["chat"],
-					tools: { deny: ["bash"] },
+					tools: { deny: ["memory_search"] },
 					autoMemory: false,
 				},
 			],
@@ -326,7 +415,7 @@ test("domain owner config is normalized; invalid security fields fail activation
 	assert.equal(host.domains.defaultDomainId, "oss-code");
 	assert.deepEqual(host.domains.config.domains.map((domain) => domain.id), ["default", "oss-code"]);
 	assert.equal(host.domains.getDomain("oss-code").autoMemory, false);
-	assert.deepEqual(host.domains.getDomain("oss-code").tools, { allow: [], deny: ["bash"] });
+	assert.deepEqual(host.domains.getDomain("oss-code").tools, { allow: [], deny: ["memory_search"] });
 	assert.deepEqual(host.domains.listDomains().map((domain) => domain.id), ["default", "oss-code"]);
 	assert.equal(host.domains.supportsSessionDomainInheritance, true);
 	assert.equal(host.domains.getDomain("missing"), undefined);
@@ -334,12 +423,12 @@ test("domain owner config is normalized; invalid security fields fail activation
 	assert.equal(host.domains.scheduleDomain("missing-schedule"), undefined);
 
 	await assert.rejects(
-		createHost({ config: { domains: [{ id: "bad", allowedModes: ["deploy"] }] } }),
-		/unknown mode/,
+		createHost({ config: { domains: [{ id: "bad", workspaceRoots: ["/srv/a"] }] } }),
+		/moved to the big-workspace definition/,
 	);
 	await assert.rejects(
 		createHost({ config: { domains: [{ id: "bad", allowedModes: ["chat"], defaultMode: "plan" }] } }),
-		/allowedModes/,
+		/obsolete identity-domain fields/,
 	);
 	await assert.rejects(
 		createHost({ config: { domains: [{ id: "bad", autoMemory: "yes" }] } }),
@@ -358,7 +447,7 @@ test("ordinary new sessions bind the default domain; pre-bound ids keep their do
 		now: 10_000,
 		config: {
 			defaultDomainId: "oss-code",
-			domains: [{ id: "oss-code", defaultMode: "build", allowedModes: ["build"] }],
+			domains: [{ id: "oss-code" }],
 		},
 	});
 	const ordinary = makeSession("ordinary", { createdAt: 20_000 });
@@ -388,7 +477,7 @@ test("legacy sessions before domain_enabled_at lazy-bind the configured default"
 		now: 10_000,
 		config: {
 			defaultDomainId: "oss-code",
-			domains: [{ id: "oss-code", defaultMode: "build", allowedModes: ["build"] }],
+			domains: [{ id: "oss-code" }],
 		},
 	});
 	const legacy = makeSession("legacy", { createdAt: 1_000 });
@@ -415,8 +504,8 @@ test("subagents inherit a trusted parent domain; missing/seeded bindings quarant
 		now: 10_000,
 		config: {
 			domains: [
-				{ id: "closed-core", defaultMode: "build", allowedModes: ["build"] },
-				{ id: "oss-code", defaultMode: "build", allowedModes: ["build"] },
+				{ id: "closed-core" },
+				{ id: "oss-code" },
 			],
 		},
 	});
@@ -463,7 +552,7 @@ test("schedule seams capture the actor domain and fail closed without a mapping"
 	const host = await createHost({
 		now: 10_000,
 		config: {
-			domains: [{ id: "oss-code", defaultMode: "build", allowedModes: ["build"] }],
+			domains: [{ id: "oss-code" }],
 		},
 	});
 	seedBinding(host.dbPath, {
@@ -543,15 +632,9 @@ test("subagent effective mode is capped by the ancestor chain and queued parent 
 	host.state.live = false;
 });
 
-test("a child /mode cannot loosen the ancestor ceiling; allowedModes is enforced", async () => {
+test("a child /mode cannot loosen the ancestor ceiling", async () => {
 	const host = await createHost({
 		now: 10_000,
-		config: {
-			domains: [
-				{ id: "chat-only", defaultMode: "chat", allowedModes: ["chat"] },
-				{ id: "oss-code", defaultMode: "build", allowedModes: ["build"] },
-			],
-		},
 	});
 	const parent = await host.createSession({ cwd: "/work" });
 	const parentAgent = host.agents.get(parent.sessionId);
@@ -571,35 +654,6 @@ test("a child /mode cannot loosen the ancestor ceiling; allowedModes is enforced
 	const plan = await modeCommand.handler({ agent: childAgent, rawInput: "plan", attachments: [] });
 	assert.equal(plan.kind, "success");
 	assert.equal(host.mode.get(childAgent).mode, "plan");
-
-	// Domain allowedModes is a server-side whitelist, not just a UI hint.
-	seedBinding(host.dbPath, {
-		sessionId: "chat-only-session",
-		domainId: "chat-only",
-		source: "owner",
-	});
-	const restricted = makeSession("chat-only-session", { createdAt: 20_000 });
-	const restrictedAgent = { id: restricted.id, session: restricted };
-	host.agents.byId.set(restricted.id, restrictedAgent);
-	host.emit("session/created", restricted);
-	assert.equal(
-		host.guards[0]({ agent: restrictedAgent, name: "bash" }).info.code,
-		"MODE_NOT_ALLOWED",
-	);
-	const deniedBuild = await modeCommand.handler({
-		agent: restrictedAgent,
-		rawInput: "build",
-		attachments: [],
-	});
-	assert.equal(deniedBuild.kind, "error");
-	assert.match(deniedBuild.text, /not allowed/);
-	const allowedChat = await modeCommand.handler({
-		agent: restrictedAgent,
-		rawInput: "chat",
-		attachments: [],
-	});
-	assert.equal(allowedChat.kind, "success");
-	assert.equal(host.mode.get(restrictedAgent).mode, "chat");
 });
 
 test("missing ancestor mode state fails closed for mutating tools but not read-only tools", async () => {
@@ -633,22 +687,21 @@ test("missing ancestor mode state fails closed for mutating tools but not read-o
 	assert.match(denied.text, /ancestor/i);
 });
 
-test("domain tools.deny and tools.allow are additive and never grant; quarantine blocks tools", async () => {
+test("identity-domain tool policies apply only to tools on the identity axis", async () => {
 	const host = await createHost({
 		now: 10_000,
 		config: {
 			domains: [
 				{
 					id: "secrets",
-					defaultMode: "build",
-					allowedModes: ["plan", "chat", "build"],
-					tools: { allow: ["bash"], deny: ["device_delegate", "schedule_create"] },
+					tools: {
+						allow: ["memory_search", "memory_remember"],
+						deny: ["memory_list"],
+					},
 				},
 				{
 					id: "allow-only",
-					defaultMode: "chat",
-					allowedModes: ["chat", "build"],
-					tools: { allow: ["bash"], deny: [] },
+					tools: { allow: ["memory_remember"], deny: [] },
 				},
 			],
 		},
@@ -662,26 +715,22 @@ test("domain tools.deny and tools.allow are additive and never grant; quarantine
 	const secretAgent = { id: secret.id, session: secret };
 	host.agents.byId.set(secret.id, secretAgent);
 	host.emit("session/created", secret);
-	assert.equal(
-		host.guards[0]({ agent: secretAgent, name: "device_delegate" }).info.code,
-		"DOMAIN_TOOL_DENIED",
-	);
-	assert.equal(
-		host.guards[0]({ agent: secretAgent, name: "schedule_create" }).info.code,
-		"DOMAIN_TOOL_DENIED",
-	);
-	assert.equal(host.guards[0]({ agent: secretAgent, name: "bash" }), undefined);
-	// A non-empty allow list is a whitelist: an unlisted read-only tool is denied too.
-	assert.equal(
-		host.guards[0]({ agent: secretAgent, name: "read" }).info.code,
-		"DOMAIN_TOOL_NOT_ALLOWED",
-	);
-	assert.equal(
-		host.guards[0]({ agent: secretAgent, name: "grep" }).info.code,
-		"DOMAIN_TOOL_NOT_ALLOWED",
-	);
+	const guard = host.guards[0];
 
-	// An allow entry cannot bypass a mode restriction.
+	// Workspace tools are governed by the workspace axis, not by identity-domain tool lists.
+	assert.equal(guard({ agent: secretAgent, name: "bash" }), undefined);
+	assert.equal(guard({ agent: secretAgent, name: "read" }), undefined);
+	assert.equal(guard({ agent: secretAgent, name: "grep" }), undefined);
+	assert.equal(guard({ agent: secretAgent, name: "device_delegate" }), undefined);
+	// Identity tools use allow/deny, deny wins, and a non-empty allow list is a whitelist.
+	assert.equal(guard({ agent: secretAgent, name: "memory_search" }), undefined);
+	assert.equal(guard({ agent: secretAgent, name: "memory_list" }).info.code, "DOMAIN_TOOL_DENIED");
+	assert.equal(guard({ agent: secretAgent, name: "memory_stats" }).info.code, "DOMAIN_TOOL_NOT_ALLOWED");
+	// An operation that carries both axes is subject to both policy sets.
+	assert.equal(guard({ agent: secretAgent, name: "schedule_create" }).info.code, "DOMAIN_TOOL_NOT_ALLOWED");
+
+	// An allow entry cannot bypass a chat/plan restriction, while workspace tools still follow
+	// the mode guard independently of the identity-domain allow list.
 	seedBinding(host.dbPath, {
 		sessionId: "allow-session",
 		domainId: "allow-only",
@@ -692,12 +741,11 @@ test("domain tools.deny and tools.allow are additive and never grant; quarantine
 	host.agents.byId.set(allowed.id, allowedAgent);
 	host.emit("session/created", allowed);
 	host.mode.set(allowedAgent, "chat");
-	assert.equal(host.guards[0]({ agent: allowedAgent, name: "bash" }).info.code, "MODE_DENIED");
-	assert.equal(
-		host.guards[0]({ agent: allowedAgent, name: "read" }).info.code,
-		"DOMAIN_TOOL_NOT_ALLOWED",
-	);
+	assert.equal(guard({ agent: allowedAgent, name: "memory_remember" }).info.code, "MODE_DENIED");
+	assert.equal(guard({ agent: allowedAgent, name: "bash" }).info.code, "MODE_DENIED");
+	assert.equal(guard({ agent: allowedAgent, name: "read" }), undefined);
 
+	// A quarantined identity domain fails closed before tool allow/deny is consulted.
 	const quarantined = makeSession("quarantine-session", {
 		createdAt: 20_000,
 		isSeeded: true,
@@ -705,69 +753,7 @@ test("domain tools.deny and tools.allow are additive and never grant; quarantine
 	const quarantinedAgent = { id: quarantined.id, session: quarantined };
 	host.agents.byId.set(quarantined.id, quarantinedAgent);
 	host.emit("session/created", quarantined);
-	assert.equal(
-		host.guards[0]({ agent: quarantinedAgent, name: "read" }).info.code,
-		"DOMAIN_UNRESOLVED",
-	);
-});
-
-test("domain tools.allow whitelist composes with deny and mode; no permission is granted", async () => {
-	const host = await createHost({
-		now: 10_000,
-		config: {
-			domains: [
-				{
-					id: "scoped",
-					defaultMode: "build",
-					allowedModes: ["plan", "chat", "build"],
-					tools: { allow: ["read", "bash"], deny: ["device_delegate"] },
-				},
-			],
-		},
-	});
-	seedBinding(host.dbPath, {
-		sessionId: "scoped-session",
-		domainId: "scoped",
-		source: "owner",
-	});
-	const scoped = makeSession("scoped-session", { createdAt: 20_000 });
-	const scopedAgent = { id: scoped.id, session: scoped };
-	host.agents.byId.set(scoped.id, scopedAgent);
-	host.emit("session/created", scoped);
-	const guard = host.guards[0];
-
-	// Listed tools proceed to DSH's own permission/approval authority: the guard returns
-	// undefined (no decision), never an explicit grant.
-	assert.equal(guard({ agent: scopedAgent, name: "read" }), undefined);
-	assert.equal(guard({ agent: scopedAgent, name: "bash" }), undefined);
-	// Unlisted tools are denied even when the operation mode would allow them.
-	assert.equal(guard({ agent: scopedAgent, name: "grep" }).info.code, "DOMAIN_TOOL_NOT_ALLOWED");
-	assert.equal(guard({ agent: scopedAgent, name: "write" }).info.code, "DOMAIN_TOOL_NOT_ALLOWED");
-	// Deny is evaluated first: a denied tool reports DOMAIN_TOOL_DENIED, not the allow-list code.
-	assert.equal(
-		guard({ agent: scopedAgent, name: "device_delegate" }).info.code,
-		"DOMAIN_TOOL_DENIED",
-	);
-	// A non-empty allow list is still a whitelist when the tool name is missing.
-	assert.equal(guard({ agent: scopedAgent }).info.code, "DOMAIN_TOOL_NOT_ALLOWED");
-
-	// An allow entry cannot bypass a chat/plan restriction.
-	host.mode.set(scopedAgent, "chat");
-	assert.equal(guard({ agent: scopedAgent, name: "bash" }).info.code, "MODE_DENIED");
-	assert.equal(guard({ agent: scopedAgent, name: "read" }), undefined);
-
-	// Quarantined sessions fail closed before either allow or deny is consulted.
-	const quarantined = makeSession("quarantined-allow", {
-		createdAt: 20_000,
-		isSeeded: true,
-	});
-	const quarantinedAgent = { id: quarantined.id, session: quarantined };
-	host.agents.byId.set(quarantined.id, quarantinedAgent);
-	host.emit("session/created", quarantined);
-	assert.equal(
-		guard({ agent: quarantinedAgent, name: "read" }).info.code,
-		"DOMAIN_UNRESOLVED",
-	);
+	assert.equal(guard({ agent: quarantinedAgent, name: "read" }).info.code, "DOMAIN_UNRESOLVED");
 });
 
 test("identity snapshot and mode view expose read-only domain information", async () => {
@@ -778,8 +764,6 @@ test("identity snapshot and mode view expose read-only domain information", asyn
 				{
 					id: "oss-code",
 					label: "Open-source code",
-					defaultMode: "chat",
-					allowedModes: ["chat", "build"],
 					autoMemory: false,
 				},
 			],
@@ -794,6 +778,7 @@ test("identity snapshot and mode view expose read-only domain information", asyn
 	host.emit("session/created", bound);
 	const identity = host.identity.get(bound);
 	assert.equal(identity.domainId, "oss-code");
+	assert.equal(identity.workspaceId, "ws-1");
 	assert.ok(Object.isFrozen(identity));
 	const identityCommand = host.commandsMap.get("identity");
 	const text = identityCommand.handler({ agent: { id: bound.id, session: bound } });
@@ -806,7 +791,8 @@ test("identity snapshot and mode view expose read-only domain information", asyn
 	assert.equal(view.domain.label, "Open-source code");
 	assert.equal(view.domain.autoMemory, false);
 	assert.deepEqual(view.modes, ["plan", "chat", "build"]);
-	assert.deepEqual(view.allowedModes, ["chat", "build"]);
+	assert.equal("allowedModes" in view, false);
+	assert.equal("defaultMode" in view.domain, false);
 	assert.equal(view.readOnly, true);
 
 	const quarantined = definition.wire.view({
@@ -817,28 +803,32 @@ test("identity snapshot and mode view expose read-only domain information", asyn
 	assert.equal(quarantined.domainId, "quarantine");
 	assert.equal(quarantined.domain, null);
 	assert.deepEqual(quarantined.modes, ["plan", "chat", "build"]);
-	assert.deepEqual(quarantined.allowedModes, []);
-	assert.equal(quarantined.readOnly, true);
+	assert.equal("allowedModes" in quarantined, false);
+	assert.equal(quarantined.readOnly, false);
 });
 
 test("owner domain routes require auth, create pre-bound sessions, apply defaults and audit", async () => {
 	const host = await createHost({
 		now: 10_000,
+		workspaceDefinition: {
+			version: 2,
+			workspaceId: "ws-1",
+			name: "ws-1",
+			archived: false,
+			cloudRoots: ["/workspace"],
+			roots: [],
+			tools: { allow: [], deny: [] },
+			permissionPreset: "read-only",
+			approvalPolicy: "ask",
+		},
 		config: {
 			domains: [
 				{
 					id: "oss-code",
 					label: "Open-source code",
-					defaultMode: "chat",
-					allowedModes: ["chat", "build"],
-					agentPreset: "standard",
-					permissionPreset: "read-only",
-					approvalPolicy: "ask",
 				},
 				{
 					id: "archived",
-					defaultMode: "build",
-					allowedModes: ["build"],
 					archived: true,
 				},
 			],
@@ -869,15 +859,18 @@ test("owner domain routes require auth, create pre-bound sessions, apply default
 	assert.equal(created.body.ok, true);
 	assert.equal(created.body.domainId, "oss-code");
 	assert.match(created.body.sessionId, /^session-/);
-	assert.equal(created.body.mode, "chat");
-	assert.equal(created.body.agentPreset, "standard");
+	assert.equal(created.body.workspaceId, "ws-1");
+	assert.equal(created.body.mode, "build");
+	assert.equal("agentPreset" in created.body, false);
 	assert.equal(host.sessionController.requests.at(-1).sessionId, created.body.sessionId);
-	assert.equal(host.sessionController.requests.at(-1).agentPreset, "standard");
+	assert.equal(host.sessionController.requests.at(-1).agentPreset, undefined);
 	const binding = host.domains.sessionDomain(created.body.sessionId);
 	assert.equal(binding.domainId, "oss-code");
 	assert.equal(binding.source, "owner");
+	const workspaceBinding = host.workspaceService.sessionWorkspace(created.body.sessionId);
+	assert.equal(workspaceBinding.workspaceId, "ws-1");
 	const agent = host.agents.get(created.body.sessionId);
-	assert.equal(host.mode.get(agent).mode, "chat");
+	assert.equal(host.mode.get(agent).mode, "build");
 	assert.deepEqual(host.permissionPresets.calls.at(-1), {
 		sessionId: created.body.sessionId,
 		preset: "read-only",
@@ -892,6 +885,7 @@ test("owner domain routes require auth, create pre-bound sessions, apply default
 	assert.equal(createdAudit.outcome, "ok");
 	assert.equal(createdAudit.sessionId, created.body.sessionId);
 	assert.equal(createdAudit.detail.domainId, "oss-code");
+	assert.equal(createdAudit.detail.workspaceId, "ws-1");
 
 	const unknown = await host.callRoute("POST", "/_astronexus/domains/sessions", {
 		domainId: "no-such-domain",
@@ -914,477 +908,100 @@ test("owner domain routes require auth, create pre-bound sessions, apply default
 	assert.ok(entries.some((entry) => entry.action === "domain.session.create" && entry.outcome === "denied"));
 });
 
-test("owner session creation enforces domain workspaceRoots for cwd and workspace references", async () => {
-	const workspaces = new Map([
-		["ws-ok", { id: "ws-ok", path: "/srv/allowed/ws" }],
-		["ws-out", { id: "ws-out", path: "/srv/outside/ws" }],
-	]);
+test("owner session creation uses the default big workspace and rejects unknown/archived workspaces", async () => {
+	const host = await createHost({ now: 10_000 });
+	const created = await host.callRoute("POST", "/_astronexus/domains/sessions", {
+		domainId: "default",
+		cwd: "/workspace/project",
+	});
+	assert.equal(created.status, 200);
+	assert.equal(created.body.workspaceId, "ws-1");
+	assert.equal(host.workspaceService.sessionWorkspace(created.body.sessionId).workspaceId, "ws-1");
+	assert.equal(host.sessionController.requests.at(-1).cwd, "/workspace/project");
+
+	const unknown = await host.callRoute("POST", "/_astronexus/domains/sessions", {
+		domainId: "default",
+		workspaceId: "no-such-workspace",
+		cwd: "/workspace/project",
+	});
+	assert.equal(unknown.status, 400);
+	assert.equal(unknown.body.error.code, "WORKSPACE_UNKNOWN");
+
+	const archivedHost = await createHost({
+		now: 10_000,
+		workspaceDefinition: (workspaceId) => ({
+			version: 2,
+			workspaceId,
+			name: workspaceId,
+			archived: workspaceId === "ws-archived",
+			cloudRoots: ["/workspace"],
+			roots: [],
+			tools: { allow: [], deny: [] },
+			permissionPreset: null,
+			approvalPolicy: null,
+		}),
+	});
+	const archived = await archivedHost.callRoute("POST", "/_astronexus/domains/sessions", {
+		domainId: "default",
+		workspaceId: "ws-archived",
+		cwd: "/workspace/project",
+	});
+	assert.equal(archived.status, 409);
+	assert.equal(archived.body.error.code, "WORKSPACE_ARCHIVED");
+});
+
+test("owner session creation validates the workspace cwd and maps the DSH workspace request separately", async () => {
+	const workspaces = new Map([["dsh-1", { id: "dsh-1", path: "/workspace/dsh" }]]);
 	const host = await createHost({
 		now: 10_000,
 		workspaceRegistry: { get: (id) => workspaces.get(id) },
-		config: {
-			domains: [
-				{
-					id: "scoped",
-					defaultMode: "build",
-					allowedModes: ["build"],
-					workspaceRoots: ["/srv/allowed"],
-				},
-				{
-					id: "bad-roots",
-					defaultMode: "build",
-					allowedModes: ["build"],
-					workspaceRoots: ["relative/root"],
-				},
-			],
-		},
+		validateSessionCwd: (_workspaceId, cwd) => (typeof cwd === "string" && cwd.startsWith("/workspace")
+			? { ok: true }
+			: { ok: false, code: "WORKSPACE_CWD_DENIED", reason: "outside big workspace cloudRoots" }),
 	});
-
-	const allowedCwd = await host.callRoute("POST", "/_astronexus/domains/sessions", {
-		domainId: "scoped",
-		cwd: "/srv/allowed/project",
+	const denied = await host.callRoute("POST", "/_astronexus/domains/sessions", {
+		domainId: "default",
+		cwd: "/outside/project",
 	});
-	assert.equal(allowedCwd.status, 200);
-	assert.equal(host.sessionController.requests.at(-1).cwd, "/srv/allowed/project");
-	assert.equal(
-		host.agents.get(allowedCwd.body.sessionId).session.header.cwd,
-		"/srv/allowed/project",
-	);
+	assert.equal(denied.status, 403);
+	assert.equal(denied.body.error.code, "WORKSPACE_CWD_DENIED");
 
-	const deniedCwd = await host.callRoute("POST", "/_astronexus/domains/sessions", {
-		domainId: "scoped",
-		cwd: "/srv/outside/project",
-	});
-	assert.equal(deniedCwd.status, 403);
-	assert.equal(deniedCwd.body.error.code, "DOMAIN_WORKSPACE_ROOT_DENIED");
-
-	// DSH's default directory is not visible to this route, so a restricted domain cannot let
-	// session creation pick it implicitly.
-	const missingTarget = await host.callRoute("POST", "/_astronexus/domains/sessions", {
-		domainId: "scoped",
-	});
-	assert.equal(missingTarget.status, 400);
-	assert.equal(missingTarget.body.error.code, "DOMAIN_WORKSPACE_ROOT_REQUIRED");
-
-	const allowedWorkspace = await host.callRoute("POST", "/_astronexus/domains/sessions", {
-		domainId: "scoped",
-		workspaceId: "ws-ok",
-	});
-	assert.equal(allowedWorkspace.status, 200);
-	assert.equal(host.sessionController.requests.at(-1).workspaceId, "ws-ok");
-	assert.equal(
-		host.agents.get(allowedWorkspace.body.sessionId).session.header.cwd,
-		"/srv/allowed/ws",
-	);
-
-	const deniedWorkspace = await host.callRoute("POST", "/_astronexus/domains/sessions", {
-		domainId: "scoped",
-		workspaceId: "ws-out",
-	});
-	assert.equal(deniedWorkspace.status, 403);
-	assert.equal(deniedWorkspace.body.error.code, "DOMAIN_WORKSPACE_ROOT_DENIED");
-
-	const missingWorkspace = await host.callRoute("POST", "/_astronexus/domains/sessions", {
-		domainId: "scoped",
-		workspaceId: "ws-missing",
-	});
-	assert.equal(missingWorkspace.status, 409);
-	assert.equal(missingWorkspace.body.error.code, "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE");
-
-	// A root entry that is not an absolute path is not silently ignored: the whole policy is
-	// unusable and the request fails closed.
-	const badRoots = await host.callRoute("POST", "/_astronexus/domains/sessions", {
-		domainId: "bad-roots",
-		cwd: "/srv/allowed/project",
-	});
-	assert.equal(badRoots.status, 403);
-	assert.equal(badRoots.body.error.code, "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE");
-
-	// Denied requests must not reach DSH's session controller (only the two allowed ones did).
-	assert.equal(host.sessionController.requests.length, 2);
-	const entries = await auditEntries(host.dbPath);
-	assert.ok(
-		entries.some(
-			(entry) =>
-				entry.action === "domain.session.create"
-				&& entry.outcome === "denied"
-				&& entry.detail.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
-		),
-	);
-	assert.ok(
-		entries.some(
-			(entry) =>
-				entry.action === "domain.session.create"
-				&& entry.outcome === "denied"
-				&& entry.detail.code === "DOMAIN_WORKSPACE_ROOT_REQUIRED",
-		),
-	);
-});
-
-test("owner workspaceRoots fail closed when a workspace reference cannot be resolved", async () => {
-	const host = await createHost({
-		now: 10_000,
-		config: {
-			domains: [
-				{
-					id: "scoped",
-					defaultMode: "build",
-					allowedModes: ["build"],
-					workspaceRoots: ["/srv/allowed"],
-				},
-			],
-		},
-	});
-	const response = await host.callRoute("POST", "/_astronexus/domains/sessions", {
-		domainId: "scoped",
+	const withDshWorkspace = await host.callRoute("POST", "/_astronexus/domains/sessions", {
+		domainId: "default",
 		workspaceId: "ws-1",
+		dshWorkspaceId: "dsh-1",
 	});
-	assert.equal(response.status, 503);
-	assert.equal(response.body.error.code, "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE");
-	assert.equal(host.sessionController.requests.length, 0);
+	assert.equal(withDshWorkspace.status, 200);
+	assert.equal(withDshWorkspace.body.workspaceId, "ws-1");
+	assert.equal(host.sessionController.requests.at(-1).workspaceId, "dsh-1");
+	assert.equal(host.agents.get(withDshWorkspace.body.sessionId).session.header.cwd, "/workspace/dsh");
+
+	const conflict = await host.callRoute("POST", "/_astronexus/domains/sessions", {
+		domainId: "default",
+		cwd: "/workspace/project",
+		dshWorkspaceId: "dsh-1",
+	});
+	assert.equal(conflict.status, 400);
+	assert.equal(conflict.body.error.code, "INVALID_BODY");
 });
 
-test("owner workspaceRoots canonicalize symlinks before allowing a session directory", async () => {
-	const base = mkdtempSync(join(tmpdir(), "astronexus-domain-roots-"));
-	const root = join(base, "allowed");
-	const outside = join(base, "outside");
-	mkdirSync(root);
-	mkdirSync(outside);
-	symlinkSync(outside, join(root, "link"), "dir");
-	try {
-		const host = await createHost({
-			now: 10_000,
-			config: {
-				domains: [
-					{
-						id: "scoped",
-						defaultMode: "build",
-						allowedModes: ["build"],
-						workspaceRoots: [root],
-					},
-				],
-			},
-		});
-		const escaped = await host.callRoute("POST", "/_astronexus/domains/sessions", {
-			domainId: "scoped",
-			cwd: join(root, "link", "project"),
-		});
-		assert.equal(escaped.status, 403);
-		assert.equal(escaped.body.error.code, "DOMAIN_WORKSPACE_ROOT_DENIED");
-		const inside = await host.callRoute("POST", "/_astronexus/domains/sessions", {
-			domainId: "scoped",
-			cwd: join(root, "project"),
-		});
-		assert.equal(inside.status, 200);
-	} finally {
-		rmSync(base, { recursive: true, force: true });
-	}
-});
+test("owner session creation rejects removed agentPreset and requires a workspace service", async () => {
+	const host = await createHost({ now: 10_000 });
+	const rejected = await host.callRoute("POST", "/_astronexus/domains/sessions", {
+		domainId: "default",
+		cwd: "/workspace/project",
+		agentPreset: "standard",
+	});
+	assert.equal(rejected.status, 400);
+	assert.equal(rejected.body.error.code, "INVALID_BODY");
 
-test("native ordinary new sessions enforce workspaceRoots and fail closed on missing cwd", async () => {
-	const base = mkdtempSync(join(tmpdir(), "astronexus-native-roots-"));
-	const root = join(base, "allowed");
-	const outside = join(base, "outside");
-	mkdirSync(root);
-	mkdirSync(outside);
-	try {
-		const host = await createHost({
-			now: 10_000,
-			config: {
-				defaultDomainId: "scoped",
-				domains: [
-					{
-						id: "scoped",
-						defaultMode: "build",
-						allowedModes: ["build"],
-						workspaceRoots: [root],
-					},
-				],
-			},
-		});
-		const allowed = await host.createSession({ cwd: join(root, "project") });
-		assert.equal(host.domains.sessionDomain(allowed.sessionId).domainId, "scoped");
-		assert.equal(host.agents.get(allowed.sessionId).session.header.cwd, join(root, "project"));
-
-		await assert.rejects(
-			host.createSession({ cwd: join(outside, "project") }),
-			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
-		);
-		assert.equal(host.sessionController.requests.at(-1).cwd, join(outside, "project"));
-
-		// A native ordinary session without a cwd cannot be admitted to a restricted domain.
-		assert.throws(
-			() => host.emit("session/created", makeSession("native-missing-cwd", { createdAt: 20_000 })),
-			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_REQUIRED",
-		);
-	} finally {
-		rmSync(base, { recursive: true, force: true });
-	}
-});
-
-test("native fork, schedule and subagent sessions enforce inherited domain workspaceRoots", async () => {
-	const base = mkdtempSync(join(tmpdir(), "astronexus-native-inherited-"));
-	const root = join(base, "allowed");
-	const outside = join(base, "outside");
-	mkdirSync(root);
-	mkdirSync(outside);
-	try {
-		const host = await createHost({
-			now: 10_000,
-			config: {
-				domains: [
-					{
-						id: "scoped",
-						defaultMode: "build",
-						allowedModes: ["build"],
-						workspaceRoots: [root],
-					},
-				],
-			},
-		});
-		seedBinding(host.dbPath, {
-			sessionId: "parent",
-			domainId: "scoped",
-			source: "owner",
-		});
-		host.emit(
-			"session/created",
-			makeSession("parent", { createdAt: 20_000, cwd: join(root, "project") }),
-		);
-
-		// Ordinary fork: the DSH patch pre-binds the child and its header has no parent link.
-		host.domains.inheritFork("fork-allowed", "parent");
-		host.emit(
-			"session/created",
-			makeSession("fork-allowed", { createdAt: 20_000, cwd: join(root, "project") }),
-		);
-		assert.equal(host.domains.sessionDomain("fork-allowed").source, "fork");
-
-		host.domains.inheritFork("fork-denied", "parent");
-		assert.throws(
-			() =>
-				host.emit(
-					"session/created",
-					makeSession("fork-denied", { createdAt: 20_000, cwd: join(outside, "project") }),
-				),
-			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
-		);
-
-		// Schedule `new`/`new_once`: the schedule patch pre-binds the reserved session id.
-		host.domains.bindSchedule("schedule-1", "parent");
-		host.domains.inheritSchedule("schedule-allowed", "schedule-1");
-		host.emit(
-			"session/created",
-			makeSession("schedule-allowed", { createdAt: 20_000, cwd: join(root, "project") }),
-		);
-		assert.equal(host.domains.sessionDomain("schedule-allowed").source, "schedule");
-
-		host.domains.inheritSchedule("schedule-denied", "schedule-1");
-		assert.throws(
-			() =>
-				host.emit(
-					"session/created",
-					makeSession("schedule-denied", { createdAt: 20_000, cwd: join(outside, "project") }),
-				),
-			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
-		);
-
-		// Subagents inherit through SessionHeader.parentSession.
-		host.emit(
-			"session/created",
-			makeSession("subagent-allowed", {
-				createdAt: 20_000,
-				cwd: join(root, "project"),
-				origin: "subagent",
-				parentSession: "parent",
-			}),
-		);
-		assert.equal(host.domains.sessionDomain("subagent-allowed").source, "subagent");
-
-		assert.throws(
-			() =>
-				host.emit(
-					"session/created",
-					makeSession("subagent-denied", {
-						createdAt: 20_000,
-						cwd: join(outside, "project"),
-						origin: "subagent",
-						parentSession: "parent",
-					}),
-				),
-			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
-		);
-
-		// Missing cwd on an inherited restricted domain fails closed too.
-		host.domains.inheritFork("fork-missing-cwd", "parent");
-		assert.throws(
-			() =>
-				host.emit(
-					"session/created",
-					makeSession("fork-missing-cwd", { createdAt: 20_000 }),
-				),
-			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_REQUIRED",
-		);
-
-		// The unrestricted default domain is unaffected, including a session without a cwd.
-		host.emit("session/created", makeSession("default-session", { createdAt: 20_000 }));
-		assert.equal(host.domains.sessionDomain("default-session").domainId, "default");
-	} finally {
-		rmSync(base, { recursive: true, force: true });
-	}
-});
-
-test("native workspaceRoots canonicalize symlinks before admitting a session", async () => {
-	const base = mkdtempSync(join(tmpdir(), "astronexus-native-symlink-"));
-	const root = join(base, "allowed");
-	const outside = join(base, "outside");
-	mkdirSync(root);
-	mkdirSync(outside);
-	symlinkSync(outside, join(root, "link"), "dir");
-	try {
-		const host = await createHost({
-			now: 10_000,
-			config: {
-				defaultDomainId: "scoped",
-				domains: [
-					{
-						id: "scoped",
-						defaultMode: "build",
-						allowedModes: ["build"],
-						workspaceRoots: [root],
-					},
-				],
-			},
-		});
-		assert.throws(
-			() =>
-				host.emit(
-					"session/created",
-					makeSession("symlink-escape", {
-						createdAt: 20_000,
-						cwd: join(root, "link", "project"),
-					}),
-				),
-			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
-		);
-		host.emit(
-			"session/created",
-			makeSession("symlink-inside", { createdAt: 20_000, cwd: join(root, "project") }),
-		);
-		assert.equal(host.domains.sessionDomain("symlink-inside").domainId, "scoped");
-	} finally {
-		rmSync(base, { recursive: true, force: true });
-	}
-});
-
-test("an existing restricted-domain session outside its roots is blocked from every tool", async () => {
-	const base = mkdtempSync(join(tmpdir(), "astronexus-native-guard-"));
-	const root = join(base, "allowed");
-	const outside = join(base, "outside");
-	mkdirSync(root);
-	mkdirSync(outside);
-	try {
-		const host = await createHost({
-			now: 10_000,
-			config: {
-				domains: [
-					{
-						id: "scoped",
-						defaultMode: "build",
-						allowedModes: ["build"],
-						workspaceRoots: [root],
-					},
-				],
-			},
-		});
-		seedBinding(host.dbPath, {
-			sessionId: "restored-outside",
-			domainId: "scoped",
-			source: "owner",
-		});
-		const restored = makeSession("restored-outside", {
-			createdAt: 20_000,
-			cwd: join(outside, "project"),
-		});
-		const restoredAgent = { id: restored.id, session: restored };
-		host.agents.byId.set(restored.id, restoredAgent);
-		// Simulate a session that was already live/restored before the creation hook could veto.
-		assert.equal(
-			host.guards[0]({ agent: restoredAgent, name: "read" }).info.code,
-			"DOMAIN_WORKSPACE_ROOT_DENIED",
-		);
-		assert.equal(
-			host.guards[0]({ agent: restoredAgent, name: "bash" }).info.code,
-			"DOMAIN_WORKSPACE_ROOT_DENIED",
-		);
-
-		seedBinding(host.dbPath, {
-			sessionId: "restored-inside",
-			domainId: "scoped",
-			source: "owner",
-		});
-		const inside = makeSession("restored-inside", {
-			createdAt: 20_000,
-			cwd: join(root, "project"),
-		});
-		const insideAgent = { id: inside.id, session: inside };
-		host.agents.byId.set(inside.id, insideAgent);
-		assert.equal(host.guards[0]({ agent: insideAgent, name: "read" }), undefined);
-	} finally {
-		rmSync(base, { recursive: true, force: true });
-	}
-});
-
-test("owner quarantine resolution into a restricted domain stays subject to workspaceRoots", async () => {
-	const base = mkdtempSync(join(tmpdir(), "astronexus-resolve-roots-"));
-	const root = join(base, "allowed");
-	const outside = join(base, "outside");
-	mkdirSync(root);
-	mkdirSync(outside);
-	try {
-		const host = await createHost({
-			now: 10_000,
-			config: {
-				domains: [
-					{
-						id: "scoped",
-						defaultMode: "build",
-						allowedModes: ["build"],
-						workspaceRoots: [root],
-					},
-				],
-			},
-		});
-		for (const [sessionId, cwd] of [
-			["resolved-outside", join(outside, "project")],
-			["resolved-inside", join(root, "project")],
-		]) {
-			const session = makeSession(sessionId, {
-				createdAt: 20_000,
-				isSeeded: true,
-				cwd,
-			});
-			host.emit("session/created", session);
-			assert.equal(host.domains.sessionDomain(sessionId).domainId, "quarantine");
-			const response = await host.callRoute("POST", "/_astronexus/domains/resolve", {
-				sessionId,
-				domainId: "scoped",
-			});
-			assert.equal(response.status, 200);
-			const agent = { id: sessionId, session };
-			host.agents.byId.set(sessionId, agent);
-			if (sessionId === "resolved-outside") {
-				assert.equal(
-					host.guards[0]({ agent, name: "read" }).info.code,
-					"DOMAIN_WORKSPACE_ROOT_DENIED",
-				);
-			} else {
-				assert.equal(host.guards[0]({ agent, name: "read" }), undefined);
-			}
-		}
-	} finally {
-		rmSync(base, { recursive: true, force: true });
-	}
+	host.services.delete("astronexusWorkspaces");
+	const unavailable = await host.callRoute("POST", "/_astronexus/domains/sessions", {
+		domainId: "default",
+		cwd: "/workspace/project",
+	});
+	assert.equal(unavailable.status, 503);
+	assert.equal(unavailable.body.error.code, "WORKSPACE_UNAVAILABLE");
 });
 
 test("owner route verifies the returned session id and rejects a mismatch", async () => {
@@ -1406,23 +1023,26 @@ test("owner route verifies the returned session id and rejects a mismatch", asyn
 	assert.equal(preBound.source, "owner");
 });
 
-test("owner session creation applies a plan default through the plan command", async () => {
+test("owner session creation preflights workspace permission defaults", async () => {
 	const host = await createHost({
 		now: 10_000,
-		config: {
-			domains: [
-				{ id: "plan-domain", defaultMode: "plan", allowedModes: ["plan", "chat", "build"] },
-			],
+		workspaceDefinition: {
+			version: 2,
+			workspaceId: "ws-1",
+			name: "ws-1",
+			archived: false,
+			cloudRoots: ["/workspace"],
+			roots: [],
+			tools: { allow: [], deny: [] },
+			permissionPreset: "not-configured",
+			approvalPolicy: null,
 		},
 	});
 	const response = await host.callRoute("POST", "/_astronexus/domains/sessions", {
-		domainId: "plan-domain",
+		domainId: "default",
 	});
-	assert.equal(response.status, 200);
-	assert.equal(response.body.mode, "plan");
-	const agent = host.agents.get(response.body.sessionId);
-	assert.equal(agent.session.planState.active, true);
-	assert.equal(host.mode.get(agent).mode, "plan");
+	assert.equal(response.status, 400);
+	assert.equal(response.body.error.code, "WORKSPACE_PERMISSION_PRESET_UNKNOWN");
 });
 
 test("owner quarantine resolution is single-transition and audited", async () => {
@@ -1559,9 +1179,7 @@ test("identity registers domain_list, domain_session_create and domain_resolve",
 				{
 					id: "oss-code",
 					label: "Open-source code",
-					defaultMode: "chat",
-					allowedModes: ["chat", "build"],
-					tools: { deny: ["bash"] },
+					tools: { deny: ["memory_search"] },
 					autoMemory: false,
 				},
 			],
@@ -1583,13 +1201,7 @@ test("domain_list is read-only, reports the current domain and policy without ap
 				{
 					id: "oss-code",
 					label: "Open-source code",
-					defaultMode: "chat",
-					allowedModes: ["chat", "build"],
-					agentPreset: "standard",
-					permissionPreset: "read-only",
-					approvalPolicy: "ask",
-					workspaceRoots: ["/srv/allowed"],
-					tools: { deny: ["bash"] },
+					tools: { deny: ["memory_search"] },
 					autoMemory: false,
 				},
 			],
@@ -1612,20 +1224,25 @@ test("domain_list is read-only, reports the current domain and policy without ap
 	assert.equal(listed.supportsSessionDomainInheritance, true);
 	const domain = listed.domains.find((entry) => entry.id === "oss-code");
 	assert.equal(domain.label, "Open-source code");
-	assert.deepEqual(domain.allowedModes, ["chat", "build"]);
-	assert.deepEqual(domain.workspaceRoots, ["/srv/allowed"]);
-	assert.deepEqual(domain.tools, { allow: [], deny: ["bash"] });
+	assert.deepEqual(domain.tools, { allow: [], deny: ["memory_search"] });
 	assert.equal(domain.autoMemory, false);
-	assert.equal(domain.agentPreset, "standard");
-	assert.equal(domain.permissionPreset, "read-only");
-	assert.equal(domain.approvalPolicy, "ask");
+	for (const removed of [
+		"defaultMode",
+		"allowedModes",
+		"agentPreset",
+		"permissionPreset",
+		"approvalPolicy",
+		"workspaceRoots",
+	]) {
+		assert.equal(removed in domain, false, `${removed} must not be returned`);
+	}
 });
 
 test("mutating domain tools ask the owner and fail closed without an answerer or on denial", async () => {
 	const host = await createHost({
 		now: 10_000,
 		config: {
-			domains: [{ id: "oss-code", defaultMode: "build", allowedModes: ["build"] }],
+			domains: [{ id: "oss-code" }],
 		},
 	});
 	const session = makeSession("approval-actor", { createdAt: 20_000 });
@@ -1677,118 +1294,115 @@ test("mutating domain tools ask the owner and fail closed without an answerer or
 	assert.equal(host.sessionController.requests.length, requestsBefore + 1);
 });
 
-test("domain_session_create binds a new session, enforces workspaceRoots and never switches the actor", async () => {
-	const base = mkdtempSync(join(tmpdir(), "astronexus-domain-tool-roots-"));
-	const root = join(base, "allowed");
-	const outside = join(base, "outside");
-	mkdirSync(root);
-	mkdirSync(outside);
-	try {
-		const host = await createHost({
-			now: 10_000,
-			config: {
-				domains: [
-					{
-						id: "scoped",
-						defaultMode: "chat",
-						allowedModes: ["chat", "build"],
-						agentPreset: "standard",
-						permissionPreset: "read-only",
-						approvalPolicy: "ask",
-						workspaceRoots: [root],
-					},
-					{ id: "archived", defaultMode: "build", allowedModes: ["build"], archived: true },
-				],
-			},
-		});
-		const actorSession = makeSession("actor", { createdAt: 20_000 });
-		const actorAgent = attachSession(host, actorSession);
-		const actorBindingBefore = host.domains.sessionDomain("actor");
-		assert.equal(actorBindingBefore.domainId, "default");
+test("domain_session_create binds both axes, supports workspace inheritance/selection and never switches the actor", async () => {
+	const host = await createHost({
+		now: 10_000,
+		workspaceDefinition: (workspaceId) => ({
+			version: 2,
+			workspaceId,
+			name: workspaceId,
+			archived: false,
+			cloudRoots: ["/allowed"],
+			roots: [],
+			tools: { allow: [], deny: [] },
+			permissionPreset: workspaceId === "ws-1" ? "read-only" : null,
+			approvalPolicy: workspaceId === "ws-1" ? "ask" : null,
+		}),
+		validateSessionCwd: (_workspaceId, cwd) => (
+			typeof cwd === "string" && (cwd === "/allowed" || cwd.startsWith("/allowed/"))
+				? { ok: true }
+				: { ok: false, code: "WORKSPACE_CWD_DENIED", reason: "outside big workspace cloudRoots" }
+		),
+		config: {
+			domains: [{ id: "scoped" }, { id: "archived", archived: true }],
+		},
+	});
+	const actorSession = makeSession("actor", { createdAt: 20_000, cwd: "/allowed/actor" });
+	const actorAgent = attachSession(host, actorSession);
+	assert.equal(host.domains.sessionDomain("actor").domainId, "default");
 
-		const created = await host.tools.domain_session_create.execute(
-			{ domainId: "scoped", cwd: join(root, "project") },
+	// No workspaceId: the new session inherits the calling session's big workspace.
+	const created = await host.tools.domain_session_create.execute(
+		{ domainId: "scoped", cwd: "/allowed/project" },
+		{ agent: actorAgent },
+	);
+	assert.match(created.sessionId, /^session-/);
+	assert.notEqual(created.sessionId, actorSession.id);
+	assert.equal(created.domainId, "scoped");
+	assert.equal(created.workspaceId, "ws-1");
+	assert.equal(created.mode, "build");
+	assert.equal("agentPreset" in created, false);
+	const binding = host.domains.sessionDomain(created.sessionId);
+	assert.equal(binding.domainId, "scoped");
+	assert.equal(binding.source, "owner");
+	assert.equal(host.workspaceService.sessionWorkspace(created.sessionId).workspaceId, "ws-1");
+	const createdAgent = host.agents.get(created.sessionId);
+	assert.equal(host.mode.get(createdAgent).mode, "build");
+	assert.deepEqual(host.permissionPresets.calls.at(-1), {
+		sessionId: created.sessionId,
+		preset: "read-only",
+	});
+	assert.deepEqual(host.approval.policies.at(-1), {
+		sessionId: created.sessionId,
+		policy: "ask",
+	});
+
+	// The actor keeps both of its original bindings; no tool argument can rebind it.
+	assert.equal(host.domains.sessionDomain("actor").domainId, "default");
+	assert.equal(host.workspaceService.sessionWorkspace("actor").workspaceId, "ws-1");
+
+	// An explicit big-workspace selection is honored and pre-bound on all three ids.
+	const selected = await host.tools.domain_session_create.execute(
+		{ domainId: "scoped", workspaceId: "ws-2", cwd: "/allowed/other" },
+		{ agent: actorAgent },
+	);
+	assert.equal(selected.domainId, "scoped");
+	assert.equal(selected.workspaceId, "ws-2");
+	assert.equal(selected.mode, "build");
+	assert.equal(host.workspaceService.sessionWorkspace(selected.sessionId).workspaceId, "ws-2");
+
+	await assert.rejects(
+		host.tools.domain_session_create.execute(
+			{ domainId: "scoped", cwd: "/outside/project" },
 			{ agent: actorAgent },
-		);
-		assert.match(created.sessionId, /^session-/);
-		assert.notEqual(created.sessionId, actorSession.id);
-		assert.equal(created.domainId, "scoped");
-		assert.equal(created.mode, "chat");
-		assert.equal(created.agentPreset, "standard");
-		const binding = host.domains.sessionDomain(created.sessionId);
-		assert.equal(binding.domainId, "scoped");
-		assert.equal(binding.source, "owner");
-		const createdAgent = host.agents.get(created.sessionId);
-		assert.equal(host.mode.get(createdAgent).mode, "chat");
-		assert.deepEqual(host.permissionPresets.calls.at(-1), {
-			sessionId: created.sessionId,
-			preset: "read-only",
-		});
-		assert.deepEqual(host.approval.policies.at(-1), {
-			sessionId: created.sessionId,
-			policy: "ask",
-		});
+		),
+		(error) => error.code === "WORKSPACE_CWD_DENIED",
+	);
+	await assert.rejects(
+		host.tools.domain_session_create.execute({ domainId: "missing" }, { agent: actorAgent }),
+		(error) => error.code === "DOMAIN_UNKNOWN",
+	);
+	await assert.rejects(
+		host.tools.domain_session_create.execute({ domainId: "archived" }, { agent: actorAgent }),
+		(error) => error.code === "DOMAIN_ARCHIVED",
+	);
 
-		// The actor keeps its original domain; no tool argument can rebind it.
-		assert.equal(host.domains.sessionDomain("actor").domainId, "default");
-		assert.equal(host.mode.get(actorAgent).domainId, "default");
-
-		await assert.rejects(
-			host.tools.domain_session_create.execute(
-				{ domainId: "scoped", cwd: join(outside, "project") },
-				{ agent: actorAgent },
-			),
-			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_DENIED",
-		);
-		await assert.rejects(
-			host.tools.domain_session_create.execute({ domainId: "scoped" }, { agent: actorAgent }),
-			(error) => error.code === "DOMAIN_WORKSPACE_ROOT_REQUIRED",
-		);
-		await assert.rejects(
-			host.tools.domain_session_create.execute(
-				{ domainId: "scoped", cwd: join(root, "project"), agentPreset: "other" },
-				{ agent: actorAgent },
-			),
-			(error) => error.code === "DOMAIN_AGENT_PRESET_MISMATCH",
-		);
-		await assert.rejects(
-			host.tools.domain_session_create.execute({ domainId: "missing" }, { agent: actorAgent }),
-			(error) => error.code === "DOMAIN_UNKNOWN",
-		);
-		await assert.rejects(
-			host.tools.domain_session_create.execute({ domainId: "archived" }, { agent: actorAgent }),
-			(error) => error.code === "DOMAIN_ARCHIVED",
-		);
-
-		// Only the one valid call reached DSH's session controller.
-		assert.equal(host.sessionController.requests.length, 1);
-		const entries = await auditEntries(host.dbPath);
-		const toolAudit = entries.find(
-			(entry) => entry.action === "domain.session.create" && entry.outcome === "ok",
-		);
-		assert.ok(toolAudit);
-		assert.equal(toolAudit.actor, "owner");
-		assert.equal(toolAudit.detail.via, "tool");
-		assert.equal(toolAudit.detail.actorSessionId, "actor");
-		assert.ok(
-			entries.some(
-				(entry) =>
-					entry.action === "domain.session.create"
-					&& entry.outcome === "denied"
-					&& entry.detail.code === "DOMAIN_WORKSPACE_ROOT_DENIED"
-					&& entry.detail.actorSessionId === "actor",
-			),
-		);
-	} finally {
-		rmSync(base, { recursive: true, force: true });
-	}
+	// Only the two valid calls reached DSH's session controller.
+	assert.equal(host.sessionController.requests.length, 2);
+	const entries = await auditEntries(host.dbPath);
+	const toolAudit = entries.find(
+		(entry) => entry.action === "domain.session.create" && entry.outcome === "ok",
+	);
+	assert.ok(toolAudit);
+	assert.equal(toolAudit.actor, "owner");
+	assert.equal(toolAudit.detail.via, "tool");
+	assert.equal(toolAudit.detail.actorSessionId, "actor");
+	assert.ok(
+		entries.some(
+			(entry) =>
+				entry.action === "domain.session.create"
+				&& entry.outcome === "denied"
+				&& entry.detail.code === "WORKSPACE_CWD_DENIED"
+				&& entry.detail.actorSessionId === "actor",
+		),
+	);
 });
 
 test("domain_resolve resolves another quarantine session once and never the current session", async () => {
 	const host = await createHost({
 		now: 10_000,
 		config: {
-			domains: [{ id: "closed-core", defaultMode: "build", allowedModes: ["build"] }],
+			domains: [{ id: "closed-core" }],
 		},
 	});
 	const actorSession = makeSession("resolve-actor", { createdAt: 20_000 });

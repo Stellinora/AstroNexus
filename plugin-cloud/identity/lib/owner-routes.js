@@ -15,13 +15,6 @@
 import { randomUUID } from "node:crypto";
 
 import { DomainBindingError } from "@astronexus/dsh-domain/identity/contracts.ts";
-import {
-  canonicalizeWorkspacePath,
-  canonicalizeWorkspaceRoots,
-  targetWithinWorkspaceRoots,
-  workspacePathStyle,
-  workspaceRootsUsable,
-} from "@astronexus/dsh-domain/identity/workspace-roots.ts";
 import { SqliteSessionOpsAuditStore } from "@astronexus/dsh-domain/session-ops/audit-store.ts";
 
 import {
@@ -97,7 +90,6 @@ function resolveDshWorkspacePath(ctx, workspaceId) {
 export function createDomainOwnerHandler({
   ctx,
   domainRuntime,
-  modeService,
   clock = () => Date.now(),
   dbPath,
   maxBodyBytes,
@@ -147,138 +139,138 @@ export function createDomainOwnerHandler({
     };
   }
 
-  function preflightDefaults(domain) {
-    if (domain.permissionPreset !== null) {
+  function requireBigWorkspaceService() {
+    const service = readService(ctx, "astronexusWorkspaces");
+    if (
+      !service
+      || typeof service.workspaceDefinition !== "function"
+      || typeof service.ownerBindSession !== "function"
+      || typeof service.defaultWorkspaceId !== "function"
+      || typeof service.sessionWorkspace !== "function"
+      || typeof service.validateSessionCwd !== "function"
+    ) {
+      throw new HttpError(503, "big workspace service is unavailable", "WORKSPACE_UNAVAILABLE");
+    }
+    return service;
+  }
+
+  function mapWorkspaceError(error) {
+    if (error instanceof HttpError) return error;
+    const code = error && typeof error.code === "string"
+      ? error.code
+      : "WORKSPACE_OPERATION_FAILED";
+    const message = error instanceof Error ? error.message : String(error);
+    if (code === "WORKSPACE_UNKNOWN") return new HttpError(400, message, code);
+    if (code === "WORKSPACE_UNAVAILABLE") return new HttpError(503, message, code);
+    return new HttpError(409, message, code);
+  }
+
+  /**
+   * Resolve the request's big workspace or the configured default. A missing default, unknown
+   * id or archived definition is a hard failure; a session never silently lands elsewhere.
+   */
+  function resolveBigWorkspace(service, requestedWorkspaceId) {
+    let workspaceId;
+    try {
+      workspaceId = typeof requestedWorkspaceId === "string" && requestedWorkspaceId.trim() !== ""
+        ? requestedWorkspaceId.trim()
+        : service.defaultWorkspaceId();
+    } catch (error) {
+      throw mapWorkspaceError(error);
+    }
+    if (typeof workspaceId !== "string" || workspaceId.trim() === "") {
+      throw new HttpError(409, "no default big workspace is available", "WORKSPACE_DEFAULT_UNAVAILABLE");
+    }
+    workspaceId = workspaceId.trim();
+    let workspace;
+    try {
+      workspace = service.workspaceDefinition(workspaceId);
+    } catch (error) {
+      throw mapWorkspaceError(error);
+    }
+    if (!workspace) {
+      throw new HttpError(400, `unknown big workspace: ${workspaceId}`, "WORKSPACE_UNKNOWN");
+    }
+    if (workspace.archived === true) {
+      throw new HttpError(409, `big workspace is archived: ${workspaceId}`, "WORKSPACE_ARCHIVED");
+    }
+    return { workspaceId, workspace };
+  }
+
+  function preflightWorkspaceDefaults(workspace) {
+    if (workspace.permissionPreset !== null && workspace.permissionPreset !== undefined) {
       const permissionPresets = readService(ctx, "permissionPresets");
       if (!permissionPresets || typeof permissionPresets.set !== "function") {
         throw new HttpError(
           503,
-          "the domain permission preset cannot be applied: permissionPresets is unavailable",
-          "DOMAIN_DEFAULTS_UNAVAILABLE",
+          "the workspace permission preset cannot be applied: permissionPresets is unavailable",
+          "WORKSPACE_DEFAULTS_UNAVAILABLE",
         );
       }
       const names = permissionPresets.names;
-      if (Array.isArray(names) && !names.includes(domain.permissionPreset)) {
+      if (Array.isArray(names) && !names.includes(workspace.permissionPreset)) {
         throw new HttpError(
           400,
-          `domain permissionPreset is not configured: ${domain.permissionPreset}`,
-          "DOMAIN_PERMISSION_PRESET_UNKNOWN",
+          `workspace permissionPreset is not configured: ${workspace.permissionPreset}`,
+          "WORKSPACE_PERMISSION_PRESET_UNKNOWN",
         );
       }
     }
-    if (domain.approvalPolicy !== null) {
+    if (workspace.approvalPolicy !== null && workspace.approvalPolicy !== undefined) {
       const approval = readService(ctx, "approval");
       if (!approval || typeof approval.setPolicy !== "function") {
         throw new HttpError(
           503,
-          "the domain approval policy cannot be applied: approval is unavailable",
-          "DOMAIN_DEFAULTS_UNAVAILABLE",
-        );
-      }
-    }
-    if (domain.defaultMode === "plan") {
-      const commands = readService(ctx, "commands");
-      if (!commands || typeof commands.execute !== "function") {
-        throw new HttpError(
-          503,
-          "the domain default plan mode cannot be applied: commands is unavailable",
-          "DOMAIN_DEFAULTS_UNAVAILABLE",
+          "the workspace approval policy cannot be applied: approval is unavailable",
+          "WORKSPACE_DEFAULTS_UNAVAILABLE",
         );
       }
     }
   }
 
-  async function applyDefaults(domain, sessionId) {
+  async function applyWorkspaceDefaults(workspace, sessionId) {
     const agent = readService(ctx, "agents")?.get?.(sessionId);
-    if (domain.permissionPreset !== null) {
+    if (workspace.permissionPreset !== null && workspace.permissionPreset !== undefined) {
       // The DSH Remote `permissionPresets/set` entry point is locked to product control
-      // (core/patches/0010); owner-created sessions apply the domain default through the
-      // service's internal setter, which is the same path the product uses everywhere else.
+      // (core/patches/0010); owner-created sessions apply the workspace policy through the
+      // service's internal setter, the same product-controlled path used everywhere else.
       if (!agent) {
         throw new Error("the created session has no live agent for its permission preset");
       }
-      readService(ctx, "permissionPresets").set(agent.session, domain.permissionPreset);
+      readService(ctx, "permissionPresets").set(agent.session, workspace.permissionPreset);
     }
-    if (domain.approvalPolicy !== null) {
+    if (workspace.approvalPolicy !== null && workspace.approvalPolicy !== undefined) {
       if (!agent) {
         throw new Error("the created session has no live agent for its approval policy");
       }
-      readService(ctx, "approval").setPolicy(agent, domain.approvalPolicy);
-    }
-    if (domain.defaultMode !== "build") {
-      if (!agent) {
-        throw new Error("the created session has no live agent for its default mode");
-      }
-      await modeService.applyDefault(agent, domain.defaultMode);
+      readService(ctx, "approval").setPolicy(agent, workspace.approvalPolicy);
     }
     return agent;
   }
 
-  /**
-   * Enforce a non-empty `workspaceRoots` policy for one owner-created session. The target is
-   * either the explicit local `cwd` or the directory behind a DSH Workspace reference. If
-   * neither is present, or the reference cannot be resolved, the request fails closed rather
-   * than letting DSH pick its default directory outside the domain roots.
-   */
-  async function checkSessionWorkspaceRoot(domain, cwd, workspaceId) {
-    const roots = domain.workspaceRoots;
-    if (!workspaceRootsUsable(roots)) {
-      return {
-        ok: false,
-        status: 403,
-        code: "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE",
-        message: `domain "${domain.id}" workspaceRoots must contain only absolute paths`,
-      };
+  function validateWorkspaceCwd(service, workspaceId, target) {
+    if (typeof service.validateSessionCwd !== "function") {
+      throw new HttpError(
+        503,
+        "the workspace cwd policy is unavailable",
+        "WORKSPACE_POLICY_UNAVAILABLE",
+      );
     }
-    let target;
-    if (cwd !== undefined) {
-      target = cwd;
-    } else if (workspaceId !== undefined) {
-      const resolved = resolveDshWorkspacePath(ctx, workspaceId);
-      if (!resolved.ok) {
-        return {
-          ok: false,
-          status: resolved.status,
-          code: "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE",
-          message: `domain "${domain.id}" workspaceRoots cannot be enforced for workspace "${workspaceId}": ${resolved.reason}`,
-        };
-      }
-      target = resolved.path;
-    } else {
-      return {
-        ok: false,
-        status: 400,
-        code: "DOMAIN_WORKSPACE_ROOT_REQUIRED",
-        message: `domain "${domain.id}" restricts workspaceRoots; provide cwd or workspaceId`,
-      };
+    let checked;
+    try {
+      checked = service.validateSessionCwd(workspaceId, target);
+    } catch (error) {
+      throw mapWorkspaceError(error);
     }
-    if (workspacePathStyle(target) === undefined) {
-      return {
-        ok: false,
-        status: 403,
-        code: "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE",
-        message: `domain "${domain.id}" workspaceRoots require an absolute session directory`,
-      };
+    if (!checked || checked.ok !== true) {
+      throw new HttpError(
+        403,
+        checked && typeof checked.reason === "string"
+          ? checked.reason
+          : "session directory is outside the big workspace cloudRoots",
+        checked && typeof checked.code === "string" ? checked.code : "WORKSPACE_CWD_DENIED",
+      );
     }
-    const canonicalRoots = await canonicalizeWorkspaceRoots(roots);
-    const canonicalTarget = await canonicalizeWorkspacePath(target);
-    if (canonicalRoots === undefined || canonicalTarget === undefined) {
-      return {
-        ok: false,
-        status: 403,
-        code: "DOMAIN_WORKSPACE_ROOT_UNRESOLVABLE",
-        message: `domain "${domain.id}" workspaceRoots could not be resolved safely`,
-      };
-    }
-    if (!targetWithinWorkspaceRoots(canonicalRoots, canonicalTarget)) {
-      return {
-        ok: false,
-        status: 403,
-        code: "DOMAIN_WORKSPACE_ROOT_DENIED",
-        message: `session directory "${target}" is outside the workspaceRoots of domain "${domain.id}"`,
-      };
-    }
-    return { ok: true, roots: canonicalRoots };
   }
 
   async function createSessionRoute(input, res, meta = {}) {
@@ -286,12 +278,12 @@ export function createDomainOwnerHandler({
     const domainId = textField(input, "domainId");
     const reason = optionalTextField(input, "reason");
     const cwd = optionalTextField(input, "cwd");
-    const workspaceId = optionalTextField(input, "workspaceId");
-    const requestedAgentPreset = optionalTextField(input, "agentPreset");
-    if (cwd !== undefined && workspaceId !== undefined) {
+    const requestedWorkspaceId = optionalTextField(input, "workspaceId");
+    const dshWorkspaceId = optionalTextField(input, "dshWorkspaceId");
+    if (cwd !== undefined && dshWorkspaceId !== undefined) {
       throw new HttpError(
         400,
-        "provide either cwd or workspaceId, not both",
+        "provide either cwd or dshWorkspaceId, not both",
         "INVALID_BODY",
       );
     }
@@ -316,25 +308,45 @@ export function createDomainOwnerHandler({
       });
       throw new HttpError(409, `domain is archived: ${domainId}`, "DOMAIN_ARCHIVED");
     }
-    if (
-      domain.agentPreset !== null
-      && requestedAgentPreset !== undefined
-      && requestedAgentPreset !== domain.agentPreset
-    ) {
+    if (input.agentPreset !== undefined) {
       recordAudit({
         actor: OWNER_ACTOR,
         action: "domain.session.create",
         outcome: "denied",
-        reason: reason ?? "agentPreset is fixed by the domain policy",
-        detail: { domainId, requestedAgentPreset, domainAgentPreset: domain.agentPreset },
+        reason: reason ?? "agentPreset is no longer accepted by identity-domain session creation",
+        detail: { domainId },
       });
       throw new HttpError(
-        409,
-        `domain "${domainId}" fixes agentPreset to "${domain.agentPreset}"`,
-        "DOMAIN_AGENT_PRESET_MISMATCH",
+        400,
+        "agentPreset is no longer accepted by identity-domain session creation; DSH agent presets are product defaults",
+        "INVALID_BODY",
       );
     }
-    const agentPreset = domain.agentPreset ?? requestedAgentPreset ?? null;
+
+    let workspaceService;
+    let workspaceId;
+    let workspace;
+    try {
+      workspaceService = requireBigWorkspaceService();
+      const selected = resolveBigWorkspace(workspaceService, requestedWorkspaceId);
+      workspaceId = selected.workspaceId;
+      workspace = selected.workspace;
+      preflightWorkspaceDefaults(workspace);
+    } catch (error) {
+      const mapped = mapWorkspaceError(error);
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "domain.session.create",
+        outcome: "error",
+        reason: reason ?? mapped.message,
+        detail: {
+          domainId,
+          ...(requestedWorkspaceId === undefined ? {} : { workspaceId: requestedWorkspaceId }),
+        },
+      });
+      throw mapped;
+    }
+
     const controller = readService(ctx, "sessionController");
     if (!controller || typeof controller.create !== "function") {
       recordAudit({
@@ -346,38 +358,41 @@ export function createDomainOwnerHandler({
       });
       throw new HttpError(503, "session creation service is unavailable", "DOMAIN_OPS_UNAVAILABLE");
     }
-    try {
-      preflightDefaults(domain);
-    } catch (error) {
-      recordAudit({
-        actor: OWNER_ACTOR,
-        action: "domain.session.create",
-        outcome: "error",
-        reason: error instanceof Error ? error.message : String(error),
-        detail: { domainId },
-      });
-      throw error;
-    }
 
-    let workspaceRoots;
-    if (domain.workspaceRoots.length > 0) {
-      const checked = await checkSessionWorkspaceRoot(domain, cwd, workspaceId);
-      if (!checked.ok) {
+    // Pre-validate the explicit target when one was supplied. Sessions created without a target
+    // are still checked by the workspace's session/created listener after DSH picks its cwd.
+    if (cwd !== undefined || dshWorkspaceId !== undefined) {
+      try {
+        let target = cwd;
+        if (dshWorkspaceId !== undefined) {
+          const resolved = resolveDshWorkspacePath(ctx, dshWorkspaceId);
+          if (!resolved.ok) {
+            throw new HttpError(
+              resolved.status === 503 ? 503 : 400,
+              `DSH workspace "${dshWorkspaceId}" cannot be resolved: ${resolved.reason}`,
+              "DSH_WORKSPACE_UNRESOLVED",
+            );
+          }
+          target = resolved.path;
+        }
+        validateWorkspaceCwd(workspaceService, workspaceId, target);
+      } catch (error) {
+        const mapped = mapWorkspaceError(error);
         recordAudit({
           actor: OWNER_ACTOR,
           action: "domain.session.create",
           outcome: "denied",
-          reason: reason ?? checked.message,
+          reason: reason ?? mapped.message,
           detail: {
             domainId,
-            code: checked.code,
+            workspaceId,
+            code: mapped.code,
             ...(cwd === undefined ? {} : { cwd }),
-            ...(workspaceId === undefined ? {} : { workspaceId }),
+            ...(dshWorkspaceId === undefined ? {} : { dshWorkspaceId }),
           },
         });
-        throw new HttpError(checked.status, checked.message, checked.code);
+        throw mapped;
       }
-      workspaceRoots = checked.roots;
     }
 
     const sessionId = `session-${randomUUID()}`;
@@ -399,12 +414,26 @@ export function createDomainOwnerHandler({
       });
       throw mapped ?? new HttpError(500, "domain pre-binding failed", "DOMAIN_BINDING_FAILED");
     }
+    // Pre-bind the workspace before creation as well. The UUID is fresh, so a conflict can
+    // only mean another actor incorrectly reused it; no session is created in that case.
+    try {
+      workspaceService.ownerBindSession(sessionId, workspaceId);
+    } catch (error) {
+      const mapped = mapWorkspaceError(error);
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "domain.session.create",
+        outcome: "error",
+        reason: reason ?? mapped.message,
+        detail: { domainId, workspaceId, sessionId },
+      });
+      throw mapped;
+    }
     let created;
     try {
       const request = { sessionId };
-      if (workspaceId !== undefined) request.workspaceId = workspaceId;
+      if (dshWorkspaceId !== undefined) request.workspaceId = dshWorkspaceId;
       else if (cwd !== undefined) request.cwd = cwd;
-      if (agentPreset !== null) request.agentPreset = agentPreset;
       created = await controller.create(request);
     } catch (error) {
       const mapped = mapControllerError(error);
@@ -471,42 +500,73 @@ export function createDomainOwnerHandler({
       );
     }
 
+    // Verify the workspace binding DSH actually sees. A missing or changed binding is a
+    // conflict; never silently bind the session to another workspace.
+    let workspaceBinding;
+    try {
+      workspaceBinding = workspaceService.sessionWorkspace(sessionId);
+    } catch (error) {
+      const mapped = mapWorkspaceError(error);
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "domain.session.create",
+        outcome: "error",
+        reason: reason ?? mapped.message,
+        detail: { domainId, workspaceId, sessionId },
+      });
+      throw mapped;
+    }
+    if (!workspaceBinding || workspaceBinding.workspaceId !== workspaceId) {
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "domain.session.create",
+        outcome: "conflict",
+        reason: reason ?? "created session was bound to another workspace",
+        detail: {
+          domainId,
+          workspaceId,
+          sessionId,
+          actualWorkspaceId: workspaceBinding ? workspaceBinding.workspaceId : null,
+        },
+      });
+      throw new HttpError(
+        409,
+        "created session was bound to another big workspace",
+        "WORKSPACE_BINDING_CONFLICT",
+      );
+    }
+
     // Defense in depth: DSH records the canonical cwd on the session header. Verify it when
-    // the created agent is readable, so a workspace directory that changed between the
-    // pre-check and create cannot slip an in-root request outside the policy.
-    if (workspaceRoots !== undefined) {
-      const agent = readService(ctx, "agents")?.get?.(sessionId);
-      if (agent) {
-        const headerCwd = agent.session?.header?.cwd;
-        const canonicalCreated = typeof headerCwd === "string"
-          ? await canonicalizeWorkspacePath(headerCwd)
-          : undefined;
-        if (
-          canonicalCreated === undefined
-          || !targetWithinWorkspaceRoots(workspaceRoots, canonicalCreated)
-        ) {
-          recordAudit({
-            actor: OWNER_ACTOR,
-            action: "domain.session.create",
-            outcome: "error",
-            reason: reason ?? "created session directory is outside the domain workspaceRoots",
-            detail: {
-              domainId,
-              sessionId,
-              cwd: typeof headerCwd === "string" ? headerCwd : null,
-            },
-          });
-          throw new HttpError(
-            409,
-            "created session directory is outside the domain workspaceRoots",
-            "DOMAIN_WORKSPACE_ROOT_MISMATCH",
-          );
-        }
+    // the created agent is readable, so a late directory choice cannot slip outside the
+    // workspace cloudRoots between the pre-check and creation.
+    const agent = readService(ctx, "agents")?.get?.(sessionId);
+    if (agent) {
+      try {
+        validateWorkspaceCwd(workspaceService, workspaceId, agent.session?.header?.cwd);
+      } catch (error) {
+        const mapped = error instanceof HttpError ? error : mapWorkspaceError(error);
+        recordAudit({
+          actor: OWNER_ACTOR,
+          action: "domain.session.create",
+          outcome: "error",
+          reason: reason ?? mapped.message,
+          detail: {
+            domainId,
+            workspaceId,
+            sessionId,
+            cwd: typeof agent.session?.header?.cwd === "string" ? agent.session.header.cwd : null,
+          },
+        });
+        throw new HttpError(
+          409,
+          "created session directory is outside the big workspace cloudRoots",
+          "WORKSPACE_CWD_MISMATCH",
+        );
       }
     }
 
     try {
-      await applyDefaults(domain, sessionId);
+      await applyWorkspaceDefaults(workspace, sessionId);
     } catch (error) {
       recordAudit({
         actor: OWNER_ACTOR,
@@ -517,8 +577,8 @@ export function createDomainOwnerHandler({
       });
       throw new HttpError(
         500,
-        "session was created and bound, but its domain defaults could not be applied",
-        "DOMAIN_DEFAULTS_FAILED",
+        "session was created and bound, but its workspace defaults could not be applied",
+        "WORKSPACE_DEFAULTS_FAILED",
       );
     }
 
@@ -530,16 +590,15 @@ export function createDomainOwnerHandler({
       ...(reason === undefined ? {} : { reason }),
       detail: {
         domainId,
-        agentPreset: created.agentPreset ?? null,
-        defaultMode: domain.defaultMode,
+        workspaceId,
       },
     });
     const payload = {
       ok: true,
       sessionId,
       domainId,
-      agentPreset: created.agentPreset ?? null,
-      mode: domain.defaultMode,
+      workspaceId,
+      mode: "build",
     };
     if (res !== undefined) sendJson(res, 200, payload);
     return payload;
@@ -653,7 +712,7 @@ export function createDomainOwnerHandler({
       }
     },
     // Shared with the model tools so owner HTTP and owner-approved tool calls execute the
-    // exact same validation, workspaceRoots, default-application and audit logic.
+    // exact same validation, binding, workspace-default and audit logic.
     list() {
       return listRoute();
     },

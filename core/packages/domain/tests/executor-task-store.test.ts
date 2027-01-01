@@ -88,6 +88,71 @@ test("origin session is kept across submit, claim, get, and report, and defaults
   }
 });
 
+test("big workspace id is kept across submit, claim, get, and report, and defaults to null", async () => {
+  const s = store();
+  try {
+    const bound = await s.submit({
+      agentId: AGENT,
+      objective: "需要大工作区",
+      originSessionId: "session-cloud-1",
+      workspaceId: "  ws-1  ",
+    });
+    assert.equal(bound.workspaceId, "ws-1");
+    assert.equal((await s.get(bound.taskId))?.workspaceId, "ws-1");
+
+    const [envelope] = await s.claim({ agentId: AGENT, capacity: 1, now: T0 + 1, leaseTtlMs: TTL });
+    assert.equal(envelope?.workspaceId, "ws-1");
+    const done = await s.report(
+      envelope!.lease.leaseId,
+      { kind: "done", summary: "ok" },
+      T0 + 2,
+    );
+    assert.equal(done.workspaceId, "ws-1");
+
+    const plain = await s.submit({ agentId: AGENT, objective: "旧任务" });
+    assert.equal(plain.workspaceId, null);
+    const [plainEnvelope] = await s.claim({ agentId: AGENT, capacity: 1, now: T0 + 3, leaseTtlMs: TTL });
+    assert.equal(plainEnvelope?.workspaceId, null);
+    await assert.rejects(
+      () => s.submit({ agentId: AGENT, objective: "bad", workspaceId: "  " }),
+      /workspaceId must be a non-empty string/,
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+test("a live dedupe key cannot be reused from another big workspace", async () => {
+  const s = store();
+  try {
+    const first = await s.submit({
+      agentId: AGENT,
+      objective: "same work",
+      dedupeKey: "shared-key",
+      workspaceId: "ws-1",
+    });
+    const replay = await s.submit({
+      agentId: AGENT,
+      objective: "same work",
+      dedupeKey: "shared-key",
+      workspaceId: "ws-1",
+    });
+    assert.equal(replay.taskId, first.taskId);
+    await assert.rejects(
+      () =>
+        s.submit({
+          agentId: AGENT,
+          objective: "same work",
+          dedupeKey: "shared-key",
+          workspaceId: "ws-2",
+        }),
+      /dedupeKey belongs to another workspace/,
+    );
+  } finally {
+    await s.close();
+  }
+});
+
 test("claim grants one lease, counts the attempt, and orders oldest first", async () => {
   const s = store();
   try {

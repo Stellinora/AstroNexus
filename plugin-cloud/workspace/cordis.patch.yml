@@ -6,3 +6,7 @@
         # the filesystem root. Keep the trust-store metadata in the mounted
         # DSH_HOME volume so it survives container replacement.
         storeRoot: /home/dsh/.dsh/workspaces
+        # 首次部署还没有任何工作区时，用 DSH 默认会话目录（镜像里是 /workspace）
+        # 建一个最小默认工作区，否则双绑定会让所有新会话都无法创建。设备根和工具
+        # 策略都为空，不会额外授予能力；已有工作区或 legacy 映射时不会触发。
+        bootstrapDefaultWorkspace: true

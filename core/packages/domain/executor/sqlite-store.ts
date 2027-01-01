@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS task (
   task_id TEXT PRIMARY KEY,
   agent_id TEXT NOT NULL,
   project_id TEXT,
+  workspace_id TEXT,
   domain_id TEXT NOT NULL DEFAULT 'default',
   objective TEXT NOT NULL,
   requires_json TEXT NOT NULL DEFAULT '[]',
@@ -107,6 +108,7 @@ CREATE INDEX IF NOT EXISTS task_log_task ON task_log(task_id, id);
  * the migration is a guarded ALTER rather than a table rewrite.
  */
 const TASK_ADDED_COLUMNS: readonly { readonly name: string; readonly sql: string }[] = [
+  { name: "workspace_id", sql: "ALTER TABLE task ADD COLUMN workspace_id TEXT" },
   { name: "origin_session_id", sql: "ALTER TABLE task ADD COLUMN origin_session_id TEXT" },
   { name: "cwd", sql: "ALTER TABLE task ADD COLUMN cwd TEXT" },
   { name: "workspace_target_json", sql: "ALTER TABLE task ADD COLUMN workspace_target_json TEXT" },
@@ -119,6 +121,7 @@ interface TaskRow {
   task_id: string;
   agent_id: string;
   project_id: string | null;
+  workspace_id: string | null;
   domain_id: string;
   objective: string;
   requires_json: string;
@@ -228,6 +231,7 @@ export class SqliteTaskStore implements TaskStore {
     const origin = normalizeOrigin(input.origin);
     const model = normalizeOptionalLabel(input.model, "model");
     const provider = normalizeOptionalLabel(input.provider, "provider");
+    const workspaceId = normalizeOptionalWorkspaceId(input.workspaceId);
 
     return this.#transaction(() => {
       if (dedupeKey !== null) {
@@ -242,6 +246,9 @@ export class SqliteTaskStore implements TaskStore {
           if ((existing.domain_id ?? DEFAULT_DOMAIN_ID) !== domainId) {
             throw new Error(`dedupeKey belongs to another domain: ${dedupeKey}`);
           }
+          if ((existing.workspace_id ?? null) !== workspaceId) {
+            throw new Error(`dedupeKey belongs to another workspace: ${dedupeKey}`);
+          }
           return toTask(existing);
         }
       }
@@ -249,6 +256,7 @@ export class SqliteTaskStore implements TaskStore {
         task_id: randomUUID(),
         agent_id: agentId,
         project_id: input.projectId ?? null,
+        workspace_id: workspaceId,
         domain_id: domainId,
         objective: input.objective,
         requires_json: JSON.stringify(input.requires ?? []),
@@ -273,17 +281,18 @@ export class SqliteTaskStore implements TaskStore {
       };
       this.#db
         .prepare(
-          `INSERT INTO task (task_id, agent_id, project_id, objective, requires_json,
+          `INSERT INTO task (task_id, agent_id, project_id, workspace_id, objective, requires_json,
                              origin_session_id, cwd, workspace_target_json, task_grant_json,
                              model, provider, state, attempts, max_attempts, dedupe_key, origin,
                              deadline_at, created_at, updated_at, started_at, ended_at,
                              outcome_json, domain_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           row.task_id,
           row.agent_id,
           row.project_id,
+          row.workspace_id,
           row.objective,
           row.requires_json,
           row.origin_session_id,
@@ -372,6 +381,7 @@ export class SqliteTaskStore implements TaskStore {
           objective: row.objective,
           requires: parseList(row.requires_json),
           projectId: row.project_id,
+          workspaceId: row.workspace_id ?? null,
           deadlineAt: row.deadline_at,
           attempt,
         });
@@ -684,6 +694,7 @@ function toTask(row: TaskRow): Task {
     taskId: row.task_id,
     agentId: row.agent_id as AgentId,
     projectId: row.project_id,
+    workspaceId: row.workspace_id ?? null,
     domainId: row.domain_id ?? DEFAULT_DOMAIN_ID,
     objective: row.objective,
     requires: parseList(row.requires_json),
@@ -763,6 +774,19 @@ function normalizeOptionalLabel(value: unknown, field: "model" | "provider"): st
   const trimmed = value.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_LABEL_LENGTH) {
     throw new Error(`${field} must be a non-empty string of at most ${MAX_LABEL_LENGTH} characters`);
+  }
+  return trimmed;
+}
+
+/** Optional big-workspace id: null/undefined for legacy tasks, otherwise a bounded non-empty string. */
+function normalizeOptionalWorkspaceId(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") {
+    throw new Error(`workspaceId must be a non-empty string of at most ${MAX_LABEL_LENGTH} characters`);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_LABEL_LENGTH) {
+    throw new Error(`workspaceId must be a non-empty string of at most ${MAX_LABEL_LENGTH} characters`);
   }
   return trimmed;
 }

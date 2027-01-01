@@ -35,38 +35,9 @@ import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_DOMAIN_ID, normalizeDomainId, resolveDomainQuery } from "../scope.ts";
 import type { DomainQuery } from "../scope.ts";
 import { ensureDomainColumn } from "../identity/schema.ts";
-import {
-  PROJECT_PERMISSIONS,
-  isProjectPermissionName,
-  type ProjectPermissionName,
-} from "./file-policy.ts";
 
 /** The grant kinds a requester may ask for; `deny` is an answer, not a grant. */
 export type GrantKind = "permanent" | "single" | "paragraph" | "task";
-
-/** Owner-overridable project-level permission policy. Unset uses the catalog default. */
-export type ProjectPermissionPolicy = "allow" | "ask" | "deny";
-
-/** Effective policy for a project: an override or the catalog default (which may be automatic). */
-export type EffectiveProjectPermissionPolicy = ProjectPermissionPolicy | "automatic";
-
-export interface ProjectPermissionPolicyInput {
-  readonly projectId: string;
-  readonly permission: ProjectPermissionName;
-  /** `null` removes the override and returns the project to the catalog default. */
-  readonly policy: ProjectPermissionPolicy | null;
-  readonly actor: string;
-}
-
-export interface ProjectPermissionPolicyView {
-  readonly projectId: string;
-  readonly permission: ProjectPermissionName;
-  readonly policy: EffectiveProjectPermissionPolicy;
-  readonly defaultPolicy: EffectiveProjectPermissionPolicy;
-  readonly override: boolean;
-  readonly updatedAt: number | null;
-  readonly updatedBy: string | null;
-}
 
 /** Lifecycle of a permission request. */
 export type RequestStatus = "pending" | "answered" | "delivered" | "expired" | "cancelled";
@@ -172,6 +143,10 @@ export interface PermissionRequest {
   readonly requestId: string;
   /** Origin cloud conversation (not the device worker's session). */
   readonly sessionId: string;
+  /** Big workspace bound to the origin session when this request was recorded. */
+  readonly workspaceId: string | null;
+  /** Identity domain bound to the origin session when this request was recorded. */
+  readonly domainId: string;
   readonly deviceId: string;
   readonly capability: string;
   /** Extra scope, e.g. which directory or which command. Absent and `{}` are distinct. */
@@ -208,6 +183,10 @@ export interface Grant {
   readonly grantId: string;
   readonly requestId: string | null;
   readonly sessionId: string;
+  /** Big workspace bound to the origin session when this grant was recorded. */
+  readonly workspaceId: string | null;
+  /** Identity domain bound to the origin session when this grant was recorded. */
+  readonly domainId: string;
   readonly deviceId: string;
   readonly capability: string;
   readonly scope?: Record<string, unknown>;
@@ -240,6 +219,8 @@ export interface AuthorizeInput {
   readonly requested: GrantKind;
   /** Identity domain of the task; omitted means the store's configured default domain. */
   readonly domainId?: string;
+  /** Big workspace of the task; omitted means the legacy/unbound workspace. */
+  readonly workspaceId?: string;
   readonly stopWhen?: string;
   /** Absolute upper bound (e.g. the task deadline); the shorter of this and the store TTL wins. */
   readonly expiresAt?: number;
@@ -285,6 +266,8 @@ export interface WaitInput {
   readonly leaseId: string;
   /** Identity domain of the task; omitted means the store's configured default domain. */
   readonly domainId?: string;
+  /** Big workspace of the task; omitted means the legacy/unbound workspace. */
+  readonly workspaceId?: string;
 }
 
 export type WaitStatus = "pending" | "granted" | "denied" | "consumed" | "expired" | "cancelled";
@@ -365,6 +348,8 @@ export type UsageSource = "authorize" | "wait" | "backfill";
 export interface PermissionUsage {
   readonly usageId: string;
   readonly domainId: string;
+  /** Big workspace bound to the origin session for this use; null for legacy rows. */
+  readonly workspaceId: string | null;
   readonly grantId: string;
   /** The request that created the grant, when this use is its delivery. Direct standing-grant matches have no request. */
   readonly requestId: string | null;
@@ -392,6 +377,8 @@ export interface UsageListOptions extends DomainQuery {
   readonly grantId?: string;
   /** Only uses by this device. */
   readonly deviceId?: string;
+  /** Only uses recorded under this big workspace. */
+  readonly workspaceId?: string;
 }
 
 export interface CloseSessionResult {
@@ -426,21 +413,12 @@ export const REQUEST_HISTORY_DEFAULTS = {
 
 const KINDS: readonly GrantKind[] = ["permanent", "single", "paragraph", "task"];
 
-const PROJECT_POLICY_SCHEMA = `
-CREATE TABLE IF NOT EXISTS permission_project_policy (
-  project_id TEXT NOT NULL,
-  permission TEXT NOT NULL,
-  policy TEXT NOT NULL,
-  updated_at INTEGER NOT NULL,
-  updated_by TEXT NOT NULL,
-  PRIMARY KEY (project_id, permission)
-);
-`;
-
 const TABLES = `
 CREATE TABLE IF NOT EXISTS permission_request (
   request_id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,
+  workspace_id TEXT,
+  domain_id TEXT NOT NULL DEFAULT 'default',
   device_id TEXT NOT NULL,
   capability TEXT NOT NULL,
   scope_json TEXT,
@@ -468,6 +446,8 @@ CREATE TABLE IF NOT EXISTS permission_grant (
   grant_id TEXT PRIMARY KEY,
   request_id TEXT,
   session_id TEXT NOT NULL,
+  workspace_id TEXT,
+  domain_id TEXT NOT NULL DEFAULT 'default',
   device_id TEXT NOT NULL,
   capability TEXT NOT NULL,
   scope_json TEXT,
@@ -492,6 +472,7 @@ CREATE TABLE IF NOT EXISTS permission_grant (
  * global counter would make the stores fight over its meaning.
  */
 const REQUEST_ADDED_COLUMNS: readonly { readonly name: string; readonly sql: string }[] = [
+  { name: "workspace_id", sql: "ALTER TABLE permission_request ADD COLUMN workspace_id TEXT" },
   { name: "task_id", sql: "ALTER TABLE permission_request ADD COLUMN task_id TEXT" },
   { name: "lease_id", sql: "ALTER TABLE permission_request ADD COLUMN lease_id TEXT" },
   { name: "client_request_id", sql: "ALTER TABLE permission_request ADD COLUMN client_request_id TEXT" },
@@ -507,6 +488,7 @@ const REQUEST_ADDED_COLUMNS: readonly { readonly name: string; readonly sql: str
 ];
 
 const GRANT_ADDED_COLUMNS: readonly { readonly name: string; readonly sql: string }[] = [
+  { name: "workspace_id", sql: "ALTER TABLE permission_grant ADD COLUMN workspace_id TEXT" },
   { name: "granted_by", sql: "ALTER TABLE permission_grant ADD COLUMN granted_by TEXT" },
   { name: "revoked_by", sql: "ALTER TABLE permission_grant ADD COLUMN revoked_by TEXT" },
   { name: "approval_id", sql: "ALTER TABLE permission_grant ADD COLUMN approval_id TEXT" },
@@ -523,6 +505,12 @@ CREATE INDEX IF NOT EXISTS permission_grant_request
 
 CREATE INDEX IF NOT EXISTS permission_request_session_status
   ON permission_request(session_id, status, created_at);
+
+CREATE INDEX IF NOT EXISTS permission_request_workspace
+  ON permission_request(workspace_id, session_id, created_at);
+
+CREATE INDEX IF NOT EXISTS permission_grant_workspace
+  ON permission_grant(workspace_id, session_id, created_at);
 
 -- authorize is idempotent per (task, lease, clientRequestId). Legacy rows have no task id and are
 -- excluded, so v1 data can be migrated without inventing a key.
@@ -543,6 +531,7 @@ CREATE TABLE IF NOT EXISTS permission_usage (
   grant_id TEXT NOT NULL,
   request_id TEXT,
   session_id TEXT NOT NULL,
+  workspace_id TEXT,
   device_id TEXT NOT NULL,
   capability TEXT NOT NULL,
   scope_json TEXT,
@@ -617,7 +606,6 @@ export class SqlitePermissionStore {
     this.#db.exec(INDEXES);
     this.#db.exec(USAGE_SCHEMA);
     this.#migrateUsage();
-    this.#db.exec(PROJECT_POLICY_SCHEMA);
     this.#now = options.now ?? (() => Date.now());
     const requestTtlMs = options.requestTtlMs ?? DEFAULTS.requestTtlMs;
     const singleMaxAgeMs = options.singleMaxAgeMs ?? DEFAULTS.singleMaxAgeMs;
@@ -640,11 +628,13 @@ export class SqlitePermissionStore {
       this.#db.exec(column.sql);
       if (column.name === "status") addedStatus = true;
     }
+    ensureDomainColumn(this.#db, "permission_request", this.#defaultDomainId);
     const grantColumns = this.#columns("permission_grant");
     for (const column of GRANT_ADDED_COLUMNS) {
       if (grantColumns.has(column.name)) continue;
       this.#db.exec(column.sql);
     }
+    ensureDomainColumn(this.#db, "permission_grant", this.#defaultDomainId);
     if (addedStatus) {
       // v1 rows had only `decision`; derive the lifecycle status once.
       this.#db.exec(
@@ -667,8 +657,15 @@ export class SqlitePermissionStore {
       ensureDomainColumn(this.#db, "permission_usage", this.#defaultDomainId);
       this.#db.exec(USAGE_SCHEMA);
     }
+    if (!this.#columns("permission_usage").has("workspace_id")) {
+      this.#db.exec("ALTER TABLE permission_usage ADD COLUMN workspace_id TEXT");
+    }
+    this.#db.exec(USAGE_SCHEMA);
     this.#db.exec(
       "CREATE INDEX IF NOT EXISTS permission_usage_domain ON permission_usage(domain_id, session_id, used_at DESC, usage_id DESC)",
+    );
+    this.#db.exec(
+      "CREATE INDEX IF NOT EXISTS permission_usage_workspace ON permission_usage(workspace_id, session_id, used_at DESC, usage_id DESC)",
     );
   }
 
@@ -712,6 +709,7 @@ export class SqlitePermissionStore {
     const deviceId = requireId(input.deviceId, "deviceId");
     const capability = requireId(input.capability, "capability");
     const domainId = this.#domainFor(input.domainId);
+    const workspaceId = input.workspaceId === undefined ? null : requireId(input.workspaceId, "workspaceId");
     const intent = normalizeIntent(input.intent);
     validateRequested(input.requested, input.stopWhen);
     if (input.callId !== undefined) requireId(input.callId, "callId");
@@ -746,6 +744,7 @@ export class SqlitePermissionStore {
             grant: toGrant(matching),
             requestId: deliveredOwn && existing !== undefined ? existing.requestId : null,
             domainId,
+            workspaceId,
             taskId,
             leaseId,
             clientRequestId,
@@ -773,13 +772,16 @@ export class SqlitePermissionStore {
       this.#db
         .prepare(
           `INSERT INTO permission_request
-             (request_id, session_id, device_id, capability, scope_json, intent_json, requested,
-              stop_when, created_at, task_id, lease_id, client_request_id, call_id, status, expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+             (request_id, session_id, workspace_id, domain_id, device_id, capability, scope_json,
+              intent_json, requested, stop_when, created_at, task_id, lease_id, client_request_id,
+              call_id, status, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
         )
         .run(
           requestId,
           sessionId,
+          workspaceId,
+          domainId,
           deviceId,
           capability,
           scopeKey,
@@ -871,14 +873,16 @@ export class SqlitePermissionStore {
       this.#db
         .prepare(
           `INSERT INTO permission_grant
-             (grant_id, request_id, session_id, device_id, capability, scope_json, kind, stop_when,
-              created_at, granted_by, approval_id, expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (grant_id, request_id, session_id, workspace_id, domain_id, device_id, capability,
+              scope_json, kind, stop_when, created_at, granted_by, approval_id, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           grantId,
           requestId,
           request.sessionId,
+          request.workspaceId,
+          request.domainId,
           request.deviceId,
           request.capability,
           scopeKeyOf(request.scope),
@@ -905,7 +909,10 @@ export class SqlitePermissionStore {
     const requestId = requireId(input.requestId, "requestId");
     const taskId = requireId(input.taskId, "taskId");
     const leaseId = requireId(input.leaseId, "leaseId");
-    const domainId = this.#domainFor(input.domainId);
+    const explicitDomainId =
+      input.domainId === undefined ? undefined : this.#domainFor(input.domainId);
+    const explicitWorkspaceId =
+      input.workspaceId === undefined ? null : requireId(input.workspaceId, "workspaceId");
 
     return this.#transaction(() => {
       const now = this.#now();
@@ -915,6 +922,8 @@ export class SqlitePermissionStore {
       if (request.taskId !== taskId || request.leaseId !== leaseId) {
         throw new Error(`permission request does not belong to this task/lease: ${requestId}`);
       }
+      const domainId = explicitDomainId ?? request.domainId;
+      const workspaceId = explicitWorkspaceId ?? request.workspaceId;
       if (request.status === "pending") {
         return { status: "pending", requestId, expiresAt: request.expiresAt };
       }
@@ -965,6 +974,7 @@ export class SqlitePermissionStore {
           grant,
           requestId,
           domainId,
+          workspaceId,
           taskId,
           leaseId,
           clientRequestId: requireId(request.clientRequestId, "clientRequestId"),
@@ -994,6 +1004,7 @@ export class SqlitePermissionStore {
           grant,
           requestId,
           domainId,
+          workspaceId,
           taskId,
           leaseId,
           clientRequestId: requireId(request.clientRequestId, "clientRequestId"),
@@ -1411,6 +1422,8 @@ export class SqlitePermissionStore {
     const limit = historyLimit(options.limit);
     const grantId = options.grantId === undefined ? null : requireId(options.grantId, "grantId");
     const deviceId = options.deviceId === undefined ? null : requireId(options.deviceId, "deviceId");
+    const workspaceId =
+      options.workspaceId === undefined ? null : requireId(options.workspaceId, "workspaceId");
     const selection = resolveDomainQuery(options, this.#defaultDomainId);
     const rows = this.#db
       .prepare(
@@ -1419,6 +1432,7 @@ export class SqlitePermissionStore {
            AND (? IS NULL OR grant_id = ?)
            AND (? IS NULL OR device_id = ?)
            AND (? IS NULL OR domain_id = ?)
+           AND (? IS NULL OR workspace_id = ?)
          ORDER BY used_at DESC, usage_id DESC
          LIMIT ?`,
       )
@@ -1430,6 +1444,8 @@ export class SqlitePermissionStore {
         deviceId,
         selection.domainId,
         selection.domainId,
+        workspaceId,
+        workspaceId,
         limit,
       ) as unknown as UsageRow[];
     return rows.map(toUsage);
@@ -1464,84 +1480,6 @@ export class SqlitePermissionStore {
   /** One grant by id, including consumed/revoked/expired rows. */
   getGrant(grantId: string): Grant | undefined {
     return this.#grant(requireId(grantId, "grantId"));
-  }
-
-  /** Effective project-level policy: an owner override, otherwise the catalog default. */
-  projectPermissionPolicy(
-    projectId: string,
-    permission: ProjectPermissionName,
-  ): EffectiveProjectPermissionPolicy {
-    const id = projectPermissionId(projectId);
-    const name = projectPermissionName(permission);
-    const row = this.#db
-      .prepare("SELECT policy FROM permission_project_policy WHERE project_id = ? AND permission = ?")
-      .get(id, name) as unknown as { readonly policy: string } | undefined;
-    return row === undefined ? PROJECT_PERMISSIONS[name].defaultPolicy : row.policy as ProjectPermissionPolicy;
-  }
-
-  /** Every project-level permission for one project, with defaults and override metadata. */
-  projectPermissionPolicies(projectId: string): readonly ProjectPermissionPolicyView[] {
-    const id = projectPermissionId(projectId);
-    const rows = this.#db
-      .prepare("SELECT permission, policy, updated_at, updated_by FROM permission_project_policy WHERE project_id = ?")
-      .all(id) as unknown as {
-        readonly permission: string;
-        readonly policy: string;
-        readonly updated_at: number;
-        readonly updated_by: string;
-      }[];
-    const byPermission = new Map(rows.map((row) => [row.permission, row]));
-    return (Object.keys(PROJECT_PERMISSIONS) as ProjectPermissionName[]).map((permission) => {
-      const row = byPermission.get(permission);
-      const defaultPolicy = PROJECT_PERMISSIONS[permission].defaultPolicy;
-      return {
-        projectId: id,
-        permission,
-        policy: row === undefined ? defaultPolicy : row.policy as ProjectPermissionPolicy,
-        defaultPolicy,
-        override: row !== undefined,
-        updatedAt: row === undefined ? null : Number(row.updated_at),
-        updatedBy: row === undefined ? null : row.updated_by,
-      };
-    });
-  }
-
-  /** Project ids that have at least one stored policy override. */
-  projectPermissionProjectIds(): readonly string[] {
-    const rows = this.#db
-      .prepare("SELECT DISTINCT project_id FROM permission_project_policy ORDER BY project_id")
-      .all() as unknown as { readonly project_id: string }[];
-    return rows.map((row) => row.project_id);
-  }
-
-  /** Set or clear one project-level permission override. Only an owner-authenticated caller. */
-  setProjectPermissionPolicy(input: ProjectPermissionPolicyInput): ProjectPermissionPolicyView {
-    const projectId = projectPermissionId(input.projectId);
-    const permission = projectPermissionName(input.permission);
-    const actor = requireText(input.actor, "actor");
-    if (input.policy === null) {
-      return this.#transaction(() => {
-        this.#db
-          .prepare("DELETE FROM permission_project_policy WHERE project_id = ? AND permission = ?")
-          .run(projectId, permission);
-        return this.projectPermissionPolicies(projectId).find((row) => row.permission === permission)!;
-      });
-    }
-    if (input.policy !== "allow" && input.policy !== "ask" && input.policy !== "deny") {
-      throw new Error("project permission policy must be allow, ask, or deny");
-    }
-    const now = this.#now();
-    return this.#transaction(() => {
-      this.#db
-        .prepare(
-          `INSERT INTO permission_project_policy (project_id, permission, policy, updated_at, updated_by)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(project_id, permission) DO UPDATE SET
-             policy = excluded.policy, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-        )
-        .run(projectId, permission, input.policy, now, actor);
-      return this.projectPermissionPolicies(projectId).find((row) => row.permission === permission)!;
-    });
   }
 
   close(): void {
@@ -1672,6 +1610,7 @@ export class SqlitePermissionStore {
     readonly grant: Grant;
     readonly requestId: string | null;
     readonly domainId: string;
+    readonly workspaceId: string | null;
     readonly taskId: string;
     readonly leaseId: string;
     readonly clientRequestId: string;
@@ -1692,10 +1631,10 @@ export class SqlitePermissionStore {
     this.#db
       .prepare(
         `INSERT INTO permission_usage
-           (usage_id, grant_id, request_id, session_id, device_id, capability, scope_json, kind,
-            stop_when, granted_by, approval_id, task_id, lease_id, client_request_id, call_id,
-            used_at, source, domain_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (usage_id, grant_id, request_id, session_id, workspace_id, device_id, capability,
+            scope_json, kind, stop_when, granted_by, approval_id, task_id, lease_id,
+            client_request_id, call_id, used_at, source, domain_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(task_id, lease_id, client_request_id) DO NOTHING`,
       )
       .run(
@@ -1703,6 +1642,7 @@ export class SqlitePermissionStore {
         input.grant.grantId,
         input.requestId,
         input.grant.sessionId,
+        input.workspaceId,
         input.grant.deviceId,
         input.grant.capability,
         scopeKeyOf(input.grant.scope),
@@ -1789,6 +1729,8 @@ export class SqlitePermissionStore {
 interface RequestRow {
   request_id: string;
   session_id: string;
+  workspace_id: string | null;
+  domain_id: string;
   device_id: string;
   capability: string;
   scope_json: string | null;
@@ -1816,6 +1758,8 @@ interface GrantRow {
   grant_id: string;
   request_id: string | null;
   session_id: string;
+  workspace_id: string | null;
+  domain_id: string;
   device_id: string;
   capability: string;
   scope_json: string | null;
@@ -1838,6 +1782,7 @@ interface ContextRow extends GrantRow {
 interface UsageRow {
   usage_id: string;
   domain_id: string;
+  workspace_id: string | null;
   grant_id: string;
   request_id: string | null;
   session_id: string;
@@ -1860,6 +1805,8 @@ function toRequest(row: RequestRow): PermissionRequest {
   return {
     requestId: row.request_id,
     sessionId: row.session_id,
+    workspaceId: row.workspace_id ?? null,
+    domainId: row.domain_id ?? DEFAULT_DOMAIN_ID,
     deviceId: row.device_id,
     capability: row.capability,
     ...(row.scope_json === null ? {} : { scope: JSON.parse(row.scope_json) as Record<string, unknown> }),
@@ -1889,6 +1836,8 @@ function toGrant(row: GrantRow): Grant {
     grantId: row.grant_id,
     requestId: row.request_id,
     sessionId: row.session_id,
+    workspaceId: row.workspace_id ?? null,
+    domainId: row.domain_id ?? DEFAULT_DOMAIN_ID,
     deviceId: row.device_id,
     capability: row.capability,
     ...(row.scope_json === null ? {} : { scope: JSON.parse(row.scope_json) as Record<string, unknown> }),
@@ -1909,6 +1858,7 @@ function toUsage(row: UsageRow): PermissionUsage {
   return {
     usageId: row.usage_id,
     domainId: row.domain_id ?? DEFAULT_DOMAIN_ID,
+    workspaceId: row.workspace_id ?? null,
     grantId: row.grant_id,
     requestId: row.request_id,
     sessionId: row.session_id,
@@ -1997,17 +1947,6 @@ function requireId(value: unknown, label: string): string {
 function requireText(value: unknown, label: string): string {
   if (typeof value !== "string" || value.trim() === "") throw new Error(`${label} is required`);
   return value.trim();
-}
-
-function projectPermissionId(value: unknown): string {
-  const id = requireText(value, "projectId");
-  if (id.length > 200) throw new Error("projectId is too long (max 200 characters)");
-  return id;
-}
-
-function projectPermissionName(value: unknown): ProjectPermissionName {
-  if (!isProjectPermissionName(value)) throw new Error("unknown project permission name");
-  return value;
 }
 
 /**

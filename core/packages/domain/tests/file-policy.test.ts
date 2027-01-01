@@ -9,13 +9,10 @@ import {
   MAX_OUTSIDE_REASON_CHARS,
   MODE_FILE_POLICY,
   OUTSIDE_REQUEST_DEFAULT_MODE,
-  PROJECT_PERMISSIONS,
-  PROJECT_PERMISSION_NAMES,
   filePolicyForMode,
   fileReadPathsOutside,
   fileReadTargets,
   fileWriteTargets,
-  isProjectPermissionName,
   modeAllowsFileWrite,
   validateOutsideRequest,
 } from "../permission/file-policy.ts";
@@ -175,15 +172,6 @@ test("outside requests default to read-only and require a reason before granting
 	const tooLong = validateOutsideRequest({ mode: "rw", reason: "x".repeat(MAX_OUTSIDE_REASON_CHARS + 1) });
 	assert.equal(tooLong.ok, false);
 	if (!tooLong.ok) assert.equal(tooLong.code, "OUTSIDE_REASON_TOO_LONG");
-});
-
-test("the project permission catalog is the small agreed set", () => {
-	assert.deepEqual(PROJECT_PERMISSION_NAMES, ["key.issue", "network", "remote.write"]);
-	assert.equal(PROJECT_PERMISSIONS["key.issue"].defaultPolicy, "automatic");
-	assert.equal(PROJECT_PERMISSIONS.network.defaultPolicy, "allow");
-	assert.equal(PROJECT_PERMISSIONS["remote.write"].defaultPolicy, "ask");
-	for (const name of PROJECT_PERMISSION_NAMES) assert.equal(isProjectPermissionName(name), true);
-	assert.equal(isProjectPermissionName("secret.use"), false);
 });
 
 test("fileReadTargets classifies built-in read and file-search tools only", () => {

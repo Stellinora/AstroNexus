@@ -152,8 +152,38 @@ async function harness() {
 
 function mountProvider(gateway, config = {}) {
   const registered = [];
+  const workspace = {
+    sessionWorkspace(sessionId) {
+      return { sessionId, workspaceId: "ws-waiter", source: "owner" };
+    },
+    workspaceDefinition(workspaceId) {
+      if (workspaceId !== "ws-waiter") return undefined;
+      return {
+        version: 2,
+        workspaceId,
+        name: "waiter",
+        cloudRoots: ["/workspace"],
+        roots: [{ device: "client2", path: "/srv/waiter", role: "primary", mode: "rw" }],
+      };
+    },
+    async primaryRoot(deviceId) {
+      if (deviceId !== "client2") return null;
+      return {
+        workspaceId: "ws-waiter",
+        workspaceName: "waiter",
+        device: "client2",
+        path: "/srv/waiter",
+        role: "primary",
+        mode: "rw",
+      };
+    },
+    async resolveTarget() {
+      return null;
+    },
+  };
   const ctx = {
     astronexusGateway: gateway,
+    astronexusWorkspaces: workspace,
     subagents: {
       registerProvider(provider) {
         registered.push(provider);

@@ -25,7 +25,7 @@ import {
 } from "../identity/workspace-roots.ts";
 import { DEFAULT_DOMAIN_ID, QUARANTINE_DOMAIN_ID, isVisible } from "../scope.ts";
 
-test("owner config synthesizes the default domain and normalizes every security field", () => {
+test("owner config synthesizes the default domain and normalizes the identity fields", () => {
   const config = normalizeDomainConfig({
     defaultDomainId: "oss-code",
     domains: [
@@ -33,17 +33,11 @@ test("owner config synthesizes the default domain and normalizes every security 
         id: "oss-code",
         label: "  Open-source code  ",
         description: "  public repositories  ",
-        allowedModes: ["plan", "build", "plan"],
-        defaultMode: "build",
-        agentPreset: " standard ",
-        permissionPreset: " read-only ",
-        approvalPolicy: "ask",
-        workspaceRoots: ["/srv/a", " /srv/a ", " /srv/b "],
-        tools: { allow: ["read", "read"], deny: ["bash"] },
+        tools: { allow: ["memory_search", "memory_search"], deny: ["memory_forget"] },
         autoMemory: false,
         archived: true,
       },
-      { id: "chat-only", allowedModes: ["chat"] },
+      { id: "chat-only" },
     ],
   });
 
@@ -56,19 +50,16 @@ test("owner config synthesizes the default domain and normalizes every security 
   assert.ok(oss);
   assert.equal(oss.label, "Open-source code");
   assert.equal(oss.description, "public repositories");
-  assert.deepEqual(oss.allowedModes, ["plan", "build"]);
-  assert.equal(oss.defaultMode, "build");
-  assert.equal(oss.agentPreset, "standard");
-  assert.equal(oss.permissionPreset, "read-only");
-  assert.equal(oss.approvalPolicy, "ask");
-  assert.deepEqual(oss.workspaceRoots, ["/srv/a", "/srv/b"]);
-  assert.deepEqual(oss.tools, { allow: ["read"], deny: ["bash"] });
+  assert.deepEqual(oss.tools, { allow: ["memory_search"], deny: ["memory_forget"] });
   assert.equal(oss.autoMemory, false);
   assert.equal(oss.archived, true);
+  assert.deepEqual(
+    Object.keys(oss).sort(),
+    ["archived", "autoMemory", "description", "id", "label", "tools"],
+  );
 
   const chatOnly = findDomain(config, "chat-only");
   assert.ok(chatOnly);
-  assert.equal(chatOnly.defaultMode, "chat");
   assert.equal(chatOnly.label, "chat-only");
   assert.equal(chatOnly.autoMemory, true);
   assert.equal(chatOnly.archived, false);
@@ -91,16 +82,12 @@ test("owner config rejects duplicate, reserved, and malformed domain declaration
     [{ domains: [{ id: "default" }] }, /reserved/],
     [{ domains: [{ id: "quarantine" }] }, /reserved/],
     [{ domains: [{ id: "Bad Space" }] }, /invalid/],
-    [{ domains: [{ id: "a", allowedModes: ["plan", "deploy"] }] }, /unknown mode/],
-    [{ domains: [{ id: "a", allowedModes: [] }] }, /non-empty array/],
-    [{ domains: [{ id: "a", allowedModes: ["chat"], defaultMode: "build" }] }, /allowedModes/],
     [{ defaultDomainId: "missing", domains: [{ id: "a" }] }, /not a configured domain/],
     [{ defaultDomainId: "quarantine" }, /quarantine/],
     [{ domains: [{ id: "a", tools: { allow: ["read"], deny: ["read"] } }] }, /both allow and deny/],
     [{ domains: [{ id: "a", autoMemory: "yes" }] }, /boolean/],
     [{ domains: [{ id: "a", archived: 1 }] }, /boolean/],
     [{ domains: "not-an-array" }, /array/],
-    [{ domains: [{ id: "a", approvalPolicy: "maybe" }] }, /approvalPolicy/],
   ];
   for (const [input, pattern] of cases) {
     assert.throws(() => normalizeDomainConfig(input), pattern);
@@ -108,6 +95,65 @@ test("owner config rejects duplicate, reserved, and malformed domain declaration
   assert.equal(isValidDomainId("oss-code"), true);
   assert.equal(isValidDomainId("OSS"), false);
   assert.equal(isValidDomainId(""), false);
+});
+
+test("obsolete identity-domain fields are rejected with migration guidance", () => {
+  const movedCases: [string, unknown][] = [
+    ["permissionPreset", "read-only"],
+    ["approvalPolicy", "ask"],
+    ["workspaceRoots", ["/srv/a"]],
+  ];
+  for (const [field, value] of movedCases) {
+    assert.throws(
+      () => normalizeDomainConfig({ domains: [{ id: "a", [field]: value }] }),
+      (error: Error) => {
+        assert.match(error.message, /obsolete identity-domain fields/);
+        assert.match(error.message, new RegExp(field));
+        assert.match(error.message, /moved to the big-workspace definition/);
+        assert.match(error.message, /astronexus-workspace/);
+        return true;
+      },
+    );
+  }
+  const removedCases: [string, unknown][] = [
+    ["defaultMode", "build"],
+    ["allowedModes", ["build"]],
+    ["agentPreset", "standard"],
+  ];
+  for (const [field, value] of removedCases) {
+    assert.throws(
+      () => normalizeDomainConfig({ domains: [{ id: "a", [field]: value }] }),
+      (error: Error) => {
+        assert.match(error.message, /obsolete identity-domain fields/);
+        assert.match(error.message, new RegExp(field));
+        assert.match(error.message, /removed \(modes are session-scoped/);
+        assert.match(error.message, /DSH agent presets are product defaults/);
+        return true;
+      },
+    );
+  }
+  assert.throws(
+    () => normalizeDomainConfig({
+      domains: [{ id: "a", workspaceRoots: ["/srv/a"], allowedModes: ["chat"] }],
+    }),
+    /moved to the big-workspace definition.*removed \(modes are session-scoped/,
+  );
+});
+
+test("identity-domain tool lists only accept identity or dual-axis tools", () => {
+  assert.doesNotThrow(() =>
+    normalizeDomainConfig({
+      domains: [{ id: "a", tools: { allow: ["memory_search", "schedule_create"], deny: [] } }],
+    }),
+  );
+  assert.throws(
+    () => normalizeDomainConfig({ domains: [{ id: "a", tools: { deny: ["bash"] } }] }),
+    /big-workspace capability/,
+  );
+  assert.throws(
+    () => normalizeDomainConfig({ domains: [{ id: "a", tools: { deny: ["ask_user_question"] } }] }),
+    /shared tool/,
+  );
 });
 
 test("domain store real bindings are insert-only and conflicts fail closed", () => {

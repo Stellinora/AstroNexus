@@ -96,11 +96,12 @@ test("工作区页面包含标题、副标题、页签导航和内容区", async
 	const tree = __workspaceTest.WorkspaceSection();
 	const strings = collectStrings(tree);
 	assert.ok(strings.includes("AstroNexus 工作区"));
-	assert.ok(strings.includes("集中查看权限使用、记忆片段、身份域、项目权限、设备与 Gateway 配对。仅 owner 可访问。"));
+	assert.ok(strings.includes("集中查看权限使用、记忆片段、身份域、设备与 Gateway 配对。仅 owner 可访问。"));
 	assert.ok(strings.includes("权限使用"));
 	assert.ok(strings.includes("记忆片段"));
 	assert.ok(strings.includes("设备管理"));
 	assert.ok(strings.includes("Gateway 配对"));
+	assert.equal(strings.includes("项目权限"), false);
 
 	const elements = collectElements(tree);
 	const nav = elements.find((element) => element.props.className === "astronexus-ws-nav");
@@ -438,15 +439,15 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 	const enStrings = collectStrings(enTree);
 	for (const expected of [
 		"AstroNexus workspace",
-		"View permission usage, memory episodes, domains, project permissions, devices and Gateway pairing in one place. Owner only.",
+		"View permission usage, memory episodes, domains, devices and Gateway pairing in one place. Owner only.",
 		"Permission usage",
 		"Memory episodes",
-		"Project permissions",
 		"Devices",
 		"Gateway pairing",
 	]) {
 		assert.ok(enStrings.includes(expected), "英文工作区应包含 " + expected);
 	}
+	assert.equal(enStrings.includes("Project permissions"), false);
 	const enElements = collectElements(enTree);
 	const enNav = enElements.find((element) => element.props.className === "astronexus-ws-nav");
 	assert.equal(enNav.props["aria-label"], "Workspace navigation");
@@ -463,9 +464,9 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 	assert.ok(zhStrings.includes("AstroNexus 工作区"));
 	assert.ok(zhStrings.includes("权限使用"));
 	assert.ok(zhStrings.includes("记忆片段"));
-	assert.ok(zhStrings.includes("项目权限"));
 	assert.ok(zhStrings.includes("设备管理"));
 	assert.ok(zhStrings.includes("Gateway 配对"));
+	assert.equal(zhStrings.includes("项目权限"), false);
 
 	// 即使宿主提供的 t 只会回显 key，也不能把 "workspace.title" 之类的原始 key 渲染出来。
 	const rawTree = __workspaceTest.WorkspaceSection({ t: (key) => key });
@@ -475,18 +476,54 @@ test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面",
 	assert.equal(rawStrings.some((text) => text === "workspace.subtitle"), false);
 });
 
-test("项目级权限 helper 在 en/zh 字典下输出标签、说明和策略选项", async () => {
-	const { __workspaceTest, __i18nTest } = await loadClientModule();
-	const en = __i18nTest.translateFor("en");
-	assert.equal(__workspaceTest.projectPermissionLabel("key.issue", en), "Temporary model credential (key.issue)");
-	assert.match(__workspaceTest.projectPermissionDescription("network", en), /Outbound network/);
-	assert.deepEqual(
-		__workspaceTest.projectPolicyOptions("key.issue", en).map((option) => [option.value, option.label]),
-		[["default", "Default"], ["allow", "Allow"], ["deny", "Deny"], ["ask", "Ask"]],
-	);
-	const zh = __i18nTest.translateFor("zh");
-	assert.equal(__workspaceTest.projectPermissionLabel("remote.write", zh), "外部持久写入（remote.write）");
-	assert.match(__workspaceTest.projectPermissionDescription("remote.write", zh), /git push/);
+test("项目权限页签和相关 helper 已移除", async () => {
+	const module = await loadClientModule();
+	const tree = module.__workspaceTest.WorkspaceSection();
+	const nav = collectElements(tree).find((element) => element.props.className === "astronexus-ws-nav");
+	assert.ok(nav, "工作区缺少页签导航");
+	const labels = nav.props.children.map((item) => item.props.children);
+	assert.equal(labels.includes("项目权限"), false);
+	assert.deepEqual(labels, ["权限使用", "记忆片段", "大工作区", "身份域", "设备管理", "Gateway 配对"]);
+	assert.equal("ProjectPermissionsPanel" in module.__workspaceTest, false);
+	assert.equal("projectPermissionLabel" in module.__workspaceTest, false);
+	assert.equal("projectPermissionDescription" in module.__workspaceTest, false);
+	assert.equal("projectPolicyOptions" in module.__workspaceTest, false);
+	assert.equal("projectPermissionLabel" in module.__permissionsTest, false);
+	assert.equal("projectPermissionDescription" in module.__permissionsTest, false);
+	assert.equal("projectPolicyOptions" in module.__permissionsTest, false);
+});
+
+test("大工作区卡片展示云端目录、设备目录、工具和策略", async () => {
+	const module = await loadClientModule();
+	const { BigWorkspaceCard, workspaceTabContent } = module.__workspaceTest;
+	const zh = module.__i18nTest.translateFor("zh");
+	const workspace = {
+		version: 2,
+		workspaceId: "ws-1",
+		name: "acme",
+		cloudRoots: ["/workspace"],
+		roots: [{ device: "pc", path: "/srv/api", role: "primary", mode: "rw", name: "api" }],
+		tools: { allow: ["read"], deny: ["bash"] },
+		permissionPreset: "workspace-write",
+		approvalPolicy: "ask",
+		network: "allow",
+		keyIssue: "deny",
+		archived: false,
+		sessionBindingCount: 2,
+		scheduleBindingCount: 1,
+	};
+	const tree = BigWorkspaceCard({ workspace, isDefault: true, t: zh });
+	const strings = collectStrings(tree);
+	assert.ok(strings.includes("acme"));
+	assert.ok(strings.includes("ws-1"));
+	assert.ok(strings.includes("/workspace"));
+	assert.ok(strings.includes("pc:/srv/api primary/rw (api)"));
+	assert.ok(strings.includes("allow: read; deny: bash"));
+	assert.ok(strings.includes("workspace-write"));
+	assert.ok(strings.includes("2 / 1"));
+	assert.ok(strings.includes("默认工作区"));
+	const tab = workspaceTabContent("workspaces", zh);
+	assert.equal(tab.type, module.__workspaceTest.BigWorkspacePanel);
 });
 
 test("工作区 helper 使用 en 字典时输出英文标签并保留用户数据原文", async () => {
@@ -537,35 +574,30 @@ test("身份域视图只读汇总策略，归档域禁止新建会话", async ()
 		id: "core-secrets",
 		label: "User core secrets",
 		description: "Sensitive material",
-		defaultMode: "chat",
-		allowedModes: ["chat"],
-		agentPreset: "reviewer",
-		permissionPreset: "read-only",
-		approvalPolicy: "ask",
-		workspaceRoots: ["/srv/secrets"],
 		tools: { allow: [], deny: ["device_delegate", "schedule_create"] },
 		autoMemory: false,
 		archived: false,
 	}, zh);
 	assert.equal(view.label, "User core secrets");
 	assert.equal(view.description, "Sensitive material");
-	assert.equal(view.defaultModeLabel, "对话");
-	assert.equal(view.allowedModesLabel, "对话");
-	assert.equal(view.agentPreset, "reviewer");
-	assert.equal(view.permissionPreset, "read-only");
-	assert.equal(view.approvalPolicyLabel, "每次询问");
 	assert.equal(view.autoMemoryLabel, "关闭");
 	assert.equal(view.archived, false);
 	assert.equal(view.canCreateSession, true);
-	assert.match(view.workspaceRootsLabel, /\/srv\/secrets/);
 	assert.match(view.toolsLabel, /禁止/);
 	assert.match(view.toolsLabel, /device_delegate/);
+	for (const removed of [
+		"defaultModeLabel",
+		"allowedModesLabel",
+		"agentPreset",
+		"permissionPreset",
+		"approvalPolicyLabel",
+		"workspaceRootsLabel",
+	]) {
+		assert.equal(removed in view, false, "旧策略字段不再展示: " + removed);
+	}
 
 	const minimal = __workspaceTest.workspaceDomainView({ id: "oss-code" }, zh);
 	assert.equal(minimal.label, "oss-code");
-	assert.equal(minimal.agentPreset, "未设置");
-	assert.equal(minimal.permissionPreset, "未设置");
-	assert.equal(minimal.approvalPolicyLabel, "未设置");
 	assert.equal(minimal.autoMemoryLabel, "开启");
 	assert.equal(minimal.canCreateSession, true);
 
@@ -575,11 +607,8 @@ test("身份域视图只读汇总策略，归档域禁止新建会话", async ()
 		"User core secrets",
 		"core-secrets",
 		"默认域",
-		"对话",
-		"reviewer",
-		"read-only",
-		"每次询问",
 		"关闭",
+		"工具限制",
 		"在该域新建会话",
 	]) {
 		assert.ok(strings.includes(expected), "域卡片应包含 " + expected);
@@ -597,7 +626,6 @@ test("身份域视图只读汇总策略，归档域禁止新建会话", async ()
 	const archived = __workspaceTest.workspaceDomainView({
 		id: "core-secrets",
 		label: "User core secrets",
-		allowedModes: ["chat"],
 		archived: true,
 	}, zh);
 	assert.equal(archived.canCreateSession, false);
@@ -760,7 +788,7 @@ test("工作区导航包含身份域标签，域面板渲染加载态与只读�
 
 	const panel = module.__workspaceTest.WorkspaceDomainsPanel({ t: zh });
 	const panelStrings = collectStrings(panel);
-	assert.ok(panelStrings.includes("身份域与安全策略由 owner 配置，此处仅只读展示；新建会话是唯一的域绑定入口。"));
+	assert.ok(panelStrings.includes("身份域由 owner 配置，此处仅只读展示；新建会话是唯一的身份域绑定入口。"));
 	assert.ok(panelStrings.includes("正在加载身份域…"));
 	assert.equal(panelStrings.some((text) => text.startsWith("workspace.")), false);
 
@@ -846,18 +874,12 @@ test("身份域卡片与过滤在 en 字典下输出英文且不出现原始 key
 	const view = workspaceDomainView({
 		id: "oss-code",
 		label: "Open-source code",
-		defaultMode: "build",
-		allowedModes: ["plan", "chat", "build"],
-		approvalPolicy: "never",
 		autoMemory: true,
 	}, en);
 	const card = WorkspaceDomainCard({ domain: view, isDefault: true, t: en });
 	const strings = collectStrings(card);
 	for (const expected of [
 		"Open-source code",
-		"Plan, Chat, Build",
-		"Build",
-		"Never",
 		"Enabled",
 		"Default",
 		"New session in domain",

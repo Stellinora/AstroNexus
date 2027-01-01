@@ -69,48 +69,6 @@ export function filePolicyForMode(mode: unknown): ModeFilePolicy | undefined {
     : undefined;
 }
 
-/**
- * Project-level permissions. This is the limited non-file capability set agreed
- * for the permission model; the catalog is the single vocabulary used by policy
- * and docs (`key.issue`, `network`, `remote.write`). `secret.use` is deliberately
- * deferred until the product grants external service credentials.
- */
-export const PROJECT_PERMISSION_NAMES = Object.freeze(["key.issue", "network", "remote.write"] as const);
-
-export type ProjectPermissionName = (typeof PROJECT_PERMISSION_NAMES)[number];
-
-export interface ProjectPermissionSpec {
-  readonly description: string;
-  /** Expected project default until the product exposes per-project configuration. */
-  readonly defaultPolicy: "automatic" | "allow" | "ask" | "deny";
-  readonly risk: "low" | "medium" | "high";
-}
-
-export const PROJECT_PERMISSIONS: Readonly<Record<ProjectPermissionName, ProjectPermissionSpec>> = Object.freeze({
-  "key.issue": Object.freeze({
-    description:
-      "Issue a short-lived model credential for this project; provider/model scope and TTL are fixed by policy and the runtime triggers it only when no local key is usable. Models and tools cannot request or approve it.",
-    defaultPolicy: "automatic",
-    risk: "medium",
-  }),
-  network: Object.freeze({
-    description: "Allow outbound network access from the project's agent environment.",
-    defaultPolicy: "allow",
-    risk: "medium",
-  }),
-  "remote.write": Object.freeze({
-    description:
-      "Allow externally persistent writes such as git push, opening pull requests, publishing packages or sending messages.",
-    defaultPolicy: "ask",
-    risk: "high",
-  }),
-});
-
-/** True for a known project permission name. */
-export function isProjectPermissionName(value: unknown): value is ProjectPermissionName {
-  return typeof value === "string" && (PROJECT_PERMISSION_NAMES as readonly string[]).includes(value);
-}
-
 /** The default outside-workspace request is read-only; write access must explain itself. */
 export type OutsideRequestMode = "ro" | "rw";
 
