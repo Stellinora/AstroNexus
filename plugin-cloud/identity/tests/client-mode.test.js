@@ -138,6 +138,13 @@ function englishTranslate(key, params) {
 		modeBuildDescription: "Normal execution",
 		modeMenuAria: "Session mode: {mode}",
 		modeMenuLabel: "Session mode",
+		identityLabel: "Identity domain",
+		identityMenuAria: "Choose identity domain",
+		identityLoading: "Loading identity domains…",
+		identityError: "Could not read identity domains. Try again later.",
+		identityEmpty: "No identity domains available.",
+		identityDefault: "Default",
+		identityCreateError: "Could not create the identity session: {message}",
 	};
 	return applyParams(Object.prototype.hasOwnProperty.call(en, key) ? en[key] : key, params);
 }
@@ -244,7 +251,11 @@ test("identity client registers the mode selector in the permission seat and sup
 				},
 			},
 		});
-		assert.deepEqual(injected, ["conversation.input.permission", "conversation.input.plan"]);
+		assert.deepEqual(injected, [
+			"conversation.input.permission",
+			"conversation.input.plan",
+			"conversation.hero.agentPreset",
+		]);
 		assert.equal(localeRegistrations.length, 1);
 		assert.equal(localeRegistrations[0].namespace, "astronexusIdentity");
 		assert.equal(localeRegistrations[0].dictionaries.zh.modePlan, "计划");
@@ -260,7 +271,14 @@ test("identity client registers the mode selector in the permission seat and sup
 		assert.ok(planRegistration, "the native plan chip seat must be shadowed");
 		assert.equal(planRegistration.options.priority, -1);
 		assert.equal(planRegistration.component({}), null, "the shadowed plan seat renders nothing");
-		assert.equal(registrations.length, 2, "identity registers no other composer seats");
+		const identityRegistration = registrations.find(
+			(entry) => entry.options.name === "conversation.hero.agentPreset",
+		);
+		assert.ok(identityRegistration, "identity domain selector must register in the hero row");
+		assert.equal(identityRegistration.options.locale, "astronexusIdentity");
+		assert.equal(typeof identityRegistration.component, "function");
+		assert.equal(typeof identityRegistration.options.inject, "function");
+		assert.equal(registrations.length, 3, "identity registers the mode, plan shadow and hero domain seats");
 
 		const face = permissionRegistration.options.inject("session-1");
 		assert.equal(await face.setMode("plan"), null);
@@ -281,6 +299,107 @@ test("identity client registers the mode selector in the permission seat and sup
 		assert.doesNotMatch(style.textContent, /\.astronexus-mode-dot/, "the old chip dot must be gone");
 		assert.ok(effects.length > 0, "identity style should register its effect lifecycle");
 	} finally {
+		if (previousDocument === undefined) delete globalThis.document;
+		else globalThis.document = previousDocument;
+	}
+});
+
+test("identity selector renders a hero trigger and its loading menu", async () => {
+	const module = await loadClientModule();
+	const component = module.__identitySelectorTest.IdentityDomainSelector;
+	const renderer = createRenderer(component, { t: englishTranslate });
+	const trigger = findByClass(renderer.tree, "astronexus-identity-trigger");
+	assert.ok(trigger, "identity selector trigger missing");
+	assert.equal(trigger.props["aria-haspopup"], "menu");
+	assert.equal(findByClass(trigger, "astronexus-identity-trigger-label").props.children, "Identity domain");
+	trigger.props.onClick();
+	const menu = findAll(renderer.tree, (node) => node.props && node.props.role === "menu")[0];
+	assert.ok(menu, "identity selector menu did not open");
+	assert.equal(menu.props["aria-label"], "Choose identity domain");
+	assert.match(
+		findByClass(menu, "astronexus-identity-menu-empty").props.children,
+		/Loading identity domains/,
+	);
+});
+
+test("identity selector sets a pending domain for the next session creation", async () => {
+	const module = await loadClientModule();
+	const previousFetch = globalThis.fetch;
+	const previousDocument = globalThis.document;
+	const requests = [];
+	globalThis.fetch = async (url, options) => {
+		requests.push({ url, options });
+		return {
+			ok: true,
+			status: 200,
+			async json() {
+				return { ok: true, sessionId: "session-domain", domainId: "research" };
+			},
+		};
+	};
+	globalThis.document = {
+		createElement() {
+			return { dataset: {}, textContent: "", remove() {} };
+		},
+		head: { appendChild() {} },
+	};
+	try {
+		const sessions = {
+			async create() {
+				return "session-default";
+			},
+			list: {
+				getSnapshot() {
+					return { byId: {} };
+				},
+			},
+		};
+		module.apply({
+			effect(fn) {
+				const dispose = fn();
+				return typeof dispose === "function" ? dispose : undefined;
+			},
+			locale: {
+				register() {
+					return () => {};
+				},
+				bind() {
+					return (key) => key;
+				},
+			},
+			remote: {
+				commands: {
+					async execute() {
+						return { ok: true, value: undefined };
+					},
+				},
+			},
+			sessions,
+			slots: {
+				inject(_key, callback) {
+					return callback();
+				},
+				register() {
+					return () => {};
+				},
+			},
+		});
+		const helper = module.__identitySelectorTest;
+		helper.setPendingIdentityDomain("research");
+		const created = await sessions.create({ workspaceId: "dsh-ws-1" });
+		assert.equal(created, "session-domain");
+		assert.equal(requests.length, 1);
+		assert.equal(requests[0].url, "/_astronexus/domains/sessions");
+		assert.deepEqual(JSON.parse(requests[0].options.body), {
+			domainId: "research",
+			dshWorkspaceId: "dsh-ws-1",
+		});
+		assert.equal(helper.getPendingIdentityDomain(), "");
+		const fallback = await sessions.create({ workspaceId: "dsh-ws-2" });
+		assert.equal(fallback, "session-default");
+		assert.equal(requests.length, 1);
+	} finally {
+		globalThis.fetch = previousFetch;
 		if (previousDocument === undefined) delete globalThis.document;
 		else globalThis.document = previousDocument;
 	}

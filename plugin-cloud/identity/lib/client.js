@@ -19,6 +19,13 @@ window.__ModuleLoader__.load({
 				modeMenuAria: "会话模式：{mode}",
 				modeMenuLabel: "会话模式",
 				unknownModeCommand: "未知命令：/mode {mode}",
+				identityLabel: "身份域",
+				identityMenuAria: "选择身份域",
+				identityLoading: "正在读取身份域…",
+				identityError: "无法读取身份域，请稍后重试。",
+				identityEmpty: "没有可用的身份域。",
+				identityDefault: "默认",
+				identityCreateError: "创建身份域会话失败：{message}",
 			}),
 			en: Object.freeze({
 				modePlan: "Plan",
@@ -30,6 +37,13 @@ window.__ModuleLoader__.load({
 				modeMenuAria: "Session mode: {mode}",
 				modeMenuLabel: "Session mode",
 				unknownModeCommand: "unknown command: /mode {mode}",
+				identityLabel: "Identity domain",
+				identityMenuAria: "Choose identity domain",
+				identityLoading: "Loading identity domains…",
+				identityError: "Could not read identity domains. Try again later.",
+				identityEmpty: "No identity domains available.",
+				identityDefault: "Default",
+				identityCreateError: "Could not create the identity session: {message}",
 			}),
 		});
 		const MODE_LABEL_KEYS = Object.freeze({
@@ -80,6 +94,10 @@ window.__ModuleLoader__.load({
 		const CHECK_PATHS = Object.freeze([
 			["path", Object.freeze({ d: "m3.5 8.5 3 3 6-7" })],
 		]);
+		const IDENTITY_ICON_PATHS = Object.freeze([
+			["circle", Object.freeze({ cx: "8", cy: "5.5", r: "2.5" })],
+			["path", Object.freeze({ d: "M3 13.5c0-2.2 2.2-3.8 5-3.8s5 1.6 5 3.8" })],
+		]);
 
 		function svgGlyph(paths, className) {
 			return jsx("svg", {
@@ -111,6 +129,62 @@ window.__ModuleLoader__.load({
 				label: translate(MODE_LABEL_KEYS[id]),
 				description: translate(MODE_DESCRIPTION_KEYS[id]),
 			}));
+		}
+
+		let pendingIdentityDomain = "";
+		const identityDomainListeners = new Set();
+
+		function getPendingIdentityDomain() {
+			return pendingIdentityDomain;
+		}
+
+		function setPendingIdentityDomain(value) {
+			const next = typeof value === "string" ? value.trim() : "";
+			if (next === pendingIdentityDomain) return;
+			pendingIdentityDomain = next;
+			for (const listener of identityDomainListeners) {
+				try {
+					listener(next);
+				} catch {
+					// A selector that unmounted while the store changed cannot veto the change.
+				}
+			}
+		}
+
+		function subscribePendingIdentityDomain(listener) {
+			if (typeof listener !== "function") return () => {};
+			identityDomainListeners.add(listener);
+			return () => identityDomainListeners.delete(listener);
+		}
+
+		function identityDomainLabel(domain, defaultDomainId, translate) {
+			if (domain && domain.id === defaultDomainId) return translate("identityDefault");
+			if (domain && typeof domain.label === "string" && domain.label.trim() !== "") return domain.label.trim();
+			if (domain && typeof domain.id === "string" && domain.id.trim() !== "") return domain.id.trim();
+			return translate("identityLabel");
+		}
+
+		async function createIdentityDomainSession(domainId, options = {}) {
+			const id = typeof domainId === "string" ? domainId.trim() : "";
+			if (id === "") throw new Error("identity domain id is missing");
+			const body = { domainId: id };
+			if (typeof options.dshWorkspaceId === "string" && options.dshWorkspaceId.trim() !== "") {
+				body.dshWorkspaceId = options.dshWorkspaceId.trim();
+			} else if (typeof options.cwd === "string" && options.cwd.trim() !== "") {
+				body.cwd = options.cwd.trim();
+			}
+			const response = await fetch("/_astronexus/domains/sessions", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				credentials: "same-origin",
+				body: JSON.stringify(body),
+			});
+			const payload = await response.json().catch(() => ({}));
+			if (!response.ok || payload?.ok !== true || typeof payload?.sessionId !== "string" || payload.sessionId === "") {
+				const message = payload?.error?.message || `identity session creation failed (${response.status})`;
+				throw new Error(message);
+			}
+			return payload;
 		}
 
 		const css = `
@@ -285,6 +359,162 @@ window.__ModuleLoader__.load({
   .astronexus-mode-trigger-icon ~ .astronexus-mode-trigger-label {
     display: none;
   }
+}
+
+.astronexus-identity-selector {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.astronexus-identity-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 220px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 60%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .astronexus-identity-trigger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 80%, transparent);
+  }
+}
+
+.astronexus-identity-trigger[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 80%, transparent);
+}
+
+.astronexus-identity-trigger-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.astronexus-identity-trigger-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.astronexus-identity-trigger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.astronexus-identity-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 1000;
+  min-width: 220px;
+  max-width: 320px;
+  padding: 4px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md, 10px);
+  background: var(--dsw-alias-bg-overlay);
+  box-shadow: var(--dsw-shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.12));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.astronexus-identity-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.astronexus-identity-menu-item:hover,
+.astronexus-identity-menu-item:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover);
+  outline: none;
+}
+
+.astronexus-identity-menu-item[aria-checked="true"] {
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.astronexus-identity-menu-item:disabled {
+  color: var(--dsw-alias-label-dimmed);
+  cursor: default;
+}
+
+.astronexus-identity-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.astronexus-identity-menu-check {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: currentColor;
+}
+
+.astronexus-identity-menu-check svg {
+  width: 16px;
+  height: 16px;
+}
+
+.astronexus-identity-menu-empty,
+.astronexus-identity-menu-error {
+  padding: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-identity-menu-error {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* The new-session workspace row: two centered floating chips above the input. */
+div:has(> .astronexus-identity-selector) {
+  justify-content: center;
+  gap: 8px;
+  padding-left: 0;
+}
+
+div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"] {
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 60%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"]:hover,
+div:has(> .astronexus-identity-selector) > button[aria-haspopup="menu"][aria-expanded="true"] {
+  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 80%, transparent);
 }
 `;
 
@@ -523,6 +753,306 @@ window.__ModuleLoader__.load({
 			return null;
 		}
 
+		function IdentityDomainSelector(props) {
+			const translate = typeof props?.t === "function" ? props.t : fallbackTranslate;
+			const Portal = typeof props?.useDocumentPortal === "function" ? props.useDocumentPortal() : null;
+			const [domains, setDomains] = useState([]);
+			const [defaultDomainId, setDefaultDomainId] = useState("");
+			const [selectedId, setSelectedId] = useState(() => getPendingIdentityDomain());
+			const [currentDomainId, setCurrentDomainId] = useState("");
+			const [open, setOpen] = useState(false);
+			const [loading, setLoading] = useState(true);
+			const [error, setError] = useState("");
+			const [actionError, setActionError] = useState("");
+			const [busy, setBusy] = useState(false);
+			const [position, setPosition] = useState(null);
+			const rootRef = useRef(null);
+			const triggerRef = useRef(null);
+			const menuRef = useRef(null);
+
+			useEffect(() => {
+				let alive = true;
+				const controller = typeof AbortController === "function" ? new AbortController() : null;
+				const load = async () => {
+					setLoading(true);
+					try {
+						const response = await fetch("/_astronexus/domains", {
+							credentials: "same-origin",
+							signal: controller?.signal,
+						});
+						const payload = await response.json().catch(() => ({}));
+						if (!response.ok || payload?.ok !== true) {
+							throw new Error(payload?.error?.message || "identity domains unavailable");
+						}
+						if (!alive) return;
+						setDomains(Array.isArray(payload.domains) ? payload.domains : []);
+						setDefaultDomainId(typeof payload.defaultDomainId === "string" ? payload.defaultDomainId : "");
+						setError("");
+					} catch (failure) {
+						if (!alive || (failure && failure.name === "AbortError")) return;
+						setError(translate("identityError"));
+					} finally {
+						if (alive) setLoading(false);
+					}
+				};
+				void load();
+				return () => {
+					alive = false;
+					if (controller !== null) controller.abort();
+				};
+			}, []);
+
+			useEffect(() => subscribePendingIdentityDomain((value) => setSelectedId(value)), []);
+
+			useEffect(() => {
+				const currentSessionId = typeof props?.sessionId === "string" ? props.sessionId : "";
+				if (currentSessionId === "") {
+					setCurrentDomainId("");
+					return undefined;
+				}
+				let alive = true;
+				const controller = typeof AbortController === "function" ? new AbortController() : null;
+				const load = async () => {
+					try {
+						const response = await fetch("/_astronexus/sessions/list", {
+							credentials: "same-origin",
+							signal: controller?.signal,
+						});
+						const payload = await response.json().catch(() => ({}));
+						if (!response.ok || payload?.ok !== true) return;
+						const sessions = Array.isArray(payload.sessions) ? payload.sessions : [];
+						const entry = sessions.find((item) => item && item.sessionId === currentSessionId);
+						if (alive && entry && typeof entry.domainId === "string") setCurrentDomainId(entry.domainId);
+					} catch {
+						// Keep the default label; selecting a domain still creates a fresh session.
+					}
+				};
+				void load();
+				return () => {
+					alive = false;
+					if (controller !== null) controller.abort();
+				};
+			}, [props?.sessionId]);
+
+			const effectiveId = selectedId || currentDomainId || defaultDomainId || (domains[0] && domains[0].id) || "";
+			const selectedDomain = domains.find((domain) => domain.id === effectiveId);
+			const label = selectedDomain
+				? identityDomainLabel(selectedDomain, defaultDomainId, translate)
+				: translate("identityLabel");
+
+			const placeMenu = () => {
+				if (typeof window === "undefined" || !triggerRef.current) return;
+				const rect = triggerRef.current.getBoundingClientRect();
+				const width = 240;
+				setPosition({
+					left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+					bottom: Math.max(8, window.innerHeight - rect.top + 6),
+				});
+			};
+
+			useEffect(() => {
+				if (!open) return undefined;
+				const onPointerDown = (event) => {
+					const insideRoot = rootRef.current && rootRef.current.contains(event.target);
+					const insideMenu = menuRef.current && menuRef.current.contains(event.target);
+					if (!insideRoot && !insideMenu) setOpen(false);
+				};
+				const onKeyDown = (event) => {
+					if (event.key !== "Escape") return;
+					setOpen(false);
+					if (triggerRef.current && typeof triggerRef.current.focus === "function") {
+						triggerRef.current.focus();
+					}
+				};
+				document.addEventListener("mousedown", onPointerDown);
+				document.addEventListener("keydown", onKeyDown);
+				window.addEventListener("resize", placeMenu);
+				window.addEventListener("scroll", placeMenu, true);
+				return () => {
+					document.removeEventListener("mousedown", onPointerDown);
+					document.removeEventListener("keydown", onKeyDown);
+					window.removeEventListener("resize", placeMenu);
+					window.removeEventListener("scroll", placeMenu, true);
+				};
+			}, [open]);
+
+			const choose = async (domainId) => {
+				if (busy) return;
+				setBusy(true);
+				setActionError("");
+				try {
+					let result;
+					if (typeof props?.chooseDomain === "function") {
+						result = await props.chooseDomain(domainId, props?.sessionId);
+					} else {
+						setPendingIdentityDomain(domainId);
+						result = { pending: true };
+					}
+					if (result === undefined || result.pending !== false) setSelectedId(domainId);
+					setOpen(false);
+				} catch (failure) {
+					setActionError(translate("identityCreateError", {
+						message: failure instanceof Error ? failure.message : String(failure),
+					}));
+				} finally {
+					setBusy(false);
+				}
+			};
+
+			const menu = open ? jsx("div", {
+				ref: menuRef,
+				className: "astronexus-identity-menu",
+				style: position
+					? { position: "fixed", left: position.left, bottom: position.bottom }
+					: undefined,
+				role: "menu",
+				"aria-label": translate("identityMenuAria"),
+				children: [
+					loading
+						? jsx("div", { key: "loading", className: "astronexus-identity-menu-empty", children: translate("identityLoading") })
+						: error !== ""
+							? jsx("div", { key: "error", className: "astronexus-identity-menu-error", role: "alert", children: error })
+							: domains.length === 0
+								? jsx("div", { key: "empty", className: "astronexus-identity-menu-empty", children: translate("identityEmpty") })
+								: domains.map((domain) => jsx("button", {
+									key: domain.id,
+									type: "button",
+									role: "menuitemradio",
+									"aria-checked": effectiveId === domain.id,
+									disabled: busy || domain.archived === true,
+									className: "astronexus-identity-menu-item",
+									onClick: () => { void choose(domain.id); },
+									children: [
+										jsx("span", {
+											key: "label",
+											className: "astronexus-identity-menu-label",
+											children: identityDomainLabel(domain, defaultDomainId, translate),
+										}),
+										effectiveId === domain.id
+											? jsx("span", {
+												key: "check",
+												className: "astronexus-identity-menu-check",
+												"aria-hidden": true,
+												children: svgGlyph(CHECK_PATHS, "astronexus-mode-glyph"),
+											})
+											: null,
+									],
+								})),
+					actionError !== ""
+						? jsx("div", { key: "action-error", className: "astronexus-identity-menu-error", role: "alert", children: actionError })
+						: null,
+				],
+			}) : null;
+
+			return jsx("span", {
+				ref: rootRef,
+				className: "astronexus-identity-selector",
+				children: [
+					jsx("button", {
+						key: "trigger",
+						ref: triggerRef,
+						type: "button",
+						className: "astronexus-identity-trigger",
+						"aria-label": translate("identityMenuAria"),
+						"aria-haspopup": "menu",
+						"aria-expanded": open,
+						title: label,
+						disabled: busy,
+						onClick: () => {
+							if (open) setOpen(false);
+							else {
+								setActionError("");
+								placeMenu();
+								setOpen(true);
+							}
+						},
+						children: [
+							jsx("span", {
+								key: "icon",
+								className: "astronexus-identity-trigger-icon",
+								"aria-hidden": true,
+								children: svgGlyph(IDENTITY_ICON_PATHS, "astronexus-identity-glyph"),
+							}),
+							jsx("span", {
+								key: "label",
+								className: "astronexus-identity-trigger-label",
+								children: label,
+							}),
+						],
+					}),
+					Portal && menu
+						? jsx(Portal, { key: "menu-portal", children: menu })
+						: menu,
+				],
+			});
+		}
+
+		function installIdentitySessionCreateHook(ctx) {
+			const sessions = ctx && ctx.sessions;
+			if (!sessions || typeof sessions.create !== "function") return;
+			if (sessions.__astronexusIdentityCreateWrapped === true) return;
+			const originalCreate = sessions.create.bind(sessions);
+			const wrappedCreate = async (opts = {}) => {
+				const domainId = getPendingIdentityDomain();
+				if (domainId === "") return originalCreate(opts);
+				let dshWorkspaceId;
+				if (typeof opts.workspaceId === "string" && opts.workspaceId.trim() !== "") {
+					dshWorkspaceId = opts.workspaceId.trim();
+				}
+				let cwd;
+				if (dshWorkspaceId === undefined && typeof opts.cwd === "string" && opts.cwd.trim() !== "") {
+					cwd = opts.cwd.trim();
+				}
+				const payload = await createIdentityDomainSession(domainId, { dshWorkspaceId, cwd });
+				setPendingIdentityDomain("");
+				return payload.sessionId;
+			};
+			try {
+				sessions.create = wrappedCreate;
+				sessions.__astronexusIdentityCreateWrapped = true;
+			} catch {
+				return;
+			}
+			if (typeof ctx.effect === "function") {
+				ctx.effect(() => () => {
+					if (sessions.create === wrappedCreate) sessions.create = originalCreate;
+					sessions.__astronexusIdentityCreateWrapped = false;
+				});
+			}
+		}
+
+		function chooseIdentityDomain(ctx, sessionId, domainId) {
+			if (typeof sessionId !== "string" || sessionId === "") {
+				setPendingIdentityDomain(domainId);
+				return Promise.resolve({ pending: true });
+			}
+			let dshWorkspaceId;
+			try {
+				const items = ctx?.workspaces?.list?.getSnapshot?.().items;
+				const workspace = Array.isArray(items)
+					? items.find((item) => Array.isArray(item.sessionIds) && item.sessionIds.includes(sessionId))
+					: undefined;
+				if (workspace && typeof workspace.workspaceId === "string") {
+					dshWorkspaceId = workspace.workspaceId;
+				}
+			} catch {
+				// Fall back to the session cwd below.
+			}
+			let cwd;
+			try {
+				const summary = ctx?.sessions?.list?.getSnapshot?.().byId?.[sessionId];
+				if (summary && typeof summary.cwd === "string") cwd = summary.cwd;
+			} catch {
+				// The owner route also accepts the workspace id alone.
+			}
+			return createIdentityDomainSession(domainId, { dshWorkspaceId, cwd }).then((payload) => {
+				if (ctx?.uiWorkspace && typeof ctx.uiWorkspace.openSession === "function") {
+					ctx.uiWorkspace.openSession(payload.sessionId);
+				}
+				return { pending: false, sessionId: payload.sessionId };
+			});
+		}
+
 		function apply(ctx) {
 			const tag = document.createElement("style");
 			tag.dataset.plugin = "@astronexus/dsh-plugin-identity";
@@ -542,6 +1072,7 @@ window.__ModuleLoader__.load({
 			const translate = ctx && ctx.locale && typeof ctx.locale.bind === "function"
 				? ctx.locale.bind(NS)
 				: fallbackTranslate;
+			installIdentitySessionCreateHook(ctx);
 			if (!ctx || !ctx.slots || typeof ctx.slots.inject !== "function") return;
 			ctx.slots.inject("conversation.input.permission", () => ctx.slots.register({
 				name: "conversation.input.permission",
@@ -560,8 +1091,22 @@ window.__ModuleLoader__.load({
 				name: "conversation.input.plan",
 				priority: -1,
 			}, PlanSeatSuppressor));
+			ctx.slots.inject("conversation.hero.agentPreset", () => ctx.slots.register({
+				name: "conversation.hero.agentPreset",
+				locale: NS,
+				inject: () => ({
+					chooseDomain: (domainId, sessionId) => chooseIdentityDomain(ctx, sessionId, domainId),
+				}),
+			}, IdentityDomainSelector));
 		}
 
+		exports.__identitySelectorTest = Object.freeze({
+			IdentityDomainSelector,
+			getPendingIdentityDomain,
+			setPendingIdentityDomain,
+			identityDomainLabel,
+			createIdentityDomainSession,
+		});
 		exports.__modeTest = Object.freeze({
 			MODE_ORDER,
 			MODE_LABELS,
@@ -570,7 +1115,7 @@ window.__ModuleLoader__.load({
 			describeModes,
 		});
 		exports.apply = apply;
-		exports.inject = ["slots", "remote", "remote.commands", "locale"];
+		exports.inject = ["slots", "remote", "remote.commands", "locale", "sessions", "workspaces", "uiWorkspace"];
 		exports.name = "astronexus-identity";
 		return module.exports;
 	},
