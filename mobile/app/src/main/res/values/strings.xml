@@ -53,6 +53,7 @@
     <string name="chat_feedback_up">Helpful</string>
     <string name="chat_feedback_down">Not helpful</string>
     <string name="chat_export">Download session log</string>
+    <string name="chat_status_error">Error</string>
     <string name="chat_export_saved">Session log saved</string>
     <string name="chat_export_failed">Couldn\'t download the session log</string>
     <string name="chat_stats_turns">%1$d turns · %2$d steps</string>

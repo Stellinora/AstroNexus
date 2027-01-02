@@ -165,6 +165,7 @@
     <string name="chat_feedback_up">有帮助</string>
     <string name="chat_feedback_down">没帮助</string>
     <string name="chat_export">下载会话日志</string>
+    <string name="chat_status_error">出错</string>
     <string name="chat_export_saved">会话日志已保存</string>
     <string name="chat_export_failed">无法下载会话日志</string>
     <string name="chat_stats_turns">%1$d 回合 · %2$d 步</string>
