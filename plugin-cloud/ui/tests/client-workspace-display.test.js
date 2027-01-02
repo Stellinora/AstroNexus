@@ -904,6 +904,101 @@ test("身份域卡片与过滤在 en 字典下输出英文且不出现原始 key
 	assert.equal(filterStrings.some((text) => text.startsWith("workspace.")), false);
 });
 
+test("工作区列表行只展示摘要，详情页用返回按钮回到列表", async () => {
+	const module = await loadClientModule();
+	const zh = module.__i18nTest.translateFor("zh");
+	const {
+		workspaceUsageView,
+		workspaceEpisodeView,
+		workspaceDomainView,
+		WorkspaceUsageRow,
+		WorkspaceEpisodeRow,
+		BigWorkspaceRow,
+		WorkspaceDomainRow,
+		WorkspaceDetailHeader,
+	} = module.__workspaceTest;
+
+	const usage = workspaceUsageView({
+		usageId: "u1",
+		capability: "dsh.tool.bash",
+		kind: "permanent",
+		source: "wait",
+		usedAt: 1766000000000,
+		deviceId: "laptop",
+	}, zh);
+	let opened = false;
+	const usageRow = WorkspaceUsageRow({ usage, onOpen: () => { opened = true; }, t: zh });
+	const usageStrings = collectStrings(usageRow);
+	assert.ok(usageStrings.includes("dsh.tool.bash"));
+	assert.ok(usageStrings.some((text) => text.includes("laptop")));
+	assert.equal(usageStrings.includes("u1"), false, "列表行不应展示完整详情字段");
+	collectElements(usageRow).find((element) => element.props.className === "astronexus-ws-row").props.onClick();
+	assert.equal(opened, true);
+
+	const episode = workspaceEpisodeView({
+		episodeId: 7,
+		sessionId: "s1",
+		turn: 2,
+		transcript: [{ role: "user", text: "你好", seq: 1 }],
+		source: "human",
+		visibility: "project",
+		startedAt: 1_000,
+		endedAt: 2_000,
+		reflectedAt: null,
+		attempts: 0,
+		lifecycle: "active",
+		forgottenAt: null,
+	}, zh);
+	const episodeRow = WorkspaceEpisodeRow({ episode, onOpen: () => {}, t: zh });
+	const episodeStrings = collectStrings(episodeRow);
+	assert.ok(episodeStrings.includes("会话 s1 · 第 2 轮"));
+	assert.equal(episodeStrings.includes("你好"), false, "列表行不应展开对话内容");
+
+	const workspace = {
+		version: 2,
+		workspaceId: "ws-1",
+		name: "acme",
+		cloudRoots: ["/workspace"],
+		roots: [{ device: "pc", path: "/srv/api", role: "primary", mode: "rw", name: "api" }],
+		tools: { allow: ["read"], deny: ["bash"] },
+		permissionPreset: "workspace-write",
+		approvalPolicy: "ask",
+		archived: false,
+	};
+	const workspaceRow = BigWorkspaceRow({ workspace, isDefault: true, onOpen: () => {}, t: zh });
+	const workspaceStrings = collectStrings(workspaceRow);
+	assert.ok(workspaceStrings.includes("acme"));
+	assert.ok(workspaceStrings.some((text) => text.includes("2 个目录")));
+	assert.equal(workspaceStrings.includes("/srv/api"), false, "列表行不应展示根目录明细");
+	assert.equal(workspaceStrings.includes("allow: read; deny: bash"), false);
+
+	const domain = workspaceDomainView({
+		id: "oss-code",
+		label: "Open-source code",
+		autoMemory: true,
+		tools: { allow: ["read"], deny: ["bash"] },
+	}, zh);
+	const domainRow = WorkspaceDomainRow({
+		domain,
+		isDefault: true,
+		onOpen: () => {},
+		t: zh,
+	});
+	const domainStrings = collectStrings(domainRow);
+	assert.ok(domainStrings.some((text) => text.includes("Open-source code")));
+	assert.equal(domainStrings.includes("允许"), false, "列表行不应展示工具限制明细");
+
+	let back = false;
+	const header = WorkspaceDetailHeader({
+		title: "权限使用详情",
+		onBack: () => { back = true; },
+		t: zh,
+	});
+	assert.ok(collectStrings(header).includes("返回列表"));
+	collectElements(header).find((element) => element.props.className === "astronexus-ws-btn").props.onClick();
+	assert.equal(back, true);
+});
+
 test("身份域 i18n 键在 zh/en 完整且不回退原始 key", async () => {
 	const { __i18nTest } = await loadClientModule();
 	const { dictionaries, translateFor } = __i18nTest;

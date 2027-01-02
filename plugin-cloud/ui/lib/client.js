@@ -234,6 +234,11 @@ window.__ModuleLoader__.load({
 				"workspace.aria": "AstroNexus 工作区",
 				"workspace.subtitle": "集中查看权限使用、记忆片段、大工作区和身份域。仅 owner 可访问。",
 				"workspace.nav.aria": "工作区导航",
+				"workspace.detail.back": "返回列表",
+				"workspace.detail.usage": "权限使用详情",
+				"workspace.detail.episode": "记忆片段详情",
+				"workspace.detail.workspace": "大工作区详情",
+				"workspace.detail.domain": "身份域详情",
 				"workspace.tab.usage": "权限使用",
 				"workspace.tab.episodes": "记忆片段",
 				"workspace.tab.domains": "身份域",
@@ -360,6 +365,9 @@ window.__ModuleLoader__.load({
 				"workspace.big.tab": "大工作区",
 				"workspace.big.hint": "大工作区决定目录、设备、本地工具和权限上限；会话创建后绑定不可更改。",
 				"workspace.big.count": "共 {count} 个大工作区",
+				"workspace.big.rootCount": "{count} 个目录",
+				"workspace.big.summary.preset": "权限 {value}",
+				"workspace.big.summary.approval": "审批 {value}",
 				"workspace.big.loading": "正在加载大工作区…",
 				"workspace.big.error.load": "暂时无法读取大工作区配置，请稍后重试。",
 				"workspace.big.forbidden": "当前账号无权访问大工作区配置（仅 owner 可用）。",
@@ -706,6 +714,11 @@ window.__ModuleLoader__.load({
 				"workspace.aria": "AstroNexus workspace",
 				"workspace.subtitle": "View permission usage, memory episodes, big workspaces and domains in one place. Owner only.",
 				"workspace.nav.aria": "Workspace navigation",
+				"workspace.detail.back": "Back to list",
+				"workspace.detail.usage": "Permission usage details",
+				"workspace.detail.episode": "Memory episode details",
+				"workspace.detail.workspace": "Big workspace details",
+				"workspace.detail.domain": "Identity domain details",
 				"workspace.tab.usage": "Permission usage",
 				"workspace.tab.episodes": "Memory episodes",
 				"workspace.tab.domains": "Domains",
@@ -832,6 +845,9 @@ window.__ModuleLoader__.load({
 				"workspace.big.tab": "Big workspaces",
 				"workspace.big.hint": "A big workspace decides directories, devices, local tools and the permission ceiling; a session's binding cannot change after creation.",
 				"workspace.big.count": "{count} big workspaces",
+				"workspace.big.rootCount": "{count} directories",
+				"workspace.big.summary.preset": "Permission {value}",
+				"workspace.big.summary.approval": "Approval {value}",
 				"workspace.big.loading": "Loading big workspaces…",
 				"workspace.big.error.load": "Cannot read big workspace configuration. Try again later.",
 				"workspace.big.forbidden": "Only the owner can access big workspace configuration.",
@@ -2297,6 +2313,97 @@ html[data-platform="darwin"] .astronexus-ws-header {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.astronexus-ws-rows {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.astronexus-ws-row-item {
+  list-style: none;
+}
+
+.astronexus-ws-row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 4px;
+  border: 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.astronexus-ws-row:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.astronexus-ws-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.astronexus-ws-row-title {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-ws-row-sub {
+  min-width: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-ws-row-side {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.astronexus-ws-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.astronexus-ws-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.astronexus-ws-detail-title {
+  margin: 0;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
 }
 
 @media (max-width: 767px) {
@@ -5743,6 +5850,51 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			});
 		}
 
+		function WorkspaceDomainRow({ domain, isDefault, onOpen, t: providedT }) {
+			const t = componentTranslator(providedT);
+			const title = [...new Set([domain.label, domain.id].filter((value) => (
+				typeof value === "string" && value !== ""
+			)))].join(" · ");
+			return jsx("li", {
+				className: "astronexus-ws-row-item",
+				children: jsx("button", {
+					type: "button",
+					className: "astronexus-ws-row",
+					onClick: onOpen,
+					children: [
+						jsx("span", {
+							key: "main",
+							className: "astronexus-ws-row-main",
+							children: [
+								jsx("span", { key: "title", className: "astronexus-ws-row-title", children: title }),
+								jsx("span", {
+									key: "sub",
+									className: "astronexus-ws-row-sub",
+									children: domain.autoMemoryLabel,
+								}),
+							],
+						}),
+						jsx("span", {
+							key: "side",
+							className: "astronexus-ws-row-side",
+							children: [
+								isDefault
+									? jsx("span", { key: "default", className: "astronexus-ws-chip", children: t("workspace.domains.defaultChip") })
+									: null,
+								domain.archived
+									? jsx("span", {
+										key: "archived",
+										className: "astronexus-ws-chip astronexus-ws-chip--danger",
+										children: domain.archivedLabel || t("workspace.domains.archivedChip"),
+									})
+									: null,
+							],
+						}),
+					],
+				}),
+			});
+		}
+
 		function WorkspaceDomainList({ domains, defaultDomainId, t: providedT }) {
 			const t = componentTranslator(providedT);
 			return jsx("ul", {
@@ -5765,6 +5917,7 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const [error, setError] = useState("");
 			const [forbidden, setForbidden] = useState(false);
 			const [reloadToken, setReloadToken] = useState(0);
+			const [selectedDomainId, setSelectedDomainId] = useState("");
 
 			useEffect(() => {
 				let alive = true;
@@ -5816,6 +5969,30 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const views = state.mode === "list"
 				? state.domains.map((domain) => workspaceDomainView(domain, t))
 				: [];
+			const selectedDomain = views.find((domain) => domain.id === selectedDomainId) ?? null;
+
+			if (selectedDomain !== null) {
+				return jsx("div", {
+					className: "astronexus-ws-panel",
+					children: [
+						jsx(WorkspaceDetailHeader, {
+							key: "detail-head",
+							title: t("workspace.detail.domain"),
+							onBack: () => setSelectedDomainId(""),
+							t,
+						}),
+						jsx("ul", {
+							key: "detail-card",
+							className: "astronexus-ws-list",
+							children: jsx(WorkspaceDomainCard, {
+								domain: selectedDomain,
+								isDefault: selectedDomain.id === defaultDomainId,
+								t,
+							}),
+						}),
+					],
+				});
+			}
 
 			return jsx("div", {
 				className: "astronexus-ws-panel",
@@ -5887,12 +6064,66 @@ html[data-platform="darwin"] .astronexus-ws-header {
 											jsx("p", { children: t("workspace.domains.empty.hint") }),
 										],
 									})
-									: jsx(WorkspaceDomainList, {
-										domains: views,
-										defaultDomainId: state.defaultDomainId,
-										t,
+									: jsx("ul", {
+										className: "astronexus-ws-rows",
+										children: views.map((domain) => jsx(WorkspaceDomainRow, {
+											key: domain.id,
+											domain,
+											isDefault: domain.id === state.defaultDomainId,
+											onOpen: () => setSelectedDomainId(domain.id),
+											t,
+										})),
 									}),
 				],
+			});
+		}
+
+		function WorkspaceDetailHeader({ title, onBack, t: providedT }) {
+			const t = componentTranslator(providedT);
+			return jsx("div", {
+				className: "astronexus-ws-detail-head",
+				children: [
+					jsx("button", {
+						type: "button",
+						className: "astronexus-ws-btn",
+						onClick: onBack,
+						children: t("workspace.detail.back"),
+					}),
+					jsx("h2", { className: "astronexus-ws-detail-title", children: title }),
+				],
+			});
+		}
+
+		function WorkspaceUsageRow({ usage, onOpen, t: providedT }) {
+			const t = componentTranslator(providedT);
+			const sub = [usage.usedAt, usage.deviceId, usage.domainId]
+				.filter((value) => typeof value === "string" && value !== "")
+				.join(" · ");
+			return jsx("li", {
+				className: "astronexus-ws-row-item",
+				children: jsx("button", {
+					type: "button",
+					className: "astronexus-ws-row",
+					onClick: onOpen,
+					children: [
+						jsx("span", {
+							key: "main",
+							className: "astronexus-ws-row-main",
+							children: [
+								jsx("span", { key: "title", className: "astronexus-ws-row-title", children: usage.capability }),
+								sub !== "" ? jsx("span", { key: "sub", className: "astronexus-ws-row-sub", children: sub }) : null,
+							],
+						}),
+						jsx("span", {
+							key: "side",
+							className: "astronexus-ws-row-side",
+							children: [
+								jsx("span", { key: "kind", className: "astronexus-ws-chip", children: usage.kindLabel }),
+								jsx("span", { key: "source", className: "astronexus-ws-chip", children: usage.sourceLabel }),
+							],
+						}),
+					],
+				}),
 			});
 		}
 
@@ -5944,6 +6175,7 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const [error, setError] = useState("");
 			const [forbidden, setForbidden] = useState(false);
 			const [reloadToken, setReloadToken] = useState(0);
+			const [selectedUsageKey, setSelectedUsageKey] = useState("");
 
 			useEffect(() => {
 				let unsubscribe = null;
@@ -6163,6 +6395,28 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			});
 			const views = state.mode === "list" ? state.usage.map((item) => workspaceUsageView(item, t)) : [];
 			const selectedMissing = selectedId !== "" && !sessions.some((session) => session.id === selectedId);
+			const usageKey = (view, index) => view.usageId || "usage-" + String(index);
+			const selectedIndex = views.findIndex((view, index) => usageKey(view, index) === selectedUsageKey);
+			const selectedUsage = selectedIndex >= 0 ? views[selectedIndex] : null;
+
+			if (selectedUsage !== null) {
+				return jsx("div", {
+					className: "astronexus-ws-panel",
+					children: [
+						jsx(WorkspaceDetailHeader, {
+							key: "detail-head",
+							title: t("workspace.detail.usage"),
+							onBack: () => setSelectedUsageKey(""),
+							t,
+						}),
+						jsx("ul", {
+							key: "detail-card",
+							className: "astronexus-ws-list",
+							children: jsx(WorkspaceUsageCard, { usage: selectedUsage, t }),
+						}),
+					],
+				});
+			}
 
 			return jsx("div", {
 				className: "astronexus-ws-panel",
@@ -6290,14 +6544,63 @@ html[data-platform="darwin"] .astronexus-ws-header {
 											],
 										})
 										: jsx("ul", {
-											className: "astronexus-ws-list",
-											children: views.map((usageView, index) => jsx(WorkspaceUsageCard, {
-												key: usageView.usageId || "usage-" + String(index),
+											className: "astronexus-ws-rows",
+											children: views.map((usageView, index) => jsx(WorkspaceUsageRow, {
+												key: usageKey(usageView, index),
 												usage: usageView,
+												onOpen: () => setSelectedUsageKey(usageKey(usageView, index)),
 												t,
 											})),
 										}),
 				],
+			});
+		}
+
+		function workspaceEpisodeTitle(episode, t) {
+			return episode.sessionId !== ""
+				? episode.turn !== ""
+					? t("workspace.episode.title.sessionTurn", {
+						sessionId: episode.sessionId,
+						turn: episode.turn,
+					})
+					: t("workspace.episode.title.session", { sessionId: episode.sessionId })
+				: t("workspace.episode.title.fallback");
+		}
+
+		function WorkspaceEpisodeRow({ episode, onOpen, t: providedT }) {
+			const t = componentTranslator(providedT);
+			const sub = [episode.startedAt, episode.sourceLabel, episode.domainId]
+				.filter((value) => typeof value === "string" && value !== "")
+				.join(" · ");
+			return jsx("li", {
+				className: "astronexus-ws-row-item",
+				children: jsx("button", {
+					type: "button",
+					className: "astronexus-ws-row",
+					onClick: onOpen,
+					children: [
+						jsx("span", {
+							key: "main",
+							className: "astronexus-ws-row-main",
+							children: [
+								jsx("span", {
+									key: "title",
+									className: "astronexus-ws-row-title",
+									children: workspaceEpisodeTitle(episode, t),
+								}),
+								sub !== "" ? jsx("span", { key: "sub", className: "astronexus-ws-row-sub", children: sub }) : null,
+							],
+						}),
+						jsx("span", {
+							key: "side",
+							className: "astronexus-ws-row-side",
+							children: jsx("span", {
+								className: "astronexus-ws-chip" + (episode.forgotten ? " astronexus-ws-chip--danger" : ""),
+								children: episode.lifecycleLabel,
+							}),
+						}),
+					],
+				}),
 			});
 		}
 
@@ -6444,6 +6747,7 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const [confirmingId, setConfirmingId] = useState(null);
 			const [reason, setReason] = useState("");
 			const [busyId, setBusyId] = useState(null);
+			const [selectedEpisodeKey, setSelectedEpisodeKey] = useState("");
 
 			useEffect(() => {
 				let alive = true;
@@ -6573,6 +6877,51 @@ html[data-platform="darwin"] .astronexus-ws-header {
 				forbidden,
 			});
 			const views = state.mode === "list" ? state.episodes.map((episode) => workspaceEpisodeView(episode, t)) : [];
+			const episodeKey = (episodeView, index) => episodeView.episodeId === null
+				? "episode-" + String(index)
+				: "episode-" + String(episodeView.episodeId);
+			const selectedIndex = views.findIndex((episodeView, index) => episodeKey(episodeView, index) === selectedEpisodeKey);
+			const selectedEpisode = selectedIndex >= 0 ? views[selectedIndex] : null;
+			const renderEpisodeCard = (episodeView, index) => jsx(WorkspaceEpisodeCard, {
+				key: episodeKey(episodeView, index),
+				episode: episodeView,
+				confirming: confirmingId !== null && confirmingId === episodeView.episodeId,
+				busy: busyId !== null && busyId === episodeView.episodeId,
+				reason,
+				onReasonChange: setReason,
+				onAskForget: () => {
+					setConfirmingId(episodeView.episodeId);
+					setReason("");
+					setActionError("");
+				},
+				onCancelForget: () => {
+					setConfirmingId(null);
+					setReason("");
+				},
+				onConfirmForget: () => {
+					void forgetEpisode(episodeView.episodeId);
+				},
+				t,
+			});
+
+			if (selectedEpisode !== null) {
+				return jsx("div", {
+					className: "astronexus-ws-panel",
+					children: [
+						jsx(WorkspaceDetailHeader, {
+							key: "detail-head",
+							title: t("workspace.detail.episode"),
+							onBack: () => setSelectedEpisodeKey(""),
+							t,
+						}),
+						jsx("ul", {
+							key: "detail-card",
+							className: "astronexus-ws-list",
+							children: renderEpisodeCard(selectedEpisode, selectedIndex),
+						}),
+					],
+				});
+			}
 
 			return jsx("div", {
 				className: "astronexus-ws-panel",
@@ -6647,26 +6996,11 @@ html[data-platform="darwin"] .astronexus-ws-header {
 										],
 									})
 									: jsx("ul", {
-										className: "astronexus-ws-list",
-										children: views.map((episodeView, index) => jsx(WorkspaceEpisodeCard, {
-											key: episodeView.episodeId === null ? "episode-" + String(index) : "episode-" + String(episodeView.episodeId),
+										className: "astronexus-ws-rows",
+										children: views.map((episodeView, index) => jsx(WorkspaceEpisodeRow, {
+											key: episodeKey(episodeView, index),
 											episode: episodeView,
-											confirming: confirmingId !== null && confirmingId === episodeView.episodeId,
-											busy: busyId !== null && busyId === episodeView.episodeId,
-											reason,
-											onReasonChange: setReason,
-											onAskForget: () => {
-												setConfirmingId(episodeView.episodeId);
-												setReason("");
-												setActionError("");
-											},
-											onCancelForget: () => {
-												setConfirmingId(null);
-												setReason("");
-											},
-											onConfirmForget: () => {
-												void forgetEpisode(episodeView.episodeId);
-											},
+											onOpen: () => setSelectedEpisodeKey(episodeKey(episodeView, index)),
 											t,
 										})),
 									}),
@@ -7295,6 +7629,57 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			});
 		}
 
+		function BigWorkspaceRow({ workspace, isDefault, onOpen, t: providedT }) {
+			const t = componentTranslator(providedT);
+			const roots = Array.isArray(workspace.roots) ? workspace.roots.length : 0;
+			const cloudRoots = bigWorkspaceStringList(workspace.cloudRoots).length;
+			const preset = permissionText(workspace.permissionPreset).trim() || t("workspace.big.value.unset");
+			const approval = permissionText(workspace.approvalPolicy).trim() || t("workspace.big.value.unset");
+			const sub = [
+				t("workspace.big.rootCount", { count: roots + cloudRoots }),
+				t("workspace.big.summary.preset", { value: preset }),
+				t("workspace.big.summary.approval", { value: approval }),
+			].join(" · ");
+			return jsx("li", {
+				className: "astronexus-ws-row-item",
+				children: jsx("button", {
+					type: "button",
+					className: "astronexus-ws-row",
+					onClick: onOpen,
+					children: [
+						jsx("span", {
+							key: "main",
+							className: "astronexus-ws-row-main",
+							children: [
+								jsx("span", {
+									key: "title",
+									className: "astronexus-ws-row-title",
+									children: workspace.name,
+								}),
+								jsx("span", { key: "sub", className: "astronexus-ws-row-sub", children: sub }),
+							],
+						}),
+						jsx("span", {
+							key: "side",
+							className: "astronexus-ws-row-side",
+							children: [
+								isDefault
+									? jsx("span", { key: "default", className: "astronexus-ws-chip", children: t("workspace.big.defaultChip") })
+									: null,
+								workspace.archived === true
+									? jsx("span", {
+										key: "archived",
+										className: "astronexus-ws-chip astronexus-ws-chip--danger",
+										children: t("workspace.big.archivedChip"),
+									})
+									: null,
+							],
+						}),
+					],
+				}),
+			});
+		}
+
 		function BigWorkspacePanel({ t: providedT }) {
 			const t = componentTranslator(providedT);
 			const [workspaces, setWorkspaces] = useState([]);
@@ -7305,6 +7690,7 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const [error, setError] = useState("");
 			const [forbidden, setForbidden] = useState(false);
 			const [reloadToken, setReloadToken] = useState(0);
+			const [selectedWorkspaceKey, setSelectedWorkspaceKey] = useState("");
 			useEffect(() => {
 				let alive = true;
 				const controller = new AbortController();
@@ -7345,6 +7731,32 @@ html[data-platform="darwin"] .astronexus-ws-header {
 				};
 			}, [reloadToken]);
 			const refresh = useCallback(() => setReloadToken((value) => value + 1), []);
+			const workspaceKey = (workspace) => permissionText(workspace.workspaceId).trim() || workspace.name;
+			const selectedIndex = workspaces.findIndex((workspace) => workspaceKey(workspace) === selectedWorkspaceKey);
+			const selectedWorkspace = selectedIndex >= 0 ? workspaces[selectedIndex] : null;
+			if (selectedWorkspace !== null) {
+				return jsx("div", {
+					className: "astronexus-ws-panel",
+					children: [
+						jsx(WorkspaceDetailHeader, {
+							key: "detail-head",
+							title: t("workspace.detail.workspace"),
+							onBack: () => setSelectedWorkspaceKey(""),
+							t,
+						}),
+						jsx("ul", {
+							key: "detail-card",
+							className: "astronexus-ws-list",
+							children: jsx(BigWorkspaceCard, {
+								workspace: selectedWorkspace,
+								isDefault: workspaceKey(selectedWorkspace) === defaultWorkspaceId,
+								t,
+								onChanged: refresh,
+							}),
+						}),
+					],
+				});
+			}
 			return jsx("div", {
 				className: "astronexus-ws-panel",
 				children: [
@@ -7411,14 +7823,13 @@ html[data-platform="darwin"] .astronexus-ws-header {
 												],
 											})
 											: jsx("ul", {
-												className: "astronexus-ws-list",
-												children: workspaces.map((workspace) => jsx(BigWorkspaceCard, {
-													key: permissionText(workspace.workspaceId).trim() || workspace.name,
+												className: "astronexus-ws-rows",
+												children: workspaces.map((workspace) => jsx(BigWorkspaceRow, {
+													key: workspaceKey(workspace),
 													workspace,
-													isDefault: permissionText(workspace.workspaceId).trim()
-														=== defaultWorkspaceId,
+													isDefault: workspaceKey(workspace) === defaultWorkspaceId,
+													onOpen: () => setSelectedWorkspaceKey(workspaceKey(workspace)),
 													t,
-													onChanged: refresh,
 												})),
 											}),
 									],
@@ -8253,6 +8664,11 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			workspaceDomainSessionBody,
 			workspaceCreateDomainSession,
 			workspaceDomainCreateErrorMessage,
+			WorkspaceDetailHeader,
+			WorkspaceUsageRow,
+			WorkspaceEpisodeRow,
+			BigWorkspaceRow,
+			WorkspaceDomainRow,
 			WorkspaceDomainFilter,
 			WorkspaceDomainCard,
 			WorkspaceDomainList,
