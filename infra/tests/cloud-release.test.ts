@@ -356,7 +356,7 @@ test("cloud build and release workflows are separate and keep dispatch build-onl
   }
 });
 
-test("workflow matrix is exactly the 3x3 check/build/release x target layout", () => {
+test("workflow matrix is the 3x3 check/build/release layout plus the Android release", () => {
   const directory = join(ROOT, ".github/workflows");
   const files = readdirSync(directory).filter((name) => name.endsWith(".yml")).sort();
   assert.deepEqual(files, [
@@ -366,6 +366,7 @@ test("workflow matrix is exactly the 3x3 check/build/release x target layout", (
     "check-client-agent.yml",
     "check-client-ui.yml",
     "check-cloud.yml",
+    "release-android.yml",
     "release-client-agent.yml",
     "release-client-ui.yml",
     "release-cloud.yml",
@@ -384,6 +385,7 @@ test("workflow matrix is exactly the 3x3 check/build/release x target layout", (
     "release-cloud.yml": ["workflow_run"],
     "release-client-agent.yml": ["workflow_run"],
     "release-client-ui.yml": ["workflow_dispatch"],
+    "release-android.yml": ["push"],
   };
   for (const [file, expected] of Object.entries(expectedTriggers)) {
     const workflow = parseYaml(readRoot(`.github/workflows/${file}`)) as WorkflowFile;

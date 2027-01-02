@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_jump_latest">الانتقال إلى الأحدث</string>
+    <string name="chat_queue_placement_queued">الجولة التالية</string>
+    <string name="chat_queue_placement_steering">توجيه</string>
+    <plurals name="trajectory_step_count">
+        <item quantity="zero">%d خطوة</item>
+        <item quantity="one">%d خطوة</item>
+        <item quantity="two">%d خطوتان</item>
+        <item quantity="few">%d خطوات</item>
+        <item quantity="many">%d خطوة</item>
+        <item quantity="other">%d خطوة</item>
+    </plurals>
+    <plurals name="chat_stats_turn_count">
+        <item quantity="zero">%d جولة</item>
+        <item quantity="one">%d جولة</item>
+        <item quantity="two">%d جولتان</item>
+        <item quantity="few">%d جولات</item>
+        <item quantity="many">%d جولةً</item>
+        <item quantity="other">%d جولة</item>
+    </plurals>
+    <plurals name="chat_changed_files">
+        <item quantity="zero">تم تغيير %d ملف</item>
+        <item quantity="one">تم تغيير %d ملف</item>
+        <item quantity="two">تم تغيير %d ملف</item>
+        <item quantity="few">تم تغيير %d ملفات</item>
+        <item quantity="many">تم تغيير %d ملفًا</item>
+        <item quantity="other">تم تغيير %d ملف</item>
+    </plurals>
+</resources>

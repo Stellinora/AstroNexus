@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="details_failed_rename">Couldn\'t rename this session.</string>
+    <string name="details_failed_fork">Couldn\'t fork this session.</string>
+    <string name="details_failed_archive">Couldn\'t archive this session.</string>
+    <string name="details_archived">Session archived.</string>
+    <string name="details_failed_stop_job">Couldn\'t stop that job.</string>
+    <string name="details_failed_queue_remove">Couldn\'t remove it from the queue.</string>
+    <string name="details_failed_goal">Couldn\'t update the goal.</string>
+    <string name="details_failed_plan">Couldn\'t change plan mode.</string>
+    <string name="details_fork_done_title">Fork ready</string>
+    <string name="details_fork_done_body">A copy of this session was made. Open it now?</string>
+    <string name="details_fork_open">Open copy</string>
+    <string name="details_fork_stay">Stay here</string>
+    <string name="details_copy_session_id">Copy session ID</string>
+    <string name="details_open_output">Open output</string>
+    <string name="models_switch_failed">Couldn\'t switch the model.</string>
+    <string name="settings_forget_hosts_confirm_title">Forget all harnesses?</string>
+    <string name="settings_forget_hosts_confirm_action">Forget all</string>
+    <string name="settings_clear_last_sessions_confirm_title">Forget which session to open?</string>
+    <string name="settings_clear_last_sessions_confirm_body">Next time the app will open the newest session on each harness instead of the one you used last. No session is deleted.</string>
+    <string name="settings_clear_last_sessions_confirm_action">Forget</string>
+    <string name="feedback_error_conflict">This rating was changed somewhere else. Your note is kept, so you can send it again.</string>
+    <string name="feedback_error_generic">Couldn\'t save your feedback. Try again in a moment.</string>
+    <string name="toolcard_section_in">In</string>
+    <plurals name="settings_forget_hosts_confirm_body">
+        <item quantity="one">%d saved harness and its relay pairing will be removed from this phone. To use it again, connect or pair it again.</item>
+        <item quantity="other">%d saved harnesses and their relay pairings will be removed from this phone. To use them again, connect or pair them again.</item>
+    </plurals>
+</resources>

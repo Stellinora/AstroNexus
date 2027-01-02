@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_jump_latest">تازہ ترین پر جائیں</string>
+    <string name="chat_queue_placement_queued">اگلا ٹرن</string>
+    <string name="chat_queue_placement_steering">رہنمائی</string>
+    <plurals name="trajectory_step_count">
+        <item quantity="one">%d مرحلہ</item>
+        <item quantity="other">%d مراحل</item>
+    </plurals>
+    <plurals name="chat_stats_turn_count">
+        <item quantity="one">%d ٹرن</item>
+        <item quantity="other">%d ٹرن</item>
+    </plurals>
+    <plurals name="chat_changed_files">
+        <item quantity="one">%d فائل تبدیل ہوئی</item>
+        <item quantity="other">%d فائلیں تبدیل ہوئیں</item>
+    </plurals>
+</resources>

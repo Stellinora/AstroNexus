@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="details_failed_rename">无法重命名此会话。</string>
+    <string name="details_failed_fork">无法分叉此会话。</string>
+    <string name="details_failed_archive">无法归档此会话。</string>
+    <string name="details_archived">会话已归档。</string>
+    <string name="details_failed_stop_job">无法停止该任务。</string>
+    <string name="details_failed_queue_remove">无法从队列中移除。</string>
+    <string name="details_failed_goal">无法更新目标。</string>
+    <string name="details_failed_plan">无法切换计划模式。</string>
+    <string name="details_fork_done_title">分叉已就绪</string>
+    <string name="details_fork_done_body">已创建此会话的副本，现在打开吗？</string>
+    <string name="details_fork_open">打开副本</string>
+    <string name="details_fork_stay">留在这里</string>
+    <string name="details_copy_session_id">复制会话 ID</string>
+    <string name="details_open_output">打开输出</string>
+    <string name="models_switch_failed">无法切换模型。</string>
+    <string name="settings_forget_hosts_confirm_title">忘记所有 harness？</string>
+    <string name="settings_forget_hosts_confirm_action">全部忘记</string>
+    <string name="settings_clear_last_sessions_confirm_title">忘记要打开的会话？</string>
+    <string name="settings_clear_last_sessions_confirm_body">下次应用会打开每个 harness 上最新的会话，而不是你上次用的那个。不会删除任何会话。</string>
+    <string name="settings_clear_last_sessions_confirm_action">忘记</string>
+    <string name="feedback_error_conflict">这条评价已在别处被修改。你的备注还在，可以再发送一次。</string>
+    <string name="feedback_error_generic">无法保存你的反馈，请稍后再试。</string>
+    <string name="toolcard_section_in">输入</string>
+    <plurals name="settings_forget_hosts_confirm_body">
+        <item quantity="other">将从这部手机移除 %d 个已保存的 harness 及其中继配对。要再次使用，需要重新连接或配对。</item>
+    </plurals>
+</resources>

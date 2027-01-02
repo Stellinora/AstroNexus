@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sessions drawer: ordering, grouping and dragging -->
+    <string name="chatlist_move_announce">已移到第 %1$d 位，共 %2$d 位</string>
+
+    <!-- Sessions drawer: archived filter and the needs-you card -->
+    <string name="chatlist_archived_none">还没有归档的内容</string>
+    <string name="chatlist_restore_failed">无法恢复该会话</string>
+</resources>

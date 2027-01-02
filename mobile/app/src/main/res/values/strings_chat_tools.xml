@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tool views in the chat transcript: task list, questions, subagents, jobs, terminals, goals, reminders. -->
+<resources>
+    <!-- Row titles -->
+
+    <!-- Task list -->
+
+    <!-- Questions -->
+
+    <!-- Subagents -->
+
+    <!-- Skills and images -->
+
+    <!-- Background commands -->
+
+    <!-- Record states -->
+
+    <!-- Record field labels -->
+
+    <!-- Record counts and empty states -->
+
+    <!-- Reminder repeats -->
+
+    <!-- Arguments of a tool with no view of its own -->
+
+    <!-- Failure lines under a tool call -->
+
+    <!-- Why a turn failed -->
+</resources>

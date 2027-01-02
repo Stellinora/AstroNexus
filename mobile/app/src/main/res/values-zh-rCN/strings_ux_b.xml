@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ux_b_no_models">没有匹配的模型</string>
+    <string name="ux_b_no_references">暂无可用引用</string>
+    <string name="ux_b_no_matches">没有匹配的引用</string>
+    <string name="ux_b_reference_error">部分引用加载失败，请重试。</string>
+    <string name="ux_b_file">文件</string>
+    <string name="ux_b_session">对话</string>
+    <string name="ux_b_browse_folder">浏览文件夹 %1$s</string>
+    <string name="ux_b_open_reference">打开%1$s：%2$s</string>
+    <string name="ux_b_view_questions">查看问题</string>
+    <string name="ux_b_automation_unavailable">此 harness 不支持自动化。</string>
+    <string name="ux_b_select_reference">添加%1$s引用：%2$s</string>
+    <string name="ux_b_expanded">已展开</string>
+    <string name="ux_b_collapsed">已收起</string>
+</resources>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="details_failed_rename">Não foi possível renomear esta sessão.</string>
+    <string name="details_failed_fork">Não foi possível bifurcar esta sessão.</string>
+    <string name="details_failed_archive">Não foi possível arquivar esta sessão.</string>
+    <string name="details_archived">Sessão arquivada.</string>
+    <string name="details_failed_stop_job">Não foi possível parar esse trabalho.</string>
+    <string name="details_failed_queue_remove">Não foi possível tirar da fila.</string>
+    <string name="details_failed_goal">Não foi possível atualizar o objetivo.</string>
+    <string name="details_failed_plan">Não foi possível mudar o modo de plano.</string>
+    <string name="details_fork_done_title">Bifurcação pronta</string>
+    <string name="details_fork_done_body">Foi feita uma cópia desta sessão. Abrir agora?</string>
+    <string name="details_fork_open">Abrir cópia</string>
+    <string name="details_fork_stay">Ficar aqui</string>
+    <string name="details_copy_session_id">Copiar ID da sessão</string>
+    <string name="details_open_output">Abrir saída</string>
+    <string name="models_switch_failed">Não foi possível trocar o modelo.</string>
+    <string name="settings_forget_hosts_confirm_title">Esquecer todos os harness?</string>
+    <string name="settings_forget_hosts_confirm_action">Esquecer todos</string>
+    <string name="settings_clear_last_sessions_confirm_title">Esquecer qual sessão abrir?</string>
+    <string name="settings_clear_last_sessions_confirm_body">Da próxima vez o app abrirá a sessão mais recente de cada harness, em vez da última que você usou. Nenhuma sessão é apagada.</string>
+    <string name="settings_clear_last_sessions_confirm_action">Esquecer</string>
+    <string name="feedback_error_conflict">Esta avaliação foi alterada em outro lugar. Sua nota foi mantida, então você pode enviá-la de novo.</string>
+    <string name="feedback_error_generic">Não foi possível salvar seu feedback. Tente de novo em instantes.</string>
+    <string name="toolcard_section_in">Entrada</string>
+    <plurals name="settings_forget_hosts_confirm_body">
+        <item quantity="one">%d harness salvo e seu pareamento por relay serão removidos deste telefone. Para usá-lo de novo, conecte ou pareie outra vez.</item>
+        <item quantity="many">%d harness salvos e seus pareamentos por relay serão removidos deste telefone. Para usá-los de novo, conecte ou pareie outra vez.</item>
+        <item quantity="other">%d harness salvos e seus pareamentos por relay serão removidos deste telefone. Para usá-los de novo, conecte ou pareie outra vez.</item>
+    </plurals>
+</resources>

@@ -1,0 +1,105 @@
+name: release android
+
+# Android release: build the signed APK from `mobile/` and publish the GitHub release for an
+# `android-v*` tag. The signing keystore and passwords live only in repository secrets.
+on:
+  push:
+    tags:
+      - 'android-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: build and publish Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore required release signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          for name in KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required Android release signing secret: $name"
+              exit 1
+            fi
+          done
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          test -s "$RUNNER_TEMP/release.keystore"
+
+      - name: Derive version from tag
+        run: |
+          version="${GITHUB_REF_NAME#android-v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$'; then
+            echo "::error::Tag must be android-v<version>, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "DSH_VERSION_NAME=$version" >> "$GITHUB_ENV"
+
+      - name: Unit tests
+        working-directory: mobile
+        run: ./gradlew :core:jvmTest :app:testAstronexusReleaseUnitTest --stacktrace
+
+      - name: Build release APK
+        working-directory: mobile
+        env:
+          DSH_KEYSTORE: ${{ runner.temp }}/release.keystore
+          DSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          DSH_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          DSH_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleAstronexusRelease --stacktrace
+
+      - name: Verify release signature
+        working-directory: mobile
+        run: |
+          APK=app/build/outputs/apk/astronexus/release/app-astronexus-release.apk
+          test -f "$APK"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose "$APK"
+
+      - name: Stage release assets
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp mobile/app/build/outputs/apk/astronexus/release/app-astronexus-release.apk \
+            "release-assets/AstroNexus-${DSH_VERSION_NAME}.apk"
+          git archive --format=tar.gz \
+            --prefix="AstroNexus-Android-${DSH_VERSION_NAME}/" \
+            -o "release-assets/AstroNexus-Android-${DSH_VERSION_NAME}-source.tar.gz" \
+            "HEAD:mobile"
+          cd release-assets
+          sha256sum *.apk *.tar.gz > SHA256SUMS.txt
+          ls -la
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            release-assets/*.apk
+            release-assets/*.tar.gz
+            release-assets/SHA256SUMS.txt
+          generate_release_notes: true

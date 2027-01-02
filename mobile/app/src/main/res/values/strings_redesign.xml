@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_jump_latest">Jump to latest</string>
+    <string name="chat_queue_placement_queued">Next turn</string>
+    <string name="chat_queue_placement_steering">Steering</string>
+    <plurals name="trajectory_step_count">
+        <item quantity="one">%d step</item>
+        <item quantity="other">%d steps</item>
+    </plurals>
+    <plurals name="chat_stats_turn_count">
+        <item quantity="one">%d turn</item>
+        <item quantity="other">%d turns</item>
+    </plurals>
+    <plurals name="chat_changed_files">
+        <item quantity="one">Changed %d file</item>
+        <item quantity="other">Changed %d files</item>
+    </plurals>
+</resources>

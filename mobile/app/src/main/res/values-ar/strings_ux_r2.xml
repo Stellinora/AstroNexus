@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="details_failed_rename">تعذّرت إعادة تسمية هذه الجلسة.</string>
+    <string name="details_failed_fork">تعذّر تفريع هذه الجلسة.</string>
+    <string name="details_failed_archive">تعذّرت أرشفة هذه الجلسة.</string>
+    <string name="details_archived">تمت أرشفة الجلسة.</string>
+    <string name="details_failed_stop_job">تعذّر إيقاف تلك المهمة.</string>
+    <string name="details_failed_queue_remove">تعذّرت إزالتها من قائمة الانتظار.</string>
+    <string name="details_failed_goal">تعذّر تحديث الهدف.</string>
+    <string name="details_failed_plan">تعذّر تغيير وضع التخطيط.</string>
+    <string name="details_fork_done_title">النسخة جاهزة</string>
+    <string name="details_fork_done_body">تم إنشاء نسخة من هذه الجلسة. هل تريد فتحها الآن؟</string>
+    <string name="details_fork_open">افتح النسخة</string>
+    <string name="details_fork_stay">ابقَ هنا</string>
+    <string name="details_copy_session_id">نسخ معرّف الجلسة</string>
+    <string name="details_open_output">افتح المخرجات</string>
+    <string name="models_switch_failed">تعذّر تبديل النموذج.</string>
+    <string name="settings_forget_hosts_confirm_title">نسيان كل أجهزة harness؟</string>
+    <string name="settings_forget_hosts_confirm_action">نسيان الكل</string>
+    <string name="settings_clear_last_sessions_confirm_title">نسيان آخر جلسة مفتوحة؟</string>
+    <string name="settings_clear_last_sessions_confirm_body">في المرة القادمة سيفتح التطبيق أحدث جلسة في كل harness بدل آخر جلسة استخدمتها. لن تُحذف أي جلسة.</string>
+    <string name="settings_clear_last_sessions_confirm_action">نسيان</string>
+    <string name="feedback_error_conflict">تم تغيير هذا التقييم من مكان آخر. ملاحظتك محفوظة، لذا يمكنك إرسالها مرة أخرى.</string>
+    <string name="feedback_error_generic">تعذّر حفظ ملاحظاتك. حاول مرة أخرى بعد قليل.</string>
+    <string name="toolcard_section_in">الإدخال</string>
+    <plurals name="settings_forget_hosts_confirm_body">
+        <item quantity="zero">ستُحذف %d من أجهزة harness المحفوظة واقتراناتها بالمُرحِّل من هذا الهاتف. لاستخدامها مجددًا، اتصل بها أو اقرنها من جديد.</item>
+        <item quantity="one">ستُحذف %d من أجهزة harness المحفوظة واقتراناتها بالمُرحِّل من هذا الهاتف. لاستخدامها مجددًا، اتصل بها أو اقرنها من جديد.</item>
+        <item quantity="two">ستُحذف %d من أجهزة harness المحفوظة واقتراناتها بالمُرحِّل من هذا الهاتف. لاستخدامها مجددًا، اتصل بها أو اقرنها من جديد.</item>
+        <item quantity="few">ستُحذف %d من أجهزة harness المحفوظة واقتراناتها بالمُرحِّل من هذا الهاتف. لاستخدامها مجددًا، اتصل بها أو اقرنها من جديد.</item>
+        <item quantity="many">ستُحذف %d من أجهزة harness المحفوظة واقتراناتها بالمُرحِّل من هذا الهاتف. لاستخدامها مجددًا، اتصل بها أو اقرنها من جديد.</item>
+        <item quantity="other">ستُحذف %d من أجهزة harness المحفوظة واقتراناتها بالمُرحِّل من هذا الهاتف. لاستخدامها مجددًا، اتصل بها أو اقرنها من جديد.</item>
+    </plurals>
+</resources>

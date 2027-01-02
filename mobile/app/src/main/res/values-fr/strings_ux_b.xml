@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ux_b_no_models">Aucun modèle correspondant</string>
+    <string name="ux_b_no_references">Aucune référence disponible</string>
+    <string name="ux_b_no_matches">Aucune référence correspondante</string>
+    <string name="ux_b_reference_error">Certaines références n’ont pas pu être chargées. Réessayez.</string>
+    <string name="ux_b_file">Fichier</string>
+    <string name="ux_b_session">Conversation</string>
+    <string name="ux_b_browse_folder">Parcourir le dossier %1$s</string>
+    <string name="ux_b_open_reference">Ouvrir %1$s : %2$s</string>
+    <string name="ux_b_view_questions">Voir les questions</string>
+    <string name="ux_b_automation_unavailable">Ce harness ne prend pas en charge les automatisations.</string>
+    <string name="ux_b_select_reference">Ajouter une référence de %1$s : %2$s</string>
+    <string name="ux_b_expanded">Développé</string>
+    <string name="ux_b_collapsed">Réduit</string>
+</resources>

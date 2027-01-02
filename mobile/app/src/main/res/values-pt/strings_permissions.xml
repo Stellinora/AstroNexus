@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <string name="runtime_section_commands">Comandos</string>
+    <string name="cmdperm_title">Quando o agente quer executar um comando</string>
+    <string name="cmdperm_run">Executar</string>
+    <string name="cmdperm_run_desc">Os comandos rodam na hora. Ninguém te pergunta nada.</string>
+    <string name="cmdperm_ask">Perguntar antes</string>
+    <string name="cmdperm_ask_desc">Você vê cada comando e escolhe permitir ou recusar.</string>
+    <string name="cmdperm_explain_title">No celular, os comandos funcionam diferente</string>
+    <string name="cmdperm_explain_body">Num computador o harness pode rodar comandos dentro de um sandbox. O Android não permite isso, então aqui um comando pode mudar qualquer coisa no armazenamento do próprio harness.</string>
+    <string name="cmdperm_explain_safe_label">Continua protegido</string>
+    <string name="cmdperm_explain_safe">O harness fica dentro deste app. Ele não vê suas fotos, contatos, mensagens nem outros apps.</string>
+    <string name="cmdperm_explain_risk_label">Não está protegido</string>
+    <string name="cmdperm_explain_risk">Ele pode usar a internet, e um comando poderia apagar seu espaço de trabalho ou as configurações do harness e as chaves de API salvas.</string>
+    <string name="cmdperm_explain_later">Você pode mudar isso depois na página do harness, e mudar qualquer conversa pelo botão de permissão dela.</string>
+    <string name="cmdperm_got_it">Entendi</string>
+    <string name="cmdperm_restart_title">Reiniciar o harness?</string>
+    <string name="cmdperm_restart_body">Sua escolha vale para as conversas que você começar depois de reiniciar. As conversas que já existem mantêm a configuração, e você pode mudar qualquer uma pelo botão de permissão.</string>
+    <string name="cmdperm_restart_now">Reiniciar agora</string>
+    <string name="cmdperm_later">Depois</string>
+    <string name="cmdperm_pending">O harness ainda está rodando com “%1$s”. Reinicie para que as novas conversas usem sua escolha.</string>
+    <string name="cmdperm_unsupported">Esta versão do harness não consegue perguntar antes dos comandos. Atualize para escolher se eles rodam na hora ou perguntam antes.</string>
+
+
+    <string name="approval_command_title">Executar este comando?</string>
+    <string name="approval_show_less">Ver menos</string>
+
+    <string name="sandbox_notice_builtin">Esta conversa usa uma configuração que precisa de um sandbox, e um celular não consegue dar um, então esse comando não rodou. Mude a conversa e peça de novo.</string>
+    <string name="sandbox_notice_switch">Mudar para “%1$s”</string>
+    <string name="sandbox_notice_other">Esse comando não rodou porque a configuração desta conversa precisa de um sandbox e o harness não tem um onde está rodando. Você pode escolher outra configuração pelo botão de permissão da conversa.</string>
+</resources>

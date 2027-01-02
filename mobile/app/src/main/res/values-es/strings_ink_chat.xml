@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ink redesign: sessions drawer, chat chrome and docks. Area-owned by impl-chat. -->
+<resources>
+    <string name="ink_chat_filter_all">Todas %1$d</string>
+    <string name="ink_chat_more">Más</string>
+    <string name="ink_chat_today">Hoy</string>
+    <string name="ink_chat_yesterday">Ayer</string>
+</resources>

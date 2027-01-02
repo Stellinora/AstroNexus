@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_jump_latest">К последним сообщениям</string>
+    <string name="chat_queue_placement_queued">Следующий ход</string>
+    <string name="chat_queue_placement_steering">Направляется</string>
+    <plurals name="trajectory_step_count">
+        <item quantity="one">%d шаг</item>
+        <item quantity="few">%d шага</item>
+        <item quantity="many">%d шагов</item>
+        <item quantity="other">%d шага</item>
+    </plurals>
+    <plurals name="chat_stats_turn_count">
+        <item quantity="one">%d ход</item>
+        <item quantity="few">%d хода</item>
+        <item quantity="many">%d ходов</item>
+        <item quantity="other">%d хода</item>
+    </plurals>
+    <plurals name="chat_changed_files">
+        <item quantity="one">Изменён %d файл</item>
+        <item quantity="few">Изменено %d файла</item>
+        <item quantity="many">Изменено %d файлов</item>
+        <item quantity="other">Изменено %d файла</item>
+    </plurals>
+</resources>

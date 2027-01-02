@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="details_failed_rename">Impossible de renommer cette session.</string>
+    <string name="details_failed_fork">Impossible de dupliquer cette session.</string>
+    <string name="details_failed_archive">Impossible d’archiver cette session.</string>
+    <string name="details_archived">Session archivée.</string>
+    <string name="details_failed_stop_job">Impossible d’arrêter cette tâche.</string>
+    <string name="details_failed_queue_remove">Impossible de la retirer de la file d’attente.</string>
+    <string name="details_failed_goal">Impossible de mettre à jour l’objectif.</string>
+    <string name="details_failed_plan">Impossible de changer le mode plan.</string>
+    <string name="details_fork_done_title">Copie prête</string>
+    <string name="details_fork_done_body">Une copie de cette session a été créée. L’ouvrir maintenant ?</string>
+    <string name="details_fork_open">Ouvrir la copie</string>
+    <string name="details_fork_stay">Rester ici</string>
+    <string name="details_copy_session_id">Copier l’ID de session</string>
+    <string name="details_open_output">Ouvrir la sortie</string>
+    <string name="models_switch_failed">Impossible de changer de modèle.</string>
+    <string name="settings_forget_hosts_confirm_title">Oublier tous les harness ?</string>
+    <string name="settings_forget_hosts_confirm_action">Tout oublier</string>
+    <string name="settings_clear_last_sessions_confirm_title">Oublier quelle session ouvrir ?</string>
+    <string name="settings_clear_last_sessions_confirm_body">La prochaine fois, l’application ouvrira la session la plus récente de chaque harness au lieu de la dernière que vous avez utilisée. Aucune session n’est supprimée.</string>
+    <string name="settings_clear_last_sessions_confirm_action">Oublier</string>
+    <string name="feedback_error_conflict">Cette évaluation a été modifiée ailleurs. Votre note est conservée, vous pouvez la renvoyer.</string>
+    <string name="feedback_error_generic">Impossible d’enregistrer votre avis. Réessayez dans un instant.</string>
+    <string name="toolcard_section_in">Entrée</string>
+    <plurals name="settings_forget_hosts_confirm_body">
+        <item quantity="one">%d harness mémorisé et son appairage relais seront retirés de ce téléphone. Pour l’utiliser de nouveau, reconnectez-le ou appairez-le.</item>
+        <item quantity="many">%d harness mémorisés et leurs appairages relais seront retirés de ce téléphone. Pour les utiliser de nouveau, reconnectez-les ou appairez-les.</item>
+        <item quantity="other">%d harness mémorisés et leurs appairages relais seront retirés de ce téléphone. Pour les utiliser de nouveau, reconnectez-les ou appairez-les.</item>
+    </plurals>
+</resources>

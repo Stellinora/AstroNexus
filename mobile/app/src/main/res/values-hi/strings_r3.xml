@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sessions drawer: ordering, grouping and dragging -->
+    <string name="chatlist_move_announce">%2$d में से %1$d नंबर पर ले जाया गया</string>
+
+    <!-- Sessions drawer: archived filter and the needs-you card -->
+    <string name="chatlist_archived_none">अभी कुछ आर्काइव नहीं किया गया</string>
+    <string name="chatlist_restore_failed">वह सेशन वापस नहीं लाया जा सका</string>
+</resources>

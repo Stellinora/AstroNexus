@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_jump_latest">ไปที่ข้อความล่าสุด</string>
+    <string name="chat_queue_placement_queued">เทิร์นถัดไป</string>
+    <string name="chat_queue_placement_steering">กำลังแทรก</string>
+    <plurals name="trajectory_step_count">
+        <item quantity="other">%d ขั้น</item>
+    </plurals>
+    <plurals name="chat_stats_turn_count">
+        <item quantity="other">%d เทิร์น</item>
+    </plurals>
+    <plurals name="chat_changed_files">
+        <item quantity="other">เปลี่ยน %d ไฟล์</item>
+    </plurals>
+</resources>

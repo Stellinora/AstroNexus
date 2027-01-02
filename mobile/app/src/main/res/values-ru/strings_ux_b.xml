@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ux_b_no_models">Подходящих моделей нет</string>
+    <string name="ux_b_no_references">Нет доступных ссылок</string>
+    <string name="ux_b_no_matches">Подходящих ссылок нет</string>
+    <string name="ux_b_reference_error">Не удалось загрузить некоторые ссылки. Повторите попытку.</string>
+    <string name="ux_b_file">Файл</string>
+    <string name="ux_b_session">Чат</string>
+    <string name="ux_b_browse_folder">Открыть папку %1$s</string>
+    <string name="ux_b_open_reference">Открыть %1$s: %2$s</string>
+    <string name="ux_b_view_questions">Посмотреть вопросы</string>
+    <string name="ux_b_automation_unavailable">Этот harness не поддерживает автоматизации.</string>
+    <string name="ux_b_select_reference">Добавить ссылку (%1$s): %2$s</string>
+    <string name="ux_b_expanded">Развёрнуто</string>
+    <string name="ux_b_collapsed">Свёрнуто</string>
+</resources>

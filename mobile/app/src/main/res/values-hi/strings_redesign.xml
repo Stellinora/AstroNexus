@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_jump_latest">सबसे नए पर जाएँ</string>
+    <string name="chat_queue_placement_queued">अगला टर्न</string>
+    <string name="chat_queue_placement_steering">दिशा</string>
+    <plurals name="trajectory_step_count">
+        <item quantity="one">%d चरण</item>
+        <item quantity="other">%d चरण</item>
+    </plurals>
+    <plurals name="chat_stats_turn_count">
+        <item quantity="one">%d टर्न</item>
+        <item quantity="other">%d टर्न</item>
+    </plurals>
+    <plurals name="chat_changed_files">
+        <item quantity="one">%d फ़ाइल बदली गई</item>
+        <item quantity="other">%d फ़ाइलें बदली गईं</item>
+    </plurals>
+</resources>
