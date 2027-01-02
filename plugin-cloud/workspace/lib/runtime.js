@@ -839,16 +839,28 @@ export function createWorkspaceRuntime({ ctx, config, now = () => Date.now(), lo
     if (nameExists(name, undefined)) {
       throw new Error(`workspace name "${name}" is already in use`);
     }
-    const wantsV2 = input.version === 2 || isV2PolicyPatch(input);
+    const workspaceId = newWorkspaceId();
+    const cloudRootMode = input.cloudRootMode === "auto" ? "auto" : "manual";
+    let cloudRoots = Array.isArray(input.cloudRoots) ? [...input.cloudRoots] : undefined;
+    if (cloudRootMode === "auto") {
+      const base = bootstrapCloudRoot();
+      if (typeof base !== "string" || !isAbsoluteWorkspacePath(base)) {
+        throw new Error("the cloud workspace directory is unavailable");
+      }
+      const directory = join(base, name);
+      mkdirSync(directory, { recursive: true });
+      cloudRoots = [directory];
+    }
+    const wantsV2 = input.version === 2 || isV2PolicyPatch(input) || cloudRootMode === "auto";
     const raw = {
       version: wantsV2 ? 2 : 1,
-      workspaceId: newWorkspaceId(),
+      workspaceId,
       name,
       tenant: typeof input.tenant === "string" ? input.tenant.trim() : (config.tenant ?? ""),
       preset: typeof input.preset === "string" ? input.preset.trim() : (config.preset ?? ""),
       roots: Array.isArray(input.roots) ? input.roots : [],
       createdAt: new Date(now()).toISOString(),
-      ...(input.cloudRoots === undefined ? {} : { cloudRoots: input.cloudRoots }),
+      ...(cloudRoots === undefined ? {} : { cloudRoots }),
       ...(input.tools === undefined ? {} : { tools: input.tools }),
       ...(input.permissionPreset === undefined ? {} : { permissionPreset: input.permissionPreset }),
       ...(input.approvalPolicy === undefined ? {} : { approvalPolicy: input.approvalPolicy }),

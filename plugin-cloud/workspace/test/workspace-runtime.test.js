@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -519,4 +519,30 @@ test("legacy schedules without a workspace binding are migrated once", async (t)
   assert.equal(domainBindings.get("sched-legacy").domainId, "default");
   assert.equal(service.scheduleWorkspace("sched-legacy").workspaceId, "ws-test");
   assert.equal(await service.migrateLegacySchedules(scheduleService), 0);
+});
+
+test("owner create auto-creates the cloud directory under the bootstrap root", async (t) => {
+  const host = createHost({ defaultWorkspaceId: "ws-test" });
+  t.after(() => host.dispose());
+  host.config.bootstrapCloudRoot = host.cloudRoot;
+  host.putWorkspace(baseWorkspace(host, "ws-test", "Test", "/srv/app"));
+  apply(host.ctx, host.config);
+  const route = host.routes.find((entry) => entry.path === "/_astronexus/workspaces");
+  const invoke = async (body) => {
+    const { res, captured } = response();
+    await route.handler(request("POST", "/_astronexus/workspaces", body), res, { principal: { kind: "owner" } });
+    const result = captured();
+    return { status: result?.status, json: result?.body ? JSON.parse(result.body) : undefined };
+  };
+
+  const created = await invoke({ name: "Auto Root", cloudRootMode: "auto" });
+  assert.equal(created.status, 200);
+  assert.equal(created.json.workspace.version, 2);
+  const expected = join(host.cloudRoot, "Auto Root");
+  assert.deepEqual(created.json.workspace.cloudRoots, [expected]);
+  assert.equal(existsSync(expected), true);
+
+  const invalid = await invoke({ name: "Bad Mode", cloudRootMode: "somewhere" });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.json.error.code, "WORKSPACE_CLOUD_ROOT_MODE");
 });

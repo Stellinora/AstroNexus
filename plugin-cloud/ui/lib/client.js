@@ -230,6 +230,21 @@ window.__ModuleLoader__.load({
 				"device.pair.error.generate": "生成配对码失败：{message}",
 				"section.devices": "设备管理",
 				"section.clientGateway": "Gateway 配对",
+				"section.goal": "目标",
+				"goal.phase.active": "进行中",
+				"goal.phase.paused": "已暂停",
+				"goal.phase.blocked": "受阻",
+				"goal.blocked": "受阻原因：{message}",
+				"goal.noObjective": "未设置目标",
+				"goal.objective.aria": "目标内容",
+				"goal.action.edit": "编辑",
+				"goal.action.pause": "暂停",
+				"goal.action.resume": "恢复",
+				"goal.action.clear": "清除",
+				"goal.action.save": "保存",
+				"goal.action.cancel": "取消",
+				"goal.error.action": "目标操作失败",
+				"goal.error.unavailable": "目标服务不可用",
 				"workspace.title": "AstroNexus 工作区",
 				"workspace.aria": "AstroNexus 工作区",
 				"workspace.subtitle": "集中查看权限使用、记忆片段、大工作区和身份域。仅 owner 可访问。",
@@ -401,6 +416,8 @@ window.__ModuleLoader__.load({
 				"workspace.big.create.collapse": "收起",
 				"workspace.big.create.name": "名称",
 				"workspace.big.create.cloudRoots": "云端目录（每行一个绝对路径）",
+				"workspace.big.create.cloudRootsAuto": "自动创建云端目录",
+				"workspace.big.create.cloudRootsAutoHint": "将在默认会话目录下以工作区名称自动创建目录。再次点击可手动填写已有路径。",
 				"workspace.big.create.placeholder": "例如 /workspace",
 				"workspace.big.create.submit": "创建",
 				"workspace.big.create.busy": "正在创建…",
@@ -428,6 +445,7 @@ window.__ModuleLoader__.load({
 				"workspace.big.action.save": "保存",
 				"workspace.big.action.cancel": "取消",
 				"workspace.big.root.device": "设备",
+				"workspace.big.root.deviceEmpty": "暂无可用设备，请先在“设置 → 设备管理”中配对设备。",
 				"workspace.big.root.path": "目录路径",
 				"workspace.big.root.name": "别名（可选）",
 				"workspace.big.root.role": "角色",
@@ -734,6 +752,21 @@ window.__ModuleLoader__.load({
 				"device.pair.error.generate": "Failed to generate the pairing code: {message}",
 				"section.devices": "Devices",
 				"section.clientGateway": "Gateway pairing",
+				"section.goal": "Goal",
+				"goal.phase.active": "Active",
+				"goal.phase.paused": "Paused",
+				"goal.phase.blocked": "Blocked",
+				"goal.blocked": "Blocked: {message}",
+				"goal.noObjective": "No objective",
+				"goal.objective.aria": "Goal objective",
+				"goal.action.edit": "Edit",
+				"goal.action.pause": "Pause",
+				"goal.action.resume": "Resume",
+				"goal.action.clear": "Clear",
+				"goal.action.save": "Save",
+				"goal.action.cancel": "Cancel",
+				"goal.error.action": "Goal action failed",
+				"goal.error.unavailable": "Goal service is unavailable",
 				"workspace.title": "AstroNexus workspace",
 				"workspace.aria": "AstroNexus workspace",
 				"workspace.subtitle": "View permission usage, memory episodes, big workspaces and domains in one place. Owner only.",
@@ -905,6 +938,8 @@ window.__ModuleLoader__.load({
 				"workspace.big.create.collapse": "Close",
 				"workspace.big.create.name": "Name",
 				"workspace.big.create.cloudRoots": "Cloud directories (one absolute path per line)",
+				"workspace.big.create.cloudRootsAuto": "Create cloud directory automatically",
+				"workspace.big.create.cloudRootsAutoHint": "Creates a folder named after the workspace under the default session directory. Click again to enter existing paths manually.",
 				"workspace.big.create.placeholder": "For example /workspace",
 				"workspace.big.create.submit": "Create",
 				"workspace.big.create.busy": "Creating…",
@@ -932,6 +967,7 @@ window.__ModuleLoader__.load({
 				"workspace.big.action.save": "Save",
 				"workspace.big.action.cancel": "Cancel",
 				"workspace.big.root.device": "Device",
+				"workspace.big.root.deviceEmpty": "No devices available. Pair a device in Settings → Devices first.",
 				"workspace.big.root.path": "Directory path",
 				"workspace.big.root.name": "Alias (optional)",
 				"workspace.big.root.role": "Role",
@@ -1025,6 +1061,7 @@ window.__ModuleLoader__.load({
 		let localeRuntime = null;
 		let permissionNotificationBrand = null;
 		let workspaceSessionService = null;
+		let workspaceGoalRemote = null;
 
 		function interpolateText(template, params) {
 			if (!params) return template;
@@ -2500,6 +2537,37 @@ html[data-platform="darwin"] .astronexus-ws-header {
   accent-color: var(--dsw-alias-state-business-primary);
 }
 
+.astronexus-ws-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.astronexus-ws-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.astronexus-ws-pill--active {
+  border-color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.astronexus-ws-pill-status {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
+
 .astronexus-ws-domain-editor .astronexus-ws-input,
 .astronexus-ws-domain-editor .astronexus-ws-textarea,
 .astronexus-ws-domain-editor .astronexus-ws-btn,
@@ -2518,6 +2586,112 @@ html[data-platform="darwin"] .astronexus-ws-header {
   .astronexus-ws-header {
     padding-top: 20px;
   }
+}
+`;
+
+		const polishCss = `
+header .astronexus-session-title-button {
+  max-width: min(720px, 55vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[role="dialog"] input[class*="renameInput"] {
+  border-radius: 999px;
+  padding: 10px 16px;
+}
+
+.astronexus-goal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.astronexus-goal-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.astronexus-goal-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.astronexus-goal-objective {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-goal-blocked {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-goal-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.astronexus-goal-input {
+  flex: 1 1 140px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 4px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  outline: none;
+}
+
+.astronexus-goal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.astronexus-goal-btn {
+  padding: 2px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.astronexus-goal-btn--danger {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.astronexus-goal-error {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 11px;
+  line-height: 16px;
 }
 `;
 
@@ -4692,6 +4866,188 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const sessionId = permissionText(props && props.sessionId, t);
 			if (sessionId === "") return null;
 			return jsx(PermissionsPanel, { key: sessionId, sessionId, inPanel: true, t });
+		}
+
+		function GoalPanelSection(props) {
+			const t = componentTranslator(props && props.t);
+			const sessionId = permissionText(props && props.sessionId, t);
+			const [goal, setGoal] = useState(null);
+			const [busy, setBusy] = useState(false);
+			const [error, setError] = useState("");
+			const [editing, setEditing] = useState(false);
+			const [draft, setDraft] = useState("");
+			useEffect(() => {
+				if (sessionId === "") {
+					setGoal(null);
+					return undefined;
+				}
+				const binding = workspaceSessionService && typeof workspaceSessionService.binding === "function"
+					? workspaceSessionService.binding(sessionId)
+					: undefined;
+				const face = binding
+					&& binding.session
+					&& binding.session.projections
+					&& typeof binding.session.projections.faceOf === "function"
+					? binding.session.projections.faceOf("goal")
+					: undefined;
+				if (!face) {
+					setGoal(null);
+					return undefined;
+				}
+				const read = () => {
+					try {
+						const snapshot = typeof face.getSnapshot === "function" ? face.getSnapshot() : undefined;
+						setGoal(snapshot && snapshot.goal ? snapshot.goal : null);
+					} catch {
+						setGoal(null);
+					}
+				};
+				read();
+				const unsubscribe = typeof face.subscribe === "function" ? face.subscribe(read) : undefined;
+				return () => {
+					if (typeof unsubscribe === "function") unsubscribe();
+				};
+			}, [sessionId]);
+			if (goal === null || goal === undefined) return null;
+			const phase = permissionText(goal.phase).trim() || "active";
+			if (phase === "complete") return null;
+			const phaseLabel = phase === "paused"
+				? t("goal.phase.paused")
+				: phase === "blocked"
+					? t("goal.phase.blocked")
+					: t("goal.phase.active");
+			const objective = permissionText(goal.objective).trim() || t("goal.noObjective");
+			const blocked = goal.blockedReason && typeof goal.blockedReason === "object"
+				&& typeof goal.blockedReason.message === "string"
+				? goal.blockedReason.message.trim()
+				: typeof goal.blockedReason === "string"
+					? goal.blockedReason.trim()
+					: "";
+			const ref = { id: goal.id, revision: goal.revision };
+			const run = async (action) => {
+				if (busy) return false;
+				if (!workspaceGoalRemote) {
+					setError(t("goal.error.unavailable"));
+					return false;
+				}
+				setBusy(true);
+				setError("");
+				try {
+					const result = await action(workspaceGoalRemote, ref);
+					if (result && result.ok === false) {
+						const message = result.error && typeof result.error.message === "string"
+							? result.error.message
+							: "";
+						setError(message === "" ? t("goal.error.action") : message);
+						return false;
+					}
+					return true;
+				} catch (failure) {
+					setError(permissionErrorMessage(failure, t("goal.error.action")));
+					return false;
+				} finally {
+					setBusy(false);
+				}
+			};
+			const saveEdit = async () => {
+				const next = draft.trim();
+				if (next === "") return;
+				const ok = await run((remote, current) => remote.edit(sessionId, current, { objective: next }));
+				if (ok) setEditing(false);
+			};
+			const toggle = phase === "active"
+				? () => run((remote, current) => remote.pause(sessionId, current))
+				: () => run((remote, current) => remote.resume(sessionId, current));
+			const actions = [
+				jsx("button", {
+					key: "edit",
+					type: "button",
+					className: "astronexus-goal-btn",
+					disabled: busy,
+					onClick: () => { setDraft(objective); setEditing(true); setError(""); },
+					children: t("goal.action.edit"),
+				}),
+				jsx("button", {
+					key: "toggle",
+					type: "button",
+					className: "astronexus-goal-btn",
+					disabled: busy,
+					onClick: () => { void toggle(); },
+					children: phase === "active" ? t("goal.action.pause") : t("goal.action.resume"),
+				}),
+				jsx("button", {
+					key: "clear",
+					type: "button",
+					className: "astronexus-goal-btn astronexus-goal-btn--danger",
+					disabled: busy,
+					onClick: () => { void run((remote, current) => remote.clear(sessionId, current)); },
+					children: t("goal.action.clear"),
+				}),
+			];
+			return jsx("div", {
+				className: "astronexus-goal-panel",
+				children: [
+					jsx("div", {
+						key: "head",
+						className: "astronexus-goal-head",
+						children: jsx("span", { className: "astronexus-goal-chip", children: phaseLabel }),
+					}),
+					editing
+						? jsx("div", {
+							key: "editor",
+							className: "astronexus-goal-editor",
+							children: [
+								jsx("input", {
+									key: "input",
+									type: "text",
+									className: "astronexus-goal-input",
+									value: draft,
+									disabled: busy,
+									"aria-label": t("goal.objective.aria"),
+									onChange: (event) => setDraft(event.target.value),
+									onKeyDown: (event) => {
+										if (event.key === "Enter") {
+											event.preventDefault();
+											void saveEdit();
+										} else if (event.key === "Escape") {
+											event.preventDefault();
+											setEditing(false);
+											setError("");
+										}
+									},
+								}),
+								jsx("button", {
+									key: "save",
+									type: "button",
+									className: "astronexus-goal-btn",
+									disabled: busy,
+									onClick: () => { void saveEdit(); },
+									children: t("goal.action.save"),
+								}),
+								jsx("button", {
+									key: "cancel",
+									type: "button",
+									className: "astronexus-goal-btn",
+									disabled: busy,
+									onClick: () => { setEditing(false); setError(""); },
+									children: t("goal.action.cancel"),
+								}),
+							],
+						})
+						: jsx("p", { key: "objective", className: "astronexus-goal-objective", children: objective }),
+					blocked !== ""
+						? jsx("p", {
+							key: "blocked",
+							className: "astronexus-goal-blocked",
+							children: t("goal.blocked", { message: blocked }),
+						})
+						: null,
+					jsx("div", { key: "actions", className: "astronexus-goal-actions", children: actions }),
+					error !== ""
+						? jsx("p", { key: "error", className: "astronexus-goal-error", role: "alert", children: error })
+						: null,
+				],
+			});
 		}
 
 		function DeviceMeta({ label, value }) {
@@ -7517,6 +7873,7 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const [open, setOpen] = useState(false);
 			const [name, setName] = useState("");
 			const [cloudRoots, setCloudRoots] = useState("");
+			const [autoRoot, setAutoRoot] = useState(true);
 			const [busy, setBusy] = useState(false);
 			const [error, setError] = useState("");
 			const submit = async () => {
@@ -7526,7 +7883,7 @@ html[data-platform="darwin"] .astronexus-ws-header {
 					.split(/\r?\n/)
 					.map((line) => line.trim())
 					.filter((line) => line !== "");
-				if (trimmedName === "" || roots.length === 0) {
+				if (trimmedName === "" || (!autoRoot && roots.length === 0)) {
 					setError(t("workspace.big.error.required"));
 					return;
 				}
@@ -7536,10 +7893,13 @@ html[data-platform="darwin"] .astronexus-ws-header {
 					await permissionRequestJson(BIG_WORKSPACE_API, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ name: trimmedName, cloudRoots: roots }),
+						body: JSON.stringify(autoRoot
+							? { name: trimmedName, cloudRootMode: "auto" }
+							: { name: trimmedName, cloudRoots: roots }),
 					}, t);
 					setName("");
 					setCloudRoots("");
+					setAutoRoot(true);
 					setOpen(false);
 					if (typeof onCreated === "function") onCreated();
 				} catch (failure) {
@@ -7593,25 +7953,43 @@ html[data-platform="darwin"] .astronexus-ws-header {
 										],
 									}),
 								}),
-								jsx("label", {
-									key: "roots",
-									className: "astronexus-ws-field",
-									children: [
-										jsx("span", {
-											className: "astronexus-ws-label",
-											children: t("workspace.big.create.cloudRoots"),
-										}),
-										jsx("textarea", {
-											className: "astronexus-ws-textarea",
-											rows: 3,
-											value: cloudRoots,
-											placeholder: t("workspace.big.create.placeholder"),
-											spellCheck: false,
-											disabled: busy,
-											onChange: (event) => setCloudRoots(event.target.value),
-										}),
-									],
+								jsx("div", {
+									key: "autoRoot",
+									className: "astronexus-ws-pills",
+									children: jsx("button", {
+										type: "button",
+										className: "astronexus-ws-pill" + (autoRoot ? " astronexus-ws-pill--active" : ""),
+										"aria-pressed": autoRoot,
+										disabled: busy,
+										onClick: () => setAutoRoot((value) => !value),
+										children: t("workspace.big.create.cloudRootsAuto"),
+									}),
 								}),
+								autoRoot
+									? jsx("p", {
+										key: "autoHint",
+										className: "astronexus-ws-hint",
+										children: t("workspace.big.create.cloudRootsAutoHint"),
+									})
+									: jsx("label", {
+										key: "roots",
+										className: "astronexus-ws-field",
+										children: [
+											jsx("span", {
+												className: "astronexus-ws-label",
+												children: t("workspace.big.create.cloudRoots"),
+											}),
+											jsx("textarea", {
+												className: "astronexus-ws-textarea",
+												rows: 3,
+												value: cloudRoots,
+												placeholder: t("workspace.big.create.placeholder"),
+												spellCheck: false,
+												disabled: busy,
+												onChange: (event) => setCloudRoots(event.target.value),
+											}),
+										],
+									}),
 								jsx("div", {
 									key: "actions",
 									className: "astronexus-ws-actions",
@@ -7657,10 +8035,27 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const [allowTools, setAllowTools] = useState("");
 			const [denyTools, setDenyTools] = useState("");
 			const [device, setDevice] = useState("");
+			const [devices, setDevices] = useState([]);
+			const [devicesLoaded, setDevicesLoaded] = useState(false);
 			const [path, setPath] = useState("");
 			const [alias, setAlias] = useState("");
 			const [role, setRole] = useState("primary");
 			const [mode, setMode] = useState("rw");
+			useEffect(() => {
+				if (!addingRoot || devicesLoaded) return undefined;
+				let cancelled = false;
+				permissionRequestJson(DEVICE_API + "/list", {}, t)
+					.then((payload) => {
+						if (cancelled) return;
+						setDevices(permissionObjects(payload.devices));
+						setDevicesLoaded(true);
+					})
+					.catch(() => {
+						if (cancelled) return;
+						setDevicesLoaded(true);
+					});
+				return () => { cancelled = true; };
+			}, [addingRoot, devicesLoaded]);
 			const roots = Array.isArray(workspace.roots) ? workspace.roots : [];
 			const cloudRoots = bigWorkspaceStringList(workspace.cloudRoots);
 			const run = async (operation, fallback) => {
@@ -8002,13 +8397,34 @@ html[data-platform="darwin"] .astronexus-ws-header {
 													className: "astronexus-ws-label",
 													children: t("workspace.big.root.device"),
 												}),
-												jsx("input", {
-													type: "text",
-													className: "astronexus-ws-input",
-													value: device,
-													disabled: busy,
-													onChange: (event) => setDevice(event.target.value),
-												}),
+												devices.length === 0
+													? jsx("span", {
+														className: "astronexus-ws-hint",
+														children: t("workspace.big.root.deviceEmpty"),
+													})
+													: jsx("div", {
+														className: "astronexus-ws-pills",
+														children: devices.map((entry) => {
+															const view = deviceView(entry, t);
+															const active = device === view.agentId;
+															return jsx("button", {
+																key: view.agentId,
+																type: "button",
+																className: "astronexus-ws-pill" + (active ? " astronexus-ws-pill--active" : ""),
+																"aria-pressed": active,
+																disabled: busy,
+																onClick: () => setDevice(view.agentId),
+																children: [
+																	jsx("span", { key: "label", children: view.label }),
+																	jsx("span", {
+																		key: "online",
+																		className: "astronexus-ws-pill-status",
+																		children: view.onlineLabel,
+																	}),
+																],
+															});
+														}),
+													}),
 											],
 										}),
 										jsx("label", {
@@ -8990,9 +9406,10 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			localeRuntime = ctx && ctx.locale ? ctx.locale : null;
 			const tag = document.createElement("style");
 			tag.dataset.plugin = "@astronexus/dsh-plugin-ui";
-			tag.textContent = permissionsCss + devicesCss + workspaceCss + gatewayCss;
+			tag.textContent = permissionsCss + devicesCss + workspaceCss + polishCss + gatewayCss;
 			document.head.appendChild(tag);
 			workspaceSessionService = ctx && ctx.sessions ? ctx.sessions : null;
+			workspaceGoalRemote = ctx && ctx.remote && ctx.remote.goals ? ctx.remote.goals : null;
 			if (ctx && typeof ctx.effect === "function") {
 				ctx.effect(() => () => tag.remove());
 			}
@@ -9022,14 +9439,26 @@ html[data-platform="darwin"] .astronexus-ws-header {
 				}
 			}
 			if (ctx && ctx.slots) {
-				ctx.slots.inject("conversation.session.panel.section", () =>
-					ctx.slots.register({
+				ctx.slots.inject("conversation.session.panel.section", () => {
+					const disposeGoal = ctx.slots.register({
+						name: "conversation.session.panel.section",
+						id: "astronexus-goal",
+						order: 260,
+						label: () => t("section.goal"),
+						locale: NS,
+					}, GoalPanelSection);
+					const disposePermissions = ctx.slots.register({
 						name: "conversation.session.panel.section",
 						id: "astronexus-permissions",
 						order: 300,
 						label: () => t("section.permissions"),
 						locale: NS,
-					}, DevicePermissionsSection));
+					}, DevicePermissionsSection);
+					return () => {
+						disposeGoal();
+						disposePermissions();
+					};
+				});
 				ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
 					name: "sidebar.panellist",
 					id: WORKSPACE_PANEL_ID,
@@ -9136,6 +9565,7 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			workspaceDomainCreateErrorMessage,
 			workspaceDomainEditorBody,
 			WorkspaceDetailHeader,
+			GoalPanelSection,
 			WorkspaceUsageRow,
 			WorkspaceEpisodeRow,
 			BigWorkspaceRow,
@@ -9173,7 +9603,7 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			deleteSessionRequest,
 		});
 		exports.apply = apply;
-		exports.inject = ["slots", "contextMenus", "sessions", "locale"];
+		exports.inject = ["slots", "contextMenus", "sessions", "locale", "remote", "remote.goals"];
 		exports.name = "astronexus-ui";
 		return module.exports;
 	},

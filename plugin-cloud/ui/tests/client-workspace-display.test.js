@@ -376,6 +376,13 @@ test("客户端插件把工作区注册为侧栏全局面板并保留权限面�
 			);
 		}
 		assert.ok(registrations.some((entry) => entry.options.id === "astronexus-permissions"), "权限面板注册应保留");
+		const goalSection = registrations.find((entry) => entry.options.id === "astronexus-goal");
+		assert.ok(goalSection, "目标面板注册缺失");
+		assert.equal(goalSection.options.name, "conversation.session.panel.section");
+		assert.equal(goalSection.options.order, 260);
+		assert.equal(typeof goalSection.options.label, "function");
+		assert.equal(goalSection.options.label(), "目标");
+		assert.equal(goalSection.component, module.__workspaceTest.GoalPanelSection);
 		const permissions = registrations.find((entry) => entry.options.id === "astronexus-permissions");
 		assert.equal(permissions.options.name, "conversation.session.panel.section");
 		assert.equal(typeof permissions.options.label, "function");

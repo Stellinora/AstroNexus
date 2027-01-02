@@ -135,8 +135,15 @@ export function createWorkspaceOwnerHandler({
   }
 
   async function create(input) {
+    const cloudRootMode = input.cloudRootMode === undefined ? "manual" : input.cloudRootMode;
+    if (cloudRootMode !== "auto" && cloudRootMode !== "manual") {
+      throw new HttpError(400, "cloudRootMode must be auto or manual", "WORKSPACE_CLOUD_ROOT_MODE");
+    }
     const cloudRoots = input.cloudRoots;
-    if (!Array.isArray(cloudRoots) || cloudRoots.length === 0) {
+    if (
+      cloudRootMode === "manual"
+      && (!Array.isArray(cloudRoots) || cloudRoots.length === 0)
+    ) {
       throw new HttpError(
         400,
         "cloudRoots must be a non-empty array for a v2 workspace",
@@ -146,11 +153,16 @@ export function createWorkspaceOwnerHandler({
     return mutated(
       "workspace.create",
       undefined,
-      { name: typeof input.name === "string" ? input.name.trim() : null, cloudRoots },
+      {
+        name: typeof input.name === "string" ? input.name.trim() : null,
+        cloudRoots: cloudRootMode === "auto" ? [] : cloudRoots,
+        cloudRootMode,
+      },
       () => service.ownerCreateWorkspace({
         ...input,
         version: 2,
-        cloudRoots,
+        cloudRootMode,
+        cloudRoots: cloudRootMode === "auto" ? [] : cloudRoots,
       }),
     );
   }
