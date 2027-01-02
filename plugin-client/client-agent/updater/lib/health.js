@@ -16,6 +16,7 @@ export function determineMode({ platform, dshVersion, restart, manualOnly = fals
   if (manualOnly) return { mode: "manual", reason: "manual-only-configured" };
   if (platform !== "linux") return { mode: "manual", reason: "platform-manual" };
   if (restart?.adapter === "unsupported") return { mode: "manual", reason: "restart-adapter-unsupported" };
+  if (restart?.adapter === "detached") return { mode: "manual", reason: "detached-on-demand" };
   if (typeof dshVersion !== "string" || dshVersion.trim() === "") {
     return { mode: "manual", reason: "dsh-version-unavailable" };
   }

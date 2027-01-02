@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -297,6 +306,342 @@ test("bridge downgrades to manual for missing/stale helper, missing DSH version,
   }
 });
 
+test("detached bridge prepares the local helper, writes host.pid and spawns it on handoff", { timeout: 10_000 }, async () => {
+  const dir = tempUpdaterDir();
+  try {
+    const helperPath = join(dir, "astronexus-updater.mjs");
+    const configPath = join(dir, "config.json");
+    const hostPidFile = join(dir, "host.pid");
+    writeFileSync(helperPath, "// fake helper\n", { mode: 0o600 });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        requestDir: join(dir, "requests"),
+        restart: {
+          adapter: "detached",
+          startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const checks = [];
+    const spawns = [];
+    const bridge = createUpdaterBridge({
+      dir,
+      platform: "linux",
+      env: {},
+      processVersions: {},
+      helperPath,
+      configPath,
+      execPath: "/fake/node",
+      checkHelper: async (input) => {
+        checks.push(input);
+        return {
+          helperVersion: "0.1.0",
+          dshVersion: "0.3.0-rc.4",
+          restartAdapter: "detached",
+          profile: "headless",
+          pinnedKeyCount: 1,
+          manualOnly: false,
+        };
+      },
+      spawnImpl: (file, args, options) => {
+        spawns.push({ file, args, options });
+        const child = new EventEmitter();
+        child.unref = () => {};
+        setImmediate(() => child.emit("spawn"));
+        return child;
+      },
+    });
+    await bridge.prepare();
+    const support = bridge.describe();
+    assert.equal(support.mode, "auto");
+    assert.equal(support.reason, "detached-helper");
+    assert.equal(support.dshVersion, "0.3.0-rc.4");
+    assert.equal(support.helperPresent, true);
+    assert.equal(support.helperFresh, false);
+    assert.equal(checks.length, 1);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(hostPidFile).mode & 0o077, 0);
+    }
+    assert.equal(readFileSync(hostPidFile, "utf8").trim(), String(process.pid));
+    await bridge.handoff(updateJob(), {
+      cloudBaseUrl: "https://cloud.example/_astronexus/executor",
+      fromVersion: PLUGIN_VERSION,
+    });
+    assert.equal(spawns.length, 1);
+    assert.equal(spawns[0].file, "/fake/node");
+    assert.deepEqual(spawns[0].args, [helperPath, "once", "--config", configPath]);
+    assert.equal(spawns[0].options.detached, true);
+    assert.equal(spawns[0].options.shell, false);
+    assert.equal(spawns[0].options.stdio, "ignore");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("detached bridge stays manual when the helper config points at another request directory", { timeout: 10_000 }, async () => {
+  const dir = tempUpdaterDir();
+  try {
+    const helperPath = join(dir, "astronexus-updater.mjs");
+    const configPath = join(dir, "config.json");
+    writeFileSync(helperPath, "// fake helper\n", { mode: 0o600 });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        requestDir: join(dir, "elsewhere", "requests"),
+        restart: {
+          adapter: "detached",
+          startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    let checks = 0;
+    const bridge = createUpdaterBridge({
+      dir,
+      platform: "linux",
+      env: {},
+      processVersions: {},
+      helperPath,
+      configPath,
+      checkHelper: async () => {
+        checks += 1;
+        return {
+          dshVersion: "0.3.0-rc.4",
+          restartAdapter: "detached",
+          pinnedKeyCount: 1,
+          manualOnly: false,
+        };
+      },
+    });
+    await bridge.prepare();
+    assert.equal(bridge.describe().mode, "manual");
+    assert.equal(checks, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("detached bridge prepare is idempotent and retries after a failed helper check", { timeout: 10_000 }, async () => {
+  const dir = tempUpdaterDir();
+  try {
+    const helperPath = join(dir, "astronexus-updater.mjs");
+    const configPath = join(dir, "config.json");
+    const hostPidFile = join(dir, "host.pid");
+    writeFileSync(helperPath, "// fake helper\n", { mode: 0o600 });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        requestDir: join(dir, "requests"),
+        restart: {
+          adapter: "detached",
+          startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    let checks = 0;
+    let ready = false;
+    const bridge = createUpdaterBridge({
+      dir,
+      platform: "linux",
+      env: {},
+      processVersions: {},
+      helperPath,
+      configPath,
+      checkHelper: async () => {
+        checks += 1;
+        if (!ready) throw new Error("helper not ready");
+        return {
+          dshVersion: "0.3.0-rc.4",
+          restartAdapter: "detached",
+          pinnedKeyCount: 1,
+          manualOnly: false,
+        };
+      },
+    });
+    await bridge.prepare();
+    assert.equal(checks, 1);
+    assert.equal(bridge.describe().mode, "manual");
+    assert.equal(existsSync(hostPidFile), false);
+    ready = true;
+    await bridge.prepare();
+    assert.equal(checks, 2);
+    assert.equal(bridge.describe().mode, "auto");
+    await bridge.prepare();
+    assert.equal(checks, 2);
+    assert.equal(existsSync(hostPidFile), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("detached bridge stays manual when the helper check is incomplete or for another adapter", { timeout: 10_000 }, async () => {
+  const dir = tempUpdaterDir();
+  try {
+    const helperPath = join(dir, "astronexus-updater.mjs");
+    const configPath = join(dir, "config.json");
+    const hostPidFile = join(dir, "host.pid");
+    writeFileSync(helperPath, "// fake helper\n", { mode: 0o600 });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        requestDir: join(dir, "requests"),
+        restart: {
+          adapter: "detached",
+          startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    let result = {
+      dshVersion: null,
+      restartAdapter: "detached",
+      pinnedKeyCount: 1,
+      manualOnly: false,
+    };
+    const bridge = createUpdaterBridge({
+      dir,
+      platform: "linux",
+      env: {},
+      processVersions: {},
+      helperPath,
+      configPath,
+      checkHelper: async () => result,
+    });
+    for (const next of [
+      result,
+      { ...result, dshVersion: "0.3.0-rc.4", pinnedKeyCount: 0 },
+      { ...result, dshVersion: "0.3.0-rc.4", pinnedKeyCount: 1, restartAdapter: "systemd-user" },
+    ]) {
+      result = next;
+      await bridge.prepare();
+      assert.equal(bridge.describe().mode, "manual");
+      assert.equal(existsSync(hostPidFile), false);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fresh systemd health auto wins over detached prepare and does not spawn the detached helper", { timeout: 10_000 }, async () => {
+  const dir = tempUpdaterDir();
+  try {
+    writeHealth(dir);
+    const helperPath = join(dir, "astronexus-updater.mjs");
+    const configPath = join(dir, "config.json");
+    writeFileSync(helperPath, "// fake helper\n", { mode: 0o600 });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        requestDir: join(dir, "requests"),
+        restart: {
+          adapter: "detached",
+          startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    let checks = 0;
+    const spawns = [];
+    const bridge = createUpdaterBridge({
+      dir,
+      platform: "linux",
+      env: {},
+      processVersions: {},
+      helperPath,
+      configPath,
+      checkHelper: async () => {
+        checks += 1;
+        return {
+          dshVersion: "0.3.0-rc.4",
+          restartAdapter: "detached",
+          pinnedKeyCount: 1,
+          manualOnly: false,
+        };
+      },
+      spawnImpl: (file, args, options) => {
+        spawns.push({ file, args, options });
+        const child = new EventEmitter();
+        child.unref = () => {};
+        setImmediate(() => child.emit("spawn"));
+        return child;
+      },
+    });
+    await bridge.prepare();
+    assert.equal(checks, 1);
+    const support = bridge.describe();
+    assert.equal(support.mode, "auto");
+    assert.equal(support.reason, "ok");
+    assert.equal(support.helperFresh, true);
+    await bridge.handoff(updateJob(), {
+      cloudBaseUrl: "https://cloud.example/_astronexus/executor",
+      fromVersion: PLUGIN_VERSION,
+    });
+    assert.equal(spawns.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("detached bridge surfaces a helper spawn failure on handoff", { timeout: 10_000 }, async () => {
+  const dir = tempUpdaterDir();
+  try {
+    const helperPath = join(dir, "astronexus-updater.mjs");
+    const configPath = join(dir, "config.json");
+    writeFileSync(helperPath, "// fake helper\n", { mode: 0o600 });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        requestDir: join(dir, "requests"),
+        restart: {
+          adapter: "detached",
+          startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const bridge = createUpdaterBridge({
+      dir,
+      platform: "linux",
+      env: {},
+      processVersions: {},
+      helperPath,
+      configPath,
+      checkHelper: async () => ({
+        dshVersion: "0.3.0-rc.4",
+        restartAdapter: "detached",
+        pinnedKeyCount: 1,
+        manualOnly: false,
+      }),
+      spawnImpl: () => {
+        const child = new EventEmitter();
+        setImmediate(() => child.emit("error", new Error("spawn failed")));
+        return child;
+      },
+    });
+    await bridge.prepare();
+    assert.equal(bridge.describe().mode, "auto");
+    await assert.rejects(
+      () => bridge.handoff(updateJob(), {
+        cloudBaseUrl: "https://cloud.example/_astronexus/executor",
+        fromVersion: PLUGIN_VERSION,
+      }),
+      (error) => error.code === "updater-spawn",
+    );
+    assert.equal(existsSync(join(dir, "requests", "job-1.json")), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("auto updater announces flags and hello includes the local DSH version, but enroll does not", { timeout: 10_000 }, async () => {
   const state = { reports: [] };
   const base = baseCloud(state);
@@ -336,6 +681,62 @@ test("auto updater announces flags and hello includes the local DSH version, but
     assert.equal(hello.body.dshVersion, "0.3.0-rc.4");
     assert.ok(hello.body.declared.includes(UPDATER_AUTO_CAPABILITY));
     assert.ok(hello.body.declared.includes(UPDATER_V1_CAPABILITY));
+  } finally {
+    await runtime.stop();
+    await cloud.close();
+  }
+});
+
+test("runtime awaits updater.prepare before the first hello", { timeout: 10_000 }, async () => {
+  const state = { reports: [] };
+  const base = baseCloud(state);
+  const cloud = await startFakeCloud(async (request, requests, req) => {
+    const handled = await base(request, requests, req);
+    if (handled !== undefined) return handled;
+    if (request.url === "/pull") return await hangUntilClosed(req);
+    if (request.url === "/update-wait") {
+      return { status: 404, body: { ok: false, error: { message: "unknown method" } } };
+    }
+    return { status: 404, body: { ok: false, error: { message: "unknown method" } } };
+  });
+  const { config, state: configState } = makeConfig({ cloudBaseUrl: cloud.url, pairingCode: "pair-code" });
+  const logger = makeLogger();
+  let prepared = false;
+  const runtime = makeRuntime({
+    ctx: { logger },
+    config,
+    credentials: makeCredentialStore(),
+    configEditor: makeConfigEditor(configState),
+    entry: { id: "astronexus-client-agent" },
+    executor: makeExecutor(),
+    updater: {
+      async prepare() {
+        await delay(10);
+        prepared = true;
+      },
+      describe: () => ({
+        mode: prepared ? "auto" : "manual",
+        desktop: false,
+        platform: "linux",
+        helperPresent: prepared,
+        helperFresh: false,
+        dshVersion: prepared ? "0.3.0-rc.4" : null,
+        reason: prepared ? "detached-helper" : "helper-missing",
+      }),
+      async handoff() {
+        throw new Error("handoff must not run in this test");
+      },
+      readResult: () => null,
+    },
+  });
+  try {
+    runtime.start();
+    await waitFor(() => cloud.requests.some((request) => request.url === "/hello"), { label: "hello" });
+    const hello = cloud.requests.find((request) => request.url === "/hello");
+    assert.equal(prepared, true);
+    assert.ok(hello.body.declared.includes(UPDATER_AUTO_CAPABILITY));
+    assert.ok(hello.body.declared.includes(UPDATER_V1_CAPABILITY));
+    assert.equal(hello.body.dshVersion, "0.3.0-rc.4");
   } finally {
     await runtime.stop();
     await cloud.close();

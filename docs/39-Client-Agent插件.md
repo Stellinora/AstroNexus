@@ -38,10 +38,11 @@ Configure 页呈现 `cloudBaseUrl`、`pairingCode`、`allowedRoots`、`workingDi
 
 ## 升级下发（0.2.0）
 
-- 0.2.0 是首个带 updater 的 client-agent；`0.1.5`/`0.1.6` 没有 updater，不能远程升级，首次升级需手动安装一次。
+- 0.2.0 是首个带 updater 的 client-agent；`0.1.5`/`0.1.6` 没有 updater，不能远程升级，首次升级需手动安装一次。当前运行的 0.2.0 也没有新的 detached bridge；首次进入自升级仍需手动安装一次包含该 bridge 的版本（或由已有 systemd/command helper 完成那一次）。
 - 更新协议：`update-wait`（空闲时设备 token 长轮询）、`update-report`/`update-status`（job token），有运行中任务时 drain，不并发更新。
 - 发布 manifest v2 使用 Ed25519 分离签名；云端和 helper 都校验精确字节、官方 URL、tarball SHA-256/size、DSH 兼容和最低版本。
-- Linux headless + systemd user 可安装独立 updater helper 自动更新；DSH Desktop 与 Windows 当前 manual-only。
+- Linux headless 支持两种本地 helper：systemd user 常驻（health auto）或 detached 按需（无 systemd/常驻/开机自启；bridge 在 handoff 后 spawn `once`，用 `host.pid` 停旧宿主、固定 `startArgv` detached 启动新宿主，上报 `restart_pending`）。DSH Desktop 与 Windows 当前 manual-only。
+- detached 不依赖 health 新鲜度，依赖 helper `check` 成功（`dshVersion` + pinned key 数量 + `restartAdapter`）；`requestDir` 必须与 client-agent 的 updater dir 对齐。`startArgv`、路径和公钥只来自本地 config，云端不能提供；helper 不读 device token。已有 systemd/command helper 的新鲜 health auto 仍优先。
 - 云端 owner API：`/_astronexus/devices/client-releases`、`client-releases-refresh`、`update`、`update-cancel`、`update-status`、`update-audit`；本版没有 owner 升级 UI/CLI。
 - 设备列表/SSE 返回安全的 `update` 摘要；不暴露 report token、URL 或命令。
 - 0.2.5 增加模型工具 `client_release_list` / `client_update_status` / `client_update_audit` / `client_update` / `client_update_cancel`；写操作需 owner approval，`client_update` 仅 root session。

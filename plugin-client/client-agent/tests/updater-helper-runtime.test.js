@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import {
   chmodSync,
   mkdirSync,
@@ -10,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { loadConfig, validateConfig } from "../updater/lib/config.js";
@@ -131,6 +132,119 @@ test("systemd-user restart adapter runs fixed systemctl argv and unsupported pla
   });
 });
 
+test("detached restart adapter stops the host by pid and starts a detached replacement", { timeout: 10_000 }, async () => {
+  await withTempRoot(async (root) => {
+    const hostPidFile = join(root, "host.pid");
+    writeFileSync(hostPidFile, "424242\n", { mode: 0o600 });
+    const signals = [];
+    let alive = true;
+    const killImpl = (pid, signal) => {
+      assert.equal(pid, 424242);
+      if (signal === 0) {
+        if (!alive) {
+          const error = new Error("no such process");
+          error.code = "ESRCH";
+          throw error;
+        }
+        return true;
+      }
+      signals.push(signal);
+      if (signal === "SIGTERM") alive = false;
+      return true;
+    };
+    let spawned;
+    const spawnImpl = (file, args, options) => {
+      spawned = { file, args, options, unref: false };
+      const child = new EventEmitter();
+      child.exitCode = null;
+      child.signalCode = null;
+      child.unref = () => {
+        spawned.unref = true;
+      };
+      setImmediate(() => child.emit("spawn"));
+      return child;
+    };
+    const adapter = createRestartAdapter(
+      {
+        adapter: "detached",
+        startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+        hostPidFile,
+      },
+      {
+        platform: "linux",
+        killImpl,
+        spawnImpl,
+        delayImpl: async () => {},
+      },
+    );
+    assert.equal(adapter.kind, "detached");
+    await adapter.stop();
+    assert.deepEqual(signals, ["SIGTERM"]);
+    await adapter.start();
+    assert.equal(spawned.file, "/usr/local/bin/dsh");
+    assert.deepEqual(spawned.args, ["--profile", "headless"]);
+    assert.equal(spawned.options.detached, true);
+    assert.equal(spawned.options.shell, false);
+    assert.equal(spawned.unref, true);
+  });
+});
+
+test("detached restart adapter fails closed on missing/insecure host.pid and failed starts", { timeout: 10_000 }, async () => {
+  await withTempRoot(async (root) => {
+    const hostPidFile = join(root, "host.pid");
+    const makeAdapter = (options = {}) =>
+      createRestartAdapter(
+        {
+          adapter: "detached",
+          startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+          hostPidFile,
+        },
+        {
+          platform: "linux",
+          delayImpl: async () => {},
+          ...options,
+        },
+      );
+    await assert.rejects(
+      () => makeAdapter().stop(),
+      (error) => error.code === "restart-host-pid-missing",
+    );
+    writeFileSync(hostPidFile, "424242\n", { mode: 0o644 });
+    if (process.platform !== "win32") {
+      chmodSync(hostPidFile, 0o644);
+      await assert.rejects(
+        () => makeAdapter().stop(),
+        (error) => error.code === "restart-host-pid-insecure",
+      );
+    }
+    const spawnError = makeAdapter({
+      spawnImpl: () => {
+        const child = new EventEmitter();
+        setImmediate(() => child.emit("error", new Error("spawn failed")));
+        return child;
+      },
+    });
+    await assert.rejects(
+      () => spawnError.start(),
+      (error) => error.code === "restart-start-failed",
+    );
+    const earlyExit = makeAdapter({
+      spawnImpl: () => {
+        const child = new EventEmitter();
+        child.exitCode = 1;
+        child.signalCode = null;
+        child.unref = () => {};
+        setImmediate(() => child.emit("spawn"));
+        return child;
+      },
+    });
+    await assert.rejects(
+      () => earlyExit.start(),
+      (error) => error.code === "restart-start-failed",
+    );
+  });
+});
+
 test("service template rendering resolves local paths and writes the unit without running systemctl", { timeout: 10_000 }, async () => {
   await withTempRoot(async (root) => {
     const template = readFileSync(
@@ -190,6 +304,10 @@ test("health reports auto only on Linux with a detected DSH version, and stale h
     buildHealth({ platform: "linux", dshVersion: "0.3.0", restart: { adapter: "systemd-user" }, trustedKeys, manualOnly: true, now: 1000 }).reason,
     "manual-only-configured",
   );
+  assert.equal(
+    buildHealth({ platform: "linux", dshVersion: "0.3.0-rc.4", restart: { adapter: "detached" }, trustedKeys, now: 1000 }).reason,
+    "detached-on-demand",
+  );
   await withTempRoot(async (root) => {
     const dir = join(root, "updater");
     mkdirSync(dir, { mode: 0o700 });
@@ -221,6 +339,55 @@ test("config rejects desktop profiles, relative paths, batch shims, wrong platfo
     trustedKeys: [{ keyId: "test-1", algorithm: "ed25519", publicKey: Buffer.alloc(32, 1).toString("base64") }],
   };
   assert.doesNotThrow(() => validateConfig(base, { platform: "linux" }));
+  const detached = validateConfig(
+    {
+      ...base,
+      restart: {
+        adapter: "detached",
+        startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+      },
+    },
+    { platform: "linux" },
+  );
+  assert.equal(detached.restart.adapter, "detached");
+  assert.equal(detached.restart.hostPidFile, join(dirname(base.requestDir), "host.pid"));
+  const explicitPid = validateConfig(
+    {
+      ...base,
+      restart: {
+        adapter: "detached",
+        startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+        hostPidFile: "/run/user/1000/astronexus-host.pid",
+      },
+    },
+    { platform: "linux" },
+  );
+  assert.equal(explicitPid.restart.hostPidFile, "/run/user/1000/astronexus-host.pid");
+  assert.throws(
+    () => validateConfig(
+      {
+        ...base,
+        restart: {
+          adapter: "detached",
+          startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+          hostPidFile: "relative/host.pid",
+        },
+      },
+      { platform: "linux" },
+    ),
+    (error) => error.code === "config-invalid",
+  );
+  assert.throws(
+    () => validateConfig({ ...base, restart: { adapter: "detached" } }, { platform: "linux" }),
+    (error) => error.code === "config-invalid",
+  );
+  assert.throws(
+    () => validateConfig(
+      { ...base, restart: { adapter: "detached", startArgv: ["/usr/local/bin/dsh"] } },
+      { platform: "win32" },
+    ),
+    (error) => error.code === "config-invalid",
+  );
   assert.throws(() => validateConfig({ ...base, profile: "desktop" }, { platform: "linux" }), (error) => error.code === "profile-desktop");
   assert.throws(() => validateConfig({ ...base, requestDir: "relative" }, { platform: "linux" }), (error) => error.code === "config-invalid");
   assert.throws(() => validateConfig({ ...base, dshBin: "/usr/local/bin/dsh.cmd" }, { platform: "linux" }), (error) => error.code === "executable-invalid");

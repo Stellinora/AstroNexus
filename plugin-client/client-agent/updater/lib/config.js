@@ -6,7 +6,7 @@
  * from a handoff request.
  */
 import { lstat, readFile } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   DEFAULT_COMMAND_TIMEOUT_MS,
   DEFAULT_DOWNLOAD_TIMEOUT_MS,
@@ -35,7 +35,7 @@ function requireAbsolutePath(value, field) {
   return value;
 }
 
-function validateRestart(raw, platform) {
+function validateRestart(raw, platform, requestDir) {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw updaterError("config-invalid", "restart adapter configuration is missing");
   }
@@ -67,10 +67,29 @@ function validateRestart(raw, platform) {
     }
     return { adapter, stopArgv: [...stopArgv], startArgv: [...startArgv] };
   }
+  if (adapter === "detached") {
+    if (platform !== "linux") {
+      throw updaterError("config-invalid", "the detached restart adapter is Linux-only");
+    }
+    const startArgv = raw.startArgv;
+    if (
+      !Array.isArray(startArgv)
+      || startArgv.length === 0
+      || startArgv.some((part) => typeof part !== "string" || part.includes("\0"))
+    ) {
+      throw updaterError("config-invalid", "restart.startArgv must be a non-empty string array");
+    }
+    assertSafeExecutable(startArgv[0]);
+    const hostPidFile =
+      raw.hostPidFile === undefined
+        ? join(dirname(requestDir), "host.pid")
+        : requireAbsolutePath(raw.hostPidFile, "restart.hostPidFile");
+    return { adapter, startArgv: [...startArgv], hostPidFile };
+  }
   if (adapter === "unsupported") {
     return { adapter: "unsupported", reason: typeof raw.reason === "string" ? raw.reason : "manual-only" };
   }
-  throw updaterError("config-invalid", "restart.adapter must be systemd-user, command or unsupported");
+  throw updaterError("config-invalid", "restart.adapter must be systemd-user, command, detached or unsupported");
 }
 
 /**
@@ -89,7 +108,7 @@ export function validateConfig(raw, { platform = process.platform } = {}) {
   const dshHome = requireAbsolutePath(raw.dshHome, "dshHome");
   const profile = validateProfileName(raw.profile);
   const dshBin = assertSafeExecutable(raw.dshBin);
-  const restart = validateRestart(raw.restart, platform);
+  const restart = validateRestart(raw.restart, platform, requestDir);
   const resultDir = raw.resultDir === undefined ? defaultResultDir(requestDir) : requireAbsolutePath(raw.resultDir, "resultDir");
   const trustedKeysFile =
     raw.trustedKeysFile === undefined ? undefined : requireAbsolutePath(raw.trustedKeysFile, "trustedKeysFile");

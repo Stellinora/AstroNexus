@@ -7,11 +7,27 @@
  * the helper receives only the job-scoped reportToken.
  */
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { ClientAgentError } from "./errors.js";
 import { PLUGIN_VERSION, TASK_GRANT_SUPPORT_CAPABILITY } from "./constants.js";
+
+const execFileAsync = promisify(execFile);
+const DEFAULT_HELPER_ENTRY = fileURLToPath(
+  new URL("../updater/bin/astronexus-updater.mjs", import.meta.url),
+);
 
 export const UPDATER_V1_CAPABILITY = "x-astronexus-updater-v1";
 export const UPDATER_AUTO_CAPABILITY = "x-astronexus-updater-auto";
@@ -131,6 +147,88 @@ function readHealth(healthFile) {
   }
 }
 
+function isRegularFile(path) {
+  try {
+    const info = lstatSync(path);
+    return info.isFile() && !info.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function defaultHelperEntryPath(env = process.env) {
+  const explicit = typeof env?.ASTRONEXUS_UPDATER_HELPER === "string"
+    ? env.ASTRONEXUS_UPDATER_HELPER.trim()
+    : "";
+  return explicit !== "" && isAbsolute(explicit) ? explicit : DEFAULT_HELPER_ENTRY;
+}
+
+function defaultHelperConfigPath(env = process.env, home = homedir()) {
+  const explicit = typeof env?.ASTRONEXUS_UPDATER_CONFIG === "string"
+    ? env.ASTRONEXUS_UPDATER_CONFIG.trim()
+    : "";
+  return explicit !== "" && isAbsolute(explicit)
+    ? explicit
+    : join(home, ".config", "astronexus-updater", "config.json");
+}
+
+function writePrivateFile(path, text) {
+  const dir = dirname(path);
+  let info;
+  try {
+    info = lstatSync(dir);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    info = lstatSync(dir);
+  }
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new ClientAgentError("updater host pid directory is not a real directory", {
+      retryable: false,
+      code: "updater-host-pid-dir",
+    });
+  }
+  const temp = join(dir, `.host.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+  writeFileSync(temp, `${text}\n`, { mode: 0o600, flag: "wx" });
+  try {
+    chmodSync(temp, 0o600);
+  } catch {
+    // Best effort.
+  }
+  try {
+    renameSync(temp, path);
+  } catch (error) {
+    try {
+      unlinkSync(temp);
+    } catch {
+      // Best effort.
+    }
+    throw error;
+  }
+}
+
+async function runHelperCheck({
+  helperPath,
+  configPath,
+  execPath = process.execPath,
+  env = process.env,
+  cwd = process.cwd(),
+  timeoutMs = 30_000,
+}) {
+  const { stdout } = await execFileAsync(
+    execPath,
+    [helperPath, "check", "--config", configPath],
+    {
+      env,
+      cwd,
+      timeout: timeoutMs,
+      windowsHide: true,
+      maxBuffer: 64 * 1024,
+    },
+  );
+  return JSON.parse(stdout);
+}
+
 function safeHealthReason(health, fresh, helperPresent) {
   if (!helperPresent) return "helper-missing";
   if (!fresh) return "helper-stale";
@@ -152,13 +250,21 @@ export function createUpdaterBridge({
   processVersions = process.versions,
   now = Date.now,
   healthMaxAgeMs = 60_000,
+  helperPath = defaultHelperEntryPath(env),
+  configPath = defaultHelperConfigPath(env),
+  execPath = process.execPath,
+  checkHelper = runHelperCheck,
+  spawnImpl = spawn,
 } = {}) {
   const updaterDir = dir ?? defaultUpdaterDir(env);
   const requestsDir = join(updaterDir, "requests");
   const resultsDir = join(updaterDir, "results");
   const healthFile = join(updaterDir, "health.json");
+  let detachedSupport = null;
+  let preparePromise = null;
+  let prepared = false;
 
-  function describe() {
+  function healthSupport() {
     const health = readHealth(healthFile);
     const desktop = detectDesktop({ env, processVersions });
     const helperPresent = health !== null && typeof health === "object";
@@ -197,7 +303,133 @@ export function createUpdaterBridge({
     };
   }
 
+  function prepare() {
+    if (prepared) return Promise.resolve();
+    if (preparePromise !== null) return preparePromise;
+    preparePromise = (async () => {
+      if (detectDesktop({ env, processVersions }) || platform !== "linux") return;
+      if (!isRegularFile(helperPath) || !isRegularFile(configPath)) return;
+      let config;
+      try {
+        config = JSON.parse(readFileSync(configPath, "utf8"));
+      } catch {
+        return;
+      }
+      if (config?.manualOnly === true) return;
+      if (config?.restart?.adapter !== "detached") return;
+      if (
+        typeof config.requestDir !== "string"
+        || !isAbsolute(config.requestDir)
+        || resolve(config.requestDir) !== resolve(requestsDir)
+      ) {
+        return;
+      }
+      let hostPidFile;
+      if (config.restart.hostPidFile === undefined) {
+        hostPidFile = join(dirname(config.requestDir), "host.pid");
+      } else if (
+        typeof config.restart.hostPidFile === "string"
+        && isAbsolute(config.restart.hostPidFile)
+        && !config.restart.hostPidFile.includes("\0")
+      ) {
+        hostPidFile = config.restart.hostPidFile;
+      } else {
+        return;
+      }
+      let check;
+      try {
+        check = await checkHelper({
+          helperPath,
+          configPath,
+          execPath,
+          env,
+          cwd: process.cwd(),
+        });
+      } catch {
+        return;
+      }
+      if (check?.restartAdapter !== "detached" || check.manualOnly === true) return;
+      if (typeof check.dshVersion !== "string" || check.dshVersion.trim() === "") return;
+      if (!(typeof check.pinnedKeyCount === "number" && check.pinnedKeyCount > 0)) return;
+      writePrivateFile(hostPidFile, String(process.pid));
+      detachedSupport = {
+        mode: "auto",
+        desktop: false,
+        platform,
+        helperPresent: true,
+        helperFresh: false,
+        dshVersion: check.dshVersion.trim(),
+        reason: "detached-helper",
+      };
+      prepared = true;
+    })().catch(() => {}).finally(() => {
+      preparePromise = null;
+    });
+    return preparePromise;
+  }
+
+  function describe() {
+    const health = healthSupport();
+    if (health.mode === "auto") return health;
+    return detachedSupport ?? health;
+  }
+
+  async function spawnDetachedHelper() {
+    if (typeof spawnImpl !== "function") {
+      throw new ClientAgentError("updater helper spawn is unavailable", {
+        retryable: false,
+        code: "updater-spawn",
+      });
+    }
+    let child;
+    try {
+      child = spawnImpl(execPath, [helperPath, "once", "--config", configPath], {
+        detached: true,
+        stdio: "ignore",
+        shell: false,
+        windowsHide: true,
+        env,
+        cwd: process.cwd(),
+      });
+    } catch (error) {
+      throw new ClientAgentError("could not start the detached updater helper", {
+        retryable: false,
+        code: "updater-spawn",
+      });
+    }
+    await new Promise((resolveSpawn, rejectSpawn) => {
+      let settled = false;
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (error === undefined) resolveSpawn();
+        else rejectSpawn(error);
+      };
+      const timer = setTimeout(() => {
+        finish(new ClientAgentError("detached updater helper did not start", {
+          retryable: false,
+          code: "updater-spawn",
+        }));
+      }, 5_000);
+      timer.unref?.();
+      if (typeof child.once !== "function") {
+        finish();
+        return;
+      }
+      child.once("error", () => {
+        finish(new ClientAgentError("could not start the detached updater helper", {
+          retryable: false,
+          code: "updater-spawn",
+        }));
+      });
+      child.once("spawn", () => finish());
+    });
+    child.unref?.();
+  }
+
   async function handoff(job, { cloudBaseUrl, fromVersion, expiresAt } = {}) {
+    await prepare();
     const validated = validateUpdateJob(job, { currentVersion: fromVersion ?? PLUGIN_VERSION });
     const base = validateCloudBaseUrl(cloudBaseUrl);
     const request = {
@@ -245,6 +477,9 @@ export function createUpdaterBridge({
       // Best effort.
     }
     renameSync(temp, target);
+    if (healthSupport().mode !== "auto" && detachedSupport?.mode === "auto") {
+      await spawnDetachedHelper();
+    }
     return { jobId: validated.jobId, targetVersion: validated.targetVersion };
   }
 
@@ -268,7 +503,7 @@ export function createUpdaterBridge({
     };
   }
 
-  return { describe, handoff, readResult, dir: updaterDir };
+  return { describe, prepare, handoff, readResult, dir: updaterDir };
 }
 
 function validateCloudBaseUrl(value) {

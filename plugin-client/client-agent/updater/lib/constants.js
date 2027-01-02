@@ -64,6 +64,9 @@ export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 120_000;
 export const DEFAULT_REPORT_TIMEOUT_MS = 15_000;
 export const DEFAULT_POLL_INTERVAL_MS = 1_000;
 export const DEFAULT_HEALTH_INTERVAL_MS = 5_000;
+export const DEFAULT_DETACHED_STOP_TIMEOUT_MS = 15_000;
+export const DEFAULT_DETACHED_START_TIMEOUT_MS = 5_000;
+export const DEFAULT_DETACHED_START_GRACE_MS = 2_000;
 
 /** Public key file shared with the cloud verifier. */
 export const TRUSTED_KEYS_SCHEMA_VERSION = 1;

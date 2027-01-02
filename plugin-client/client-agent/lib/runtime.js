@@ -1165,6 +1165,13 @@ export function createClientAgentRuntime(options = {}) {
   }
 
   async function run() {
+    if (typeof updater?.prepare === "function") {
+      try {
+        await updater.prepare();
+      } catch {
+        // The updater bridge falls back to manual; it must never block the agent.
+      }
+    }
     let backoffMs = retryBase;
     while (!stopped) {
       const observed = observeSettings();

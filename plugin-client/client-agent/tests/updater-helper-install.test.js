@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -26,7 +27,7 @@ import { runCommand as realRunCommand } from "../updater/lib/process.js";
 import { createUpdateReporter } from "../updater/lib/report.js";
 import { createRestartAdapter } from "../updater/lib/restart.js";
 import { writeRequestFile, readRequestFile, validateRequest } from "../updater/lib/request.js";
-import { processRequest } from "../updater/lib/runner.js";
+import { processRequest, runOnce } from "../updater/lib/runner.js";
 import { startFakeCloud } from "./helpers.js";
 
 const silentLogger = { info() {}, warn() {}, error() {} };
@@ -151,6 +152,7 @@ function createHarness({
   tarballBytes = null,
   servedTarballBytes = null,
   dataDirName = "data",
+  detached = false,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "astro-updater-helper-"));
   const bin = join(root, "bin");
@@ -165,6 +167,7 @@ function createHarness({
   mkdirSync(join(profileDir, "node_modules", "@astronexus", "dsh-client-agent"), { recursive: true });
   mkdirSync(join(dataDir, "releases", currentVersion), { recursive: true });
   mkdirSync(join(updaterDir, "results"), { recursive: true, mode: 0o700 });
+  chmodSync(updaterDir, 0o700);
   const oldTarball = join(dataDir, "releases", currentVersion, `astronexus-client-${currentVersion}.tgz`);
   writeFileSync(oldTarball, `old tarball ${currentVersion}`);
   const oldPackage = {
@@ -185,6 +188,10 @@ function createHarness({
   const dshLog = join(root, "dsh.log");
   const restartLog = join(root, "restart.log");
   const restartCounter = join(root, "restart.counter");
+  const hostPidFile = join(updaterDir, "host.pid");
+  const detachedSignals = [];
+  const detachedStarts = [];
+  let hostAlive = true;
   const newTarballBytes = tarballBytes ?? Buffer.from(`new tarball ${targetVersion}`);
   const servedTarball = servedTarballBytes ?? newTarballBytes;
   const key = makeKey();
@@ -222,7 +229,13 @@ function createHarness({
       dshHome,
       profile: "headless",
       dshBin,
-      restart: { adapter: "command", stopArgv: [restartBin, "stop"], startArgv: [restartBin, "start"] },
+      restart: detached
+        ? {
+            adapter: "detached",
+            startArgv: ["/usr/local/bin/dsh", "--profile", "headless"],
+            hostPidFile,
+          }
+        : { adapter: "command", stopArgv: [restartBin, "stop"], startArgv: [restartBin, "start"] },
       trustedKeys: [{ keyId: key.keyId, algorithm: "ed25519", publicKey: key.publicKeyBase64 }],
       allowInsecureHttp: true,
       commandTimeoutMs: 10_000,
@@ -251,7 +264,36 @@ function createHarness({
         ...(options.env ?? {}),
       },
     });
-  const restartAdapter = createRestartAdapter(config.restart, { platform: "linux", runCommand });
+  const restartAdapter = detached
+    ? createRestartAdapter(config.restart, {
+        platform: "linux",
+        runCommand,
+        killImpl: (pid, signal) => {
+          detachedSignals.push({ pid, signal });
+          if (signal === 0) {
+            if (!hostAlive) {
+              const error = new Error("no such process");
+              error.code = "ESRCH";
+              throw error;
+            }
+            return true;
+          }
+          if (signal === "SIGTERM") hostAlive = false;
+          return true;
+        },
+        spawnImpl: (file, args, options) => {
+          detachedStarts.push({ file, args, options });
+          const child = new EventEmitter();
+          child.exitCode = null;
+          child.signalCode = null;
+          child.unref = () => {};
+          setImmediate(() => child.emit("spawn"));
+          return child;
+        },
+        delayImpl: async () => {},
+      })
+    : createRestartAdapter(config.restart, { platform: "linux", runCommand });
+  if (detached) writeFileSync(hostPidFile, "424242\n", { mode: 0o600 });
   const reports = [];
   const reporter = {
     async status() {
@@ -286,6 +328,9 @@ function createHarness({
     restartBin,
     dshLog,
     restartLog,
+    hostPidFile,
+    detachedSignals,
+    detachedStarts,
     oldTarball,
     config,
     fetchImpl,
@@ -665,5 +710,45 @@ test("a client-agent handoff request is readable and valid to the helper", { tim
     assert.equal(JSON.stringify(request).includes("device-token"), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("helper once processes a queued request through the detached adapter and reports restart_pending", { timeout: 20_000 }, async () => {
+  const harness = createHarness({ detached: true });
+  try {
+    await harness.writeRequest();
+    const outcome = await runOnce({
+      config: harness.config,
+      deps: {
+        restartAdapter: harness.restartAdapter,
+        fetchImpl: harness.fetchImpl,
+        reporter: harness.reporter,
+        runCommand: harness.runCommand,
+      },
+      runCommand: harness.runCommand,
+      logger: silentLogger,
+    });
+    assert.equal(outcome.results.length, 1);
+    assert.equal(outcome.results[0].outcome, "restart_pending");
+    assert.deepEqual(
+      harness.reports.map((report) => report.state),
+      ["accepted", "downloading", "verified", "installing", "restart_pending"],
+    );
+    assert.equal(harness.detachedStarts.length, 1);
+    assert.equal(harness.detachedStarts[0].file, "/usr/local/bin/dsh");
+    assert.deepEqual(harness.detachedStarts[0].args, ["--profile", "headless"]);
+    assert.ok(
+      harness.detachedSignals.some((entry) => entry.pid === 424242 && entry.signal === "SIGTERM"),
+      "the helper must stop the host recorded in host.pid",
+    );
+    const health = JSON.parse(readFileSync(join(harness.updaterDir, "health.json"), "utf8"));
+    assert.equal(health.mode, "manual");
+    assert.equal(health.reason, "detached-on-demand");
+    assert.equal(health.dshVersion, "0.3.0-rc.4");
+    assert.equal(existsSync(harness.requestPath), false);
+    const result = JSON.parse(readFileSync(join(harness.resultDir, "job-1.json"), "utf8"));
+    assert.equal(result.outcome, "restart_pending");
+  } finally {
+    harness.cleanup();
   }
 });
