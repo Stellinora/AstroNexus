@@ -159,7 +159,11 @@ test("owner can revoke a pairing code and a paired client session", async () => 
     assert.equal(revoked.status, 200);
     assert.equal(revoked.body.revoked, true);
     const listed = await m.call("GET", "/pairing");
-    assert.equal(listed.body.pairingCodes[0].status, "revoked");
+    assert.equal(
+      listed.body.pairingCodes.some((entry) => entry.id === pairingId),
+      false,
+      "a revoked pairing code is deleted, not retained",
+    );
 
     const owner = await login(m.h.gateway.port);
     assert.equal(owner.response.status, 200);
@@ -172,7 +176,7 @@ test("owner can revoke a pairing code and a paired client session", async () => 
     assert.equal(sessionRevoked.body.revoked, true);
     assert.equal(sessionRevoked.body.all, false);
     const after = await m.call("GET", "/sessions");
-    assert.equal(after.body.sessions.find((entry) => entry.id === session.id).status, "revoked");
+    assert.equal(after.body.sessions.some((entry) => entry.id === session.id), false);
     assert.equal(after.text.includes("accessToken"), false);
     assert.equal(after.text.includes("refreshToken"), false);
   } finally {
@@ -189,8 +193,7 @@ test("owner can revoke all paired client sessions", async () => {
     assert.equal(all.status, 200);
     assert.equal(all.body.all, true);
     const listed = await m.call("GET", "/sessions");
-    assert.ok(listed.body.sessions.length >= 2);
-    assert.ok(listed.body.sessions.every((entry) => entry.status === "revoked"));
+    assert.equal(listed.body.sessions.length, 0);
     const audit = JSON.stringify(await auditEntries(m.h));
     assert.match(audit, /"event":"session\.revoke"/u);
     assert.match(audit, /"reason":"all"/u);

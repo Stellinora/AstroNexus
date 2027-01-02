@@ -128,7 +128,7 @@ test("revoking one session invalidates its access and refresh tokens and rejects
     });
     assert.equal(stillValid.status, 200);
     const listed = await listSessions(h, bearer(second.body));
-    assert.equal(listed.sessions.find((session) => session.id === sid).status, "revoked");
+    assert.equal(listed.sessions.some((session) => session.id === sid), false);
 
     const auditText = JSON.stringify(await auditEntries(h));
     assert.match(auditText, /"event":"session\.revoke","outcome":"ok"/u);
@@ -187,7 +187,8 @@ test("revoking all sessions invalidates every access and refresh token", async (
     }
     const fresh = await login(h.gateway.port);
     const listed = await listSessions(h, bearer(fresh.body));
-    assert.equal(listed.sessions.filter((session) => session.status === "revoked").length, 2);
+    assert.equal(listed.sessions.length, 1);
+    assert.equal(listed.sessions[0].id, payloadOf(fresh.body.accessToken).sid);
     const auditText = JSON.stringify(await auditEntries(h));
     assert.match(auditText, /"event":"session\.revoke","outcome":"ok"/u);
   } finally {

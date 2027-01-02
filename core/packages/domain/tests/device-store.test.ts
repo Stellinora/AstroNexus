@@ -476,6 +476,60 @@ test("revoke invalidates every token but keeps the device record", () => {
   }
 });
 
+test("delete removes the device but permanently reserves its UUID", () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-device-delete-"));
+  const dbPath = join(dir, "memory.db");
+  try {
+    const store = new SqliteDeviceStore(dbPath, { now: () => T0 });
+    try {
+      store.importStaticDevices(
+        { tokens: { "delete-token": "alpha" }, agents: [{ agentId: "alpha", label: "Alpha" }] },
+        T0,
+      );
+      store.setRouteOverride("alpha", { enabled: true, primary: true }, T0 + 1);
+      const bound = store.createPairingCode(
+        { agentId: "alpha", label: "Alpha again", expiresInMs: 60_000 },
+        T0 + 1,
+      );
+
+      const deleted = store.delete("alpha", "owner cleanup", T0 + 2);
+      assert.equal(deleted.agentId, "alpha");
+      assert.equal(store.getDevice("alpha", T0 + 3), undefined);
+      assert.equal(store.listDevices(T0 + 3).length, 0);
+      assert.equal(store.isRetired("alpha"), true);
+      assert.equal(store.listRouteOverrides().length, 0);
+      assertStoreError(() => store.authenticateToken("delete-token", T0 + 3), "token-unknown");
+      assertStoreError(
+        () => store.redeemPairingCode(bound.code, {}, T0 + 3),
+        "pairing-code-unknown",
+      );
+      assertStoreError(
+        () => store.createPairingCode({ agentId: "alpha" }, T0 + 3),
+        "device-retired",
+      );
+
+      const imported = store.importStaticDevices(
+        { tokens: { "another-token": "alpha" }, agents: [{ agentId: "alpha" }] },
+        T0 + 4,
+      );
+      assert.equal(imported.imported.length, 0);
+      assert.deepEqual(imported.skipped, ["alpha"]);
+    } finally {
+      store.close();
+    }
+
+    const reopened = new SqliteDeviceStore(dbPath, { now: () => T0 });
+    try {
+      assert.equal(reopened.isRetired("alpha"), true);
+      assert.equal(reopened.getDevice("alpha", T0 + 5), undefined);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("rename changes the label and never the identity", () => {
   const { store, setNow } = memoryStore();
   const token = "rename-token";

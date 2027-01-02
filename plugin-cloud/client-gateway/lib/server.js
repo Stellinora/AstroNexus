@@ -817,6 +817,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       return;
     }
     const pushRemoved = pushRegistry.countForSession(id);
+    const session = tokenStore.getSession(id);
     const revoked = tokenStore.revokeSession(id);
     if (!revoked) {
       audit.record({
@@ -831,7 +832,9 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
       throw new GatewayError(404, "gateway/session-not-found", "session not found");
     }
     pushStreams.closeSession(id);
-    const session = tokenStore.getSession(id);
+    const revokedSession = session === undefined
+      ? undefined
+      : { ...session, status: "revoked", revokedAt: Date.now() };
     audit.record({
       ...auditBase,
       event: "push.revoke",
@@ -854,7 +857,7 @@ export async function startGateway(rawConfig = {}, { env = process.env, now = Da
     sendJson(
       res,
       200,
-      { ok: true, revoked: true, all: false, session },
+      { ok: true, revoked: true, all: false, session: revokedSession },
       origin === undefined ? {} : corsHeaders(origin),
     );
   }

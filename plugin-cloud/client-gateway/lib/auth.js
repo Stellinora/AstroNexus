@@ -28,8 +28,6 @@ const REFRESH_PREFIX = "agw_rt_";
 const STATE_VERSION = 1;
 const SESSION_PREFIX = "ags_";
 const PAIRING_PREFIX = "agp_";
-const SESSION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-const PAIRING_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Names fixed by the public contract. */
 export const COOKIE = Object.freeze({
@@ -249,27 +247,33 @@ export class TokenStore {
 
   prune() {
     const current = this.now();
+    for (const [id, session] of Object.entries(this.state.sessions)) {
+      if (
+        !isRecord(session)
+        || typeof session.expiresAt !== "number"
+        || session.expiresAt <= current
+        || (session.revokedAt !== null && session.revokedAt !== undefined)
+      ) {
+        this.#dropSession(id);
+      }
+    }
     for (const [hash, record] of Object.entries(this.state.refreshTokens)) {
-      if (!isRecord(record) || typeof record.expiresAt !== "number" || record.expiresAt <= current) {
+      if (
+        !isRecord(record)
+        || typeof record.expiresAt !== "number"
+        || record.expiresAt <= current
+        || (typeof record.sessionId === "string" && !isRecord(this.state.sessions[record.sessionId]))
+      ) {
         delete this.state.refreshTokens[hash];
       }
     }
     for (const [jti, expiresAt] of Object.entries(this.state.revokedAccess)) {
       if (typeof expiresAt !== "number" || expiresAt <= current) delete this.state.revokedAccess[jti];
     }
-    for (const [id, session] of Object.entries(this.state.sessions)) {
-      if (!isRecord(session) || typeof session.expiresAt !== "number") {
-        delete this.state.sessions[id];
-        continue;
-      }
-      if (session.expiresAt + SESSION_RETENTION_MS <= current) delete this.state.sessions[id];
-    }
     for (const [id, record] of Object.entries(this.state.pairingCodes)) {
-      if (!isRecord(record) || typeof record.expiresAt !== "number") {
+      if (!isRecord(record) || typeof record.expiresAt !== "number" || record.expiresAt <= current) {
         delete this.state.pairingCodes[id];
-        continue;
       }
-      if (record.expiresAt + PAIRING_RETENTION_MS <= current) delete this.state.pairingCodes[id];
     }
     for (const [id, subscription] of Object.entries(this.state.pushSubscriptions)) {
       if (!isRecord(subscription) || typeof subscription.expiresAt !== "number" || subscription.expiresAt <= current) {
@@ -421,6 +425,7 @@ export class TokenStore {
     return Object.values(this.state.sessions)
       .filter(isRecord)
       .map((session) => this.sessionMetadata(session))
+      .filter((session) => session.status === "active")
       .sort((left, right) => right.createdAt - left.createdAt);
   }
 
@@ -704,17 +709,7 @@ export class TokenStore {
 
   revokeAll() {
     this.state.epoch += 1;
-    const current = this.now();
-    for (const record of Object.values(this.state.refreshTokens)) {
-      if (isRecord(record) && (record.revokedAt === null || record.revokedAt === undefined)) {
-        record.revokedAt = current;
-      }
-    }
-    for (const session of Object.values(this.state.sessions)) {
-      if (isRecord(session) && (session.revokedAt === null || session.revokedAt === undefined)) {
-        session.revokedAt = current;
-      }
-    }
+    for (const id of Object.keys(this.state.sessions)) this.#dropSession(id);
     this.state.pushSubscriptions = {};
     this.clearAllElevation();
     this.save();
@@ -723,16 +718,19 @@ export class TokenStore {
   revokeSession(id) {
     const session = this.state.sessions[id];
     if (!isRecord(session)) return false;
-    const current = this.now();
-    if (session.revokedAt === null || session.revokedAt === undefined) session.revokedAt = current;
-    for (const record of Object.values(this.state.refreshTokens)) {
-      if (
-        isRecord(record) &&
-        record.sessionId === id &&
-        (record.revokedAt === null || record.revokedAt === undefined)
-      ) {
-        record.revokedAt = current;
-      }
+    this.#dropSession(id);
+    this.save();
+    return true;
+  }
+
+  /**
+   * Remove one session and every credential/subscription bound to it. Access tokens for a
+   * missing session are already rejected, and refresh tokens are deleted with the session.
+   */
+  #dropSession(id) {
+    delete this.state.sessions[id];
+    for (const [hash, record] of Object.entries(this.state.refreshTokens)) {
+      if (isRecord(record) && record.sessionId === id) delete this.state.refreshTokens[hash];
     }
     for (const [subscriptionId, subscription] of Object.entries(this.state.pushSubscriptions)) {
       if (isRecord(subscription) && subscription.sessionId === id) {
@@ -740,8 +738,6 @@ export class TokenStore {
       }
     }
     this.clearElevationForSession(id);
-    this.save();
-    return true;
   }
 
   findPairingRecord(code) {
@@ -811,28 +807,36 @@ export class TokenStore {
       return { ok: false, status, record: this.pairingMetadata(record) };
     }
     record.usedAt = this.now();
+    const metadata = this.pairingMetadata(record);
+    delete this.state.pairingCodes[record.id];
     this.save();
-    return { ok: true, status: "used", record: this.pairingMetadata(record) };
+    return { ok: true, status: "used", record: metadata };
   }
 
   revokePairingCode(id) {
     const record = this.state.pairingCodes[id];
     if (!isRecord(record)) return undefined;
-    if (record.usedAt !== null && record.usedAt !== undefined) {
-      return { revoked: false, reason: "used", record: this.pairingMetadata(record) };
+    const metadata = this.pairingMetadata(record);
+    const used = record.usedAt !== null && record.usedAt !== undefined;
+    const alreadyRevoked = record.revokedAt !== null && record.revokedAt !== undefined;
+    if (!used && !alreadyRevoked) {
+      metadata.revokedAt = this.now();
+      metadata.status = "revoked";
     }
-    if (record.revokedAt !== null && record.revokedAt !== undefined) {
-      return { revoked: true, reason: "already-revoked", record: this.pairingMetadata(record) };
-    }
-    record.revokedAt = this.now();
+    delete this.state.pairingCodes[id];
     this.save();
-    return { revoked: true, reason: "revoked", record: this.pairingMetadata(record) };
+    return {
+      revoked: !used,
+      reason: used ? "used" : alreadyRevoked ? "already-revoked" : "revoked",
+      record: metadata,
+    };
   }
 
   listPairingCodes() {
     return Object.values(this.state.pairingCodes)
       .filter(isRecord)
       .map((record) => this.pairingMetadata(record))
+      .filter((record) => record.status === "active")
       .sort((left, right) => right.createdAt - left.createdAt);
   }
 }

@@ -94,8 +94,8 @@ test("pairing codes are stored only as a hash and stay single-use across reloads
     const afterReload = store(statePath, { pairingTtlSeconds: 300 });
     const reused = afterReload.consumePairingCode(created.code);
     assert.equal(reused.ok, false);
-    assert.equal(reused.status, "used");
-    assert.equal(afterReload.listPairingCodes()[0].usedAt !== null, true);
+    assert.equal(reused.status, "unknown");
+    assert.equal(afterReload.listPairingCodes().length, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -148,7 +148,7 @@ test("revoking one session invalidates its access and refresh tokens across relo
       () => reloaded.consumeRefresh(pair.refreshToken),
       (error) => error instanceof TokenError && error.code === "gateway/invalid-refresh-token",
     );
-    assert.equal(reloaded.getSession(pair.payload.sid).status, "revoked");
+    assert.equal(reloaded.getSession(pair.payload.sid), undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

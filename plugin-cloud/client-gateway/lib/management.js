@@ -313,6 +313,7 @@ export function createManagementHandler({
             return;
           }
           const pushRemoved = pushRegistry.countForSession(id);
+          const session = tokenStore.getSession(id);
           const revoked = tokenStore.revokeSession(id);
           if (!revoked) {
             audit.record({
@@ -327,7 +328,9 @@ export function createManagementHandler({
             throw new GatewayError(404, "gateway/session-not-found", "session not found");
           }
           pushStreams.closeSession(id);
-          const session = tokenStore.getSession(id);
+          const revokedSession = session === undefined
+            ? undefined
+            : { ...session, status: "revoked", revokedAt: Date.now() };
           audit.record({
             ...auditBase,
             event: "push.revoke",
@@ -347,7 +350,7 @@ export function createManagementHandler({
             reason: "session",
             sessionId: id,
           });
-          sendJson(res, 200, { ok: true, revoked: true, all: false, session });
+          sendJson(res, 200, { ok: true, revoked: true, all: false, session: revokedSession });
           return;
         }
         default:

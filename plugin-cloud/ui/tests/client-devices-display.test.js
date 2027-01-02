@@ -166,6 +166,7 @@ test("配对请求默认省略 kind，只有显式旧身份才发送 device", as
 		devicePairRequest,
 		deviceRenameRequest,
 		deviceRevokeRequest,
+		deviceDeleteRequest,
 		deviceRotateRequest,
 	} = module.__devicesTest;
 
@@ -182,8 +183,10 @@ test("配对请求默认省略 kind，只有显式旧身份才发送 device", as
 	assert.throws(() => deviceRenameRequest("device-1", " "), /设备名称不能为空/);
 	assert.throws(() => deviceRenameRequest("", "Name"), /缺少设备 ID/);
 	assert.deepEqual(deviceRevokeRequest("device-1"), { agentId: "device-1" });
+	assert.deepEqual(deviceDeleteRequest("device-1"), { agentId: "device-1" });
 	assert.deepEqual(deviceRotateRequest("device-1"), { agentId: "device-1" });
 	assert.throws(() => deviceRevokeRequest(" "), /缺少设备 ID/);
+	assert.throws(() => deviceDeleteRequest(" "), /缺少设备 ID/);
 	assert.throws(() => deviceRotateRequest(undefined), /缺少设备 ID/);
 });
 

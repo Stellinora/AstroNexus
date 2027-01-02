@@ -196,11 +196,16 @@ window.__ModuleLoader__.load({
 				"device.action.clearOverride": "清除覆盖",
 				"device.action.rotate": "轮换凭据",
 				"device.action.revoke": "吊销",
+				"device.action.delete": "删除",
 				"device.action.submitting": "提交中…",
 				"device.confirm.revoke.label": "确认吊销设备",
 				"device.confirm.revoke.title": "确认吊销该设备？",
 				"device.confirm.revoke.hint": "吊销后，该设备的现有凭据会被拒绝，该设备待处理的权限审批也会受到影响。此操作不可撤销，只能重新配对或重新导入。",
 				"device.confirm.revoke.button": "确认吊销",
+				"device.confirm.delete.label": "确认删除设备",
+				"device.confirm.delete.title": "确认删除该设备？",
+				"device.confirm.delete.hint": "删除后设备会从设备列表、路由和管理范围中消失，token、配对码和路由一并删除；UUID 会保留，但不会再分配给其他设备。",
+				"device.confirm.delete.button": "确认删除",
 				"device.confirm.rotate.label": "确认轮换凭据",
 				"device.confirm.rotate.title": "确认请求轮换凭据？",
 				"device.confirm.rotate.hint": "请求后，设备将在下次认证时领取新 token；新 token 生效后旧 token 失效。该请求本身不会立即吊销旧凭据。",
@@ -521,11 +526,11 @@ window.__ModuleLoader__.load({
 				"gateway.sessions.created": "创建时间",
 				"gateway.sessions.lastUsed": "最近使用",
 				"gateway.sessions.expires": "过期时间",
-				"gateway.sessions.revoke": "撤销",
-				"gateway.sessions.revokeAll": "撤销全部会话",
-				"gateway.sessions.confirmAll": "撤销全部已配对客户端的会话？",
+				"gateway.sessions.revoke": "删除",
+				"gateway.sessions.revokeAll": "删除全部会话",
+				"gateway.sessions.confirmAll": "删除全部已配对客户端的会话？",
 				"gateway.sessions.error.missingId": "缺少客户端会话标识。",
-				"gateway.sessions.error.revoke": "撤销客户端会话失败：{message}",
+				"gateway.sessions.error.revoke": "删除客户端会话失败：{message}",
 				"gateway.sessions.status.active": "有效",
 				"gateway.sessions.status.expired": "已过期",
 				"gateway.sessions.status.revoked": "已撤销",
@@ -718,11 +723,16 @@ window.__ModuleLoader__.load({
 				"device.action.clearOverride": "Clear override",
 				"device.action.rotate": "Rotate credentials",
 				"device.action.revoke": "Revoke",
+				"device.action.delete": "Delete",
 				"device.action.submitting": "Submitting…",
 				"device.confirm.revoke.label": "Confirm device revocation",
 				"device.confirm.revoke.title": "Revoke this device?",
 				"device.confirm.revoke.hint": "After revocation, the device's existing credentials are rejected and its pending permission requests are affected. This cannot be undone; pair or import the device again.",
 				"device.confirm.revoke.button": "Revoke device",
+				"device.confirm.delete.label": "Confirm device deletion",
+				"device.confirm.delete.title": "Delete this device?",
+				"device.confirm.delete.hint": "Deleting removes the device from the device list, routing, and management. Its tokens, pairing codes, and route are deleted; the UUID is reserved and will not be assigned to another device.",
+				"device.confirm.delete.button": "Delete device",
 				"device.confirm.rotate.label": "Confirm credential rotation",
 				"device.confirm.rotate.title": "Request credential rotation?",
 				"device.confirm.rotate.hint": "After the request, the device receives a new token at its next authentication; the old token stops working when the new one takes effect. This request does not revoke old credentials immediately.",
@@ -1043,11 +1053,11 @@ window.__ModuleLoader__.load({
 				"gateway.sessions.created": "Created",
 				"gateway.sessions.lastUsed": "Last used",
 				"gateway.sessions.expires": "Expires",
-				"gateway.sessions.revoke": "Revoke",
-				"gateway.sessions.revokeAll": "Revoke all sessions",
-				"gateway.sessions.confirmAll": "Revoke all paired client sessions?",
+				"gateway.sessions.revoke": "Delete",
+				"gateway.sessions.revokeAll": "Delete all sessions",
+				"gateway.sessions.confirmAll": "Delete all paired client sessions?",
 				"gateway.sessions.error.missingId": "Client session ID is missing.",
-				"gateway.sessions.error.revoke": "Failed to revoke the client session: {message}",
+				"gateway.sessions.error.revoke": "Failed to delete the client session: {message}",
 				"gateway.sessions.status.active": "Active",
 				"gateway.sessions.status.expired": "Expired",
 				"gateway.sessions.status.revoked": "Revoked",
@@ -3762,6 +3772,10 @@ header nav button.astronexus-session-title-button {
 			return { agentId: deviceAgentId(agentId, t) };
 		}
 
+		function deviceDeleteRequest(agentId, t = defaultTranslate) {
+			return { agentId: deviceAgentId(agentId, t) };
+		}
+
 		function deviceRotateRequest(agentId, t = defaultTranslate) {
 			return { agentId: deviceAgentId(agentId, t) };
 		}
@@ -5106,6 +5120,14 @@ header nav button.astronexus-session-title-button {
 					buttonClass: "astronexus-device-btn--danger",
 					buttonLabel: t("device.confirm.revoke.button"),
 				}
+				: confirm === "delete"
+					? {
+						label: t("device.confirm.delete.label"),
+						title: t("device.confirm.delete.title"),
+						hint: t("device.confirm.delete.hint"),
+						buttonClass: "astronexus-device-btn--danger",
+						buttonLabel: t("device.confirm.delete.button"),
+					}
 				: confirm === "rotate"
 					? {
 						label: t("device.confirm.rotate.label"),
@@ -5311,6 +5333,16 @@ header nav button.astronexus-session-title-button {
 										children: t("device.action.revoke"),
 									})
 									: null,
+								jsx("button", {
+									type: "button",
+									className: "astronexus-device-btn astronexus-device-btn--danger",
+									disabled: busy,
+									onClick: () => {
+										setConfirm("delete");
+										setError("");
+									},
+									children: t("device.action.delete"),
+								}),
 							],
 						}),
 					confirmInfo !== null
@@ -5366,7 +5398,36 @@ header nav button.astronexus-session-title-button {
 			const [busy, setBusy] = useState(false);
 			const [error, setError] = useState("");
 			const [pairing, setPairing] = useState(null);
+			const [knownAgents, setKnownAgents] = useState([]);
 			const view = pairing === null ? null : devicePairingView(pairing, t);
+
+			useEffect(() => {
+				if (pairing === null) return;
+				const known = new Set(knownAgents);
+				const devices = Array.isArray(props && props.devices) ? props.devices : [];
+				if (devices.some((device) => (
+					device !== null
+					&& typeof device === "object"
+					&& typeof device.agentId === "string"
+					&& device.agentId !== ""
+					&& !known.has(device.agentId)
+				))) {
+					setPairing(null);
+				}
+			}, [pairing, knownAgents, props && props.devices]);
+
+			useEffect(() => {
+				if (pairing === null) return undefined;
+				const expiresAt = Number(pairing.expiresAt);
+				if (!Number.isFinite(expiresAt)) return undefined;
+				const delay = expiresAt - Date.now();
+				if (delay <= 0) {
+					setPairing(null);
+					return undefined;
+				}
+				const timer = setTimeout(() => setPairing(null), Math.min(delay, 2_147_483_647));
+				return () => clearTimeout(timer);
+			}, [pairing]);
 
 			const generate = async () => {
 				if (busy) return;
@@ -5386,6 +5447,9 @@ header nav button.astronexus-session-title-button {
 						body: JSON.stringify(body),
 					}, t);
 					setPairing(permissionObject(payload.pairing));
+					setKnownAgents((Array.isArray(props && props.devices) ? props.devices : [])
+						.map((device) => (device && typeof device.agentId === "string" ? device.agentId : ""))
+						.filter((agentId) => agentId !== ""));
 					setLabel("");
 					setLegacyKind(false);
 				} catch (failure) {
@@ -5550,6 +5614,9 @@ header nav button.astronexus-session-title-button {
 				} else if (action === "revoke") {
 					route = "revoke";
 					body = deviceRevokeRequest(input.agentId, t);
+				} else if (action === "delete") {
+					route = "delete";
+					body = deviceDeleteRequest(input.agentId, t);
 				} else if (action === "rotate") {
 					route = "rotate";
 					body = deviceRotateRequest(input.agentId, t);
@@ -5789,7 +5856,7 @@ header nav button.astronexus-session-title-button {
 											t,
 										})),
 									}),
-					canPair ? jsx(DevicePairingCard, { t }) : null,
+					canPair ? jsx(DevicePairingCard, { t, devices: views }) : null,
 				],
 			});
 		}
@@ -8900,7 +8967,6 @@ header nav button.astronexus-session-title-button {
 
 		function GatewayPairingSection(props) {
 			const t = componentTranslator(props && props.t);
-			const [pairingCodes, setPairingCodes] = useState([]);
 			const [sessions, setSessions] = useState([]);
 			const [gatewayInfo, setGatewayInfo] = useState(null);
 			const [loaded, setLoaded] = useState(false);
@@ -8923,14 +8989,12 @@ header nav button.astronexus-session-title-button {
 				setLoading(true);
 				(async () => {
 					try {
-						const [statusPayload, pairingPayload, sessionPayload] = await Promise.all([
+						const [statusPayload, sessionPayload] = await Promise.all([
 							permissionRequestJson(GATEWAY_API + "/status", { signal: controller.signal }, t),
-							permissionRequestJson(GATEWAY_API + "/pairing", { signal: controller.signal }, t),
 							permissionRequestJson(GATEWAY_API + "/sessions", { signal: controller.signal }, t),
 						]);
 						if (!alive) return;
 						setGatewayInfo(permissionObject(statusPayload.gateway));
-						setPairingCodes(permissionObjects(pairingPayload.pairingCodes));
 						setSessions(permissionObjects(sessionPayload.sessions));
 						setLoaded(true);
 						setError("");
@@ -8962,7 +9026,24 @@ header nav button.astronexus-session-title-button {
 				};
 			}, [reloadToken]);
 
-			const refresh = useCallback(() => setReloadToken((value) => value + 1), []);
+			const refresh = useCallback(() => {
+				setCreated(null);
+				setCopied("");
+				setReloadToken((value) => value + 1);
+			}, []);
+
+			useEffect(() => {
+				if (created === null) return undefined;
+				const expiresAt = Number(created.expiresAt);
+				if (!Number.isFinite(expiresAt)) return undefined;
+				const delay = expiresAt - Date.now();
+				if (delay <= 0) {
+					setCreated(null);
+					return undefined;
+				}
+				const timer = setTimeout(() => setCreated(null), Math.min(delay, 2_147_483_647));
+				return () => clearTimeout(timer);
+			}, [created]);
 
 			const create = async () => {
 				if (busy) return;
@@ -8994,26 +9075,6 @@ header nav button.astronexus-session-title-button {
 					}));
 				} finally {
 					setBusy(false);
-				}
-			};
-
-			const revokePairing = async (id) => {
-				if (revokingId !== "") return;
-				setListError("");
-				setRevokingId(id);
-				try {
-					await permissionRequestJson(GATEWAY_API + "/pairing/revoke", {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify(gatewayPairingRevokeRequest(id, t)),
-					}, t);
-					setReloadToken((value) => value + 1);
-				} catch (failure) {
-					setListError(t("gateway.pairCodes.error.revoke", {
-						message: permissionErrorMessage(failure, t("common.pleaseRetry")),
-					}));
-				} finally {
-					setRevokingId("");
 				}
 			};
 
@@ -9103,8 +9164,8 @@ header nav button.astronexus-session-title-button {
 				});
 			}
 
-			const pairingRows = gatewayPairingViews(pairingCodes, t);
-			const sessionRows = gatewaySessionViews(sessions, t);
+			const sessionRows = gatewaySessionViews(sessions, t)
+				.filter((row) => row.status === "active");
 			const info = permissionObject(gatewayInfo);
 			const infoPairing = permissionObject(info.pairing);
 			const createdView = created === null ? null : gatewayPairingView(created, t);
@@ -9250,71 +9311,6 @@ header nav button.astronexus-session-title-button {
 											}),
 										}),
 									],
-								}),
-						],
-					}),
-					jsx("div", {
-						className: "astronexus-gw-panel",
-						children: [
-							jsx("h3", { className: "astronexus-gw-panel-title", children: t("gateway.pairCodes.title") }),
-							pairingRows.length === 0
-								? jsx("p", { className: "astronexus-gw-empty", children: t("gateway.pairCodes.empty") })
-								: jsx("ul", {
-									className: "astronexus-gw-list",
-									children: pairingRows.map((row) => jsx("li", {
-										key: row.id,
-										className: "astronexus-gw-item",
-										"data-status": row.status,
-										children: [
-											jsx("div", {
-												className: "astronexus-gw-item-head",
-												children: [
-													jsx("span", {
-														className: "astronexus-gw-item-title",
-														children: row.label === "" ? row.id : row.label,
-													}),
-													jsx("span", {
-														className: "astronexus-gw-chip astronexus-gw-chip--" + row.status,
-														children: row.statusLabel,
-													}),
-												],
-											}),
-											jsx("div", {
-												className: "astronexus-gw-meta",
-												children: [
-													jsx(GatewayMeta, {
-														key: "created",
-														label: t("gateway.pairCodes.created"),
-														value: row.createdAt,
-													}),
-													jsx(GatewayMeta, {
-														key: "expires",
-														label: t("gateway.pairCodes.expires"),
-														value: row.expiresAt,
-													}),
-													jsx(GatewayMeta, {
-														key: "by",
-														label: t("gateway.createdBy"),
-														value: row.createdByLabel,
-													}),
-												],
-											}),
-											row.canRevoke
-												? jsx("div", {
-													className: "astronexus-gw-actions",
-													children: jsx("button", {
-														type: "button",
-														className: "astronexus-gw-btn astronexus-gw-btn--danger",
-														disabled: revokingId === row.id,
-														onClick: () => { void revokePairing(row.id); },
-														children: revokingId === row.id
-															? t("gateway.pairCodes.revoking")
-															: t("gateway.pairCodes.revoke"),
-													}),
-												})
-												: null,
-										],
-									})),
 								}),
 						],
 					}),
@@ -9539,6 +9535,7 @@ header nav button.astronexus-session-title-button {
 			devicePairRequest,
 			deviceRenameRequest,
 			deviceRevokeRequest,
+			deviceDeleteRequest,
 			deviceRotateRequest,
 			devicePairingView,
 			DEVICE_ENABLEMENT_LABELS,

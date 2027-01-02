@@ -216,6 +216,7 @@ export interface HelloReport {
 export type DeviceStoreErrorCode =
   | "device-not-found"
   | "device-revoked"
+  | "device-retired"
   | "device-kind-mismatch"
   | "token-unknown"
   | "token-revoked"
@@ -287,6 +288,14 @@ CREATE TABLE IF NOT EXISTS device_route (
   enabled INTEGER,
   is_primary INTEGER,
   updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+-- A deleted device keeps only its UUID here. The row is not a device and is never listed,
+-- routed, or manageable; it exists so the UUID is never assigned to another device again.
+CREATE TABLE IF NOT EXISTS device_tombstone (
+  agent_id TEXT PRIMARY KEY,
+  deleted_at INTEGER NOT NULL,
+  reason TEXT NOT NULL
 );
 `;
 
@@ -399,6 +408,12 @@ interface DeviceRouteRow {
   updated_at: number;
 }
 
+interface TombstoneRow {
+  agent_id: string;
+  deleted_at: number;
+  reason: string;
+}
+
 export interface SqliteDeviceStoreOptions {
   readonly now?: () => number;
   /** Default pairing-code lifetime. Default ten minutes. */
@@ -486,7 +501,7 @@ export class SqliteDeviceStore {
       const skipped: AgentId[] = [];
 
       for (const [agentId, agent] of agents) {
-        if (this.#deviceRow(agentId)) {
+        if (this.#deviceRow(agentId) || this.#tombstoneRow(agentId)) {
           skipped.push(agentId);
           continue;
         }
@@ -569,6 +584,12 @@ export class SqliteDeviceStore {
       // the code is bound to an existing device, keep that record's kind: re-pairing must not
       // invalidate an operator's earlier (possibly legacy `device`) identity choice. An explicit
       // kind is never corrected here; a contradiction still fails at redemption.
+      if (boundAgentId !== null && this.#tombstoneRow(boundAgentId)) {
+        throw new DeviceStoreError(
+          "device-retired",
+          `device identity was deleted and cannot be reused: ${boundAgentId}`,
+        );
+      }
       const existing = boundAgentId === null ? undefined : this.#deviceRow(boundAgentId);
       const kind =
         input.kind === undefined || input.kind === null
@@ -636,6 +657,12 @@ export class SqliteDeviceStore {
       }
       if (Number(codeRow.expires_at) <= now) {
         throw new DeviceStoreError("pairing-code-expired", "pairing code has expired");
+      }
+      if (codeRow.agent_id !== null && this.#tombstoneRow(codeRow.agent_id)) {
+        throw new DeviceStoreError(
+          "device-retired",
+          "the device identity behind this pairing code was deleted",
+        );
       }
 
       const kind = parseKind(codeRow.kind, "kind");
@@ -860,6 +887,11 @@ export class SqliteDeviceStore {
   /** One device as a safe view, or undefined. */
   getDevice(agentId: AgentId, now: number): Device | undefined {
     return this.#readDevice(requireAgentId(agentId, "agentId"), now);
+  }
+
+  /** True when the UUID belonged to a deleted device and is reserved forever. */
+  isRetired(agentId: AgentId): boolean {
+    return this.#tombstoneRow(requireAgentId(agentId, "agentId")) !== undefined;
   }
 
   /**
@@ -1224,6 +1256,32 @@ export class SqliteDeviceStore {
     });
   }
 
+  /**
+   * Delete a device permanently. The device row, its tokens, pairing codes and route override
+   * are removed; only a tombstone with the UUID is kept so the UUID can never be assigned to
+   * another device. Reads after this return no device.
+   */
+  delete(agentId: AgentId, reason: string, now: number): Device {
+    const id = requireAgentId(agentId, "agentId");
+    const deletionReason = requireString(reason, "reason");
+    return this.#transaction(() => {
+      const before = this.#readDevice(id, now);
+      if (!before) throw new DeviceStoreError("device-not-found", `no such device: ${id}`);
+      this.#db.prepare("DELETE FROM device_token WHERE agent_id = ?").run(id);
+      this.#db.prepare("DELETE FROM device_pairing_code WHERE agent_id = ?").run(id);
+      this.#db.prepare("DELETE FROM device_route WHERE agent_id = ?").run(id);
+      this.#db.prepare("DELETE FROM device WHERE agent_id = ?").run(id);
+      this.#db
+        .prepare(
+          `INSERT INTO device_tombstone (agent_id, deleted_at, reason)
+           VALUES (?, ?, ?)
+           ON CONFLICT(agent_id) DO NOTHING`,
+        )
+        .run(id, now, deletionReason);
+      return before;
+    });
+  }
+
   /** Close the database. Idempotent, like the task store: ownership may be handed around. */
   close(): void {
     if (this.#db.isOpen === false) return;
@@ -1279,6 +1337,12 @@ export class SqliteDeviceStore {
     return this.#db
       .prepare("SELECT * FROM device WHERE agent_id = ? LIMIT 1")
       .get(agentId) as unknown as DeviceRow | undefined;
+  }
+
+  #tombstoneRow(agentId: string): TombstoneRow | undefined {
+    return this.#db
+      .prepare("SELECT * FROM device_tombstone WHERE agent_id = ? LIMIT 1")
+      .get(agentId) as unknown as TombstoneRow | undefined;
   }
 
   #tokenRow(tokenHash: string): TokenRow | undefined {
@@ -1348,7 +1412,7 @@ export class SqliteDeviceStore {
   #newAgentId(): AgentId {
     for (;;) {
       const candidate = `device-${randomUUID()}`;
-      if (!this.#deviceRow(candidate)) return candidate;
+      if (!this.#deviceRow(candidate) && !this.#tombstoneRow(candidate)) return candidate;
     }
   }
 

@@ -455,7 +455,7 @@ test("legacy sessions with explicit non-owner scopes are revoked on startup; mis
     });
     assert.equal(listed.status, 200);
     const revokedRecord = listed.json().sessions.find((entry) => entry.id === scopedSession.body.sessionId);
-    assert.equal(revokedRecord.status, "revoked");
+    assert.equal(revokedRecord, undefined);
 
     const audit = await auditEntries(h);
     assert.equal(

@@ -237,6 +237,63 @@ test("static config imports once: old tokens keep working and renames/revocation
   }
 });
 
+test("owner hard-deletes a device and its UUID is never reused", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-gateway-delete-"));
+  const dbPath = join(dir, "memory.db");
+  const agents = [staticDevice("client1")];
+  const tokens = { "static-client1-token": "client1" };
+  let first = await harness({ dir, dbPath, tokens, agents, cleanup: false });
+  try {
+    first.setPeer(OWNER);
+    const hello = await first.device(
+      "hello",
+      { agentId: "client1", kind: "device", declared: ["notify"] },
+      "static-client1-token",
+    );
+    assert.equal(hello.status, 200);
+    const bound = await first.owner("POST", "pair", { body: { agentId: "client1" } });
+    assert.equal(bound.status, 200);
+
+    const deleted = await first.owner("POST", "delete", {
+      body: { agentId: "client1", reason: "owner cleanup" },
+    });
+    assert.equal(deleted.status, 200);
+    assert.deepEqual(deleted.body, { ok: true, deleted: true, agentId: "client1" });
+    assert.equal(first.gateway.devices.get("client1"), undefined);
+    assert.equal(first.gateway.devices.list().some((device) => device.agentId === "client1"), false);
+    assert.equal(first.gateway.agents.get("client1"), undefined);
+
+    const dead = await first.device(
+      "hello",
+      { agentId: "client1", kind: "device", declared: ["notify"] },
+      "static-client1-token",
+    );
+    assert.equal(dead.status, 401);
+    const again = await first.owner("POST", "delete", { body: { agentId: "client1" } });
+    assert.equal(again.status, 404);
+    const rebind = await first.owner("POST", "pair", { body: { agentId: "client1" } });
+    assert.equal(rebind.status, 400);
+    await first.close();
+
+    const second = await harness({ dir, dbPath, tokens, agents, cleanup: false });
+    try {
+      assert.equal(second.gateway.devices.list().length, 0);
+      assert.equal(second.gateway.devices.get("client1"), undefined);
+      const stillDead = await second.device(
+        "hello",
+        { agentId: "client1", kind: "device", declared: ["notify"] },
+        "static-client1-token",
+      );
+      assert.equal(stillDead.status, 401);
+    } finally {
+      await second.close();
+    }
+  } finally {
+    await first.close().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("enroll consumes a code once; reuse, expiry, unknown, and concurrent races are indistinguishable", async () => {
   const h = await harness();
   try {

@@ -232,9 +232,11 @@ test("pairing login consumes the code once and issues owner tokens by default", 
       path: "/client/auth/pairing",
       headers: bearer(owner.body),
     });
-    const used = listed.json().pairingCodes.find((entry) => entry.id === created.pairing.id);
-    assert.equal(used.status, "used");
-    assert.equal(typeof used.usedAt, "number");
+    assert.equal(
+      listed.json().pairingCodes.some((entry) => entry.id === created.pairing.id),
+      false,
+      "a consumed pairing code is deleted, not retained",
+    );
     const auditText = JSON.stringify(await auditEntries(h));
     assert.match(auditText, /"event":"pairing\.use","outcome":"ok"/u);
     assert.match(auditText, /"event":"pairing\.use","outcome":"denied"/u);
@@ -265,8 +267,9 @@ test("expired and revoked pairing codes fail closed", async () => {
       headers: bearer(owner.body),
     });
     assert.equal(
-      listed.json().pairingCodes.find((entry) => entry.id === expiring.pairing.id).status,
-      "expired",
+      listed.json().pairingCodes.some((entry) => entry.id === expiring.pairing.id),
+      false,
+      "an expired pairing code is not listed",
     );
 
     const revocable = await createPairing(h, bearer(owner.body));

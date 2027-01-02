@@ -1999,6 +1999,23 @@ function ownerDevices({
           send(res, 200, { ok: true, device: safeDevice(service, revoked.agentId, clock) });
           return;
         }
+        case "delete": {
+          if (verb !== "POST") return methodNotAllowed(res, "POST");
+          const input = await readOwnerBody(req);
+          rejectUnknownFields(input, ["agentId", "reason"]);
+          const agentId = requiredTextField(input, "agentId");
+          const reason = optionalReason(input, "owner deleted device");
+          const before = deviceStore.getDevice(agentId, clock());
+          if (before === undefined) throw new OwnerHttpError(404, "device not found");
+          deviceStore.delete(agentId, reason, clock());
+          service.agents.remove(agentId);
+          directoryChanged();
+          if (before.status === "active") {
+            await notifyRevocation(before, reason);
+          }
+          send(res, 200, { ok: true, deleted: true, agentId });
+          return;
+        }
         case "rotate": {
           if (verb !== "POST") return methodNotAllowed(res, "POST");
           const input = await readOwnerBody(req);
