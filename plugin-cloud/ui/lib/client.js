@@ -398,6 +398,7 @@ window.__ModuleLoader__.load({
 				"workspace.big.empty.title": "尚未配置大工作区。",
 				"workspace.big.empty.hint": "请创建至少一个大工作区，或让部署以 bootstrapDefaultWorkspace 启动。",
 				"workspace.big.create.title": "新建大工作区",
+				"workspace.big.create.collapse": "收起",
 				"workspace.big.create.name": "名称",
 				"workspace.big.create.cloudRoots": "云端目录（每行一个绝对路径）",
 				"workspace.big.create.placeholder": "例如 /workspace",
@@ -901,6 +902,7 @@ window.__ModuleLoader__.load({
 				"workspace.big.empty.title": "No big workspace configured.",
 				"workspace.big.empty.hint": "Create at least one big workspace, or start the deployment with bootstrapDefaultWorkspace.",
 				"workspace.big.create.title": "New big workspace",
+				"workspace.big.create.collapse": "Close",
 				"workspace.big.create.name": "Name",
 				"workspace.big.create.cloudRoots": "Cloud directories (one absolute path per line)",
 				"workspace.big.create.placeholder": "For example /workspace",
@@ -2452,7 +2454,20 @@ html[data-platform="darwin"] .astronexus-ws-header {
   line-height: 22px;
 }
 
-.astronexus-ws-domain-editor {
+.astronexus-ws-create {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.astronexus-ws-create-toggle {
+  display: flex;
+  min-width: 0;
+}
+
+.astronexus-ws-domain-editor,
+.astronexus-ws-create-card {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2487,7 +2502,10 @@ html[data-platform="darwin"] .astronexus-ws-header {
 
 .astronexus-ws-domain-editor .astronexus-ws-input,
 .astronexus-ws-domain-editor .astronexus-ws-textarea,
-.astronexus-ws-domain-editor .astronexus-ws-btn {
+.astronexus-ws-domain-editor .astronexus-ws-btn,
+.astronexus-ws-create-card .astronexus-ws-input,
+.astronexus-ws-create-card .astronexus-ws-textarea,
+.astronexus-ws-create-card .astronexus-ws-btn {
   border-radius: var(--dsw-radius-md);
 }
 
@@ -7496,6 +7514,7 @@ html[data-platform="darwin"] .astronexus-ws-header {
 
 		function BigWorkspaceCreateForm({ t: providedT, onCreated }) {
 			const t = componentTranslator(providedT);
+			const [open, setOpen] = useState(false);
 			const [name, setName] = useState("");
 			const [cloudRoots, setCloudRoots] = useState("");
 			const [busy, setBusy] = useState(false);
@@ -7521,6 +7540,7 @@ html[data-platform="darwin"] .astronexus-ws-header {
 					}, t);
 					setName("");
 					setCloudRoots("");
+					setOpen(false);
 					if (typeof onCreated === "function") onCreated();
 				} catch (failure) {
 					setError(permissionErrorMessage(failure, t("workspace.big.error.create")));
@@ -7529,57 +7549,96 @@ html[data-platform="darwin"] .astronexus-ws-header {
 				}
 			};
 			return jsx("div", {
-				className: "astronexus-ws-panel",
+				className: "astronexus-ws-create",
 				children: [
-					jsx("h3", { className: "astronexus-ws-card-title", children: t("workspace.big.create.title") }),
 					jsx("div", {
-						className: "astronexus-ws-toolbar",
-						children: jsx("label", {
-							className: "astronexus-ws-field",
-							children: [
-								jsx("span", { className: "astronexus-ws-label", children: t("workspace.big.create.name") }),
-								jsx("input", {
-									type: "text",
-									className: "astronexus-ws-input",
-									value: name,
-									autoComplete: "off",
-									spellCheck: false,
-									disabled: busy,
-									onChange: (event) => setName(event.target.value),
-								}),
-							],
-						}),
-					}),
-					jsx("label", {
-						className: "astronexus-ws-field",
-						children: [
-							jsx("span", {
-								className: "astronexus-ws-label",
-								children: t("workspace.big.create.cloudRoots"),
-							}),
-							jsx("textarea", {
-								className: "astronexus-ws-textarea",
-								rows: 3,
-								value: cloudRoots,
-								placeholder: t("workspace.big.create.placeholder"),
-								spellCheck: false,
-								disabled: busy,
-								onChange: (event) => setCloudRoots(event.target.value),
-							}),
-						],
-					}),
-					jsx("div", {
-						className: "astronexus-ws-toolbar",
+						key: "toggle",
+						className: "astronexus-ws-create-toggle",
 						children: jsx("button", {
 							type: "button",
 							className: "astronexus-ws-btn astronexus-ws-btn--primary",
-							disabled: busy,
-							onClick: () => { void submit(); },
-							children: busy ? t("workspace.big.create.busy") : t("workspace.big.create.submit"),
+							"aria-expanded": open,
+							onClick: () => setOpen((value) => !value),
+							children: open
+								? t("workspace.big.create.collapse")
+								: t("workspace.big.create.title"),
 						}),
 					}),
-					error !== ""
-						? jsx("p", { className: "astronexus-ws-error", role: "alert", children: error })
+					open
+						? jsx("div", {
+							key: "form",
+							className: "astronexus-ws-create-card",
+							children: [
+								jsx("h3", {
+									key: "title",
+									className: "astronexus-ws-card-title",
+									children: t("workspace.big.create.title"),
+								}),
+								jsx("div", {
+									key: "name",
+									className: "astronexus-ws-form-grid",
+									children: jsx("label", {
+										className: "astronexus-ws-field",
+										children: [
+											jsx("span", { className: "astronexus-ws-label", children: t("workspace.big.create.name") }),
+											jsx("input", {
+												type: "text",
+												className: "astronexus-ws-input",
+												value: name,
+												autoComplete: "off",
+												spellCheck: false,
+												disabled: busy,
+												onChange: (event) => setName(event.target.value),
+											}),
+										],
+									}),
+								}),
+								jsx("label", {
+									key: "roots",
+									className: "astronexus-ws-field",
+									children: [
+										jsx("span", {
+											className: "astronexus-ws-label",
+											children: t("workspace.big.create.cloudRoots"),
+										}),
+										jsx("textarea", {
+											className: "astronexus-ws-textarea",
+											rows: 3,
+											value: cloudRoots,
+											placeholder: t("workspace.big.create.placeholder"),
+											spellCheck: false,
+											disabled: busy,
+											onChange: (event) => setCloudRoots(event.target.value),
+										}),
+									],
+								}),
+								jsx("div", {
+									key: "actions",
+									className: "astronexus-ws-actions",
+									children: [
+										jsx("button", {
+											type: "button",
+											className: "astronexus-ws-btn",
+											disabled: busy,
+											onClick: () => setOpen(false),
+											children: t("common.cancel"),
+										}),
+										jsx("button", {
+											type: "button",
+											className: "astronexus-ws-btn astronexus-ws-btn--primary",
+											disabled: busy,
+											onClick: () => { void submit(); },
+											children: busy
+												? t("workspace.big.create.busy")
+												: t("workspace.big.create.submit"),
+										}),
+									],
+								}),
+								error !== ""
+									? jsx("p", { key: "error", className: "astronexus-ws-error", role: "alert", children: error })
+									: null,
+							],
+						})
 						: null,
 				],
 			});

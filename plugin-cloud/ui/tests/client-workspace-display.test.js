@@ -1046,6 +1046,16 @@ test("身份域视图和编辑器表单保留可编辑字段", async () => {
 	}
 });
 
+test("大工作区创建表单默认折叠，只显示创建按钮", async () => {
+	const module = await loadClientModule();
+	const zh = module.__i18nTest.translateFor("zh");
+	const form = module.__workspaceTest.BigWorkspaceCreateForm({ t: zh });
+	const strings = collectStrings(form);
+	assert.ok(strings.includes("新建大工作区"));
+	assert.equal(strings.includes("名称"), false);
+	assert.equal(strings.includes("云端目录（每行一个绝对路径）"), false);
+});
+
 test("身份域 i18n 键在 zh/en 完整且不回退原始 key", async () => {
 	const { __i18nTest } = await loadClientModule();
 	const { dictionaries, translateFor } = __i18nTest;
