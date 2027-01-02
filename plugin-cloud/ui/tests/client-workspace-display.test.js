@@ -446,6 +446,35 @@ test("i18n 字典键集合一致、只读，并在缺键时不回退为原始 ke
 	assert.equal(rawKeyT("missing.key"), "—");
 });
 
+test("目标面板区分 active-armed、active-disarmed 与尚未读到激活状态", async () => {
+	const { __workspaceTest, __i18nTest } = await loadClientModule();
+	const zh = __i18nTest.translateFor("zh");
+	const en = __i18nTest.translateFor("en");
+
+	const armed = __workspaceTest.goalPanelStatus({ phase: "active" }, "armed", zh);
+	assert.equal(armed.phaseLabel, "进行中");
+	assert.equal(armed.resume, false);
+	assert.equal(armed.toggleDisabled, false);
+
+	const disarmed = __workspaceTest.goalPanelStatus({ phase: "active" }, "disarmed", zh);
+	assert.equal(disarmed.phaseLabel, "待继续");
+	assert.equal(disarmed.resume, true);
+	assert.equal(disarmed.toggleDisabled, false);
+
+	const unknown = __workspaceTest.goalPanelStatus({ phase: "active" }, undefined, zh);
+	assert.equal(unknown.phaseLabel, "进行中");
+	assert.equal(unknown.resume, false);
+	assert.equal(unknown.toggleDisabled, true);
+
+	assert.equal(
+		__workspaceTest.goalPanelStatus({ phase: "paused" }, "disarmed", zh).phaseLabel,
+		"已暂停",
+	);
+	const blocked = __workspaceTest.goalPanelStatus({ phase: "blocked" }, "disarmed", en);
+	assert.equal(blocked.phaseLabel, "Blocked");
+	assert.equal(blocked.resume, true);
+});
+
 test("工作区页面按 en/zh 字典渲染，原始 key 不会出现在界面", async () => {
 	const { __workspaceTest, __i18nTest } = await loadClientModule();
 	const en = __i18nTest.translateFor("en");

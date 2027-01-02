@@ -237,6 +237,7 @@ window.__ModuleLoader__.load({
 				"section.clientGateway": "Gateway 配对",
 				"section.goal": "目标",
 				"goal.phase.active": "进行中",
+				"goal.phase.disarmed": "待继续",
 				"goal.phase.paused": "已暂停",
 				"goal.phase.blocked": "受阻",
 				"goal.blocked": "受阻原因：{message}",
@@ -764,6 +765,7 @@ window.__ModuleLoader__.load({
 				"section.clientGateway": "Gateway pairing",
 				"section.goal": "Goal",
 				"goal.phase.active": "Active",
+				"goal.phase.disarmed": "Waiting",
 				"goal.phase.paused": "Paused",
 				"goal.phase.blocked": "Blocked",
 				"goal.blocked": "Blocked: {message}",
@@ -1072,6 +1074,8 @@ window.__ModuleLoader__.load({
 		let permissionNotificationBrand = null;
 		let workspaceSessionService = null;
 		let workspaceGoalRemote = null;
+		let workspaceRemoteService = null;
+		let workspaceConnectionResetSubscribe = null;
 
 		function interpolateText(template, params) {
 			if (!params) return template;
@@ -1895,18 +1899,79 @@ window.__ModuleLoader__.load({
   width: auto;
 }
 
-.astronexus-device-check {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
+.astronexus-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-primary);
   font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  user-select: none;
 }
 
-.astronexus-device-check input {
-  flex: none;
-  margin: 2px 0 0;
+.astronexus-toggle--secondary {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.astronexus-toggle-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.astronexus-toggle-track {
+  box-sizing: border-box;
+  position: relative;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-border-l3);
+  transition: background-color 120ms ease;
+}
+
+.astronexus-toggle-thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-switch-thumb, var(--dsw-alias-label-primary-foreground));
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+.astronexus-toggle-input:checked + .astronexus-toggle-track {
+  background: var(--dsw-alias-brand-primary);
+}
+
+.astronexus-toggle-input:checked + .astronexus-toggle-track .astronexus-toggle-thumb {
+  background: var(--dsw-alias-label-primary-foreground);
+  transform: translateX(16px);
+}
+
+.astronexus-toggle-input:focus-visible + .astronexus-toggle-track {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.astronexus-toggle-input:disabled + .astronexus-toggle-track {
+  opacity: 0.5;
+}
+
+.astronexus-toggle:has(.astronexus-toggle-input:disabled) {
+  cursor: default;
 }
 
 .astronexus-device-advanced {
@@ -2530,21 +2595,6 @@ html[data-platform="darwin"] .astronexus-ws-header {
   flex-wrap: wrap;
   gap: 8px 12px;
   min-width: 0;
-}
-
-.astronexus-ws-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--dsw-alias-label-primary);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-.astronexus-ws-check input {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--dsw-alias-state-business-primary);
 }
 
 .astronexus-ws-pills {
@@ -4888,6 +4938,25 @@ header nav button.astronexus-session-title-button {
 			return jsx(PermissionsPanel, { key: sessionId, sessionId, inPanel: true, t });
 		}
 
+		function goalPanelStatus(goal, activation, t = defaultTranslate) {
+			t = asTranslator(t);
+			const value = permissionObject(goal);
+			const phase = permissionText(value.phase, t).trim() || "active";
+			const state = permissionText(activation, t).trim();
+			const disarmed = phase === "active" && state === "disarmed";
+			return {
+				phase,
+				disarmed,
+				phaseLabel: phase === "paused"
+					? t("goal.phase.paused")
+					: phase === "blocked"
+						? t("goal.phase.blocked")
+						: disarmed ? t("goal.phase.disarmed") : t("goal.phase.active"),
+				resume: phase !== "active" || disarmed,
+				toggleDisabled: phase === "active" && state === "",
+			};
+		}
+
 		function GoalPanelSection(props) {
 			const t = componentTranslator(props && props.t);
 			const sessionId = permissionText(props && props.sessionId, t);
@@ -4896,6 +4965,10 @@ header nav button.astronexus-session-title-button {
 			const [error, setError] = useState("");
 			const [editing, setEditing] = useState(false);
 			const [draft, setDraft] = useState("");
+			const [activationSnapshot, setActivationSnapshot] = useState(undefined);
+			const [sessionOpen, setSessionOpen] = useState(false);
+			const [sessionRunning, setSessionRunning] = useState(false);
+			const [resetEpoch, setResetEpoch] = useState(0);
 			useEffect(() => {
 				if (sessionId === "") {
 					setGoal(null);
@@ -4928,14 +5001,120 @@ header nav button.astronexus-session-title-button {
 					if (typeof unsubscribe === "function") unsubscribe();
 				};
 			}, [sessionId]);
+			useEffect(() => {
+				if (sessionId === "") {
+					setSessionOpen(false);
+					setSessionRunning(false);
+					return undefined;
+				}
+				const binding = workspaceSessionService && typeof workspaceSessionService.binding === "function"
+					? workspaceSessionService.binding(sessionId)
+					: undefined;
+				const session = binding && binding.session ? binding.session : undefined;
+				if (!session || typeof session.getSnapshot !== "function" || typeof session.subscribe !== "function") {
+					setSessionOpen(false);
+					setSessionRunning(false);
+					return undefined;
+				}
+				const read = () => {
+					try {
+						const snapshot = session.getSnapshot();
+						const openState = snapshot && typeof snapshot.openState === "string"
+							? snapshot.openState
+							: "open";
+						setSessionOpen(openState === "open");
+						setSessionRunning(Boolean(snapshot && snapshot.running));
+					} catch {
+						setSessionOpen(false);
+						setSessionRunning(false);
+					}
+				};
+				read();
+				const unsubscribe = session.subscribe(read);
+				return () => {
+					if (typeof unsubscribe === "function") unsubscribe();
+				};
+			}, [sessionId]);
+			useEffect(() => {
+				if (typeof workspaceConnectionResetSubscribe !== "function") return undefined;
+				const unsubscribe = workspaceConnectionResetSubscribe(() => setResetEpoch((value) => value + 1));
+				return () => {
+					if (typeof unsubscribe === "function") unsubscribe();
+				};
+			}, []);
+			useEffect(() => {
+				if (sessionId === "") return undefined;
+				if (!workspaceRemoteService || typeof workspaceRemoteService.$on !== "function") return undefined;
+				const unsubscribe = workspaceRemoteService.$on("goal/activation-changed", (event) => {
+					if (!event || event.sessionId !== sessionId) return;
+					const next = event.goal;
+					if (
+						!next
+						|| typeof next !== "object"
+						|| (next.activation !== "armed" && next.activation !== "disarmed")
+					) {
+						setActivationSnapshot(undefined);
+						return;
+					}
+					setActivationSnapshot({
+						id: next.id,
+						revision: next.revision,
+						activation: next.activation,
+					});
+				});
+				return () => {
+					if (typeof unsubscribe === "function") unsubscribe();
+				};
+			}, [sessionId]);
+			const goalPhase = goal === null || goal === undefined ? "" : permissionText(goal.phase, t).trim();
+			const goalId = goal === null || goal === undefined ? "" : String(goal.id ?? "");
+			const goalRevision = goal === null || goal === undefined ? "" : String(goal.revision ?? "");
+			useEffect(() => {
+				if (sessionId === "" || !sessionOpen) {
+					setActivationSnapshot(undefined);
+					return undefined;
+				}
+				if (goalPhase !== "active") {
+					setActivationSnapshot(undefined);
+					return undefined;
+				}
+				if (!workspaceGoalRemote || typeof workspaceGoalRemote.get !== "function") {
+					return undefined;
+				}
+				let alive = true;
+				void (async () => {
+					try {
+						const result = await workspaceGoalRemote.get(sessionId);
+						if (!alive || !result) return;
+						if (result.ok === false) return;
+						const view = result.ok === true ? result.value : result;
+						if (!view || typeof view !== "object") return;
+						if (String(view.id) !== goalId) return;
+						if (String(view.revision) !== goalRevision) return;
+						if (view.activation !== "armed" && view.activation !== "disarmed") return;
+						setActivationSnapshot({
+							id: view.id,
+							revision: view.revision,
+							activation: view.activation,
+						});
+					} catch {
+						// Activation is optional; keep any live event snapshot.
+					}
+				})();
+				return () => { alive = false; };
+			}, [sessionId, sessionOpen, sessionRunning, resetEpoch, goalPhase, goalId, goalRevision]);
+			const activation = activationSnapshot !== undefined
+				&& activationSnapshot !== null
+				&& goal !== null && goal !== undefined
+				&& String(activationSnapshot.id) === String(goal.id)
+				&& String(activationSnapshot.revision) === String(goal.revision)
+				? activationSnapshot.activation
+				: undefined;
 			if (goal === null || goal === undefined) return null;
-			const phase = permissionText(goal.phase).trim() || "active";
+			const status = goalPanelStatus(goal, activation, t);
+			const phase = status.phase;
 			if (phase === "complete") return null;
-			const phaseLabel = phase === "paused"
-				? t("goal.phase.paused")
-				: phase === "blocked"
-					? t("goal.phase.blocked")
-					: t("goal.phase.active");
+			const phaseLabel = status.phaseLabel;
 			const objective = permissionText(goal.objective).trim() || t("goal.noObjective");
 			const blocked = goal.blockedReason && typeof goal.blockedReason === "object"
 				&& typeof goal.blockedReason.message === "string"
@@ -4975,9 +5154,9 @@ header nav button.astronexus-session-title-button {
 				const ok = await run((remote, current) => remote.edit(sessionId, current, { objective: next }));
 				if (ok) setEditing(false);
 			};
-			const toggle = phase === "active"
-				? () => run((remote, current) => remote.pause(sessionId, current))
-				: () => run((remote, current) => remote.resume(sessionId, current));
+			const toggle = status.resume
+				? () => run((remote, current) => remote.resume(sessionId, current))
+				: () => run((remote, current) => remote.pause(sessionId, current));
 			const actions = [
 				jsx("button", {
 					key: "edit",
@@ -4991,9 +5170,9 @@ header nav button.astronexus-session-title-button {
 					key: "toggle",
 					type: "button",
 					className: "astronexus-goal-btn",
-					disabled: busy,
+					disabled: busy || status.toggleDisabled,
 					onClick: () => { void toggle(); },
-					children: phase === "active" ? t("goal.action.pause") : t("goal.action.resume"),
+					children: status.resume ? t("goal.action.resume") : t("goal.action.pause"),
 				}),
 				jsx("button", {
 					key: "clear",
@@ -5492,15 +5671,22 @@ header nav button.astronexus-session-title-button {
 							jsx("div", {
 								className: "astronexus-device-advanced-body",
 								children: jsx("label", {
-									className: "astronexus-device-check",
+									className: "astronexus-toggle astronexus-toggle--secondary",
 									children: [
 										jsx("input", {
 											type: "checkbox",
+											className: "astronexus-toggle-input",
 											checked: legacyKind,
 											disabled: busy,
 											onChange: (event) => setLegacyKind(event.target.checked),
 										}),
 										jsx("span", {
+											className: "astronexus-toggle-track",
+											"aria-hidden": true,
+											children: jsx("span", { className: "astronexus-toggle-thumb" }),
+										}),
+										jsx("span", {
+											className: "astronexus-toggle-label",
 											children: t("device.pair.legacy"),
 										}),
 									],
@@ -6602,15 +6788,24 @@ header nav button.astronexus-session-title-button {
 					jsx("p", { key: "tools-hint", className: "astronexus-ws-hint", children: t("workspace.domains.form.toolsHint") }),
 					jsx("label", {
 						key: "auto-memory",
-						className: "astronexus-ws-check",
+						className: "astronexus-toggle",
 						children: [
 							jsx("input", {
 								type: "checkbox",
+								className: "astronexus-toggle-input",
 								checked: autoMemory,
 								disabled: busy,
 								onChange: (event) => setAutoMemory(event.target.checked),
 							}),
-							jsx("span", { children: t("workspace.domains.form.autoMemory") }),
+							jsx("span", {
+								className: "astronexus-toggle-track",
+								"aria-hidden": true,
+								children: jsx("span", { className: "astronexus-toggle-thumb" }),
+							}),
+							jsx("span", {
+								className: "astronexus-toggle-label",
+								children: t("workspace.domains.form.autoMemory"),
+							}),
 						],
 					}),
 					error !== ""
@@ -8129,6 +8324,9 @@ header nav button.astronexus-session-title-button {
 					});
 				return () => { cancelled = true; };
 			}, [addingRoot, devicesLoaded]);
+			const activeDevices = devices
+				.map((entry) => deviceView(entry, t))
+				.filter((view) => view.agentId !== "" && view.status === "active");
 			const roots = Array.isArray(workspace.roots) ? workspace.roots : [];
 			const cloudRoots = bigWorkspaceStringList(workspace.cloudRoots);
 			const run = async (operation, fallback) => {
@@ -8470,15 +8668,14 @@ header nav button.astronexus-session-title-button {
 													className: "astronexus-ws-label",
 													children: t("workspace.big.root.device"),
 												}),
-												devices.length === 0
+												activeDevices.length === 0
 													? jsx("span", {
 														className: "astronexus-ws-hint",
 														children: t("workspace.big.root.deviceEmpty"),
 													})
 													: jsx("div", {
 														className: "astronexus-ws-pills",
-														children: devices.map((entry) => {
-															const view = deviceView(entry, t);
+														children: activeDevices.map((view) => {
 															const active = device === view.agentId;
 															return jsx("button", {
 																key: view.agentId,
@@ -9412,6 +9609,10 @@ header nav button.astronexus-session-title-button {
 			document.head.appendChild(tag);
 			workspaceSessionService = ctx && ctx.sessions ? ctx.sessions : null;
 			workspaceGoalRemote = ctx && ctx.remote && ctx.remote.goals ? ctx.remote.goals : null;
+			workspaceRemoteService = ctx && ctx.remote ? ctx.remote : null;
+			workspaceConnectionResetSubscribe = ctx && typeof ctx.on === "function"
+				? (listener) => ctx.on("connection/reset", listener)
+				: null;
 			if (ctx && typeof ctx.effect === "function") {
 				ctx.effect(() => () => tag.remove());
 			}
@@ -9569,6 +9770,7 @@ header nav button.astronexus-session-title-button {
 			workspaceDomainEditorBody,
 			WorkspaceDetailHeader,
 			GoalPanelSection,
+			goalPanelStatus,
 			WorkspaceUsageRow,
 			WorkspaceEpisodeRow,
 			BigWorkspaceRow,
