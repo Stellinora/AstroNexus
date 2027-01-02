@@ -421,13 +421,16 @@ window.__ModuleLoader__.load({
 				"workspace.big.create.title": "新建大工作区",
 				"workspace.big.create.collapse": "收起",
 				"workspace.big.create.name": "名称",
-				"workspace.big.create.cloudRoots": "云端目录（每行一个绝对路径）",
-				"workspace.big.create.cloudRootsAuto": "自动创建云端目录",
-				"workspace.big.create.cloudRootsAutoHint": "将在默认会话目录下以工作区名称自动创建目录。再次点击可手动填写已有路径。",
-				"workspace.big.create.placeholder": "例如 /workspace",
+				"workspace.big.create.cloudRoots": "云端目录",
+				"workspace.big.create.chooseCloudRoot": "选择目录",
+				"workspace.big.create.cloudRootEmpty": "未选择云端目录",
+				"workspace.big.create.cloudRootHint": "必须位于默认会话目录基目录内：{path}",
+				"workspace.big.create.cloudRootHintGeneric": "必须位于默认会话目录基目录内。",
+				"workspace.big.create.directoryUnavailable": "目录选择器不可用。",
 				"workspace.big.create.submit": "创建",
 				"workspace.big.create.busy": "正在创建…",
 				"workspace.big.error.required": "名称和至少一个云端目录是必填项。",
+				"workspace.big.error.cloudRootOutside": "云端目录必须位于默认会话目录基目录内：{path}",
 				"workspace.big.error.create": "创建大工作区失败。",
 				"workspace.big.error.save": "保存大工作区策略失败。",
 				"workspace.big.error.archive": "归档操作失败。",
@@ -949,13 +952,16 @@ window.__ModuleLoader__.load({
 				"workspace.big.create.title": "New big workspace",
 				"workspace.big.create.collapse": "Close",
 				"workspace.big.create.name": "Name",
-				"workspace.big.create.cloudRoots": "Cloud directories (one absolute path per line)",
-				"workspace.big.create.cloudRootsAuto": "Create cloud directory automatically",
-				"workspace.big.create.cloudRootsAutoHint": "Creates a folder named after the workspace under the default session directory. Click again to enter existing paths manually.",
-				"workspace.big.create.placeholder": "For example /workspace",
+				"workspace.big.create.cloudRoots": "Cloud directory",
+				"workspace.big.create.chooseCloudRoot": "Choose directory",
+				"workspace.big.create.cloudRootEmpty": "No cloud directory selected",
+				"workspace.big.create.cloudRootHint": "Must be inside the default session directory base: {path}",
+				"workspace.big.create.cloudRootHintGeneric": "Must be inside the default session directory base.",
+				"workspace.big.create.directoryUnavailable": "Directory picker is unavailable.",
 				"workspace.big.create.submit": "Create",
 				"workspace.big.create.busy": "Creating…",
 				"workspace.big.error.required": "A name and at least one cloud directory are required.",
+				"workspace.big.error.cloudRootOutside": "The cloud directory must be inside the default session directory base: {path}",
 				"workspace.big.error.create": "Failed to create the big workspace.",
 				"workspace.big.error.save": "Failed to save the big workspace policy.",
 				"workspace.big.error.archive": "Archive operation failed.",
@@ -2595,6 +2601,30 @@ html[data-platform="darwin"] .astronexus-ws-header {
   flex-wrap: wrap;
   gap: 8px 12px;
   min-width: 0;
+}
+
+.astronexus-ws-root-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.astronexus-ws-selected-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.astronexus-ws-selected-path--empty {
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .astronexus-ws-pills {
@@ -8136,23 +8166,81 @@ header nav button.astronexus-session-title-button {
 			return parts.join("; ");
 		}
 
-		function BigWorkspaceCreateForm({ t: providedT, onCreated }) {
+		function cloudRootPathWithinBase(path, base) {
+			const value = permissionText(path).trim();
+			const root = permissionText(base).trim();
+			if (value === "" || root === "") return false;
+			const cleaned = value.replace(/[\\/]+$/, "");
+			const baseCleaned = root.replace(/[\\/]+$/, "");
+			if (baseCleaned === "") {
+				return cleaned.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value);
+			}
+			if (cleaned === baseCleaned) return true;
+			return cleaned.startsWith(baseCleaned + "/") || cleaned.startsWith(baseCleaned + "\\");
+		}
+
+		function bigWorkspaceCreateBody(name, cloudRoot, t = defaultTranslate) {
+			t = asTranslator(t);
+			const trimmedName = permissionText(name, t).trim();
+			const root = permissionText(cloudRoot, t).trim();
+			if (trimmedName === "" || root === "") throw new Error(t("workspace.big.error.required"));
+			return { name: trimmedName, cloudRootMode: "manual", cloudRoots: [root] };
+		}
+
+		function BigWorkspaceCreateForm({ t: providedT, renderFactorySlot, cloudRootBase, onCreated }) {
 			const t = componentTranslator(providedT);
 			const [open, setOpen] = useState(false);
 			const [name, setName] = useState("");
-			const [cloudRoots, setCloudRoots] = useState("");
-			const [autoRoot, setAutoRoot] = useState(true);
+			const [cloudRoot, setCloudRoot] = useState("");
+			const [pickerOpen, setPickerOpen] = useState(false);
 			const [busy, setBusy] = useState(false);
 			const [error, setError] = useState("");
+			const acceptPickedRoot = (picked) => {
+				const value = permissionText(picked, t).trim();
+				setPickerOpen(false);
+				if (value === "") return;
+				const base = permissionText(cloudRootBase, t).trim();
+				if (base !== "" && !cloudRootPathWithinBase(value, base)) {
+					setError(t("workspace.big.error.cloudRootOutside", { path: base }));
+					return;
+				}
+				setCloudRoot(value);
+				setError("");
+			};
+			const chooseCloudRoot = () => {
+				if (busy) return;
+				setError("");
+				if (typeof renderFactorySlot !== "function") {
+					setError(t("workspace.big.create.directoryUnavailable"));
+					return;
+				}
+				setPickerOpen(true);
+			};
+			const directoryFlow = typeof renderFactorySlot === "function"
+				? renderFactorySlot("directory.browser", {
+					open: open && pickerOpen,
+					busy: false,
+					onPicked: acceptPickedRoot,
+					onCancel: () => setPickerOpen(false),
+					onError: (message) => {
+						setPickerOpen(false);
+						const text = typeof message === "string" ? message.trim() : "";
+						setError(text === "" ? t("workspace.big.create.directoryUnavailable") : text);
+					},
+				}, { fallback: null })
+				: null;
 			const submit = async () => {
 				if (busy) return;
-				const trimmedName = name.trim();
-				const roots = cloudRoots
-					.split(/\r?\n/)
-					.map((line) => line.trim())
-					.filter((line) => line !== "");
-				if (trimmedName === "" || (!autoRoot && roots.length === 0)) {
-					setError(t("workspace.big.error.required"));
+				let body;
+				try {
+					body = bigWorkspaceCreateBody(name, cloudRoot, t);
+				} catch (failure) {
+					setError(permissionErrorMessage(failure, t("workspace.big.error.required")));
+					return;
+				}
+				const base = permissionText(cloudRootBase, t).trim();
+				if (base !== "" && !cloudRootPathWithinBase(body.cloudRoots[0], base)) {
+					setError(t("workspace.big.error.cloudRootOutside", { path: base }));
 					return;
 				}
 				setBusy(true);
@@ -8161,13 +8249,11 @@ header nav button.astronexus-session-title-button {
 					await permissionRequestJson(BIG_WORKSPACE_API, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify(autoRoot
-							? { name: trimmedName, cloudRootMode: "auto" }
-							: { name: trimmedName, cloudRoots: roots }),
+						body: JSON.stringify(body),
 					}, t);
 					setName("");
-					setCloudRoots("");
-					setAutoRoot(true);
+					setCloudRoot("");
+					setPickerOpen(false);
 					setOpen(false);
 					if (typeof onCreated === "function") onCreated();
 				} catch (failure) {
@@ -8186,7 +8272,10 @@ header nav button.astronexus-session-title-button {
 							type: "button",
 							className: "astronexus-ws-btn astronexus-ws-btn--primary",
 							"aria-expanded": open,
-							onClick: () => setOpen((value) => !value),
+							onClick: () => {
+								if (open) setPickerOpen(false);
+								setOpen(!open);
+							},
 							children: open
 								? t("workspace.big.create.collapse")
 								: t("workspace.big.create.title"),
@@ -8222,42 +8311,45 @@ header nav button.astronexus-session-title-button {
 									}),
 								}),
 								jsx("div", {
-									key: "autoRoot",
-									className: "astronexus-ws-pills",
-									children: jsx("button", {
-										type: "button",
-										className: "astronexus-ws-pill" + (autoRoot ? " astronexus-ws-pill--active" : ""),
-										"aria-pressed": autoRoot,
-										disabled: busy,
-										onClick: () => setAutoRoot((value) => !value),
-										children: t("workspace.big.create.cloudRootsAuto"),
-									}),
+									key: "cloudRoot",
+									className: "astronexus-ws-field",
+									children: [
+										jsx("span", {
+											className: "astronexus-ws-label",
+											children: t("workspace.big.create.cloudRoots"),
+										}),
+										jsx("div", {
+											className: "astronexus-ws-root-picker",
+											children: [
+												jsx("div", {
+													className: "astronexus-ws-selected-path" + (cloudRoot === "" ? " astronexus-ws-selected-path--empty" : ""),
+													children: cloudRoot === ""
+														? t("workspace.big.create.cloudRootEmpty")
+														: cloudRoot,
+												}),
+												jsx("button", {
+													type: "button",
+													className: "astronexus-ws-btn",
+													disabled: busy,
+													onClick: chooseCloudRoot,
+													children: t("workspace.big.create.chooseCloudRoot"),
+												}),
+											],
+										}),
+										jsx("p", {
+											key: "hint",
+											className: "astronexus-ws-hint",
+											children: permissionText(cloudRootBase, t).trim() !== ""
+												? t("workspace.big.create.cloudRootHint", {
+													path: permissionText(cloudRootBase, t).trim(),
+												})
+												: t("workspace.big.create.cloudRootHintGeneric"),
+										}),
+									],
 								}),
-								autoRoot
-									? jsx("p", {
-										key: "autoHint",
-										className: "astronexus-ws-hint",
-										children: t("workspace.big.create.cloudRootsAutoHint"),
-									})
-									: jsx("label", {
-										key: "roots",
-										className: "astronexus-ws-field",
-										children: [
-											jsx("span", {
-												className: "astronexus-ws-label",
-												children: t("workspace.big.create.cloudRoots"),
-											}),
-											jsx("textarea", {
-												className: "astronexus-ws-textarea",
-												rows: 3,
-												value: cloudRoots,
-												placeholder: t("workspace.big.create.placeholder"),
-												spellCheck: false,
-												disabled: busy,
-												onChange: (event) => setCloudRoots(event.target.value),
-											}),
-										],
-									}),
+								directoryFlow === null
+									? null
+									: jsx("div", { key: "directoryFlow", children: directoryFlow }),
 								jsx("div", {
 									key: "actions",
 									className: "astronexus-ws-actions",
@@ -8266,7 +8358,10 @@ header nav button.astronexus-session-title-button {
 											type: "button",
 											className: "astronexus-ws-btn",
 											disabled: busy,
-											onClick: () => setOpen(false),
+											onClick: () => {
+												setPickerOpen(false);
+												setOpen(false);
+											},
 											children: t("common.cancel"),
 										}),
 										jsx("button", {
@@ -8836,11 +8931,12 @@ header nav button.astronexus-session-title-button {
 			});
 		}
 
-		function BigWorkspacePanel({ t: providedT }) {
+		function BigWorkspacePanel({ t: providedT, renderFactorySlot }) {
 			const t = componentTranslator(providedT);
 			const [workspaces, setWorkspaces] = useState([]);
 			const [defaultWorkspaceId, setDefaultWorkspaceId] = useState("");
 			const [defaultWorkspaceError, setDefaultWorkspaceError] = useState("");
+			const [cloudRootBase, setCloudRootBase] = useState("");
 			const [loaded, setLoaded] = useState(false);
 			const [loading, setLoading] = useState(true);
 			const [error, setError] = useState("");
@@ -8859,6 +8955,7 @@ header nav button.astronexus-session-title-button {
 						if (!alive) return;
 						setWorkspaces(permissionObjects(payload && payload.workspaces));
 						setDefaultWorkspaceId(permissionText(payload && payload.defaultWorkspaceId).trim());
+						setCloudRootBase(permissionText(payload && payload.cloudRootBase).trim());
 						const failure = payload && payload.defaultWorkspaceError;
 						setDefaultWorkspaceError(
 							failure && typeof failure.message === "string" ? failure.message : "",
@@ -8965,7 +9062,13 @@ header nav button.astronexus-session-title-button {
 								})
 								: jsx("div", {
 									children: [
-										jsx(BigWorkspaceCreateForm, { key: "create", t, onCreated: refresh }),
+										jsx(BigWorkspaceCreateForm, {
+											key: "create",
+											t,
+											renderFactorySlot,
+											cloudRootBase,
+											onCreated: refresh,
+										}),
 										jsx("p", {
 											className: "astronexus-ws-hint",
 											children: t("workspace.big.count", { count: workspaces.length }),
@@ -8994,15 +9097,18 @@ header nav button.astronexus-session-title-button {
 			});
 		}
 
-		function workspaceTabContent(tab, t) {
+		function workspaceTabContent(tab, t, renderFactorySlot) {
 			if (tab === "episodes") return jsx(WorkspaceEpisodePanel, { key: "episodes", t });
-			if (tab === "workspaces") return jsx(BigWorkspacePanel, { key: "workspaces", t });
+			if (tab === "workspaces") return jsx(BigWorkspacePanel, { key: "workspaces", t, renderFactorySlot });
 			if (tab === "domains") return jsx(WorkspaceDomainsPanel, { key: "domains", t });
 			return jsx(WorkspaceUsagePanel, { key: "usage", t });
 		}
 
 		function WorkspaceSection(props) {
 			const t = componentTranslator(props && props.t);
+			const renderFactorySlot = props && typeof props.renderFactorySlot === "function"
+				? props.renderFactorySlot
+				: null;
 			const [tab, setTab] = useState("usage");
 			const tabs = [
 				{ id: "usage", label: t("workspace.tab.usage") },
@@ -9042,7 +9148,7 @@ header nav button.astronexus-session-title-button {
 							}),
 							jsx("div", {
 								className: "astronexus-ws-content",
-								children: workspaceTabContent(tab, t),
+								children: workspaceTabContent(tab, t, renderFactorySlot),
 							}),
 						],
 					}),
@@ -9176,6 +9282,7 @@ header nav button.astronexus-session-title-button {
 			const [busy, setBusy] = useState(false);
 			const [createError, setCreateError] = useState("");
 			const [created, setCreated] = useState(null);
+			const [knownSessionIds, setKnownSessionIds] = useState([]);
 			const [copied, setCopied] = useState("");
 			const [revokingId, setRevokingId] = useState("");
 			const [listError, setListError] = useState("");
@@ -9241,6 +9348,39 @@ header nav button.astronexus-session-title-button {
 				const timer = setTimeout(() => setCreated(null), Math.min(delay, 2_147_483_647));
 				return () => clearTimeout(timer);
 			}, [created]);
+			useEffect(() => {
+				if (created === null) return undefined;
+				let alive = true;
+				let timer;
+				const poll = async () => {
+					try {
+						const payload = await permissionRequestJson(GATEWAY_API + "/sessions", {}, t);
+						if (!alive) return;
+						setSessions(permissionObjects(payload.sessions));
+					} catch {
+						// Polling is best-effort; the normal refresh still reports errors.
+					} finally {
+						if (alive) timer = setTimeout(poll, 3000);
+					}
+				};
+				timer = setTimeout(poll, 3000);
+				return () => {
+					alive = false;
+					clearTimeout(timer);
+				};
+			}, [created]);
+			useEffect(() => {
+				if (created === null) return;
+				const known = new Set(knownSessionIds);
+				const appeared = sessions.some((session) => {
+					const id = permissionText(session && session.id).trim();
+					return id !== "" && !known.has(id);
+				});
+				if (appeared) {
+					setCreated(null);
+					setCopied("");
+				}
+			}, [created, knownSessionIds, sessions]);
 
 			const create = async () => {
 				if (busy) return;
@@ -9256,6 +9396,9 @@ header nav button.astronexus-session-title-button {
 					));
 					return;
 				}
+				setKnownSessionIds(sessions
+					.map((session) => permissionText(session && session.id).trim())
+					.filter((id) => id !== ""));
 				setBusy(true);
 				try {
 					const payload = await permissionRequestJson(GATEWAY_API + "/pairing", {
@@ -9427,7 +9570,7 @@ header nav button.astronexus-session-title-button {
 								children: jsx("button", {
 									type: "button",
 									className: "astronexus-gw-btn astronexus-gw-btn--primary",
-									disabled: busy,
+									disabled: busy || loading,
 									onClick: () => { void create(); },
 									children: busy ? t("gateway.pair.generating") : t("gateway.pair.generate"),
 								}),
@@ -9783,6 +9926,8 @@ header nav button.astronexus-session-title-button {
 			WorkspaceUsageCard,
 			WorkspaceEpisodeCard,
 			BigWorkspaceCreateForm,
+			bigWorkspaceCreateBody,
+			cloudRootPathWithinBase,
 			BigWorkspaceCard,
 			BigWorkspacePanel,
 			bigWorkspaceRootLabel,

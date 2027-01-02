@@ -14,6 +14,8 @@
  */
 import { WorkspaceError } from "@astronexus/dsh-domain/workspace/contracts.ts";
 import { SqliteSessionOpsAuditStore } from "@astronexus/dsh-domain/session-ops/audit-store.ts";
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, sep } from "node:path";
 
 import {
   HttpError,
@@ -28,6 +30,69 @@ import {
 
 export const WORKSPACE_OWNER_PATH = "/_astronexus/workspaces";
 const OWNER_ACTOR = "owner";
+
+function cloudRootBase(service) {
+  try {
+    const value = typeof service.defaultCloudRoot === "function" ? service.defaultCloudRoot() : "";
+    return typeof value === "string" ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+function validateManualCloudRoots(service, cloudRoots) {
+  const baseRaw = cloudRootBase(service);
+  if (baseRaw === "" || !isAbsolute(baseRaw)) {
+    throw new HttpError(
+      400,
+      "the default cloud directory is unavailable",
+      "WORKSPACE_CLOUD_ROOT_BASE_UNAVAILABLE",
+    );
+  }
+  let base;
+  try {
+    base = realpathSync(baseRaw);
+    if (!statSync(base).isDirectory()) throw new Error("not a directory");
+  } catch {
+    throw new HttpError(
+      400,
+      "the default cloud directory is unavailable",
+      "WORKSPACE_CLOUD_ROOT_BASE_UNAVAILABLE",
+    );
+  }
+  for (const root of cloudRoots) {
+    if (typeof root !== "string" || root.trim() === "" || !isAbsolute(root)) {
+      throw new HttpError(
+        400,
+        "each cloud root must be an absolute directory path",
+        "WORKSPACE_CLOUD_ROOT_INVALID",
+      );
+    }
+    let resolved;
+    let stats;
+    try {
+      resolved = realpathSync(root);
+      stats = statSync(resolved);
+    } catch {
+      throw new HttpError(400, `cloud root does not exist: ${root}`, "WORKSPACE_CLOUD_ROOT_MISSING");
+    }
+    if (!stats.isDirectory()) {
+      throw new HttpError(
+        400,
+        `cloud root is not a directory: ${root}`,
+        "WORKSPACE_CLOUD_ROOT_NOT_DIRECTORY",
+      );
+    }
+    const rel = relative(base, resolved);
+    if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      throw new HttpError(
+        400,
+        `cloud root must be inside the default cloud directory: ${baseRaw}`,
+        "WORKSPACE_CLOUD_ROOT_OUTSIDE",
+      );
+    }
+  }
+}
 
 function mapError(error) {
   if (error instanceof HttpError) return error;
@@ -127,6 +192,7 @@ export function createWorkspaceOwnerHandler({
       ok: true,
       ...defaultStatus(),
       supportsSessionWorkspaceInheritance: true,
+      cloudRootBase: cloudRootBase(service),
       workspaces: service.ownerListWorkspaces(),
       legacyMappings: typeof runtime?.store?.legacyWorkspaces === "function"
         ? runtime.store.legacyWorkspaces()
@@ -150,6 +216,7 @@ export function createWorkspaceOwnerHandler({
         "WORKSPACE_CLOUD_ROOTS_REQUIRED",
       );
     }
+    if (cloudRootMode === "manual") validateManualCloudRoots(service, cloudRoots);
     return mutated(
       "workspace.create",
       undefined,

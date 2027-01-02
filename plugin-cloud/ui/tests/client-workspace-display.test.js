@@ -1092,6 +1092,22 @@ test("大工作区创建表单默认折叠，只显示创建按钮", async () =>
 	assert.equal(strings.includes("云端目录（每行一个绝对路径）"), false);
 });
 
+test("大工作区创建请求只提交手动选择的云端目录，并检查基目录", async () => {
+	const { __workspaceTest, __i18nTest } = await loadClientModule();
+	const zh = __i18nTest.translateFor("zh");
+	const en = __i18nTest.translateFor("en");
+	assert.deepEqual(__workspaceTest.bigWorkspaceCreateBody("  Workspace  ", "  /workspace/demo  ", zh), {
+		name: "Workspace",
+		cloudRootMode: "manual",
+		cloudRoots: ["/workspace/demo"],
+	});
+	assert.throws(() => __workspaceTest.bigWorkspaceCreateBody("Workspace", "", zh), /必填/);
+	assert.throws(() => __workspaceTest.bigWorkspaceCreateBody("", "/workspace", en), /required/i);
+	assert.equal(__workspaceTest.cloudRootPathWithinBase("/base/demo", "/base"), true);
+	assert.equal(__workspaceTest.cloudRootPathWithinBase("/base", "/base/"), true);
+	assert.equal(__workspaceTest.cloudRootPathWithinBase("/base-other/demo", "/base"), false);
+});
+
 test("身份域 i18n 键在 zh/en 完整且不回退原始 key", async () => {
 	const { __i18nTest } = await loadClientModule();
 	const { dictionaries, translateFor } = __i18nTest;

@@ -274,6 +274,7 @@ test("workspace owner API requires owner auth, validates v2 creation, and audits
   const host = createHost({ defaultWorkspaceId: "ws-test" });
   t.after(() => host.dispose());
   host.putWorkspace(baseWorkspace(host, "ws-test", "Test", "/srv/app"));
+  host.config.bootstrapCloudRoot = host.cloudRoot;
   apply(host.ctx, host.config);
   const service = host.provided.get("astronexusWorkspaces");
   const route = host.routes.find((entry) => entry.path === "/_astronexus/workspaces");
@@ -293,6 +294,7 @@ test("workspace owner API requires owner auth, validates v2 creation, and audits
   assert.equal(listed.status, 200);
   assert.equal(listed.json.defaultWorkspaceId, "ws-test");
   assert.equal(listed.json.supportsSessionWorkspaceInheritance, true);
+  assert.equal(listed.json.cloudRootBase, host.cloudRoot);
   assert.equal(listed.json.workspaces.some((entry) => entry.workspaceId === "ws-test"), true);
 
   const missingCloudRoots = await invoke(
@@ -387,6 +389,46 @@ test("workspace owner API requires owner auth, validates v2 creation, and audits
   const rows = audit.list({ limit: 100 }).filter((row) => row.action === "workspace.create");
   await audit.close();
   assert.equal(rows.some((row) => row.outcome === "ok"), true);
+});
+
+test("owner manual cloud roots must exist as directories inside the bootstrap cloud root", async (t) => {
+  const host = createHost({ defaultWorkspaceId: "ws-test" });
+  t.after(() => host.dispose());
+  host.config.bootstrapCloudRoot = host.cloudRoot;
+  host.putWorkspace(baseWorkspace(host, "ws-test", "Test", "/srv/app"));
+  apply(host.ctx, host.config);
+  const route = host.routes.find((entry) => entry.path === "/_astronexus/workspaces");
+  const invoke = async (body) => {
+    const { res, captured } = response();
+    await route.handler(request("POST", "/_astronexus/workspaces", body), res, { principal: { kind: "owner" } });
+    const result = captured();
+    return { status: result?.status, json: result?.body ? JSON.parse(result.body) : undefined };
+  };
+
+  const outside = mkdtempSync(join(tmpdir(), "astronexus-workspace-outside-"));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const outsideResult = await invoke({ name: "Outside", cloudRoots: [outside] });
+  assert.equal(outsideResult.status, 400);
+  assert.equal(outsideResult.json.error.code, "WORKSPACE_CLOUD_ROOT_OUTSIDE");
+
+  const missingResult = await invoke({
+    name: "Missing",
+    cloudRoots: [join(host.cloudRoot, "missing")],
+  });
+  assert.equal(missingResult.status, 400);
+  assert.equal(missingResult.json.error.code, "WORKSPACE_CLOUD_ROOT_MISSING");
+
+  const notDirectory = join(host.cloudRoot, "file.txt");
+  writeFileSync(notDirectory, "not a directory");
+  const fileResult = await invoke({ name: "File", cloudRoots: [notDirectory] });
+  assert.equal(fileResult.status, 400);
+  assert.equal(fileResult.json.error.code, "WORKSPACE_CLOUD_ROOT_NOT_DIRECTORY");
+
+  const inside = join(host.cloudRoot, "inside");
+  mkdirSync(inside, { recursive: true });
+  const insideResult = await invoke({ name: "Inside", cloudRoots: [inside] });
+  assert.equal(insideResult.status, 200);
+  assert.deepEqual(insideResult.json.workspace.cloudRoots, [inside]);
 });
 
 test("default workspace resolves from a sole workspace and fails closed when absent", (t) => {
