@@ -2596,6 +2596,8 @@ html[data-platform="darwin"] .astronexus-ws-header {
 
 header .astronexus-session-title-button {
   max-width: min(720px, 55vw);
+  border-radius: 999px;
+  padding: 4px 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
