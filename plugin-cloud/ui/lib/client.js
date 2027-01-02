@@ -2590,6 +2590,10 @@ html[data-platform="darwin"] .astronexus-ws-header {
 `;
 
 		const polishCss = `
+[data-goal-bar] {
+  display: none !important;
+}
+
 header .astronexus-session-title-button {
   max-width: min(720px, 55vw);
   overflow: hidden;
