@@ -378,14 +378,12 @@ window.__ModuleLoader__.load({
   align-items: center;
   gap: 4px;
   min-width: 0;
-  max-width: 220px;
-  height: 28px;
+  max-width: min(100%, 360px);
+  min-height: 28px;
   padding: 0 8px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
+  border: none;
   border-radius: var(--dsw-radius-sm);
-  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 60%, transparent);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 13px;
@@ -396,12 +394,12 @@ window.__ModuleLoader__.load({
 
 @media (hover: hover) {
   .astronexus-identity-trigger:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 80%, transparent);
+    background: var(--dsw-alias-interactive-bg-hover);
   }
 }
 
 .astronexus-identity-trigger[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 80%, transparent);
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .astronexus-identity-trigger-icon {
@@ -578,24 +576,6 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-state-error-primary);
 }
 
-/* The new-session workspace row: two centered floating chips above the input. */
-div[class*="heroWorkspaceRow"] {
-  justify-content: center;
-  gap: 8px;
-  padding: 0 16px;
-}
-
-div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"] {
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 60%, transparent);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-}
-
-div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"]:hover,
-div[class*="heroWorkspaceRow"] > button[aria-haspopup="menu"][aria-expanded="true"] {
-  background: color-mix(in srgb, var(--dsw-alias-bg-overlay) 80%, transparent);
-}
 `;
 
 		function ModeSelector({
