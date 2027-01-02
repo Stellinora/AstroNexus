@@ -11,7 +11,9 @@ import type {
   BindScheduleInput,
   BindSessionInput,
   DomainBindingSource,
+  DomainDefinition,
   DomainStore,
+  DomainToolsConfig,
   QuarantineSessionInput,
   ResolveQuarantineInput,
   ScheduleDomainBinding,
@@ -34,6 +36,17 @@ interface ScheduleDomainRow {
   schedule_id: string;
   domain_id: string;
   actor_session_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+interface DomainDefinitionRow {
+  domain_id: string;
+  label: string;
+  description: string;
+  tools_json: string;
+  auto_memory: number;
+  archived: number;
   created_at: number;
   updated_at: number;
 }
@@ -251,6 +264,55 @@ export class SqliteDomainStore implements DomainStore {
       .run(requireText(key, "key"), value);
   }
 
+  /**
+   * Owner-defined identity domains persisted in the shared database. Config-provided domains
+   * are merged by the runtime; this table stores only explicit owner overrides and new domains.
+   */
+  listDomainDefinitions(): DomainDefinition[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM astronexus_identity_domain
+         ORDER BY created_at ASC, domain_id ASC`,
+      )
+      .all() as unknown as DomainDefinitionRow[];
+    return rows.map(toDomainDefinition);
+  }
+
+  upsertDomainDefinition(definition: DomainDefinition, now = this.#now()): DomainDefinition {
+    if (definition === null || typeof definition !== "object" || Array.isArray(definition)) {
+      throw new Error("domain definition must be an object");
+    }
+    const domainId = requireText(definition.id, "domainId");
+    if (!isValidDomainId(domainId)) throw new Error(`invalid domain id: ${domainId}`);
+    const label = requireText(definition.label, "label");
+    const description = typeof definition.description === "string" ? definition.description : "";
+    const tools = normalizeDefinitionTools(definition.tools);
+    this.#db
+      .prepare(
+        `INSERT INTO astronexus_identity_domain
+           (domain_id, label, description, tools_json, auto_memory, archived, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(domain_id) DO UPDATE SET
+           label = excluded.label,
+           description = excluded.description,
+           tools_json = excluded.tools_json,
+           auto_memory = excluded.auto_memory,
+           archived = excluded.archived,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        domainId,
+        label,
+        description,
+        JSON.stringify(tools),
+        definition.autoMemory === true ? 1 : 0,
+        definition.archived === true ? 1 : 0,
+        now,
+        now,
+      );
+    return toDomainDefinition(this.#domainDefinitionRow(domainId) as DomainDefinitionRow);
+  }
+
   close(): void {
     if (this.#db.isOpen === false) return;
     this.#db.close();
@@ -290,6 +352,12 @@ export class SqliteDomainStore implements DomainStore {
       .get(scheduleId) as unknown as ScheduleDomainRow | undefined;
   }
 
+  #domainDefinitionRow(domainId: string): DomainDefinitionRow | undefined {
+    return this.#db
+      .prepare("SELECT * FROM astronexus_identity_domain WHERE domain_id = ? LIMIT 1")
+      .get(domainId) as unknown as DomainDefinitionRow | undefined;
+  }
+
   #transaction<T>(body: () => T): T {
     this.#db.exec("BEGIN IMMEDIATE");
     try {
@@ -312,6 +380,50 @@ function requireText(value: unknown, field: string): string {
   const trimmed = value.trim();
   if (trimmed === "") throw new Error(`${field} must be a non-empty string`);
   return trimmed;
+}
+
+function normalizeDefinitionTools(value: unknown): DomainToolsConfig {
+  const source = value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+  const normalize = (raw: unknown, field: string): string[] => {
+    if (raw === undefined || raw === null) return [];
+    if (!Array.isArray(raw)) throw new Error(`${field} must be an array`);
+    const result: string[] = [];
+    const seen = new Set<string>();
+    for (const entry of raw) {
+      if (typeof entry !== "string") throw new Error(`${field} must contain strings`);
+      const trimmed = entry.trim();
+      if (trimmed === "" || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+    return result;
+  };
+  return {
+    allow: normalize(source.allow, "tools.allow"),
+    deny: normalize(source.deny, "tools.deny"),
+  };
+}
+
+function toDomainDefinition(row: DomainDefinitionRow): DomainDefinition {
+  let tools: DomainToolsConfig;
+  try {
+    tools = normalizeDefinitionTools(JSON.parse(row.tools_json));
+  } catch (error) {
+    throw new Error(`domain ${row.domain_id} has invalid tools metadata`, { cause: error });
+  }
+  return Object.freeze({
+    id: row.domain_id,
+    label: row.label,
+    description: row.description,
+    tools: Object.freeze({
+      allow: Object.freeze([...tools.allow]),
+      deny: Object.freeze([...tools.deny]),
+    }),
+    autoMemory: row.auto_memory !== 0,
+    archived: row.archived !== 0,
+  });
 }
 
 function normalizeOptionalId(value: string | null | undefined): string | null {

@@ -908,6 +908,127 @@ test("owner domain routes require auth, create pre-bound sessions, apply default
 	assert.ok(entries.some((entry) => entry.action === "domain.session.create" && entry.outcome === "denied"));
 });
 
+test("owner can create, edit and archive identity domains, and definitions persist", async () => {
+	const config = {
+		domains: [
+			{
+				id: "oss-code",
+				label: "Open-source code",
+				tools: { allow: ["memory_search"], deny: [] },
+				autoMemory: false,
+			},
+		],
+	};
+	const host = await createHost({ config });
+	const created = await host.callRoute("POST", "/_astronexus/domains/create", {
+		id: "research",
+		label: "Research",
+		description: "Long-running research",
+		tools: { allow: ["memory_search"], deny: [] },
+		autoMemory: false,
+	});
+	assert.equal(created.status, 200);
+	assert.equal(created.body.ok, true);
+	assert.equal(created.body.domain.id, "research");
+	assert.equal(host.domains.getDomain("research").label, "Research");
+	assert.equal(host.domains.getDomain("research").autoMemory, false);
+
+	let list = await host.callRoute("GET", "/_astronexus/domains");
+	assert.deepEqual(list.body.domains.map((domain) => domain.id), ["default", "oss-code", "research"]);
+	const duplicate = await host.callRoute("POST", "/_astronexus/domains/create", {
+		id: "research",
+		label: "Research",
+	});
+	assert.equal(duplicate.status, 409);
+
+	const updated = await host.callRoute("POST", "/_astronexus/domains/update", {
+		id: "research",
+		label: "Research v2",
+		description: "Updated",
+		tools: { allow: [], deny: ["memory_search"] },
+		autoMemory: true,
+	});
+	assert.equal(updated.status, 200);
+	assert.equal(host.domains.getDomain("research").label, "Research v2");
+	assert.deepEqual(host.domains.getDomain("research").tools, {
+		allow: [],
+		deny: ["memory_search"],
+	});
+	assert.equal(host.domains.getDomain("research").autoMemory, true);
+
+	const configUpdated = await host.callRoute("POST", "/_astronexus/domains/update", {
+		id: "oss-code",
+		label: "Open-source",
+		description: "Edited config domain",
+		tools: { allow: [], deny: ["memory_search"] },
+		autoMemory: true,
+	});
+	assert.equal(configUpdated.status, 200);
+	assert.equal(host.domains.getDomain("oss-code").label, "Open-source");
+
+	const defaultUpdate = await host.callRoute("POST", "/_astronexus/domains/update", {
+		id: "default",
+		label: "Changed",
+	});
+	assert.equal(defaultUpdate.status, 409);
+	const defaultArchive = await host.callRoute("POST", "/_astronexus/domains/archive", {
+		id: "default",
+		archived: true,
+	});
+	assert.equal(defaultArchive.status, 409);
+
+	const archived = await host.callRoute("POST", "/_astronexus/domains/archive", {
+		id: "research",
+		archived: true,
+	});
+	assert.equal(archived.status, 200);
+	assert.equal(host.domains.getDomain("research").archived, true);
+	const archivedSession = await host.callRoute("POST", "/_astronexus/domains/sessions", {
+		domainId: "research",
+	});
+	assert.equal(archivedSession.status, 409);
+	const unarchived = await host.callRoute("POST", "/_astronexus/domains/archive", {
+		id: "research",
+		archived: false,
+	});
+	assert.equal(unarchived.status, 200);
+	assert.equal(host.domains.getDomain("research").archived, false);
+
+	const unknown = await host.callRoute("POST", "/_astronexus/domains/update", {
+		id: "missing",
+		label: "Missing",
+	});
+	assert.equal(unknown.status, 400);
+	const extra = await host.callRoute("POST", "/_astronexus/domains/update", {
+		id: "research",
+		label: "Research v2",
+		permissionPreset: "read-only",
+	});
+	assert.equal(extra.status, 400);
+	const denied = await host.callRoute(
+		"POST",
+		"/_astronexus/domains/archive",
+		{ id: "research", archived: true },
+		{ principal: { kind: "device" } },
+	);
+	assert.equal(denied.status, 403);
+
+	const entries = await auditEntries(host.dbPath);
+	for (const action of ["domain.create", "domain.update", "domain.archive"]) {
+		assert.ok(entries.some((entry) => entry.action === action && entry.outcome === "ok"), action);
+	}
+	assert.ok(entries.some((entry) => entry.action === "domain.create" && entry.outcome === "error"));
+
+	const reopened = await createHost({ dbPath: host.dbPath, config });
+	assert.equal(reopened.domains.getDomain("research").label, "Research v2");
+	assert.equal(reopened.domains.getDomain("oss-code").label, "Open-source");
+	assert.deepEqual(reopened.domains.listDomains().map((domain) => domain.id), [
+		"default",
+		"oss-code",
+		"research",
+	]);
+});
+
 test("owner session creation uses the default big workspace and rejects unknown/archived workspaces", async () => {
 	const host = await createHost({ now: 10_000 });
 	const created = await host.callRoute("POST", "/_astronexus/domains/sessions", {

@@ -210,6 +210,43 @@ test("domain store real bindings are insert-only and conflicts fail closed", () 
   }
 });
 
+test("domain definition rows round-trip and update in place", () => {
+  const store = new SqliteDomainStore(":memory:", { now: () => 1_000 });
+  try {
+    const created = store.upsertDomainDefinition({
+      id: "research",
+      label: "Research",
+      description: "Long-running research",
+      tools: { allow: ["memory_search"], deny: [] },
+      autoMemory: false,
+      archived: false,
+    });
+    assert.equal(created.id, "research");
+    assert.equal(created.label, "Research");
+    assert.equal(created.autoMemory, false);
+    assert.deepEqual(created.tools, { allow: ["memory_search"], deny: [] });
+    assert.deepEqual(store.listDomainDefinitions().map((domain) => domain.id), ["research"]);
+
+    const updated = store.upsertDomainDefinition(
+      {
+        ...created,
+        label: "Research v2",
+        tools: { allow: [], deny: ["memory_search"] },
+        autoMemory: true,
+        archived: true,
+      },
+      2_000,
+    );
+    assert.equal(updated.label, "Research v2");
+    assert.equal(updated.autoMemory, true);
+    assert.equal(updated.archived, true);
+    assert.deepEqual(updated.tools, { allow: [], deny: ["memory_search"] });
+    assert.equal(store.listDomainDefinitions().length, 1);
+  } finally {
+    store.close();
+  }
+});
+
 test("quarantine is owner-resolvable exactly once and never downgrades a real binding", () => {
   const store = new SqliteDomainStore(":memory:", { now: () => 1_000 });
   try {

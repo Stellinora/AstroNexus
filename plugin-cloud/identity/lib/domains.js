@@ -20,7 +20,10 @@ import {
   DomainBindingError,
   RESERVED_QUARANTINE_DOMAIN_ID,
 } from "@astronexus/dsh-domain/identity/contracts.ts";
-import { normalizeDomainConfig } from "@astronexus/dsh-domain/identity/config.ts";
+import {
+  normalizeDomainConfig,
+  normalizeDomainDefinition,
+} from "@astronexus/dsh-domain/identity/config.ts";
 import { DOMAIN_ENABLED_AT_META_KEY } from "@astronexus/dsh-domain/identity/schema.ts";
 import { SqliteDomainStore } from "@astronexus/dsh-domain/identity/sqlite-store.ts";
 
@@ -71,6 +74,35 @@ export function createDomainRuntime({
     now,
     isKnownDomain: (domainId) => known.has(domainId),
   });
+  const activeDomains = [...config.domains];
+  const activeConfig = {
+    defaultDomainId: config.defaultDomainId,
+    domains: activeDomains,
+  };
+  let persistedDefinitions = [];
+  try {
+    persistedDefinitions = typeof store.listDomainDefinitions === "function"
+      ? store.listDomainDefinitions()
+      : [];
+  } catch (error) {
+    log(`persisted identity domains could not be read: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  for (const [index, raw] of persistedDefinitions.entries()) {
+    if (raw && raw.id === "default") continue;
+    try {
+      const normalized = normalizeDomainDefinition(raw, index);
+      if (normalized.id === activeConfig.defaultDomainId && normalized.archived === true) {
+        log(`ignoring archived persisted default domain ${normalized.id}`);
+        continue;
+      }
+      const existing = activeDomains.findIndex((domain) => domain.id === normalized.id);
+      if (existing >= 0) activeDomains[existing] = normalized;
+      else activeDomains.push(normalized);
+      known.add(normalized.id);
+    } catch (error) {
+      log(`persisted identity domain ${String(raw && raw.id)} is invalid: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   let enabledAt = Number(store.getMeta(DOMAIN_ENABLED_AT_META_KEY));
   if (!Number.isFinite(enabledAt)) {
@@ -85,14 +117,14 @@ export function createDomainRuntime({
     store.setMeta(DOMAIN_ENABLED_AT_META_KEY, String(enabledAt));
   }
 
-  const getDomain = (domainId) => config.domains.find((domain) => domain.id === domainId);
+  const getDomain = (domainId) => activeConfig.domains.find((domain) => domain.id === domainId);
   const getSession = (sessionId) => store.getSession(sessionId);
   const isQuarantine = (binding) => binding !== undefined && binding.domainId === QUARANTINE;
 
   function bindLegacy(sessionId) {
     return store.bindSession({
       sessionId,
-      domainId: config.defaultDomainId,
+      domainId: activeConfig.defaultDomainId,
       source: "legacy",
     });
   }
@@ -102,7 +134,7 @@ export function createDomainRuntime({
     // the owner-configured default assigned this binding; the domain id is the default domain.
     return store.bindSession({
       sessionId,
-      domainId: config.defaultDomainId,
+      domainId: activeConfig.defaultDomainId,
       source: "owner",
     });
   }
@@ -301,13 +333,67 @@ export function createDomainRuntime({
     });
   }
 
+  function createDomain(definition) {
+    const normalized = normalizeDomainDefinition(definition, 0);
+    if (known.has(normalized.id)) {
+      throw new DomainBindingError(`domain already exists: ${normalized.id}`, "DOMAIN_CONFLICT");
+    }
+    store.upsertDomainDefinition(normalized);
+    activeConfig.domains.push(normalized);
+    known.add(normalized.id);
+    return normalized;
+  }
+
+  function updateDomain(definition) {
+    if (definition && typeof definition === "object" && definition.id === "default") {
+      throw new DomainBindingError("the built-in default domain is read-only", "DOMAIN_CONFLICT");
+    }
+    const normalized = normalizeDomainDefinition(definition, 0);
+    const index = activeConfig.domains.findIndex((domain) => domain.id === normalized.id);
+    if (index < 0) {
+      throw new DomainBindingError(`unknown domain: ${normalized.id}`, "DOMAIN_UNKNOWN");
+    }
+    if (normalized.id === activeConfig.defaultDomainId && normalized.archived === true) {
+      throw new DomainBindingError("the configured default domain cannot be archived", "DOMAIN_CONFLICT");
+    }
+    store.upsertDomainDefinition(normalized);
+    activeConfig.domains[index] = normalized;
+    return normalized;
+  }
+
+  function archiveDomain(domainId, archived) {
+    if (typeof domainId !== "string" || domainId.trim() === "") {
+      throw new Error("domainId is required");
+    }
+    if (typeof archived !== "boolean") {
+      throw new Error("archived must be a boolean");
+    }
+    const id = domainId.trim();
+    if (id === "default") {
+      throw new DomainBindingError("the built-in default domain is read-only", "DOMAIN_CONFLICT");
+    }
+    if (id === activeConfig.defaultDomainId && archived === true) {
+      throw new DomainBindingError("the configured default domain cannot be archived", "DOMAIN_CONFLICT");
+    }
+    const index = activeConfig.domains.findIndex((domain) => domain.id === id);
+    if (index < 0) {
+      throw new DomainBindingError(`unknown domain: ${id}`, "DOMAIN_UNKNOWN");
+    }
+    const current = activeConfig.domains[index];
+    if (current.archived === archived) return current;
+    const normalized = normalizeDomainDefinition({ ...current, archived }, 0);
+    store.upsertDomainDefinition(normalized);
+    activeConfig.domains[index] = normalized;
+    return normalized;
+  }
+
   const service = {
-    defaultDomainId: config.defaultDomainId,
-    config,
+    defaultDomainId: activeConfig.defaultDomainId,
+    config: activeConfig,
     // The service exposes the schedule/fork seams the DSH patches call. A patch should also
     // check `typeof service.inheritSchedule === "function"` when it needs a hard capability.
     supportsSessionDomainInheritance: true,
-    listDomains: () => config.domains,
+    listDomains: () => activeConfig.domains,
     getDomain: (domainId) => getDomain(domainId),
     sessionDomain: (sessionId) => {
       const existing = store.getSession(sessionId);
@@ -346,8 +432,8 @@ export function createDomainRuntime({
   };
 
   return {
-    config,
-    defaultDomainId: config.defaultDomainId,
+    config: activeConfig,
+    defaultDomainId: activeConfig.defaultDomainId,
     enabledAt,
     store,
     service,
@@ -355,6 +441,10 @@ export function createDomainRuntime({
     getSession,
     ensureBinding,
     domainForSession,
+    listDomains: () => activeConfig.domains,
+    createDomain,
+    updateDomain,
+    archiveDomain,
     bindOwnerSession: (sessionId, domainId) =>
       store.bindSession({ sessionId, domainId, source: "owner" }),
     resolveQuarantine: (sessionId, domainId) =>

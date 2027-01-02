@@ -31,6 +31,17 @@ CREATE TABLE IF NOT EXISTS astronexus_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS astronexus_identity_domain (
+  domain_id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  description TEXT NOT NULL,
+  tools_json TEXT NOT NULL,
+  auto_memory INTEGER NOT NULL,
+  archived INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `;
 
 /** `astronexus_meta` key set once the domain layer first enabled itself. */

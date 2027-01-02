@@ -30,6 +30,7 @@ import {
 
 export const DOMAIN_OWNER_PATH = "/_astronexus/domains";
 const OWNER_ACTOR = "owner";
+const DOMAIN_MUTATION_FIELDS = new Set(["id", "label", "description", "tools", "autoMemory", "archived"]);
 
 function readService(ctx, name) {
   try {
@@ -137,6 +138,117 @@ export function createDomainOwnerHandler({
       supportsSessionDomainInheritance: domainRuntime.service.supportsSessionDomainInheritance,
       domains: domainRuntime.config.domains,
     };
+  }
+
+  function rejectUnknownDomainFields(input) {
+    for (const key of Object.keys(input)) {
+      if (!DOMAIN_MUTATION_FIELDS.has(key)) {
+        throw new HttpError(400, `unexpected field: ${key}`, "DOMAIN_INVALID");
+      }
+    }
+  }
+
+  function mapDomainMutationError(error) {
+    if (error instanceof HttpError) return error;
+    if (error instanceof DomainBindingError) {
+      return mapBindingError(error) ?? new HttpError(409, error.message, error.code);
+    }
+    return new HttpError(
+      400,
+      error instanceof Error ? error.message : String(error),
+      "DOMAIN_INVALID",
+    );
+  }
+
+  async function createDomainRoute(input, res, meta = {}) {
+    const recordAudit = (entry) => recordAuditRaw(auditMeta(entry, meta));
+    let value;
+    try {
+      value = recordOf(input);
+      rejectUnknownDomainFields(value);
+      const domain = domainRuntime.createDomain(value);
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "domain.create",
+        outcome: "ok",
+        detail: { domainId: domain.id },
+      });
+      const payload = { ok: true, domain };
+      if (res !== undefined) sendJson(res, 200, payload);
+      return payload;
+    } catch (error) {
+      const mapped = mapDomainMutationError(error);
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "domain.create",
+        outcome: "error",
+        reason: mapped.message,
+        ...(value && typeof value.id === "string" ? { detail: { domainId: value.id } } : {}),
+      });
+      throw mapped;
+    }
+  }
+
+  async function updateDomainRoute(input, res, meta = {}) {
+    const recordAudit = (entry) => recordAuditRaw(auditMeta(entry, meta));
+    let value;
+    try {
+      value = recordOf(input);
+      rejectUnknownDomainFields(value);
+      const domain = domainRuntime.updateDomain(value);
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "domain.update",
+        outcome: "ok",
+        detail: { domainId: domain.id },
+      });
+      const payload = { ok: true, domain };
+      if (res !== undefined) sendJson(res, 200, payload);
+      return payload;
+    } catch (error) {
+      const mapped = mapDomainMutationError(error);
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "domain.update",
+        outcome: "error",
+        reason: mapped.message,
+        ...(value && typeof value.id === "string" ? { detail: { domainId: value.id } } : {}),
+      });
+      throw mapped;
+    }
+  }
+
+  async function archiveDomainRoute(input, res, meta = {}) {
+    const recordAudit = (entry) => recordAuditRaw(auditMeta(entry, meta));
+    let value;
+    try {
+      value = recordOf(input);
+      rejectUnknownDomainFields(value);
+      const id = textField(value, "id");
+      if (typeof value.archived !== "boolean") {
+        throw new HttpError(400, "archived must be a boolean", "DOMAIN_INVALID");
+      }
+      const domain = domainRuntime.archiveDomain(id, value.archived);
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "domain.archive",
+        outcome: "ok",
+        detail: { domainId: domain.id, archived: domain.archived },
+      });
+      const payload = { ok: true, domain };
+      if (res !== undefined) sendJson(res, 200, payload);
+      return payload;
+    } catch (error) {
+      const mapped = mapDomainMutationError(error);
+      recordAudit({
+        actor: OWNER_ACTOR,
+        action: "domain.archive",
+        outcome: "error",
+        reason: mapped.message,
+        ...(value && typeof value.id === "string" ? { detail: { domainId: value.id } } : {}),
+      });
+      throw mapped;
+    }
   }
 
   function requireBigWorkspaceService() {
@@ -684,6 +796,21 @@ export function createDomainOwnerHandler({
           sendJson(res, 200, listRoute());
           return;
         }
+        if (route.tail === "create") {
+          if (method !== "POST") return methodNotAllowed(res, "POST");
+          await createDomainRoute(recordOf(await readJson(req, maxBodyBytes)), res);
+          return;
+        }
+        if (route.tail === "update") {
+          if (method !== "POST") return methodNotAllowed(res, "POST");
+          await updateDomainRoute(recordOf(await readJson(req, maxBodyBytes)), res);
+          return;
+        }
+        if (route.tail === "archive") {
+          if (method !== "POST") return methodNotAllowed(res, "POST");
+          await archiveDomainRoute(recordOf(await readJson(req, maxBodyBytes)), res);
+          return;
+        }
         if (route.tail === "sessions") {
           if (method !== "POST") return methodNotAllowed(res, "POST");
           await createSessionRoute(recordOf(await readJson(req, maxBodyBytes)), res);
@@ -715,6 +842,15 @@ export function createDomainOwnerHandler({
     // exact same validation, binding, workspace-default and audit logic.
     list() {
       return listRoute();
+    },
+    createDomain(input, meta) {
+      return createDomainRoute(input, undefined, meta);
+    },
+    updateDomain(input, meta) {
+      return updateDomainRoute(input, undefined, meta);
+    },
+    archiveDomain(input, meta) {
+      return archiveDomainRoute(input, undefined, meta);
     },
     createSession(input, meta) {
       return createSessionRoute(input, undefined, meta);

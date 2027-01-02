@@ -330,14 +330,14 @@ window.__ModuleLoader__.load({
 				"workspace.episode.visibility.global": "全局",
 				"workspace.filter.domain.label": "身份域",
 				"workspace.filter.allDomains": "全部身份域",
-				"workspace.domains.hint": "身份域由 owner 配置，此处仅只读展示；新建会话是唯一的身份域绑定入口。",
+				"workspace.domains.hint": "身份域由 owner 管理；点击一行查看或编辑。",
 				"workspace.domains.count": "共 {count} 个身份域",
 				"workspace.domains.loading": "正在加载身份域…",
 				"workspace.domains.error.refreshing": "正在刷新身份域…",
 				"workspace.domains.error.load": "暂时无法读取身份域配置，请稍后重试。",
 				"workspace.domains.forbidden": "当前账号无权访问身份域配置（仅 owner 可用）。",
 				"workspace.domains.empty.title": "尚未配置身份域。",
-				"workspace.domains.empty.hint": "内置 default 域会始终存在；如需更多域，请由 owner 在配置中声明。",
+				"workspace.domains.empty.hint": "内置 default 域会始终存在；点击“新建身份域”添加。",
 				"workspace.domains.defaultChip": "默认域",
 				"workspace.domains.archivedChip": "已归档",
 				"workspace.domains.archivedHint": "已归档的域不能新建会话。",
@@ -362,6 +362,29 @@ window.__ModuleLoader__.load({
 				"workspace.domains.value.disabled": "关闭",
 				"workspace.domains.tools.allow": "允许",
 				"workspace.domains.tools.deny": "禁止",
+				"workspace.domains.action.create": "新建身份域",
+				"workspace.domains.action.edit": "编辑",
+				"workspace.domains.action.archive": "归档",
+				"workspace.domains.action.unarchive": "取消归档",
+				"workspace.domains.action.archiving": "处理中…",
+				"workspace.domains.defaultReadonly": "内置默认域不可编辑或归档。",
+				"workspace.domains.editor.create": "新建身份域",
+				"workspace.domains.editor.edit": "编辑身份域",
+				"workspace.domains.form.id": "ID",
+				"workspace.domains.form.idHint": "小写字母、数字、点、下划线或连字符；创建后不可修改。",
+				"workspace.domains.form.label": "名称",
+				"workspace.domains.form.description": "描述",
+				"workspace.domains.form.allow": "允许工具（逗号分隔）",
+				"workspace.domains.form.deny": "禁止工具（逗号分隔）",
+				"workspace.domains.form.autoMemory": "自动记忆",
+				"workspace.domains.form.toolsHint": "只填身份域工具；工作区工具和共享工具由大工作区或会话模式管理。",
+				"workspace.domains.form.required": "ID 和名称是必填项。",
+				"workspace.domains.form.save": "保存",
+				"workspace.domains.form.saving": "保存中…",
+				"workspace.domains.form.cancel": "取消",
+				"workspace.domains.form.error.create": "新建身份域失败。",
+				"workspace.domains.form.error.update": "保存身份域失败。",
+				"workspace.domains.error.archive": "归档操作失败。",
 				"workspace.big.tab": "大工作区",
 				"workspace.big.hint": "大工作区决定目录、设备、本地工具和权限上限；会话创建后绑定不可更改。",
 				"workspace.big.count": "共 {count} 个大工作区",
@@ -810,14 +833,14 @@ window.__ModuleLoader__.load({
 				"workspace.episode.visibility.global": "Global",
 				"workspace.filter.domain.label": "Domain",
 				"workspace.filter.allDomains": "All domains",
-				"workspace.domains.hint": "Domains are configured by the owner and shown read-only here; creating a session is the only way to bind a domain.",
+				"workspace.domains.hint": "Domains are managed by the owner; open a row to view or edit.",
 				"workspace.domains.count": "{count} domains",
 				"workspace.domains.loading": "Loading domains…",
 				"workspace.domains.error.refreshing": "Refreshing domains…",
 				"workspace.domains.error.load": "Cannot read domain configuration. Try again later.",
 				"workspace.domains.forbidden": "This account cannot access domain configuration (owner only).",
 				"workspace.domains.empty.title": "No domains configured yet.",
-				"workspace.domains.empty.hint": "The built-in default domain always exists; the owner can declare more in configuration.",
+				"workspace.domains.empty.hint": "The built-in default domain always exists; use New domain to add more.",
 				"workspace.domains.defaultChip": "Default",
 				"workspace.domains.archivedChip": "Archived",
 				"workspace.domains.archivedHint": "Archived domains cannot create sessions.",
@@ -842,6 +865,29 @@ window.__ModuleLoader__.load({
 				"workspace.domains.value.disabled": "Disabled",
 				"workspace.domains.tools.allow": "Allow",
 				"workspace.domains.tools.deny": "Deny",
+				"workspace.domains.action.create": "New domain",
+				"workspace.domains.action.edit": "Edit",
+				"workspace.domains.action.archive": "Archive",
+				"workspace.domains.action.unarchive": "Unarchive",
+				"workspace.domains.action.archiving": "Working…",
+				"workspace.domains.defaultReadonly": "The built-in default domain is read-only.",
+				"workspace.domains.editor.create": "New identity domain",
+				"workspace.domains.editor.edit": "Edit identity domain",
+				"workspace.domains.form.id": "ID",
+				"workspace.domains.form.idHint": "Lowercase letters, digits, dots, underscores or hyphens; the ID cannot change after creation.",
+				"workspace.domains.form.label": "Name",
+				"workspace.domains.form.description": "Description",
+				"workspace.domains.form.allow": "Allowed tools (comma-separated)",
+				"workspace.domains.form.deny": "Denied tools (comma-separated)",
+				"workspace.domains.form.autoMemory": "Automatic memory",
+				"workspace.domains.form.toolsHint": "Identity tools only; workspace and shared tools are managed by big workspaces or session modes.",
+				"workspace.domains.form.required": "ID and name are required.",
+				"workspace.domains.form.save": "Save",
+				"workspace.domains.form.saving": "Saving…",
+				"workspace.domains.form.cancel": "Cancel",
+				"workspace.domains.form.error.create": "Failed to create the identity domain.",
+				"workspace.domains.form.error.update": "Failed to save the identity domain.",
+				"workspace.domains.error.archive": "Failed to archive the identity domain.",
 				"workspace.big.tab": "Big workspaces",
 				"workspace.big.hint": "A big workspace decides directories, devices, local tools and the permission ceiling; a session's binding cannot change after creation.",
 				"workspace.big.count": "{count} big workspaces",
@@ -2404,6 +2450,45 @@ html[data-platform="darwin"] .astronexus-ws-header {
   font-size: 15px;
   font-weight: 600;
   line-height: 22px;
+}
+
+.astronexus-ws-domain-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-base);
+}
+
+.astronexus-ws-form-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.astronexus-ws-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.astronexus-ws-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--dsw-alias-state-business-primary);
+}
+
+.astronexus-ws-domain-editor .astronexus-ws-input,
+.astronexus-ws-domain-editor .astronexus-ws-textarea,
+.astronexus-ws-domain-editor .astronexus-ws-btn {
+  border-radius: var(--dsw-radius-md);
 }
 
 @media (max-width: 767px) {
@@ -5549,6 +5634,9 @@ html[data-platform="darwin"] .astronexus-ws-header {
 				id,
 				label: label || id,
 				description,
+				autoMemory: value.autoMemory !== false,
+				allowTools,
+				denyTools,
 				autoMemoryLabel: value.autoMemory === false
 					? t("workspace.domains.value.disabled")
 					: t("workspace.domains.value.enabled"),
@@ -5621,6 +5709,27 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const directory = permissionText(cwd).trim();
 			if (directory !== "") body.cwd = directory;
 			return body;
+		}
+
+		function workspaceDomainEditorBody(input, t = defaultTranslate) {
+			t = asTranslator(t);
+			const value = permissionObject(input);
+			const id = permissionText(value.id, t).trim();
+			const label = permissionText(value.label, t).trim();
+			if (id === "" || label === "") {
+				throw new Error(t("workspace.domains.form.required"));
+			}
+			return {
+				id,
+				label,
+				description: permissionText(value.description, t).trim(),
+				tools: {
+					allow: bigWorkspaceToolList(value.allowTools),
+					deny: bigWorkspaceToolList(value.denyTools),
+				},
+				autoMemory: value.autoMemory !== false,
+				...(value.archived === undefined ? {} : { archived: value.archived === true }),
+			};
 		}
 
 		async function workspaceCreateDomainSession(domainId, cwd, t = defaultTranslate) {
@@ -5895,6 +6004,195 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			});
 		}
 
+		function WorkspaceDomainEditor({ mode, domain, onCancel, onSaved, t: providedT }) {
+			const t = componentTranslator(providedT);
+			const editing = mode === "edit";
+			const current = permissionObject(domain);
+			const [id, setId] = useState(editing ? permissionText(current.id).trim() : "");
+			const [label, setLabel] = useState(editing ? permissionText(current.label).trim() : "");
+			const [description, setDescription] = useState(
+				editing ? permissionText(current.description).trim() : "",
+			);
+			const [allowTools, setAllowTools] = useState(
+				editing && Array.isArray(current.allowTools) ? current.allowTools.join(", ") : "",
+			);
+			const [denyTools, setDenyTools] = useState(
+				editing && Array.isArray(current.denyTools) ? current.denyTools.join(", ") : "",
+			);
+			const [autoMemory, setAutoMemory] = useState(
+				editing ? current.autoMemory !== false : true,
+			);
+			const [busy, setBusy] = useState(false);
+			const [error, setError] = useState("");
+
+			const save = async () => {
+				if (busy) return;
+				setBusy(true);
+				setError("");
+				try {
+					const body = workspaceDomainEditorBody({
+						id,
+						label,
+						description,
+						allowTools,
+						denyTools,
+						autoMemory,
+						...(editing ? { archived: current.archived === true } : {}),
+					}, t);
+					const payload = await permissionRequestJson(
+						WORKSPACE_DOMAINS_API + (editing ? "/update" : "/create"),
+						{
+							method: "POST",
+							headers: { "Content-Type": "application/json" },
+							body: JSON.stringify(body),
+						},
+						t,
+					);
+					const saved = permissionObject(payload && payload.domain);
+					if (typeof onSaved === "function") onSaved(saved);
+				} catch (failure) {
+					setError(permissionErrorMessage(
+						failure,
+						t(editing ? "workspace.domains.form.error.update" : "workspace.domains.form.error.create"),
+					));
+				} finally {
+					setBusy(false);
+				}
+			};
+
+			return jsx("div", {
+				className: "astronexus-ws-domain-editor",
+				children: [
+					jsx("div", {
+						key: "identity",
+						className: "astronexus-ws-form-grid",
+						children: [
+							jsx("label", {
+								className: "astronexus-ws-field",
+								children: [
+									jsx("span", { className: "astronexus-ws-label", children: t("workspace.domains.form.id") }),
+									jsx("input", {
+										type: "text",
+										className: "astronexus-ws-input",
+										value: id,
+										disabled: editing || busy,
+										autoComplete: "off",
+										spellCheck: false,
+										onChange: (event) => setId(event.target.value),
+									}),
+									jsx("span", {
+										className: "astronexus-ws-hint",
+										children: t("workspace.domains.form.idHint"),
+									}),
+								],
+							}),
+							jsx("label", {
+								className: "astronexus-ws-field",
+								children: [
+									jsx("span", { className: "astronexus-ws-label", children: t("workspace.domains.form.label") }),
+									jsx("input", {
+										type: "text",
+										className: "astronexus-ws-input",
+										value: label,
+										disabled: busy,
+										autoComplete: "off",
+										spellCheck: false,
+										onChange: (event) => setLabel(event.target.value),
+									}),
+								],
+							}),
+						],
+					}),
+					jsx("label", {
+						key: "description",
+						className: "astronexus-ws-field",
+						children: [
+							jsx("span", { className: "astronexus-ws-label", children: t("workspace.domains.form.description") }),
+							jsx("textarea", {
+								className: "astronexus-ws-textarea",
+								value: description,
+								disabled: busy,
+								onChange: (event) => setDescription(event.target.value),
+							}),
+						],
+					}),
+					jsx("div", {
+						key: "tools",
+						className: "astronexus-ws-form-grid",
+						children: [
+							jsx("label", {
+								className: "astronexus-ws-field",
+								children: [
+									jsx("span", { className: "astronexus-ws-label", children: t("workspace.domains.form.allow") }),
+									jsx("input", {
+										type: "text",
+										className: "astronexus-ws-input",
+										value: allowTools,
+										disabled: busy,
+										autoComplete: "off",
+										spellCheck: false,
+										onChange: (event) => setAllowTools(event.target.value),
+									}),
+								],
+							}),
+							jsx("label", {
+								className: "astronexus-ws-field",
+								children: [
+									jsx("span", { className: "astronexus-ws-label", children: t("workspace.domains.form.deny") }),
+									jsx("input", {
+										type: "text",
+										className: "astronexus-ws-input",
+										value: denyTools,
+										disabled: busy,
+										autoComplete: "off",
+										spellCheck: false,
+										onChange: (event) => setDenyTools(event.target.value),
+									}),
+								],
+							}),
+						],
+					}),
+					jsx("p", { key: "tools-hint", className: "astronexus-ws-hint", children: t("workspace.domains.form.toolsHint") }),
+					jsx("label", {
+						key: "auto-memory",
+						className: "astronexus-ws-check",
+						children: [
+							jsx("input", {
+								type: "checkbox",
+								checked: autoMemory,
+								disabled: busy,
+								onChange: (event) => setAutoMemory(event.target.checked),
+							}),
+							jsx("span", { children: t("workspace.domains.form.autoMemory") }),
+						],
+					}),
+					error !== ""
+						? jsx("p", { key: "error", className: "astronexus-ws-error", role: "alert", children: error })
+						: null,
+					jsx("div", {
+						key: "actions",
+						className: "astronexus-ws-actions",
+						children: [
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn",
+								disabled: busy,
+								onClick: onCancel,
+								children: t("workspace.domains.form.cancel"),
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn astronexus-ws-btn--primary",
+								disabled: busy,
+								onClick: () => { void save(); },
+								children: busy ? t("workspace.domains.form.saving") : t("workspace.domains.form.save"),
+							}),
+						],
+					}),
+				],
+			});
+		}
+
 		function WorkspaceDomainList({ domains, defaultDomainId, t: providedT }) {
 			const t = componentTranslator(providedT);
 			return jsx("ul", {
@@ -5918,6 +6216,9 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			const [forbidden, setForbidden] = useState(false);
 			const [reloadToken, setReloadToken] = useState(0);
 			const [selectedDomainId, setSelectedDomainId] = useState("");
+			const [domainEditor, setDomainEditor] = useState(null);
+			const [archivingId, setArchivingId] = useState("");
+			const [actionError, setActionError] = useState("");
 
 			useEffect(() => {
 				let alive = true;
@@ -5970,6 +6271,58 @@ html[data-platform="darwin"] .astronexus-ws-header {
 				? state.domains.map((domain) => workspaceDomainView(domain, t))
 				: [];
 			const selectedDomain = views.find((domain) => domain.id === selectedDomainId) ?? null;
+			const editingDomain = domainEditor !== null && domainEditor.mode === "edit"
+				? views.find((domain) => domain.id === domainEditor.id) ?? null
+				: null;
+			const archiveDomain = async (id, archived) => {
+				if (archivingId !== "") return;
+				setArchivingId(id);
+				setActionError("");
+				try {
+					await permissionRequestJson(
+						WORKSPACE_DOMAINS_API + "/archive",
+						{
+							method: "POST",
+							headers: { "Content-Type": "application/json" },
+							body: JSON.stringify({ id, archived }),
+						},
+						t,
+					);
+					refresh();
+				} catch (failure) {
+					setActionError(permissionErrorMessage(failure, t("workspace.domains.error.archive")));
+				} finally {
+					setArchivingId("");
+				}
+			};
+
+			if (domainEditor !== null) {
+				const editing = domainEditor.mode === "edit";
+				return jsx("div", {
+					className: "astronexus-ws-panel",
+					children: [
+						jsx(WorkspaceDetailHeader, {
+							key: "editor-head",
+							title: t(editing ? "workspace.domains.editor.edit" : "workspace.domains.editor.create"),
+							onBack: () => setDomainEditor(null),
+							t,
+						}),
+						jsx(WorkspaceDomainEditor, {
+							key: editing ? "edit-" + String(domainEditor.id ?? "") : "create",
+							mode: editing ? "edit" : "create",
+							domain: editingDomain,
+							onCancel: () => setDomainEditor(null),
+							onSaved: (saved) => {
+								const id = permissionText(saved && saved.id).trim();
+								setDomainEditor(null);
+								if (id !== "") setSelectedDomainId(id);
+								refresh();
+							},
+							t,
+						}),
+					],
+				});
+			}
 
 			if (selectedDomain !== null) {
 				return jsx("div", {
@@ -5990,6 +6343,54 @@ html[data-platform="darwin"] .astronexus-ws-header {
 								t,
 							}),
 						}),
+						jsx("div", {
+							key: "detail-actions",
+							className: "astronexus-ws-actions",
+							children: [
+								selectedDomain.id === "default"
+									? jsx("p", {
+										key: "default-readonly",
+										className: "astronexus-ws-hint",
+										children: t("workspace.domains.defaultReadonly"),
+									})
+									: null,
+								selectedDomain.id !== "default"
+									? jsx("button", {
+										key: "edit",
+										type: "button",
+										className: "astronexus-ws-btn",
+										disabled: archivingId !== "",
+										onClick: () => {
+											setActionError("");
+											setDomainEditor({ mode: "edit", id: selectedDomain.id });
+										},
+										children: t("workspace.domains.action.edit"),
+									})
+									: null,
+								selectedDomain.id !== "default" && selectedDomain.id !== defaultDomainId
+									? jsx("button", {
+										key: "archive",
+										type: "button",
+										className: "astronexus-ws-btn",
+										disabled: archivingId !== "",
+										onClick: () => { void archiveDomain(selectedDomain.id, !selectedDomain.archived); },
+										children: archivingId === selectedDomain.id
+											? t("workspace.domains.action.archiving")
+											: selectedDomain.archived
+												? t("workspace.domains.action.unarchive")
+												: t("workspace.domains.action.archive"),
+									})
+									: null,
+							],
+						}),
+						actionError !== ""
+							? jsx("p", {
+								key: "action-error",
+								className: "astronexus-ws-error",
+								role: "alert",
+								children: actionError,
+							})
+							: null,
 					],
 				});
 			}
@@ -6003,6 +6404,16 @@ html[data-platform="darwin"] .astronexus-ws-header {
 							jsx("p", {
 								className: "astronexus-ws-hint",
 								children: t("workspace.domains.hint"),
+							}),
+							jsx("button", {
+								type: "button",
+								className: "astronexus-ws-btn astronexus-ws-btn--primary",
+								disabled: loading,
+								onClick: () => {
+									setActionError("");
+									setDomainEditor({ mode: "create" });
+								},
+								children: t("workspace.domains.action.create"),
 							}),
 							jsx("button", {
 								type: "button",
@@ -8664,11 +9075,13 @@ html[data-platform="darwin"] .astronexus-ws-header {
 			workspaceDomainSessionBody,
 			workspaceCreateDomainSession,
 			workspaceDomainCreateErrorMessage,
+			workspaceDomainEditorBody,
 			WorkspaceDetailHeader,
 			WorkspaceUsageRow,
 			WorkspaceEpisodeRow,
 			BigWorkspaceRow,
 			WorkspaceDomainRow,
+			WorkspaceDomainEditor,
 			WorkspaceDomainFilter,
 			WorkspaceDomainCard,
 			WorkspaceDomainList,

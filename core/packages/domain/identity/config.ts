@@ -110,7 +110,7 @@ function finalizeConfig(defaultDomainId: string, declared: readonly DomainDefini
   return Object.freeze({ defaultDomainId, domains: Object.freeze(domains) });
 }
 
-function normalizeDomainDefinition(raw: unknown, index: number): DomainDefinition {
+export function normalizeDomainDefinition(raw: unknown, index: number): DomainDefinition {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error(`domains[${index}] must be an object`);
   }

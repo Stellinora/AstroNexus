@@ -791,7 +791,7 @@ test("工作区导航包含身份域标签，域面板渲染加载态与只读�
 
 	const panel = module.__workspaceTest.WorkspaceDomainsPanel({ t: zh });
 	const panelStrings = collectStrings(panel);
-	assert.ok(panelStrings.includes("身份域由 owner 配置，此处仅只读展示；新建会话是唯一的身份域绑定入口。"));
+	assert.ok(panelStrings.includes("身份域由 owner 管理；点击一行查看或编辑。"));
 	assert.ok(panelStrings.includes("正在加载身份域…"));
 	assert.equal(panelStrings.some((text) => text.startsWith("workspace.")), false);
 
@@ -997,6 +997,53 @@ test("工作区列表行只展示摘要，详情页用返回按钮回到列表",
 	assert.ok(collectStrings(header).includes("返回列表"));
 	collectElements(header).find((element) => element.props.className === "astronexus-ws-btn").props.onClick();
 	assert.equal(back, true);
+});
+
+test("身份域视图和编辑器表单保留可编辑字段", async () => {
+	const module = await loadClientModule();
+	const zh = module.__i18nTest.translateFor("zh");
+	const {
+		workspaceDomainView,
+		workspaceDomainEditorBody,
+		WorkspaceDomainEditor,
+	} = module.__workspaceTest;
+	const view = workspaceDomainView({
+		id: "research",
+		label: "Research",
+		description: "Long-running research",
+		tools: { allow: ["memory_search"], deny: ["experience_search"] },
+		autoMemory: false,
+	}, zh);
+	assert.equal(view.autoMemory, false);
+	assert.deepEqual(view.allowTools, ["memory_search"]);
+	assert.deepEqual(view.denyTools, ["experience_search"]);
+
+	const body = workspaceDomainEditorBody({
+		id: "research",
+		label: "Research",
+		description: "Long-running research",
+		allowTools: "memory_search, experience_search",
+		denyTools: "",
+		autoMemory: false,
+	}, zh);
+	assert.deepEqual(body, {
+		id: "research",
+		label: "Research",
+		description: "Long-running research",
+		tools: { allow: ["memory_search", "experience_search"], deny: [] },
+		autoMemory: false,
+	});
+	const editor = WorkspaceDomainEditor({
+		mode: "edit",
+		domain: view,
+		onCancel: () => {},
+		onSaved: () => {},
+		t: zh,
+	});
+	const editorStrings = collectStrings(editor);
+	for (const label of ["ID", "名称", "描述", "允许工具（逗号分隔）", "禁止工具（逗号分隔）", "自动记忆"]) {
+		assert.ok(editorStrings.includes(label), "编辑器缺少 " + label);
+	}
 });
 
 test("身份域 i18n 键在 zh/en 完整且不回退原始 key", async () => {
